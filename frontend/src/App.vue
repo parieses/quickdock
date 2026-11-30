@@ -368,6 +368,12 @@ onMounted(async () => {
       applyTheme(t)
     }
   })
+  // 同理广播语言：设置里切成 English 后，命令面板/剪贴板等浮窗立即跟着变，
+  // 不必等下次启动（它们各自跑一份 App，i18n 实例互不相通）。
+  Events.On('quickdock:locale-changed', (payload: any) => {
+    const loc = (typeof payload === 'string' ? payload : payload?.data) as string
+    if (loc === 'zh-CN' || loc === 'en-US') i18n.global.locale.value = loc
+  })
   // 托盘「打开设置」：显示主窗口后由 Go 侧发事件，这里打开设置模态框。
   // 载荷可带目标页签（命令面板的备忘单「去修改」会传 'hotkeys'），Go 侧不带载荷时回落到默认页。
   Events.On('app:open-settings', (ev: any) => {
@@ -603,12 +609,12 @@ const activeConfirm = computed(() =>
         >
           <!-- KeepAlive：白名单内的页离开后继续存活，切回来直接显示上次内容，
                再由各页 onActivated 静默补一次数据（stale-while-revalidate）。
-               白名单见 KEEP_ALIVE_PAGES；max 是 LRU 上限——保活页多了以后不能让
-               十几个组件实例（含 Git / 知识库之外的大列表）一直占着内存，
-               最久没访问的会被真正 unmount，各页的 onUnmounted 清理照常生效。
+               白名单见 KEEP_ALIVE_PAGES；max 是 LRU 上限——必须 ≥ 白名单数量，
+               否则访问过足够多保活页后最久未用的会被驱逐：脚本未保存的草稿被静默重载，
+               AI 正在生成的流也会在 unmount 时 abort（见 ScriptPage / AIPage 的生命周期）。
                未列入白名单的页仍是常规卸载重载，保证每次都拿最新数据。 -->
           <Transition name="page" mode="out-in">
-            <KeepAlive :include="KEEP_ALIVE_PAGES" :max="8">
+            <KeepAlive :include="KEEP_ALIVE_PAGES" :max="12">
               <component
                 :is="currentContentPage.component"
                 v-bind="currentContentPage.props ? currentContentPage.props(pageContext) : {}"

@@ -450,6 +450,16 @@ export function useAiRuns(deps: AiRunsDeps) {
 
   let segmentSeq = 0
 
+  /**
+   * 后台会话失败/断流的即时提示。toast 是全局渲染的（App.vue 统一挂载），
+   * 用户停在别的页面也能看见；带上会话名才知道是哪一条出了问题。
+   * 只有非当前会话才走这里——当前会话自己有报错横幅，再弹一条只会吵。
+   */
+  function notifyRunFailedAway(convId: string, reason: string) {
+    const name = conversations.value.find((c) => c.id === convId)?.title || t('aiNewChat')
+    toast.error(t('aiRunFailedNotify', { name, reason }))
+  }
+
   async function send() {
     // 先读后清：任何提前 return（没配 Key / 空消息 / 这条还在跑）都不能把标志
     // 留给下一次手动发送，否则那条用户发言将不再出现在气泡里。
@@ -484,7 +494,18 @@ export function useAiRuns(deps: AiRunsDeps) {
     // 单独一个 `/` 只是要调技能菜单（没配技能时弹层为空，回车就会落到这里）：
     // 当成空正文挡住，别建出一条标题叫「/」、正文为空的任务。
     const text = /^[\s/／]*$/.test(raw) ? '' : raw
-    if (!text && attachments.value.length === 0) return
+    // 只插了文件、正文一个字没写：后端对「空消息 + 无图片」直接拒（errEmptyMessage），
+    // 附件无法单独成为一轮对话的起点。这里补一句最小正文让它能发出去；附件原文
+    // 仍走 attachedFiles 通道独立展开，不会被这句话顶掉。
+    // 图片不需要补：后端对「空消息 + 有图片」是放行的（纯图片提问）。
+    const finalText = !text && attachments.value.length === 0 && attachedFiles.value.length > 0
+      ? t('aiAttachedOnlyText')
+      : text
+    // 与输入框发送键的启用条件保持一致：正文为空时，只要还挂着附件（图片或插入文件）
+    // 就照发——附件内容本来就走 images / attachedFiles 两条独立通道带给模型。
+    // 少判 attachedFiles 的那段日子里，只插文件不写字时按钮是亮的、点下去却在
+    // 这里静默 return，看起来像「发送键坏了」。
+    if (!finalText && attachments.value.length === 0 && attachedFiles.value.length === 0) return
     if (!hasKey.value) {
       toast.error(t('aiNeedKey'))
       openSettings()
@@ -552,7 +573,7 @@ export function useAiRuns(deps: AiRunsDeps) {
     const attachedPayload = attachedSnapshot.length ? attachedSnapshot : (reuseUserBubble ? lastAttachedFiles : [])
     // 立即把用户消息显示出来，随后在消息区内等待 AI 流式回复
     const msg: AIMessage = {
-      id: 'usr-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7), conv_id: convId, role: 'user', content: text,
+      id: 'usr-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7), conv_id: convId, role: 'user', content: finalText,
       created_at: new Date().toISOString(), imgList,
       // 本地气泡立刻标出技能，别等刷新才出现——「我选的技能到底生效了没有」
       // 正是用户在发出这一句时最想知道的事。
@@ -600,7 +621,7 @@ export function useAiRuns(deps: AiRunsDeps) {
           // 归属只在新建时生效：后端忽略已有会话传来的 spaceId，
           // 免得「随便发一句话」就把任务搬了家。
           spaceId: convId ? undefined : (pendingSpaceId.value || undefined),
-          message: text,
+          message: finalText,
           // 新会话还没有 id，工作目录只能随这一次请求带过去（后端建会话时写库）。
           cwd: convCwd.value || undefined,
           images: imagesPayload,
@@ -1030,6 +1051,8 @@ export function useAiRuns(deps: AiRunsDeps) {
             run.error = String(errText)
             if (run.convId && run.convId !== activeId.value) {
               runFailed = true
+              // 后台那条失败了也要让用户立刻知道，不能只留一个红点等他切回来。
+              notifyRunFailedAway(run.convId, run.error)
               break
             }
             flushStream(run)
@@ -1042,8 +1065,11 @@ export function useAiRuns(deps: AiRunsDeps) {
       if (e && e.name !== 'AbortError') {
         const msg = getErrorMessage(e)
         run.error = msg
-        // 报错横幅同理只给当前会话；后台那条留红点。
-        if (run.convId && run.convId !== activeId.value) runFailed = true
+        // 报错横幅同理只给当前会话；后台那条留红点 + 全局提示。
+        if (run.convId && run.convId !== activeId.value) {
+          runFailed = true
+          notifyRunFailedAway(run.convId, msg)
+        }
       }
     } finally {
       // 这一轮属于谁、用户还在不在看它。整个收尾都按这两个值判断：
@@ -1057,6 +1083,9 @@ export function useAiRuns(deps: AiRunsDeps) {
       if (broken) {
         run.error = t('aiStreamInterrupted')
         if (here) toast.error(run.error)
+        // 切走的那条断流了同样要通知：否则用户只看到侧栏红点，
+        // 不知道那半截回答是「断了」还是「正常结束」。
+        else notifyRunFailedAway(runID, run.error)
       }
       // 中断（用户点停止）时：把已生成的内容固化成一条正式消息，避免内容凭空消失。
       // 之前 stop() 只是 abort，已收到的文字既没进 messages 也没清空，

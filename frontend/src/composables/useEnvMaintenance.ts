@@ -260,6 +260,8 @@ export function useEnvMaintenance(deps: Deps = {}) {
   }
 
   async function removePathEntry(p: string) {
+    // 改的是系统 PATH，删错会让依赖它的命令失效；与删用户变量走同一条 confirm。
+    if (!(await toast.confirm(t('maintEnvConfirmDelete')))) return
     await saveUserPath(userEnv.pathEntries.filter((x) => x !== p))
   }
 

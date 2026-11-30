@@ -181,7 +181,7 @@ export function useCommandSearch(deps: SearchDeps) {
     if (backendTimer) clearTimeout(backendTimer)
   })
 
-  // 后端全文检索兜底（q 长度 ≥2 才启用，140ms 防抖 + 请求代次守卫）：
+  // 后端全文检索兜底（仅空查询跳过，140ms 防抖 + 请求代次守卫）：
   // 一次 SearchPalette 拿三类结果，省掉面板每敲一个字打 3 次 IPC、各查一遍库：
   // - items（FTS5）：兜住 ListAllItems 的 5000 上限之外的条目——超限条目在
   //   本地全量池里根本不存在，前端扫得再快也找不到它们。
@@ -189,8 +189,11 @@ export function useCommandSearch(deps: SearchDeps) {
   //   快速通道。笔记量大时逐篇 contains 全文是面板可感知的卡顿源，而标签
   //   匹配前端本来就做不到。
   // - todos（LIKE）：待办没有本地池，这一路是唯一来源。
-  // 后端三段各自独立（单段失败留空），整条链路失败也静默：
-  // 本地匹配仍是权威路径，后端只是补充。
+  // 门槛原来卡在 q.length ≥ 2：单个汉字被拦在门外，而待办只有这一条来路，
+  // 表现就是「Ctrl+K 敲一个汉字永远搜不到待办标题」。后端两路 FTS 对单字
+  // 查询都有安全的 query 构造与失败回退，LIKE 一路天然支持；140ms 防抖 +
+  // 30s 结果缓存也兜住了单字符高频触发的成本。后端三段各自独立（单段失败
+  // 留空），整条链路失败也静默：本地匹配仍是权威路径，后端只是补充。
   const backendItems = ref<CollectionItem[]>([])
   const backendNotes = ref<CmdNote[]>([])
   // 待办没有本地常驻池：items/notes 在 App.vue 有一份列表喂进来，待办没有，
@@ -238,7 +241,7 @@ export function useCommandSearch(deps: SearchDeps) {
     if (backendTimer) clearTimeout(backendTimer)
     const reqId = ++backendReqId
     const q = v.trim()
-    if (q.length < 2) {
+    if (!q) {
       backendItems.value = []
       backendNotes.value = []
       backendTodos.value = []
@@ -282,11 +285,12 @@ export function useCommandSearch(deps: SearchDeps) {
   //
   // 12 个类别的匹配逻辑都在 commandSearch/matchers.ts 里，这里只负责顺序与收尾。
   // 顺序有语义（matcher 共享 seen 去重集），改 MATCHERS 的数组顺序等于改归属规则。
-  // 「快速导航」候选：registry 里带 component 的内容页。ssh / dsh 只有 activate
-  // （唤起独立窗口），会被这一条自动滤掉 —— 面板里选它们等于什么都没发生。
+  // 「快速导航」候选：registry 里的内容页 + 独立窗口入口（ssh / dsh）。
+  // 后两者只有 activate、没有 component，但同样应该能被搜到：执行时走
+  // NavigateMainWindow → 主窗口 setPage → activate，与点侧栏是同一条链路。
   // 图标与文案 key 是静态的，不需要 computed；本地化在 matcher 里做（跟着语言变）。
   const navSearchItems: NavSearchItem[] = navEntries
-    .filter((e) => !!e.component)
+    .filter((e) => !!e.component || !!e.activate)
     .map((e) => ({ id: e.id, labelKey: e.labelKey, icon: e.icon }))
 
   const groupedResults = computed<ResultGroup[]>(() => {

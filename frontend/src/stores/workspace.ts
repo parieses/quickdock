@@ -566,10 +566,15 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
-  async function addScene(name: string, type: string, group = '') {
+  async function addScene(name: string, type: string, group = '', noSearch = 0) {
     const s = unwrap(await CreateScene(activeWorkspaceId.value, name, type, group))
     const normalized = normalizeRows([s])[0] as Scene
     scenes.value.push(normalized)
+    // CreateScene 绑定只接 group，没有 noSearch 入参；勾选了「不参与搜索」就
+    // 补一次 UpdateScene，和编辑分支走同一条路径，后端与 store 才会都带上它。
+    if (noSearch) {
+      await updateSceneAction(normalized.id, { noSearch })
+    }
     // 刚建出来的是唯一场景 → 直接选中，省掉"建完还要再点一下"
     await autoSelectSingleScene()
     return normalized

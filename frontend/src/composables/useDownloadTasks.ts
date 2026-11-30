@@ -26,6 +26,7 @@ import {
 import { SelectLocalFile, SelectLocalDirectory } from '../../bindings/quickdock/services/appservice'
 
 import { reportError } from '../utils/reportError'
+import { i18n } from '../i18n'
 // DlBatch 的返回结构：ApiResult.data 是 any，Wails 不会为它生成模型，
 // 与 DlDiskSpace 一样由前端手写，字段名与 Go 的 json tag 对齐。
 export interface DlBatchAction {
@@ -57,6 +58,9 @@ export interface DlTask {
   // stale = 历史记录：aria2 里已经没有这个 gid（daemon 重启过 / 结果被清除），
   // 数据来自本机 dl_tasks。没有任何实时进度，所有控制类操作都会失败。
   stale?: boolean
+  // 添加时的高级选项原文（鉴权 / 请求头 / 限速等）。aria2 的任务快照不含它，
+  // 由本地 taskOpts 按 URL 回填，供「一键重试」原样回传给 DlAdd。
+  options?: string
   uploadSpeed: number
   uploaded: number
   seeders: number
@@ -307,9 +311,54 @@ const options = ref<DlOptionsView>({
 })
 const tasks = ref<DlTask[]>([])
 const global = ref<DlGlobalStat>({ ...EMPTY_GLOBAL })
+
+// aria2 的 DlList / task 事件不会带回添加时的 optsJSON（鉴权、请求头、限速等）。
+// 想在「一键重试」里原样回传，只能在前端添加成功时自己记住：按规范化 URL 存一份。
+// 提到模块级是为了跨组件重建仍可用（下载页不进 KeepAlive，切走即销毁）。
+const taskOpts = new Map<string, string>()
+
+function rememberOpts(uri: string, optsJSON: string) {
+  const key = uri.trim()
+  if (key) taskOpts.set(key, optsJSON)
+}
+
+function optsFor(uri: string): string {
+  return taskOpts.get(uri.trim()) || ''
+}
+
+// 把记住的选项回填到任务模型：快照每次都会换掉任务对象，
+// 不回填的话 retryTask 拿到的 task.options 会随下一次刷新丢失。
+function hydrateOpts(t: DlTask): DlTask {
+  const opts = optsFor(t.url)
+  return opts ? { ...t, options: opts } : t
+}
 // statusReady：至少成功拿到过一次 DlStatus()。首次结果回来前不显示未安装引导卡片，
 // 否则一次普通切页会被误报成「引擎没装」；失败时保持 false，由 error 文案 + 重试承接。
 const statusReady = ref(false)
+
+// ---- 下载终态通知：App 级常驻 ----
+// 原来 quickdock:dl:notice 绑在 useDownloadTasks 的 onMounted 上，切到别的页时
+// 随组件卸载解绑——用户离开下载页期间下完的任务，回来前没有任何应用内提示。
+// 这里在模块级只注册一次，不随页面生命周期摘除；toast 与 i18n 都是全局单例，
+// 页面不在也能正常弹。idempotent 守卫避免多次调用重复挂监听。
+const noticeToast = useToast()
+let noticeOff: (() => void) | null = null
+
+function ensureNoticeListener() {
+  if (noticeOff) return
+  const off = Events.On('quickdock:dl:notice', (ev: any) => {
+    const data = ev?.data ?? ev
+    const t = i18n.global.t
+    // Go 侧现在推 { ok, name, error }；旧版裸字符串也兼容，免得 dev 热重载期间报错。
+    if (data && typeof data === 'object') {
+      if (data.ok) noticeToast.success(t('dlNoticeDone', { name: String(data.name || '') }))
+      else noticeToast.error(t('dlNoticeFailed', { name: String(data.name || ''), error: String(data.error || '') }))
+    } else {
+      noticeToast.success(t('dlNoticeDone', { name: String(data || '') }))
+    }
+  })
+  noticeOff = typeof off === 'function' ? (off as () => void) : null
+}
 
 export function useDownloadTasks() {
   const { t } = useI18n()
@@ -321,7 +370,6 @@ export function useDownloadTasks() {
   const uploadHistory = ref<number[]>([])
 
   let offTasks: (() => void) | null = null
-  let offNotice: (() => void) | null = null
   let offGlobal: (() => void) | null = null
   let offWs: (() => void) | null = null
   let offEngine: (() => void) | null = null
@@ -360,7 +408,7 @@ export function useDownloadTasks() {
       if (Date.now() < historyRetryAt) return
       try {
         const list = unwrap<DlTask[]>(await DlList())
-        tasks.value = Array.isArray(list) ? list : []
+        tasks.value = Array.isArray(list) ? list.map(hydrateOpts) : []
       } catch (e) {
         historyRetryAt = Date.now() + 60_000
         logErr('download/history', e)
@@ -370,7 +418,7 @@ export function useDownloadTasks() {
     historyRetryAt = 0
     try {
       const list = unwrap<DlTask[]>(await DlList())
-      tasks.value = Array.isArray(list) ? list : []
+      tasks.value = Array.isArray(list) ? list.map(hydrateOpts) : []
     } catch (e) {
       logErr('download/list', e)
     }
@@ -457,6 +505,8 @@ export function useDownloadTasks() {
     if (!uri.trim()) return false
     try {
       unwrap(await DlAdd(uri.trim(), dir, optsJSON))
+      // 添加成功才记：失败的那次选项不该覆盖同一 URL 上一次成功的配置。
+      rememberOpts(uri, optsJSON)
       toast.success(t('dlAdded'))
       await refreshTasks()
       return true
@@ -780,24 +830,27 @@ export function useDownloadTasks() {
   }
 
   onMounted(async () => {
+    // 终态通知独立于本组件生命周期：模块级常驻，页面卸载后仍能提示。
+    ensureNoticeListener()
     // Wails3 的 Events.On 回调收到的是 WailsEvent { name, data }，不是裸数据；
     // 项目里其它页面统一用 `ev?.data ?? ev` 解包，这里必须一致，否则整表快照进不来。
+    // 后端推的是 dlTaskDelta 增量对象 { changed, removed, full }（service.go 的
+    // emitSnapshot）：只带变化项与被移除的 gid，整表只在首轮基线与每分钟重同步
+    // 时出现。旧版按 Array.isArray 整表替换——增量事件永远进不来，进度条只能
+    // 靠 8s 兜底轮询更新（停在旧值），删除的任务也永远残留在列表里。
+    // 这里按 gid 合并：changed 逐条 upsert（替换已有项保留原位），removed 逐个剔除。
     const off1 = Events.On('quickdock:dl:tasks', (ev: any) => {
       const data = ev?.data ?? ev
-      if (Array.isArray(data)) tasks.value = data as DlTask[]
+      if (Array.isArray(data)) { tasks.value = (data as DlTask[]).map(hydrateOpts); return }
+      if (!data || typeof data !== 'object' || !Array.isArray(data.changed)) return
+      const removed: string[] = Array.isArray(data.removed) ? data.removed : []
+      if (!data.changed.length && !removed.length) return
+      const map = new Map(tasks.value.map((x) => [x.gid, x]))
+      for (const t of data.changed as DlTask[]) map.set(t.gid, hydrateOpts(t))
+      for (const gid of removed) map.delete(gid)
+      tasks.value = [...map.values()]
     })
     offTasks = typeof off1 === 'function' ? (off1 as () => void) : null
-    const off2 = Events.On('quickdock:dl:notice', (ev: any) => {
-      const data = ev?.data ?? ev
-      // Go 侧现在推 { ok, name, error }；旧版裸字符串也兼容，免得 dev 热重载期间报错。
-      if (data && typeof data === 'object') {
-        if (data.ok) toast.success(t('dlNoticeDone', { name: String(data.name || '') }))
-        else toast.error(t('dlNoticeFailed', { name: String(data.name || ''), error: String(data.error || '') }))
-      } else {
-        toast.success(t('dlNoticeDone', { name: String(data || '') }))
-      }
-    })
-    offNotice = typeof off2 === 'function' ? (off2 as () => void) : null
     const off3 = Events.On('quickdock:dl:global', (ev: any) => {
       const data = ev?.data ?? ev
       if (data && typeof data === 'object' && typeof data.downloadSpeed === 'number') {
@@ -815,7 +868,12 @@ export function useDownloadTasks() {
       const phase = data && typeof data === 'object' ? String(data.phase || '') : ''
       if (phase === 'recovering') toast.error(t('dlEngineRecovering'))
       else if (phase === 'recovered') toast.success(t('dlEngineRecovered'))
-      else if (phase === 'failed') toast.error(t('dlEngineRecoverFailed'))
+      else if (phase === 'failed') {
+        // 自愈失败后引擎已停，但页头还挂在旧的「运行中」快照上：必须重新拉状态，
+        // 让 status.running 变 false，页面进「引擎未运行」引导态、新建下载压灰。
+        toast.error(t('dlEngineRecoverFailed'))
+        void refreshStatus()
+      }
     })
     offEngine = typeof off5 === 'function' ? (off5 as () => void) : null
     await refreshStatus()
@@ -829,18 +887,18 @@ export function useDownloadTasks() {
 
   onUnmounted(() => {
     offTasks?.(); offTasks = null
-    offNotice?.(); offNotice = null
     offGlobal?.(); offGlobal = null
     offWs?.(); offWs = null
     offEngine?.(); offEngine = null
     poll.stop()
+    // 注意：noticeOff 故意不在这里摘除，见 ensureNoticeListener 的说明。
   })
 
   return {
     status, statusReady, options, tasks, busy, error, speedHistory, uploadHistory, global,
     refreshStatus, refreshOptions, refreshTasks, refreshGlobal, checkDisk, probeUrls,
     scanImport, commitImport,
-    enable, disable, add, addBatch, addTorrent, addMetalink, pickFile, pickDir,
+    enable, disable, add, addBatch, addTorrent, addMetalink, pickFile, pickDir, optsFor,
     pause, forcePause, resume, remove, forgetHistory, pauseMany, resumeMany, removeMany,
     pauseAll, resumeAll, purgeResults, changePosition, changeUri,
     detailOf, setTaskOption, setFileSelection,

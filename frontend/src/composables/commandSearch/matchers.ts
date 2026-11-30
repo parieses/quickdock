@@ -55,6 +55,15 @@ export interface MatchOutcome {
   stop?: boolean
 }
 
+/**
+ * 查询按空白拆词，逐词 AND（所有词都命中才算命中，单字符词也参与）。
+ * 标题类条目（笔记 / 待办）共用这个口径，与笔记页搜索一致；
+ * 命令 / 别名类条目不拆词——它们匹配的是命令名、前缀这类短标签，整串才有意义。
+ */
+function queryWords(qLC: string): string[] {
+  return qLC.split(/\s+/).filter(Boolean)
+}
+
 export type Matcher = (ctx: MatchCtx) => MatchOutcome | null
 
 // 0. 单位换算（「10km to mi」这类），与 1 共用 calculator 分组
@@ -124,11 +133,11 @@ export function matchUrl(ctx: MatchCtx): MatchOutcome | null {
 
 // 2b. 快速导航（软件内部页面）：回车跳到主窗口对应页，并让它成为选中态。
 //
-// 只收「带 component」的内容页，ssh / dsh 因此天然被排除 —— 它们是唤起独立窗口的
-// 入口（registry 里只有 activate），面板里选它们等于「什么都没发生」：主窗口内容区
-// 不动，用户也不知道窗口开没开。**排除规则不写死 id**：将来新增窗口入口自动跟着排除。
-// 过滤在编排层做（ctx.navItems 已筛好）：matcher 不 import registry —— 后者静态引了
-// WorkspacePage.vue，会把整个 SFC 编译链拖进这个纯函数模块（单测环境编译不了 SFC）。
+// 候选由编排层决定（ctx.navItems）：内容页与独立窗口入口（ssh / dsh）都在内。
+// 后两者执行时同样交回主窗口，由 setPage 的 activate 分发唤起窗口——面板不直接
+// 调 openSsh/openDsh，那些方法只存在于主窗口的 PageContext 里。
+// 过滤在编排层做（matcher 不 import registry —— 后者静态引了
+// WorkspacePage.vue，会把整个 SFC 编译链拖进这个纯函数模块）。
 //
 // 匹配文本只有两项：本地化后的页面名 + registry 的英文 id（面板里也能敲英文）。
 export function matchNav(ctx: MatchCtx): MatchOutcome | null {
@@ -255,18 +264,26 @@ export function matchQuicklinkInline(ctx: MatchCtx): MatchOutcome | null {
 // 4. 笔记（含后端全文兜底）
 export function matchNotes(ctx: MatchCtx): MatchOutcome | null {
   const { qLC, seen } = ctx
+  // 空格拆词、逐词 AND（单字符词也参与）：以前整串当一个子串，
+  // 「周报 周五」这类词组合在标题里不会有完整的那一串，恒 0 结果。
+  const words = queryWords(qLC)
   const noteResults: SearchResult[] = []
 
   for (const e of ctx.lc.notes) {
     const n = e.note
-    if (!(e.nameLC.includes(qLC) || e.contentLC.includes(qLC) || ctx.pinyinMatch(n.name || n.keyword || '', qLC, 'n:' + n.id))) continue
+    // 词级命中：一个词命中 名称 / 正文 / 拼音 之一即可，词与词之间 AND
+    const wordHit = (w: string) =>
+      e.nameLC.includes(w) || e.contentLC.includes(w) || ctx.pinyinMatch(n.name || n.keyword || '', w, 'n:' + n.id)
+    if (!words.every(wordHit)) continue
     if (seen.has('note-' + n.id)) continue
     seen.add('note-' + n.id)
+    const nameHasAll = words.every(w => e.nameLC.includes(w))
+    const namePrefixAll = words.every(w => e.nameLC.startsWith(w))
     const score =
       e.nameLC === qLC ? 100
-        : e.nameLC.startsWith(qLC) ? 75
-          : e.nameLC.includes(qLC) ? 60
-            : e.contentLC.includes(qLC) ? 55 : 0
+        : namePrefixAll ? 75
+          : nameHasAll ? 60
+            : words.every(w => e.contentLC.includes(w)) ? 55 : 50
     noteResults.push({
       type: 'note',
       label: n.name || n.keyword,
@@ -300,12 +317,17 @@ export function matchNotes(ctx: MatchCtx): MatchOutcome | null {
 // 4b. 待办（唯一来源就是后端检索：本地没有待办池）
 export function matchTodos(ctx: MatchCtx): MatchOutcome | null {
   const { qLC, seen } = ctx
+  // 与笔记同口径：空格拆词、逐词 AND，全部命中标题才展示，单字符词也参与。
+  // 以前整串比对且带 50 分兜底——后端返回的行即使标题一个词都不含
+  // （只是 note/tags 命中）也照列；词组合「买 年货」则恒空。
+  const words = queryWords(qLC)
   const todoResults: SearchResult[] = []
   for (const td of ctx.backendTodos) {
     if (seen.has('todo-' + td.id)) continue
-    seen.add('todo-' + td.id)
     const titleLC = (td.title || '').toLowerCase()
-    const score = titleLC === qLC ? 100 : titleLC.startsWith(qLC) ? 75 : titleLC.includes(qLC) ? 60 : 50
+    if (!words.every(w => titleLC.includes(w))) continue
+    seen.add('todo-' + td.id)
+    const score = titleLC === qLC ? 100 : words.every(w => titleLC.startsWith(w)) ? 75 : 60
     todoResults.push({
       type: 'todo',
       label: td.title,

@@ -32,6 +32,11 @@ export function pinyinParts(text: string): PinyinParts {
 
 // 缓存：命令面板会随输入逐键对全量条目做匹配，不缓存时每次都重算整表拼音。
 // 缓存键由调用方给定（形如 'i:'+id），重建索引时调 clearPinyinCache 清空。
+//
+// 上限 5000 条：剪贴板历史可以有几万条，无上限 Map 会把每条的拼音全拼常驻
+// 内存（长文本更甚）。Map 的迭代顺序就是插入顺序，命中时删除再插入即「移到
+// 最新」，超限从头部淘汰最久未用的那一条。
+const CACHE_MAX = 5000
 const cache = new Map<string, PinyinParts>()
 
 export function clearPinyinCache(): void {
@@ -45,9 +50,17 @@ export function pinyinOf(text: string, cacheKey?: string): PinyinParts {
   if (!text) return EMPTY
   if (!cacheKey) return pinyinParts(text)
   const hit = cache.get(cacheKey)
-  if (hit) return hit
+  if (hit) {
+    cache.delete(cacheKey)
+    cache.set(cacheKey, hit)
+    return hit
+  }
   const parts = pinyinParts(text)
   cache.set(cacheKey, parts)
+  if (cache.size > CACHE_MAX) {
+    const oldest = cache.keys().next()
+    if (!oldest.done) cache.delete(oldest.value)
+  }
   return parts
 }
 
