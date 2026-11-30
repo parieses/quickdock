@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -529,6 +530,12 @@ func processImage(database *db.Database, imageData []byte, paths, src string, em
 			_, _ = database.DeleteClipboardEntry(entry.ID)
 			return
 		}
+		// 缩略图与主图一起落盘：列表页只取长边 ≤400px 的版本，
+		// 原图只在「存为图片 / 复制」时才读。失败不算入库失败——首次请求缩略图时
+		// 会再生成一次，仍失败则前端按「加载失败 + 重试」显示，不影响原图与复制。
+		if terr := writeClipboardThumb(pngBytes, ClipboardThumbPath(imagePath)); terr != nil {
+			logger.W("QuickDock: save image thumb failed: %v", terr)
+		}
 	}
 	if clipboardLogContent {
 		if paths != "" {
@@ -545,6 +552,120 @@ func processImage(database *db.Database, imageData []byte, paths, src string, em
 	}
 	if emit != nil {
 		emit()
+	}
+}
+
+// ===== 图片缩略图 =====
+//
+// 列表页此前直接拿原图的完整 base64：一张 4K 截图 3~8MB，先落进 JS 字符串
+// （base64 再膨胀 4/3）再解码成位图，同时挂 60 张就是几百 MB 常驻内存。
+// 现在主图照旧原尺寸落盘（复制/另存要原图），另存一份长边 ≤400px 的缩略图
+// 供列表使用；老记录没有缩略图时按需生成，原图被清理则前端显示加载失败。
+
+// clipboardThumbEdge 缩略图长边上限。220~320px 宽的卡片里 400px 足够清晰，
+// 单张 base64 通常几十 KB，一屏几十张也不会吃满内存。
+const clipboardThumbEdge = 400
+
+// ClipboardThumbPath 缩略图路径：与主图同目录，<name>.thumb.png。
+func ClipboardThumbPath(imagePath string) string {
+	if imagePath == "" {
+		return ""
+	}
+	if strings.HasSuffix(strings.ToLower(imagePath), ".png") {
+		return imagePath[:len(imagePath)-len(".png")] + ".thumb.png"
+	}
+	return imagePath + ".thumb.png"
+}
+
+// writeClipboardThumb 用最近邻缩放生成缩略图（长边 ≤clipboardThumbEdge）。
+//
+// 为什么手写而不引第三方：缩略图只要「看得出是哪张图」，最近邻足够；
+// 标准库 image/png 就能做，不新增依赖。
+func writeClipboardThumb(pngBytes []byte, thumbPath string) error {
+	src, err := png.Decode(bytes.NewReader(pngBytes))
+	if err != nil {
+		return fmt.Errorf("解码图片失败: %w", err)
+	}
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 {
+		return fmt.Errorf("图片尺寸异常")
+	}
+	tw, th := w, h
+	if w >= h && w > clipboardThumbEdge {
+		tw = clipboardThumbEdge
+		th = h * clipboardThumbEdge / w
+	} else if h > w && h > clipboardThumbEdge {
+		th = clipboardThumbEdge
+		tw = w * clipboardThumbEdge / h
+	}
+	if tw < 1 {
+		tw = 1
+	}
+	if th < 1 {
+		th = 1
+	}
+	dst := image.NewNRGBA(image.Rect(0, 0, tw, th))
+	for y := 0; y < th; y++ {
+		sy := b.Min.Y + y*h/th
+		for x := 0; x < tw; x++ {
+			sx := b.Min.X + x*w/tw
+			dst.Set(x, y, src.At(sx, sy))
+		}
+	}
+	f, err := os.Create(thumbPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return png.Encode(f, dst)
+}
+
+// EnsureClipboardThumb 返回缩略图路径；不存在时从原图现生成一次。
+//
+// 老记录（升级前入库）没有 .thumb.png，走这里懒生成，因此不需要迁移脚本，
+// 也不会因为「缩略图缺失」让整段历史显示不出来。
+func EnsureClipboardThumb(imagePath string) (string, error) {
+	thumb := ClipboardThumbPath(imagePath)
+	if thumb == "" {
+		return "", fmt.Errorf("该条目没有图片文件")
+	}
+	if st, err := os.Stat(thumb); err == nil && st.Size() > 0 {
+		return thumb, nil
+	}
+	data, err := os.ReadFile(imagePath)
+	if err != nil {
+		return "", err
+	}
+	if err := writeClipboardThumb(data, thumb); err != nil {
+		return "", err
+	}
+	return thumb, nil
+}
+
+// RemoveClipboardThumbs 删除与给定原图同名的缩略图。
+//
+// 只删图片目录内的文件（与 RemoveClipboardImages 同一道防线），
+// 文件不存在是常态，不记日志。
+func RemoveClipboardThumbs(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	dir, err := filepath.Abs(platform.GetImageDir())
+	if err != nil || dir == "" {
+		return
+	}
+	prefix := dir + string(os.PathSeparator)
+	for _, p := range paths {
+		thumb := ClipboardThumbPath(p)
+		if thumb == "" {
+			continue
+		}
+		abs, aerr := filepath.Abs(thumb)
+		if aerr != nil || !strings.HasPrefix(abs, prefix) {
+			continue
+		}
+		_ = os.Remove(abs)
 	}
 }
 

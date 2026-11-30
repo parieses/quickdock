@@ -35,6 +35,9 @@ import (
 //	dl_tasks         下载任务的 gid 与磁盘上的 .aria2 控制文件绑定，换机即失效。
 //	credentials      密文由本机 DPAPI 的 DEK 加密，逐行搬过来也解不开——
 //	                 密码库走独立的便携包（口令加密），见 internal/credentials。
+//
+// 全文索引（*_fts 及其影子表）不在这张表里，由 isFtsTable 统一识别跳过，
+// 见 MergeDatabaseFile 循环内的说明。
 var mergeSkipTables = map[string]bool{
 	"app_state":         true,
 	"snapshots":         true,
@@ -91,6 +94,16 @@ func MergeDatabaseFile(srcPath, importPath string) (MergeStats, error) {
 	defer func() { _ = tx.Rollback() }()
 
 	for _, name := range names {
+		// 全文索引（items_fts / notes_fts / kb_chunks_fts 与它们的 _data / _idx /
+		// _docsize / _config / _content 影子表）一律不走行级合并：
+		//   - items 插入时 items_ai 触发器已经把同一份内容写进 items_fts，
+		//     再把包里那份整表灌进来就是双份 → 检索重复命中；
+		//   - 而且行数恰好对得上，启动时按行数比对的自愈（schema.go）查不出来，
+		//     这个错误会一直留在库里。
+		// 正确的做法是合并结束后按主表统一重建，见 rebuildSearchIndexes。
+		if isFtsTable(name) {
+			continue
+		}
 		if mergeSkipTables[name] {
 			st.Skipped = append(st.Skipped, name)
 			continue
@@ -123,7 +136,111 @@ func MergeDatabaseFile(srcPath, importPath string) (MergeStats, error) {
 	if err := tx.Commit(); err != nil {
 		return st, fmt.Errorf("提交合并失败: %w", err)
 	}
+	// FTS 表没有参与合并（见上面的跳过分支），这里按合并后的主表整表重建一次。
+	// 放事务外：重建走 conn（notes_fts 的重建函数用 d.conn），事务还持着唯一
+	// 连接时会死等。
+	if err := rebuildSearchIndexes(conn); err != nil {
+		return st, fmt.Errorf("已合并 %d 张表 / %d 行，但重建全文索引失败: %w", st.Tables, st.Rows, err)
+	}
 	return st, nil
+}
+
+// ftsShadowSuffixes FTS5 影子表的后缀。影子表名 = 索引表名 + 后缀。
+//
+// 用后缀组合识别而不是写死表名清单：将来新增任何 *_fts 表（及其影子表）
+// 都会自动被合并跳过，不需要回来补名单。
+var ftsShadowSuffixes = []string{"_data", "_idx", "_docsize", "_config", "_content"}
+
+// isFtsTable 判断表名是否属于 FTS5 索引本身或它的影子表。
+func isFtsTable(name string) bool {
+	n := strings.ToLower(name)
+	if strings.HasSuffix(n, "_fts") {
+		return true
+	}
+	for _, suf := range ftsShadowSuffixes {
+		if !strings.HasSuffix(n, suf) {
+			continue
+		}
+		if base := strings.TrimSuffix(n, suf); strings.HasSuffix(base, "_fts") {
+			return true
+		}
+	}
+	return false
+}
+
+// RebuildSearchIndexes 按主表整表重建全文索引。
+//
+// 整机导入（MergeDatabaseFile 内部已经调过一次）与其它「直接改主表行」的
+// 场景都可以用它兜底；重复调用是幂等的，只是多扫一遍主表。
+func RebuildSearchIndexes(dbPath string) error {
+	if dbPath == "" {
+		return fmt.Errorf("数据库路径不能为空")
+	}
+	dsn := "file:" + filepath.ToSlash(dbPath) + "?_pragma=busy_timeout(10000)"
+	conn, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return fmt.Errorf("打开数据库失败: %w", err)
+	}
+	defer conn.Close()
+	conn.SetMaxOpenConns(1)
+	return rebuildSearchIndexes(conn)
+}
+
+// rebuildSearchIndexes 按主表重建三张全文索引。
+//
+// 索引是派生数据，源头是主表：这里只从主表重扫，绝不灌导入包里的 FTS 行。
+func rebuildSearchIndexes(conn dbConn) error {
+	ok, err := tableExists(conn, "main", "items_fts")
+	if err != nil {
+		return err
+	}
+	if ok {
+		// items_fts 是 external content 表：用 FTS5 官方的 'rebuild' 指令
+		// 按 items 整表重扫，不手写 INSERT…SELECT（rowid 与列映射归 FTS5 管）。
+		if _, err := conn.Exec(`INSERT INTO items_fts(items_fts) VALUES('rebuild')`); err != nil {
+			return fmt.Errorf("重建 items 全文索引失败: %w", err)
+		}
+	}
+
+	ok, err = tableExists(conn, "main", "notes_fts")
+	if err != nil {
+		return err
+	}
+	if ok {
+		// notes_fts 是 trigram 普通内容表，'rebuild' 对普通内容表无效：
+		// 复用 notes 侧已有的整表重建（自带损坏库 DROP 自愈），不另写一份 SQL。
+		d := &Database{conn: conn}
+		if err := d.rebuildNoteIndex(); err != nil {
+			return err
+		}
+	}
+
+	ok, err = tableExists(conn, "main", "kb_chunks_fts")
+	if err != nil {
+		return err
+	}
+	if ok {
+		if err := rebuildKBChunkIndex(conn); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// rebuildKBChunkIndex 按 kb_chunks 整表重灌 kb_chunks_fts。
+//
+// 与 notes_fts 一样是普通内容表（不是 external content），FTS5 的 'rebuild'
+// 指令不会回 kb_chunks 取数据，只能清空后按 rowid 重插。
+// rowid 必须与 kb_chunks 对齐：检索时靠它 JOIN 回主表取 vec 与来源信息。
+func rebuildKBChunkIndex(conn dbConn) error {
+	if _, err := conn.Exec(`DELETE FROM kb_chunks_fts`); err != nil {
+		return fmt.Errorf("清空知识库全文索引失败: %w", err)
+	}
+	if _, err := conn.Exec(
+		`INSERT INTO kb_chunks_fts(rowid, text, heading) SELECT rowid, text, heading FROM kb_chunks`); err != nil {
+		return fmt.Errorf("灌入知识库全文索引失败: %w", err)
+	}
+	return nil
 }
 
 // rowQueryer 只读查询的最小接口：*sql.DB 与 *sql.Tx 都满足。

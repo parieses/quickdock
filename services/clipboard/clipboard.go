@@ -114,6 +114,9 @@ func (a *ClipboardService) DeleteExpiredClipboardEntries() *services.ApiResult {
 	// 先删库（拿到路径），再删文件；文件删失败只记日志，不影响清理结果。
 	count, imgs, err := a.App.DB.DeleteExpiredClipboardEntries(days)
 	if err == nil {
+		// 缩略图是同目录的独立文件，必须跟着一起删，否则会留下永远无人引用的
+		// *.thumb.png 把图片目录撑大。
+		services.RemoveClipboardThumbs(imgs)
 		services.RemoveClipboardImages(imgs)
 	}
 	return services.Wrap(count, err)
@@ -225,6 +228,25 @@ func (a *ClipboardService) SetClipboardRetentionDays(days int) *services.ApiResu
 	return services.Ok(nil)
 }
 
+// clipboardImageAbsPath 校验条目图片路径必须落在图片目录内，返回绝对路径。
+//
+// 两个取图入口（原图 / 缩略图）共用同一道防线：路径来自数据库也要校验，
+// 否则一条写坏的记录就能让前端读到任意文件。
+func (a *ClipboardService) clipboardImageAbsPath(entry *db.ClipboardEntry) (string, error) {
+	if entry.ContentType != "image" || entry.ImagePath == "" {
+		return "", fmt.Errorf("该条目不是图片")
+	}
+	allowedDir := filepath.Join(platform.DefaultDataDir(), "images") + string(filepath.Separator)
+	absPath, err := filepath.Abs(entry.ImagePath)
+	if err != nil {
+		return "", fmt.Errorf("路径解析失败: %v", err)
+	}
+	if !strings.HasPrefix(absPath, allowedDir) {
+		return "", fmt.Errorf("不允许读取该路径下的文件")
+	}
+	return absPath, nil
+}
+
 // GetClipboardImageBase64 获取剪贴板图片的 base64 数据 URI
 func (a *ClipboardService) GetClipboardImageBase64(id string) *services.ApiResult {
 	if r := a.dbOK(); r != nil {
@@ -234,17 +256,9 @@ func (a *ClipboardService) GetClipboardImageBase64(id string) *services.ApiResul
 	if err != nil {
 		return services.Fail(fmt.Errorf("获取条目失败: %v", err))
 	}
-	if entry.ContentType != "image" || entry.ImagePath == "" {
-		return services.FailMsg("该条目不是图片")
-	}
-
-	allowedDir := filepath.Join(platform.DefaultDataDir(), "images") + string(filepath.Separator)
-	absPath, err := filepath.Abs(entry.ImagePath)
+	absPath, err := a.clipboardImageAbsPath(entry)
 	if err != nil {
-		return services.Fail(fmt.Errorf("路径解析失败: %v", err))
-	}
-	if !strings.HasPrefix(absPath, allowedDir) {
-		return services.FailMsg("不允许读取该路径下的文件")
+		return services.FailMsg(err.Error())
 	}
 
 	data, err := os.ReadFile(absPath)
@@ -254,6 +268,70 @@ func (a *ClipboardService) GetClipboardImageBase64(id string) *services.ApiResul
 	return services.Ok(base64.StdEncoding.EncodeToString(data))
 }
 
+// GetClipboardThumbnailBase64 列表用的缩略图（长边 ≤400px）。
+//
+// 列表只调这一个：原图动辄几 MB，60 张同时挂上去会把前端内存吃满。
+// 老记录没有 <name>.thumb.png 时按需生成一次（不迁移数据库）；
+// 原图已被清理则返回错误，前端照旧显示「加载失败 + 重试」。
+func (a *ClipboardService) GetClipboardThumbnailBase64(id string) *services.ApiResult {
+	if r := a.dbOK(); r != nil {
+		return r
+	}
+	entry, err := a.App.DB.GetClipboardEntry(id)
+	if err != nil {
+		return services.Fail(fmt.Errorf("获取条目失败: %v", err))
+	}
+	absPath, err := a.clipboardImageAbsPath(entry)
+	if err != nil {
+		return services.FailMsg(err.Error())
+	}
+	thumbPath, terr := services.EnsureClipboardThumb(absPath)
+	if terr != nil {
+		return services.Fail(fmt.Errorf("生成缩略图失败: %v", terr))
+	}
+	data, err := os.ReadFile(thumbPath)
+	if err != nil {
+		return services.Fail(fmt.Errorf("读取缩略图失败: %v", err))
+	}
+	return services.Ok(base64.StdEncoding.EncodeToString(data))
+}
+
+// ListPinnedClipboardEntries 收藏（is_pinned=1）分页，供「收藏」标签逐页加载。
+//
+// 以前收藏走 limit=0（后端兜底 5000 条）把每条全文都读进内存，历史一大整页就卡。
+// db 层没有 is_pinned 过滤参数（本次不动 schema 与 db 包），但列表 SQL 是
+// 「置顶优先 + 时间倒序」，收藏项必然是结果的前缀，因此取 offset+limit 条
+// 再切出 [offset, offset+limit) 就够，不需要全表。
+func (a *ClipboardService) ListPinnedClipboardEntries(offset, limit int) *services.ApiResult {
+	if r := a.dbOK(); r != nil {
+		return r
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	rows, err := a.App.DB.ListClipboardEntries(offset + limit)
+	if err != nil {
+		return services.Fail(err)
+	}
+	pinned := make([]db.ClipboardEntry, 0, limit)
+	for _, e := range rows {
+		if e.IsPinned == 1 {
+			pinned = append(pinned, e)
+		}
+	}
+	if offset >= len(pinned) {
+		return services.Ok([]db.ClipboardEntry{})
+	}
+	end := offset + limit
+	if end > len(pinned) {
+		end = len(pinned)
+	}
+	return services.Ok(pinned[offset:end])
+}
+
 func (a *ClipboardService) CleanupClipboardNow() *services.ApiResult {
 	if r := a.dbOK(); r != nil {
 		return r
@@ -261,6 +339,9 @@ func (a *ClipboardService) CleanupClipboardNow() *services.ApiResult {
 	days, _ := a.App.DB.GetClipboardRetentionDays()
 	count, imgs, err := a.App.DB.DeleteExpiredClipboardEntries(days)
 	if err == nil {
+		// 缩略图是同目录的独立文件，必须跟着一起删，否则会留下永远无人引用的
+		// *.thumb.png 把图片目录撑大。
+		services.RemoveClipboardThumbs(imgs)
 		services.RemoveClipboardImages(imgs)
 	}
 	return services.Wrap(count, err)
@@ -282,6 +363,7 @@ func (a *ClipboardService) DeleteClipboardEntry(id string) *services.ApiResult {
 	if err != nil {
 		return services.Fail(err)
 	}
+	services.RemoveClipboardThumbs([]string{imgPath})
 	services.RemoveClipboardImages([]string{imgPath})
 	return services.Ok(nil)
 }
@@ -341,6 +423,7 @@ func (a *ClipboardService) ClearClipboardHistory() *services.ApiResult {
 	if err != nil {
 		return services.Fail(err)
 	}
+	services.RemoveClipboardThumbs(imgs)
 	services.RemoveClipboardImages(imgs)
 	return services.Ok(map[string]interface{}{"deleted": n})
 }

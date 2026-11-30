@@ -32,8 +32,13 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
+	"golang.org/x/text/transform"
 
 	"quickdock/internal/db"
 	"quickdock/internal/logger"
@@ -81,6 +86,16 @@ type portableItem struct {
 	Tags     string `json:"tags"`
 	Favorite bool   `json:"favorite"`
 	UseCount int    `json:"useCount,omitempty"`
+
+	// 以下字段只在解析 CSV 时使用，不进 JSON（小写开头）。
+	//
+	// partial 表示「这条来自 CSV，只带了一部分列」：QDV1 备份是整库快照，
+	// 命中已有条目时应当整条覆盖；CSV 不是，缺列必须保留旧值。
+	partial     bool
+	hasNotes    bool
+	hasTags     bool
+	hasFavorite bool
+	hasUseCount bool
 }
 
 type portableFile struct {
@@ -238,22 +253,53 @@ func openPortable(data []byte, password string) ([]byte, error) {
 	return plain, nil
 }
 
-// importKey 判重键：同一站点 + 同一账号算同一条。
+// importKey 判重键：站点 + 账号 + 名称。
 //
-// 域名走 normalizeHost（去 www / 去端口），用户名忽略大小写与首尾空白。
-// host 为空时退回用名称，避免一堆手动建的条目被压成一条。
+// 旧口径是「站点 + 账号」：账号为空的条目（KeePass 里大量许可证/序列号
+// 只有标题没有用户名）在同站点下会全部撞成同一个键，导入时彼此互相覆盖，
+// 最后只剩一条。把名称一起纳入后，同站点不同条目各有各的键。
+//
+// 账号与名称都为空时返回空串，表示「不参与判重」——按新条目插入，
+// 而不是与库里某条随机对上。域名仍走 normalizeHost（去 www / 去端口）。
 func importKey(host, username, name string) string {
-	h := normalizeHost(host)
-	if h == "" {
-		h = strings.ToLower(strings.TrimSpace(name))
+	u := strings.ToLower(strings.TrimSpace(username))
+	n := strings.ToLower(strings.TrimSpace(name))
+	if u == "" && n == "" {
+		return ""
 	}
-	return h + "\x00" + strings.ToLower(strings.TrimSpace(username))
+	return normalizeHost(host) + "\x00" + u + "\x00" + n
+}
+
+// savePartial 增量写库：只覆盖 set 点名的列，明文密码在这里加密。
+//
+// 单独一个函数而不是复用 Save：Save 的语义是「整行覆盖」，导入 CSV 用它
+// 会把 CSV 里没有的列（备注/标签/收藏/使用次数）写成零值。
+func savePartial(id string, in db.Credential, set map[string]bool) (*db.Credential, error) {
+	d := database()
+	if d == nil {
+		return nil, ErrLocked
+	}
+	if in.Secret != "" {
+		key, err := ensureDEK()
+		if err != nil {
+			return nil, err
+		}
+		enc, err := seal(key, in.Secret)
+		if err != nil {
+			return nil, err
+		}
+		in.Secret = enc
+	}
+	return d.UpdateCredentialPartial(id, in, set)
 }
 
 // importItems 逐条写库，用本机当前 DEK 重新加密。
 //
-// 判到同站点同账号就更新（以备份文件为准），否则新建；导入文件里
-// 自己有重复项时，后一条会命中刚写入的那条，不会插出两条。
+// 判重键见 importKey（站点 + 账号 + 名称）；命中时：
+//   - QDV1 备份是整库快照 → 整条覆盖；
+//   - CSV 只带部分列 → 只覆盖这次真有值的列，备注/标签/收藏/使用次数保留旧值。
+//
+// 导入文件里自己有重复项时，后一条会命中刚写入的那条，不会插出两条。
 func importItems(items []portableItem) (*ImportReport, error) {
 	if len(items) > maxImportItems {
 		return nil, fmt.Errorf("一次最多导入 %d 条", maxImportItems)
@@ -266,6 +312,9 @@ func importItems(items []portableItem) (*ImportReport, error) {
 	byKey := make(map[string]db.Credential, len(existing))
 	for _, c := range existing {
 		k := importKey(c.Host, c.Username, c.Name)
+		if k == "" {
+			continue
+		}
 		if _, ok := byKey[k]; !ok {
 			byKey[k] = c
 		}
@@ -280,7 +329,11 @@ func importItems(items []portableItem) (*ImportReport, error) {
 			continue
 		}
 		k := importKey(host, user, name)
-		cur, found := byKey[k]
+		var cur db.Credential
+		found := false
+		if k != "" {
+			cur, found = byKey[k]
+		}
 		in := db.Credential{
 			Name:     name,
 			Kind:     it.Kind,
@@ -292,27 +345,86 @@ func importItems(items []portableItem) (*ImportReport, error) {
 			Notes:    it.Notes,
 			Tags:     strings.TrimSpace(it.Tags),
 			Favorite: it.Favorite,
+			UseCount: it.UseCount,
 		}
 		if in.Kind == "" {
 			in.Kind = db.CredKindLogin
 		}
-		if found {
-			in.ID = cur.ID
-			// 来源是本地溯源信息，导入不该把它改写成 import，
-			// 否则 SSH 主机下次改密码会多建一条。
-			in.Source = cur.Source
-			in.SourceID = cur.SourceID
-		} else {
-			in.Source = "import"
-		}
 		if in.Port < 0 || in.Port > 65535 {
 			in.Port = 0
 		}
-		saved, err := Save(in)
+		var saved *db.Credential
+		var err error
+		if found && it.partial {
+			// CSV 命中已有条目：只覆盖这次真的带了值的列。
+			//
+			// 「带了值」而不是「有这一列」是有意收紧的：一列存在但单元格为空
+			// （KeePass 的 Notes 经常整列为空）不该把用户手写的备注清掉。
+			// secret 同理——空密码不覆盖已存密码，否则一次导入会让这些站点登录不进去。
+			set := map[string]bool{}
+			if name != "" {
+				set["name"] = true
+			}
+			if user != "" {
+				set["username"] = true
+			}
+			if host != "" {
+				set["host"] = true
+			}
+			if in.URL != "" {
+				set["url"] = true
+			}
+			if in.Secret != "" {
+				set["secret"] = true
+			}
+			if it.hasNotes && in.Notes != "" {
+				set["notes"] = true
+			}
+			if it.hasTags && in.Tags != "" {
+				set["tags"] = true
+			}
+			if it.hasFavorite && in.Favorite {
+				// 只在 CSV 明确标了收藏时才点燃，false/空不取消已有收藏：
+				// 各家导出对 favorite 的写法不一，误读成 false 就把用户的星标抹了。
+				set["favorite"] = true
+			}
+			if it.hasUseCount && in.UseCount > 0 {
+				set["use_count"] = true
+			}
+			// kind / 来源 / 端口刻意不覆盖：CSV 里没有可靠来源，
+			// 把一条 ssh 条目改回 login 会让 SSH 主机下次改密码多建一条。
+			saved, err = savePartial(cur.ID, in, set)
+		} else {
+			if found {
+				in.ID = cur.ID
+				// 来源是本地溯源信息，导入不该把它改写成 import，
+				// 否则 SSH 主机下次改密码会多建一条。
+				in.Source = cur.Source
+				in.SourceID = cur.SourceID
+			} else {
+				in.Source = "import"
+			}
+			saved, err = Save(in)
+			// use_count 不在 Save 的 UPDATE 列里（那条约定是「使用次数只由 Touch 递增」），
+			// 备份里明确带了次数时补写一次，否则恢复/迁移后排序权重全丢。
+			if err == nil && found && it.UseCount > 0 {
+				if upd, uerr := savePartial(cur.ID,
+					db.Credential{UseCount: it.UseCount}, map[string]bool{"use_count": true}); uerr == nil {
+					saved = upd
+				}
+			}
+		}
 		if err != nil {
 			rep.Failed++
 			if len(rep.Errors) < 5 {
-				rep.Errors = append(rep.Errors, fmt.Sprintf("%s: %v", in.Name, err))
+				label := in.Name
+				if label == "" {
+					label = in.Host
+				}
+				if label == "" {
+					label = in.Username
+				}
+				rep.Errors = append(rep.Errors, fmt.Sprintf("%s: %v", label, err))
 			}
 			continue
 		}
@@ -321,23 +433,50 @@ func importItems(items []portableItem) (*ImportReport, error) {
 		} else {
 			rep.Created++
 		}
-		// 用 Save 返回的真实 ID 回填：导入文件里自己有重复项时，
+		// 用返回的真实 ID 回填：导入文件里自己有重复项时，
 		// 后一条要更新刚写入的这条，而不是因为 ID 为空又插一条新的。
-		byKey[k] = *saved
+		if k != "" {
+			byKey[k] = *saved
+		}
 	}
 	logger.I("[credentials] 导入完成: 共 %d 条（新建 %d / 更新 %d / 跳过 %d / 失败 %d）",
 		rep.Total, rep.Created, rep.Updated, rep.Skipped, rep.Failed)
 	return rep, nil
 }
 
+// decodeCSVBytes 去掉 BOM 并统一成 UTF-8。
+//
+// 只剥 UTF-8 BOM 不够：国内 KeePass / 银行/政务导出的 CSV 大量是 GBK，
+// 直接喂 csv.Reader 会读出乱码表头，于是「找不到密码列」或导入一堆乱码名称。
+// 这里先用 utf8.Valid 判断，不合法再按 GBK 解一次；两种都不是就明确报错，
+// 不去猜第三种编码——猜错的乱码数据比失败更难恢复。
+func decodeCSVBytes(data []byte) ([]byte, error) {
+	raw := bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
+	if utf8.Valid(raw) {
+		return raw, nil
+	}
+	decoded, _, err := transform.Bytes(simplifiedchinese.GBK.NewDecoder(), raw)
+	if err == nil && utf8.Valid(decoded) {
+		return decoded, nil
+	}
+	return nil, errors.New("CSV 需为 UTF-8 或 GBK 编码，请另存为 UTF-8 后重试")
+}
+
 // parsePortableCSV 解析各家密码管理器导出的 CSV。
 //
 // 表头按「包含关键词」认列，不认固定列序：Chrome/Edge 是
 // name,url,username,password；Bitwarden 是 login_uri/login_username/
-// login_password；1Password 是 Title/Website/Username/Password。
+// login_password；1Password 是 Title/Website/Username/Password；
+// KeePass 2.x 是 Group,Title,Username,Password,URL,Notes（账号列叫 User name，
+// 有些汉化版叫「账号」或 Account）；KeePass 1.x 是
+// Account,Login Name,Password,Web Site,Comments（标题叫 Account、
+// 账号列叫 Login Name、网址叫 Web Site、备注叫 Comments）。
 // 找不到密码列就明确报错，而不是导入一堆空密码条目。
 func parsePortableCSV(data []byte) ([]portableItem, error) {
-	raw := bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}) // UTF-8 BOM
+	raw, err := decodeCSVBytes(data)
+	if err != nil {
+		return nil, err
+	}
 	r := csv.NewReader(bytes.NewReader(raw))
 	r.FieldsPerRecord = -1 // 各家列数不同，甚至同一文件行尾空格数也不同
 	rows, err := r.ReadAll()
@@ -377,9 +516,19 @@ func parsePortableCSV(data []byte) ([]portableItem, error) {
 		return -1
 	}
 	pwCol := findCol("password", "passwd", "密码")
-	userCol := findCol("username", "user", "账号", "用户名")
+	// login name / account：KeePass 的账号列，不认这两列时整批条目的用户名都是空，
+	// 判重键全部退化成「同站点」，同站点多条记录互相覆盖。
+	userCol := findCol("username", "user", "loginname", "account", "账号", "用户名")
 	urlCol := findCol("url", "uri", "website", "网址", "网站")
-	nameCol := findCol("name", "title", "名称", "标题")
+	// account 放在最后兜底：KeePass 1.x 的导出表头是
+	// Account,Login Name,Password,Web Site,Comments，没有 Title 列，
+	// Account 才是条目标题。精确匹配轮先于包含轮，所以只有表头里
+	// 真的没有 name/title 时它才会被认成名称列。
+	nameCol := findCol("name", "title", "名称", "标题", "account")
+	notesCol := findCol("notes", "note", "备注", "comments", "comment")
+	tagsCol := findCol("tags", "tag", "标签")
+	favCol := findCol("favorite", "favourite", "收藏")
+	useCol := findCol("usecount", "timesused", "使用次数")
 	if pwCol < 0 {
 		return nil, errors.New("CSV 里找不到密码列（表头需含 password / 密码）")
 	}
@@ -389,14 +538,40 @@ func parsePortableCSV(data []byte) ([]portableItem, error) {
 		}
 		return strings.TrimSpace(row[idx])
 	}
+	// 布尔列各家写法不一（1/0、true/false、yes/no、是/否），认不出就按 false，
+	// 不因为一个单元格格式就整条失败。
+	parseBoolCell := func(s string) bool {
+		switch strings.ToLower(strings.TrimSpace(s)) {
+		case "1", "true", "yes", "y", "是", "✓":
+			return true
+		default:
+			return false
+		}
+	}
+	parseIntCell := func(s string) int {
+		n, err := strconv.Atoi(strings.TrimSpace(s))
+		if err != nil || n < 0 {
+			return 0
+		}
+		return n
+	}
 	out := make([]portableItem, 0, len(rows)-1)
 	for _, row := range rows[1:] {
 		it := portableItem{
-			Kind:     db.CredKindLogin,
-			Secret:   cell(row, pwCol),
-			Username: cell(row, userCol),
-			URL:      cell(row, urlCol),
-			Name:     cell(row, nameCol),
+			Kind:        db.CredKindLogin,
+			Secret:      cell(row, pwCol),
+			Username:    cell(row, userCol),
+			URL:         cell(row, urlCol),
+			Name:        cell(row, nameCol),
+			Notes:       cell(row, notesCol),
+			Tags:        cell(row, tagsCol),
+			Favorite:    parseBoolCell(cell(row, favCol)),
+			UseCount:    parseIntCell(cell(row, useCol)),
+			partial:     true,
+			hasNotes:    notesCol >= 0,
+			hasTags:     tagsCol >= 0,
+			hasFavorite: favCol >= 0,
+			hasUseCount: useCol >= 0,
 		}
 		if it.URL != "" {
 			if u, err := url.Parse(it.URL); err == nil && u.Hostname() != "" {
@@ -405,10 +580,10 @@ func parsePortableCSV(data []byte) ([]portableItem, error) {
 				it.Host = normalizeHost(it.URL)
 			}
 		}
-		if it.Name == "" {
-			it.Name = it.Host
-		}
-		if it.Name == "" && it.Username == "" {
+		// 名称留空时不再在这里用 host 顶替：判重键要用「CSV 里真实的名称」，
+		// 顶替后同站点无标题条目又会退化成「站点 + 账号」互相覆盖。
+		// 落库时的名称兜底由 db.SaveCredential 完成。
+		if it.Name == "" && it.Username == "" && it.Host == "" {
 			continue
 		}
 		out = append(out, it)

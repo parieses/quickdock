@@ -311,6 +311,12 @@ type DownloadService struct {
 	ticker *time.Ticker
 	stopCh chan struct{}
 	prev   map[string]string
+	// sent 是上一次真正 Emit 出去的任务快照，用来算增量：1s 一次的整表广播会让
+	// 前端每秒重建 200 张卡片，而真正在变的通常只有个位数。
+	sent map[string]aria2.TaskView
+	// primed 表示已经有过一次成功快照。首轮只记基线不发通知：重启后 aria2
+	// 会话里的历史终态会被整批拉回来，逐个弹「下载完成」纯属打扰。
+	primed bool
 	// notified 记录「已经推过终态通知」的 gid:status，轮询与 WS 事件共用，避免重复打扰。
 	notified     map[string]bool
 	failStreak   int
@@ -358,6 +364,7 @@ type DownloadService struct {
 func NewDownloadService(app *services.AppService) *DownloadService {
 	s := &DownloadService{
 		App: app, prev: map[string]string{}, notified: map[string]bool{},
+		sent:      map[string]aria2.TaskView{},
 		knownSize: map[string]taskSize{}, sizeProbeTried: map[string]time.Time{},
 	}
 	s.forceFull.Store(true)
@@ -1950,6 +1957,43 @@ func (s *DownloadService) stopPoller() {
 	s.wsAlive.Store(false)
 }
 
+// dlTaskDelta 是 quickdock:dl:tasks 的载荷。
+//
+// 旧载荷是整表数组，1s 一次。200 条任务时前端每秒重建整张列表：即使只有一条
+// 在走，也要给所有卡片重算 props。现在只推变化项，Full 只用来做首轮基线与
+// 每分钟重同步（丢事件时自愈）。
+type dlTaskDelta struct {
+	Changed []aria2.TaskView `json:"changed"`
+	Removed []string         `json:"removed"`
+	Full    bool             `json:"full"`
+}
+
+// dlProgressStep 进度按百分点算阈值：1% 对 1GB 文件就是 10MB，足够让「1s 一次」
+// 的观感不变，又不会为了 0.01% 把整条任务推下去。速度 / 连接数这类高频字段
+// 不参与比较——它们每秒都在变，放进比对等于退回整表广播。
+const dlProgressStep = 1.0
+
+// taskMateriallyChanged 判断两次快照之间这条任务有没有值得推给前端的实质变化。
+func taskMateriallyChanged(old, next aria2.TaskView) bool {
+	if old.Status != next.Status || old.Stale != next.Stale {
+		return true
+	}
+	if old.Name != next.Name || old.Error != next.Error || old.Path != next.Path ||
+		old.Dir != next.Dir || old.URL != next.URL || old.Source != next.Source {
+		return true
+	}
+	if old.Total != next.Total || old.FileCount != next.FileCount ||
+		old.InfoHash != next.InfoHash || old.IsTorrent != next.IsTorrent ||
+		old.TorrentName != next.TorrentName {
+		return true
+	}
+	d := next.Progress - old.Progress
+	if d < 0 {
+		d = -d
+	}
+	return d >= dlProgressStep
+}
+
 func (s *DownloadService) emitSnapshot() {
 	if !s.snapMu.TryLock() {
 		return
@@ -1990,9 +2034,14 @@ func (s *DownloadService) emitSnapshot() {
 	s.failStreak = 0
 	newly := []aria2.TaskView{}
 	failed := []aria2.TaskView{}
+	// 首轮只记基线：aria2 会话恢复出来的历史终态会被一次性拉回来，逐个弹
+	// 「下载完成」是纯打扰。从第二轮起，连「第一次看到就已经是终态」的任务也
+	// 要补一条通知——几秒就下完的小文件可能整个生命周期都落在两轮轮询之间，
+	// 若继续用 old != "" 门槛，这条通知会永久丢失（notified 只负责去重）。
+	firstPass := !s.primed
 	for _, t := range tasks {
 		old := s.prev[t.GID]
-		if old != "" && old != t.Status {
+		if !t.Stale && old != t.Status && !firstPass {
 			if t.Status == "complete" {
 				newly = append(newly, t)
 			}
@@ -2008,6 +2057,7 @@ func (s *DownloadService) emitSnapshot() {
 		}
 		s.prev[t.GID] = t.Status
 	}
+	s.primed = true
 	// 每 10 分钟裁一次历史：只留最近 500 条终态记录，避免几年后这张表几千行
 	// 全都拉到内存里参与合并。非终态（还在跑）的记录不在删除范围内。
 	if s.tickCount%600 == 0 {
@@ -2048,10 +2098,41 @@ func (s *DownloadService) emitSnapshot() {
 		}
 	}
 	s.sizeMu.Unlock()
+	// —— 增量打包 ——
+	// 首轮（sent 为空）与每分钟一次必须给整表：前端在页面卸载期间可能漏掉事件，
+	// 光靠 DlList 兜底不够，full 是最后一道自愈。
+	pushAll := len(s.sent) == 0 || s.tickCount%60 == 0
+	delta := dlTaskDelta{Full: pushAll}
+	nextSent := make(map[string]aria2.TaskView, len(tasks))
+	for _, t := range tasks {
+		nextSent[t.GID] = t
+	}
+	if pushAll {
+		delta.Changed = tasks
+	} else {
+		for _, t := range tasks {
+			if old, ok := s.sent[t.GID]; !ok || taskMateriallyChanged(old, t) {
+				delta.Changed = append(delta.Changed, t)
+			}
+		}
+		for gid := range s.sent {
+			if _, ok := nextSent[gid]; !ok {
+				delta.Removed = append(delta.Removed, gid)
+			}
+		}
+	}
 	s.mu.Unlock()
 
 	if app := s.App.App(); app != nil {
-		app.Event.Emit("quickdock:dl:tasks", tasks)
+		// 没有变化就不发。空事件也会让前端重建一次数组，一秒一次纯属白烧。
+		if delta.Full || len(delta.Changed) > 0 || len(delta.Removed) > 0 {
+			app.Event.Emit("quickdock:dl:tasks", delta)
+			// 只在真正推出去之后才认这份基线：app 未就绪时吞掉的事件，下一轮
+			// 还得整表补上，否则前端会永久缺这一段。
+			s.mu.Lock()
+			s.sent = nextSent
+			s.mu.Unlock()
+		}
 		// 全局统计按真实时间 5s 一次：WS 在线时轮询会降频，按 tick 计数会越推越慢。
 		if time.Since(s.lastGlobal) >= 5*time.Second {
 			s.lastGlobal = time.Now()

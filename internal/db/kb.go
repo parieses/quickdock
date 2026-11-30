@@ -150,6 +150,16 @@ func (d *Database) GetKBSourceByPath(path string) (*KBSource, error) {
 // ListKBSources 列出源文件。libraryID 为空 = 跨库列出全部。
 // 就绪的排前面，同状态按名称。
 func (d *Database) ListKBSources(libraryID string) ([]KBSource, error) {
+	return d.listKBSources(libraryID, 0, 0)
+}
+
+// ListKBSourcesPage 分页版本，limit <= 0 表示不分页（与 ListKBSources 等价）。
+// 左栏文档数上千时，一次把整张表搬进内存会明显拖慢首屏。
+func (d *Database) ListKBSourcesPage(libraryID string, limit, offset int) ([]KBSource, error) {
+	return d.listKBSources(libraryID, limit, offset)
+}
+
+func (d *Database) listKBSources(libraryID string, limit, offset int) ([]KBSource, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	query := `SELECT ` + kbSourceCols + ` FROM kb_sources`
@@ -160,6 +170,11 @@ func (d *Database) ListKBSources(libraryID string) ([]KBSource, error) {
 	}
 	query += ` ORDER BY CASE status WHEN 'ready' THEN 0 WHEN 'embedding' THEN 1
 		WHEN 'pending' THEN 2 ELSE 3 END, name ASC`
+	// SQLite 的 OFFSET 必须跟 LIMIT 一起用；limit<=0 的旧路径保持无上限。
+	if limit > 0 {
+		query += ` LIMIT ? OFFSET ?`
+		args = append(args, limit, offset)
+	}
 	rows, err := d.conn.Query(query, args...)
 	if err != nil {
 		return nil, err
@@ -326,11 +341,27 @@ func (d *Database) ReplaceChunks(sourceID string, chunks []KBChunk) error {
 // 不查 vec 列：预览只需要正文，而向量列一行就是几 KB，
 // 一次预览几百块会多读好几 MB 却一个字节都用不上。
 func (d *Database) ListChunksBySource(sourceID string) ([]KBChunk, error) {
+	return d.listChunksBySource(sourceID, 0, 0)
+}
+
+// ListChunksBySourcePage 分页版本，limit <= 0 表示不分页。
+// 抽屉预览只先渲染一页，几千段的文档不必一次读完全部正文。
+func (d *Database) ListChunksBySourcePage(sourceID string, limit, offset int) ([]KBChunk, error) {
+	return d.listChunksBySource(sourceID, limit, offset)
+}
+
+func (d *Database) listChunksBySource(sourceID string, limit, offset int) ([]KBChunk, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	rows, err := d.conn.Query(`SELECT id, source_id, idx, heading, text, char_count, page,
+	sqlStr := `SELECT id, source_id, idx, heading, text, char_count, page,
 		dim, embed_model, (vec IS NOT NULL)
-		FROM kb_chunks WHERE source_id = ? ORDER BY idx ASC`, sourceID)
+		FROM kb_chunks WHERE source_id = ? ORDER BY idx ASC`
+	args := []interface{}{sourceID}
+	if limit > 0 {
+		sqlStr += ` LIMIT ? OFFSET ?`
+		args = append(args, limit, offset)
+	}
+	rows, err := d.conn.Query(sqlStr, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -438,7 +469,7 @@ func (d *Database) AllVectors(model string) ([]KBVectorRow, error) {
 	rows, err := d.conn.Query(`SELECT c.rowid, c.id, c.vec, c.dim, s.library_id, c.source_id
 		FROM kb_chunks c
 		JOIN kb_sources s ON s.id = c.source_id
-		WHERE c.vec IS NOT NULL AND c.dim > 0 AND c.embed_model = ?`, model)
+		WHERE c.vec IS NOT NULL AND c.dim > 0 AND c.embed_model = ? AND s.status <> 'missing'`, model)
 	if err != nil {
 		return nil, err
 	}
@@ -512,6 +543,9 @@ func (d *Database) SearchChunksFTS(query string, limit int, libraryID, sourceID 
 // ftsQuery 执行一次 FTS 匹配。这里刻意不给 kb_chunks_fts 起别名：
 // bm25() 的参数必须是 FTS 表在查询里的实际表名，写成 bm25(f, ...) 会报
 // "no such column: f"（实测）。于是 MATCH 与 bm25 都直接用真表名，主表用 c 区分列名。
+//
+// 必须挡掉 status='missing' 的源：文件被移走后索引是刻意保留的（放回来能按
+// 指纹增量重建），但检索不能继续命中一条已经打不开的路径。
 func (d *Database) ftsQuery(match string, limit int, libraryID, sourceID string) ([]KBHit, error) {
 	sqlStr := `
 		SELECT c.rowid, c.id, c.source_id, s.name, s.path, s.library_id, s.ext,
@@ -519,7 +553,7 @@ func (d *Database) ftsQuery(match string, limit int, libraryID, sourceID string)
 		FROM kb_chunks_fts
 		JOIN kb_chunks c ON c.rowid = kb_chunks_fts.rowid
 		JOIN kb_sources s ON s.id = c.source_id
-		WHERE kb_chunks_fts MATCH ?`
+		WHERE kb_chunks_fts MATCH ? AND s.status <> 'missing'`
 	args := []interface{}{match}
 	if libraryID != "" {
 		sqlStr += ` AND s.library_id = ?`
@@ -567,7 +601,7 @@ func (d *Database) ChunksByRowIDs(rowIDs []int64) ([]KBHit, error) {
 		       c.heading, c.text, c.page, c.idx
 		FROM kb_chunks c
 		JOIN kb_sources s ON s.id = c.source_id
-		WHERE c.rowid IN (`+strings.Join(ph, ",")+`)`, args...)
+		WHERE c.rowid IN (`+strings.Join(ph, ",")+`) AND s.status <> 'missing'`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -610,7 +644,7 @@ func (d *Database) ChunksByRowIDs(rowIDs []int64) ([]KBHit, error) {
 // 所以 * ^ : ( ) - + 这些在引号里根本不需要转义。
 //
 // 总 rune 数不足 3 返回空：trigram 的索引单位就是 3-gram，更短的查询
-// 不会命中任何东西，前端会提示「至少 3 个字」。
+// 不会命中任何东西，调用方需转 LIKE 兜底（services/kb 已这么做）。
 func kbFTSEscape(query string) string {
 	q := strings.TrimSpace(kbFoldWidth(query))
 	if q == "" {

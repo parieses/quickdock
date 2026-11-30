@@ -23,12 +23,14 @@ import (
 // Folder 是从根到所在文件夹的路径，空表示直接挂在根上（书签栏 / 其他书签这类
 // 浏览器虚拟节点会被剥掉，它们对用户没有分类意义）。Desc 来自 <DD>，Chrome 不写、
 // Firefox 常写，落库后对应项目的「备注」。
+// Icon 来自 Chrome / Edge 的 ICON 属性，通常是 data:image/... 的 data URL。
 type Entry struct {
 	Title   string
 	URL     string
 	Desc    string
 	Folder  []string
 	AddDate int64
+	Icon    string
 }
 
 // maxParseBytes 解析上限。真实导出文件在几十 KB 到几 MB（上万条），
@@ -128,6 +130,9 @@ func Parse(content string) ([]Entry, error) {
 				URL:     html.UnescapeString(href),
 				Folder:  currentFolder(folders),
 				AddDate: parseIntAttr(raw, "add_date"),
+				// ICON 是 Chrome / Edge 独有的属性，值直接是 data:image/... 的
+				// base64 data URL（与本应用 items.icon 的存法一致），不必再抓远程图标。
+				Icon: html.UnescapeString(attrValue(raw, "icon")),
 			})
 
 		case "dd":

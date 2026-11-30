@@ -17,6 +17,13 @@ func (s *SshService) OpenSshWindow() *services.ApiResult {
 	if win == nil {
 		return services.FailMsg("SSH 窗口创建失败")
 	}
+	// 最小化状态只 Show+Focus 是唤不回的：Win32 上 SW_SHOW 对最小化窗口不生效，
+	// 必须先还原（SW_RESTORE）。这里用 UnMinimise 而不是 Restore：后者在最大化状态
+	// 下会连最大化一起取消（框架实现见 WebviewWindow.Restore 的 IsMaximised 分支），
+	// 最大化开的终端被用户切走再点回来就会莫名变小；UnMinimise 内部自带 IsMinimised
+	// 判断，最小化时才动作，最大化/正常状态原样通过。与主窗口 showMainWindow 的
+	// Restore 判断思路一致，只是判断粒度更细。
+	win.UnMinimise()
 	win.Show()
 	win.Focus()
 

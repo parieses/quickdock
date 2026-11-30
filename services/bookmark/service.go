@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	ibk "quickdock/internal/bookmark"
 	"quickdock/internal/db"
@@ -156,14 +157,102 @@ func (s *BookmarkService) write(entries []ibk.Entry, sceneName, origin string) *
 		})
 	}
 
+	// ImportBookmarks 走 BulkInsert，只写标题/网址/备注，created_at 固定为 now；
+	// ADD_DATE（收藏时间）与 ICON（Chrome 导出的内联图标）它管不到。这里先拍一份
+	// 已有 id 快照，导入完只补写**本次新增**的行——否则会把库里早就存在的
+	// 同网址条目的创建时间改掉（跨浏览器重复导入时非常常见）。
+	known, knownOK := s.webItemIDs()
+
 	res, err := s.App.DB.ImportBookmarks(sceneName, items)
 	if err != nil {
 		logger.E("QuickDock: 书签导入失败 来源=%s: %v", origin, err)
 		return services.Fail(err)
 	}
+	// 快照读失败就整段跳过：宁可不补元数据，也不能把所有旧条目当成新条目覆盖。
+	if knownOK && res.Created > 0 {
+		s.applyEntryMeta(known, entries)
+	}
 	logger.I("QuickDock: 书签导入完成 场景=%s 来源=%s 写入=%d 已存在=%d 文件内重复=%d 无效=%d",
 		res.SceneName, origin, res.Created, res.Skipped, res.Duplicated, res.Invalid)
 	return services.Ok(res)
+}
+
+// webItemIDs 取库里现有网页条目的 id 集合（补元数据用的「导入前」快照）。
+// 读失败时第二个返回值为 false，调用方据此跳过补写。
+func (s *BookmarkService) webItemIDs() (map[string]bool, bool) {
+	rows, err := s.App.DB.Query(`SELECT id FROM items WHERE type = '网页'`)
+	if err != nil {
+		logger.W("QuickDock: 读取已有书签 id 失败（本次不补 ADD_DATE/ICON）: %v", err)
+		return nil, false
+	}
+	out := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		if id := str(r["id"]); id != "" {
+			out[id] = true
+		}
+	}
+	return out, true
+}
+
+// applyEntryMeta 给本次新增的书签补写 created_at 与 icon。
+//
+// 为什么不用一条 SQL 完成：db.ImportBookmarks 的入参结构里没有这两个字段，
+// 而它又负责判重与集合映射，重写一遍落库路径风险远大于一次补写。
+// 逐条 UPDATE 只发生在真正新增的条目上（通常一次导入几百到几千条，几毫秒一条）。
+func (s *BookmarkService) applyEntryMeta(known map[string]bool, entries []ibk.Entry) {
+	rows, err := s.App.DB.Query(`SELECT id, value FROM items WHERE type = '网页'`)
+	if err != nil {
+		logger.W("QuickDock: 读取新增书签 id 失败（本次不补 ADD_DATE/ICON）: %v", err)
+		return
+	}
+	// URL → 新条目 id。同一网址只会有一条新行（ImportBookmarks 已按归一化 URL 判重）。
+	fresh := make(map[string]string, len(entries))
+	for _, r := range rows {
+		id, u := str(r["id"]), str(r["value"])
+		if id == "" || u == "" || known[id] {
+			continue
+		}
+		if _, dup := fresh[u]; !dup {
+			fresh[u] = id
+		}
+	}
+	for _, e := range entries {
+		id := fresh[e.URL]
+		if id == "" {
+			continue // 被判重跳过 / 无效 URL
+		}
+		sets := make([]string, 0, 2)
+		args := make([]interface{}, 0, 3)
+		if e.AddDate > 0 {
+			sets = append(sets, "created_at = ?")
+			args = append(args, time.Unix(e.AddDate, 0).Format(time.RFC3339))
+		}
+		if icon := bookmarkIconValue(e.Icon); icon != "" {
+			sets = append(sets, "icon = ?")
+			args = append(args, icon)
+		}
+		if len(sets) == 0 {
+			continue
+		}
+		args = append(args, id)
+		if err := s.App.DB.ExecuteParams(`UPDATE items SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args); err != nil {
+			logger.W("QuickDock: 书签补写创建时间/图标失败 id=%s: %v", id, err)
+		}
+	}
+}
+
+// bookmarkIconValue 只接受 data:image/... 的内联图标。
+//
+// items.icon 的既有语义就是 base64 data URL（platform.FetchFavicon 的产物），
+// 直接塞一个 http 图标地址会带来两个问题：前端每行发一次远程请求（WebView 走
+// 系统代理，慢且可能被 CSP 拦），并且 ItemsMissingIcon 只挑 icon 为空的行，
+// 那条书签永远轮不到后台补抓。远程图标交给后台抓取，这里留空。
+func bookmarkIconValue(icon string) string {
+	icon = strings.TrimSpace(icon)
+	if strings.HasPrefix(strings.ToLower(icon), "data:image/") {
+		return icon
+	}
+	return ""
 }
 
 // ListBookmarks 列出全部书签条目，keyword 为空表示不筛。

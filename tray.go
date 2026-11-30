@@ -148,6 +148,37 @@ var (
 	trayInstance *application.SystemTray
 )
 
+// uiLang 返回当前界面语言（"zh" / "en"）。
+//
+// 窗口标题、托盘菜单、锁屏通知都是 Go 侧生成的文案，而语言偏好存在
+// app_state 的 locale 键（前端设置页 SetValue 写入）。切语言时前端只广播事件、
+// 不会重启进程，所以这里每次现读一次，不缓存 —— 让下一次重建菜单 / 建窗
+// 就能拿到新语言。DB 未就绪或读取失败一律回落中文（默认语言）。
+func uiLang() string {
+	svc := appSvc.Load()
+	if svc == nil || svc.DB == nil {
+		return "zh"
+	}
+	v, err := svc.DB.GetSetting("locale")
+	if err != nil {
+		return "zh"
+	}
+	if strings.HasPrefix(v, "en") {
+		return "en"
+	}
+	return "zh"
+}
+
+// uiText 按当前语言取一组文案：[0] 中文 [1] 英文。
+// 刻意用内联表而不是 i18n 框架：这里只有托盘/标题几十条固定串，
+// 且不能反向 import 前端字典。
+func uiText(zh, en string) string {
+	if uiLang() == "en" {
+		return en
+	}
+	return zh
+}
+
 func SetHotkeyApp(app *application.App) {
 	hotkeyAppLock.Lock()
 	defer hotkeyAppLock.Unlock()
@@ -232,7 +263,9 @@ func notifyLockedOnce() {
 		return
 	}
 	if svc := appSvc.Load(); svc != nil {
-		svc.NotifyDesktop("qd-locked-hotkey", "快启坞已锁定", "请前往主窗口输入密码解锁")
+		svc.NotifyDesktop("qd-locked-hotkey",
+			uiText("快启坞已锁定", "QuickDock is locked"),
+			uiText("请前往主窗口输入密码解锁", "Open the main window and enter your password to unlock"))
 	}
 }
 
@@ -264,6 +297,17 @@ func StartHotkeyListener(app *application.App, svc *services.AppService) {
 	// 锁定触发时要收起所有浮窗（services 同样不能 import main）。
 	svc.HideFloatingWindowsFn = hideAllFloatingWindows
 	registerAllHotkeys(app)
+
+	// 跟随前端语言切换：设置页改语言后持久化 locale 并广播 quickdock:locale-changed
+	// （SettingsModal.setLocale），Go 侧文案（托盘菜单、窗口标题）据此即时换语言。
+	// 托盘菜单整体重建（buildTrayMenu 里的文案按 uiLang() 现读现取），
+	// 已创建窗口的标题由 refreshLocalizedTitles 刷新。
+	// rebuildTrayMenu 可在任意 goroutine 调用（SetMenu 内部 InvokeSync 回主线程），
+	// 与服务启停后的重建走同一条路径。
+	app.Event.On("quickdock:locale-changed", func(*application.CustomEvent) {
+		rebuildTrayMenu()
+		refreshLocalizedTitles()
+	})
 
 	// 回调在 Win32 消息线程上触发，OnClipboardChange 内部的入库逻辑自行异步。
 	platform.StartClipboardListener(func() {
@@ -317,29 +361,29 @@ func buildTrayMenu(app *application.App) *application.Menu {
 	menu := app.Menu.New()
 
 	if lock.IsLocked() {
-		menu.Add("解锁").OnClick(func(*application.Context) {
+		menu.Add(uiText("解锁", "Unlock")).OnClick(func(*application.Context) {
 			if win := GetMainWindow(); win != nil {
 				showMainWindow(win) // 主窗口里是锁层，密码在那边输
 			}
 		})
 		menu.AddSeparator()
-		menu.Add("退出").OnClick(func(*application.Context) {
+		menu.Add(uiText("退出", "Quit")).OnClick(func(*application.Context) {
 			requestQuit()
 		})
 		return menu
 	}
 
-	menu.Add("显示窗口").OnClick(func(*application.Context) {
+	menu.Add(uiText("显示窗口", "Show Window")).OnClick(func(*application.Context) {
 		if win := GetMainWindow(); win != nil {
 			showMainWindow(win)
 		}
 	})
-	menu.Add("隐藏窗口").OnClick(func(*application.Context) {
+	menu.Add(uiText("隐藏窗口", "Hide Window")).OnClick(func(*application.Context) {
 		if win := GetMainWindow(); win != nil {
 			hideMainWindow(win)
 		}
 	})
-	menu.Add("打开设置").OnClick(func(*application.Context) {
+	menu.Add(uiText("打开设置", "Open Settings")).OnClick(func(*application.Context) {
 		if win := GetMainWindow(); win != nil {
 			showMainWindow(win)
 			if a := getHotkeyApp(); a != nil {
@@ -350,24 +394,24 @@ func buildTrayMenu(app *application.App) *application.Menu {
 	// 未设密码时点「锁定」会失败（LockNow 返回未设密码），这里直接不显示，
 	// 避免用户点了一个永远报错的菜单项。
 	if svc := appSvc.Load(); svc != nil && lock.HasPassword() {
-		menu.Add("锁定").OnClick(func(*application.Context) {
+		menu.Add(uiText("锁定", "Lock")).OnClick(func(*application.Context) {
 			svc.LockNow()
 		})
 	}
-	menu.Add("重启").OnClick(func(*application.Context) {
+	menu.Add(uiText("重启", "Restart")).OnClick(func(*application.Context) {
 		restartApp()
 	})
 
 	// 服务快速启停子菜单：列出本机已装且支持服务管理的运行时，勾选=正在运行，
 	// 点击即切换启停（无需打开主窗口）。
-	svcSub := menu.AddSubmenu("服务")
+	svcSub := menu.AddSubmenu(uiText("服务", "Services"))
 	populateServiceSubmenu(svcSub)
 
 	menu.AddSeparator()
 
 	// 开机自启动：勾选态在托盘菜单创建时读一次，用户在设置页改动后这里会陈旧，
 	// 所以点击时一律以系统真实状态取反，执行完再把显示纠正过来。
-	autoStartItem := menu.AddCheckbox("开机自启动", autoStartEnabled())
+	autoStartItem := menu.AddCheckbox(uiText("开机自启动", "Launch at Startup"), autoStartEnabled())
 	autoStartItem.OnClick(func(*application.Context) {
 		svc := appSvc.Load()
 		if svc == nil {
@@ -388,7 +432,7 @@ func buildTrayMenu(app *application.App) *application.Menu {
 	})
 
 	menu.AddSeparator()
-	menu.Add("退出").OnClick(func(*application.Context) {
+	menu.Add(uiText("退出", "Quit")).OnClick(func(*application.Context) {
 		requestQuit()
 	})
 
@@ -400,7 +444,7 @@ func buildTrayMenu(app *application.App) *application.Menu {
 func populateServiceSubmenu(sub *application.Menu) {
 	svc := appSvc.Load()
 	if svc == nil || svc.Env == nil {
-		sub.Add("(环境未就绪)")
+		sub.Add(uiText("(环境未就绪)", "(Environment not ready)"))
 		return
 	}
 	list := svc.Env.List()
@@ -423,7 +467,7 @@ func populateServiceSubmenu(sub *application.Menu) {
 		n++
 	}
 	if n == 0 {
-		sub.Add("(无可用服务)")
+		sub.Add(uiText("(无可用服务)", "(No available services)"))
 	}
 }
 
@@ -972,6 +1016,12 @@ func showNoteWindow() {
 	} else {
 		windowFlags.Note.Store(true)
 		platform.ShowFloatingWindow(nw, clipWinWidth, clipWinHeight)
+		// 与剪贴板窗口一致（见 showClipboardWindow）：Hide/Show 复用不会重新 mount，
+		// 便签内容可能已被别处（AI 写回 / 主窗口笔记页）改过，唤回时通知前端重读，
+		// 否则浮窗里一直是上次显示时的旧文本，一敲字还会把新内容整篇覆盖掉。
+		if a := getHotkeyApp(); a != nil {
+			a.Event.Emit("note:shown")
+		}
 	}
 }
 

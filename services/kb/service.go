@@ -1116,63 +1116,27 @@ func (s *KBService) AskKB(req AskKBRequest) *services.ApiResult {
 	if r := s.dbOK(); r != nil {
 		return r
 	}
-	q := strings.TrimSpace(req.Question)
-	if q == "" {
-		return services.FailMsg("问题不能为空")
-	}
-	if s.App.AskAIFnStreamReason == nil {
-		return services.FailMsg("AI 能力不可用，请先在设置里配置模型")
-	}
-
-	search, err := unwrapSearch(s.searchKB(q, req.TopN, req.LibraryID, req.SourceID))
-	if err != nil {
-		return services.Fail(err)
-	}
-	if len(search.Hits) == 0 {
-		return services.Ok(AskKBResult{
-			Answer:    "",
-			Citations: []SearchHit{},
-			Model:     "",
-		})
-	}
-
-	prompt, cited := buildKBPrompt(q, search.Hits)
-
-	var buf strings.Builder
+	// 兼容仍带 streamId 的老调用方：增量走 Wails 事件合批下发。
+	// 面板本体已改走本地 SSE（AskOverStream），两条路径共用 askKBOnce。
 	var deltaBuf strings.Builder
-	onToken := func(delta string) {
-		if req.StreamID == "" {
-			buf.WriteString(delta)
-			return
-		}
-		buf.WriteString(delta)
-		deltaBuf.WriteString(delta)
-		// 合批 ~40 字节：逐 token 推事件会把 Wails 事件总线打满。
-		if deltaBuf.Len() >= 40 {
-			s.emit("ai:ask-delta", map[string]interface{}{"id": req.StreamID, "delta": deltaBuf.String()})
-			deltaBuf.Reset()
+	var onDelta func(string)
+	if req.StreamID != "" {
+		onDelta = func(d string) {
+			deltaBuf.WriteString(d)
+			if deltaBuf.Len() >= 40 {
+				s.emit("ai:ask-delta", map[string]interface{}{"id": req.StreamID, "delta": deltaBuf.String()})
+				deltaBuf.Reset()
+			}
 		}
 	}
-
-	start := time.Now()
-	// thinking=true：知识库问答没有思考开关，沿用档案配置（onReason 为 nil，
-	// 思考增量不往界面上推，但仍会占首字时间——这是档案层面的选择）。
-	out, model, err := s.App.AskAIFnStreamReason("", kbAskSystemPrompt, prompt, 120, true, onToken, nil)
+	res, err := s.askKBOnce(req, onDelta)
 	if req.StreamID != "" && deltaBuf.Len() > 0 {
 		s.emit("ai:ask-delta", map[string]interface{}{"id": req.StreamID, "delta": deltaBuf.String()})
 	}
 	if err != nil {
 		return services.Fail(err)
 	}
-	if out == "" {
-		out = buf.String()
-	}
-	return services.Ok(AskKBResult{
-		Answer:    out,
-		Citations: cited,
-		Model:     model,
-		ElapsedMs: time.Since(start).Milliseconds(),
-	})
+	return services.Ok(res)
 }
 
 // unwrapSearch 从 ApiResult 里取出 SearchResult。

@@ -158,6 +158,23 @@ func (a *AppService) handOffToMainWindow(event, payload string) {
 	a.app.Event.Emit(event, payload)
 }
 
+// PaletteOpenSettings 命令面板选中设置项：交给主窗口打开对应设置页。
+//
+// 走与托盘「打开设置」同一条链路（handOffToMainWindow）：面板与主窗口是两个
+// WebView，面板里直接 Events.Emit 只在面板内自说自话，主窗口隐藏到托盘时不会
+// 被唤起，设置界面自然打不开。
+func (a *AppService) PaletteOpenSettings(page string) *ApiResult {
+	page = strings.TrimSpace(page)
+	if page == "" {
+		return FailMsg("设置页为空")
+	}
+	if a.app == nil {
+		return FailMsg("应用未就绪")
+	}
+	a.handOffToMainWindow("app:open-settings", page)
+	return Ok(nil)
+}
+
 // OpenNoteFromPalette 命令面板选中笔记：交给主窗口打开对应文档。
 func (a *AppService) OpenNoteFromPalette(noteId string) *ApiResult {
 	noteId = strings.TrimSpace(noteId)
@@ -195,7 +212,10 @@ func (a *AppService) OpenTodoFromPalette(todoId string) *ApiResult {
 // （后端返回「未知的导航页面」，面板只把它吃掉）。bookmarks / download / netdisk /
 // credentials 就是这么漏了两轮才发现的。
 //
-// ssh / dsh 是独立窗口入口，不在其中（面板不负责唤起它们，它们有自己的入口）。
+// ssh / dsh 是独立窗口入口（registry 里只有 activate、没有 component）：
+// 主窗口收到 nav:goto 后走 setPage，setPage 看到 activate 就执行它而不是切页，
+// 所以这里放开白名单不会把内容区切空白。面板侧仍只对「能搜到」的条目发请求，
+// 两个入口的 labelKey 已存在，搜索结果自然出现。
 var navigablePages = map[string]bool{
 	"dashboard":    true,
 	"workspace":    true,
@@ -215,6 +235,10 @@ var navigablePages = map[string]bool{
 	"credentials":  true,
 	"ai":           true,
 	"plugins":      true,
+	// 独立窗口入口：由主窗口 setPage 的 activate 分发执行，面板只负责唤起主窗口
+	// 并广播 id。之前漏在这里，表现是「Ctrl+K 搜 ssh/dsh 搜不到」。
+	"ssh": true,
+	"dsh": true,
 }
 
 // NavigateMainWindow 命令面板选中「快速导航」项：交给主窗口切到对应页面。

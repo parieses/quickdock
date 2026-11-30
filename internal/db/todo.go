@@ -211,6 +211,23 @@ func (d *Database) UpdateTodo(id, title, priority, dueDate, note, startTime, end
 	return nil
 }
 
+// AdvanceRecurringTodo 重复待办到点后推进原条目：截止日顺延到指定日期、状态拉回
+// 未完成，并清空完成时间。
+//
+// 不复用 UpdateTodo：那条语句要传十几个字段、会复位 reminder_sent、还会因为标题
+// 变化触发 wiki 引用回写；而这里只该动「这一次的进度」。标签、重复配置、排序、
+// 子任务归属一律原样保留，列表里也就永远只有这一条。
+func (d *Database) AdvanceRecurringTodo(id, dueDate, reminderTime string, reminderSent bool) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, err := d.conn.Exec(
+		`UPDATE todos SET due_date = ?, status = 'todo', done = 0, completed_at = '',
+		 reminder_time = ?, reminder_sent = ? WHERE id = ?`,
+		dueDate, reminderTime, b2i(reminderSent), id,
+	)
+	return err
+}
+
 // SetTodoStatus 设置待办状态（kanban 拖拽用），done 由 status 派生
 func (d *Database) SetTodoStatus(id, status string) error {
 	if status != "todo" && status != "doing" && status != "done" {
@@ -264,7 +281,25 @@ func (d *Database) ToggleTodo(id string) error {
 func (d *Database) DeleteTodo(id string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	_, err := d.conn.Exec("DELETE FROM todos WHERE id = ? OR parent_id = ?", id, id)
+	// 先拍墓碑再删：待办列表的删除按钮没有二次确认，误删只能靠回收站救回来。
+	// 子任务一起进载荷（删除条件是 id=? OR parent_id=?），否则恢复后它们会变成
+	// 既不在列表里、也搜不到的孤儿行。
+	rows, err := captureRows(d.conn, "todos", "id = ? OR parent_id = ?", id, id)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	label := ""
+	if v, ok := firstRow(rows)["title"].(string); ok {
+		label = v
+	}
+	if err := writeTombstone(d.conn, RecycleTodo, id, label,
+		map[string][]map[string]interface{}{RecycleTodo: rows}); err != nil {
+		return err
+	}
+	_, err = d.conn.Exec("DELETE FROM todos WHERE id = ? OR parent_id = ?", id, id)
 	return err
 }
 
@@ -334,6 +369,15 @@ func escapeLike(s string) string {
 func (d *Database) ClearCompletedTodos() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	// 重复待办会派生一条 recur-<id> 定时任务。只删待办不删任务，调度器会继续
+	// 按旧节奏生成幽灵待办，而界面上已经没有入口能停掉它（任务挂在已删待办 id 上）。
+	// 必须赶在 DELETE todos 之前用子查询取 id，否则删完就查不到了。
+	if _, err := d.conn.Exec(
+		"DELETE FROM scheduled_tasks WHERE id IN (" +
+			"SELECT 'recur-' || id FROM todos WHERE status = 'done' AND parent_id = '')",
+	); err != nil {
+		return err
+	}
 	if _, err := d.conn.Exec(
 		"DELETE FROM todos WHERE parent_id <> '' AND parent_id IN (SELECT id FROM todos WHERE status = 'done')",
 	); err != nil {

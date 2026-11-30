@@ -5,7 +5,9 @@ package db
 // 为什么用「带相对路径的扁平列表」而不是嵌套 JSON 树：
 // 开发者最常见的迁移来源是 Obsidian / 一堆 .md 文件，目录层级就是 path。
 // 扁平列表既能无损表达树，也能直接被别的工具消费；导入时按 / 逐级
-// find-or-create 文件夹，同一份格式导出再导回来即可复原结构。
+// find-or-create 文件夹，同名文档跳过（不新建也不覆盖），同一份格式导出
+// 再导回来结构完全不变（不产生副本，二次导入 created = skipped 之外的 0）。
+// 名字里的 / 与 \ 在路径里转义成 %2F / %5C。
 
 import (
 	"database/sql"
@@ -26,9 +28,158 @@ type NoteExport struct {
 	Format  string `json:"format"`
 }
 
+// NoteImportStats 一次导入的结果：新建与跳过各多少篇。
+//
+// 同 (父目录, 名称) 已存在的文档一律跳过：既不新建行也不覆盖内容，
+// 「导出再导回来」结构完全不变，库里比备份更新的编辑也不会被旧数据冲掉。
+// 跳过不区分「同名同内容」与「同名不同内容」，口径见 ImportNoteBatchStats。
+type NoteImportStats struct {
+	Created int `json:"created"` // 新建的文档数
+	Skipped int `json:"skipped"` // 因 (父目录, 名称) 已存在而跳过的篇数
+}
+
+// escapeNotePathSegment / unescapeNotePathSegment —— 导出路径里单段的转义。
+//
+// 路径用 / 分隔层级，但笔记与文件夹名本身可以含 /（标题里写「读/写」很常见）。
+// 不转义时这个词在导入侧会被拆成两级目录，往返一次结构就变了。
+// 先转 % 再转分隔符，保证反转义可逆：反过来（先转 /）会把 %2F 里的 % 二次转义。
+// 反斜杠也要转，因为导入前会把 \ 统一成 /（Windows 用户手写的路径）。
+func escapeNotePathSegment(s string) string {
+	s = strings.ReplaceAll(s, "%", "%25")
+	s = strings.ReplaceAll(s, "/", "%2F")
+	return strings.ReplaceAll(s, `\`, "%5C")
+}
+
+func unescapeNotePathSegment(s string) string {
+	s = strings.ReplaceAll(s, "%2F", "/")
+	s = strings.ReplaceAll(s, "%5C", `\`)
+	return strings.ReplaceAll(s, "%25", "%")
+}
+
+// trimNoteMarkdownExt 只剥一层 .md（大小写不敏感）。
+//
+// 导出侧**无条件**追加 .md，所以这里也只能剥一层：名字本身就带 .md 的笔记
+// （foo.md → 导出 foo.md.md）才能原样导回来，否则每往返一次标题就少一截。
+func trimNoteMarkdownExt(name string) string {
+	if len(name) >= 3 && strings.EqualFold(name[len(name)-3:], ".md") {
+		return strings.TrimSpace(name[:len(name)-3])
+	}
+	return name
+}
+
+// noteFrontMatter 单篇 Markdown 导出时写在正文前的元数据块。
+type noteFrontMatter struct {
+	Title  string
+	Tags   string // JSON 数组字符串
+	Format string
+}
+
+// parseNoteFrontMatter 解析 YAML front-matter，返回元数据与剥掉元数据后的正文。
+//
+// 只认 title / tags / format（本应用导出的就是这三个键），别的键连同整块一起丢掉——
+// 保留一块不认识的 YAML 在正文里反而会被 markdown 渲染成一条水平线加几行文字。
+// 判定严格：`---` 必须出现在**首行**且能找到闭合行；正文里以 --- 开头的普通内容
+// （分隔线）不会被误当元数据，没有闭合块时整段按正文处理。
+func parseNoteFrontMatter(content string) (noteFrontMatter, string) {
+	var fm noteFrontMatter
+	s := strings.TrimPrefix(content, "\ufeff")
+	lines := strings.Split(s, "\n")
+	if len(lines) < 2 || strings.TrimSpace(strings.TrimRight(lines[0], "\r")) != "---" {
+		return fm, content
+	}
+	end := -1
+	for i := 1; i < len(lines); i++ {
+		t := strings.TrimSpace(strings.TrimRight(lines[i], "\r"))
+		if t == "---" || t == "..." {
+			end = i
+			break
+		}
+	}
+	if end < 0 {
+		return fm, content
+	}
+	for _, line := range lines[1:end] {
+		key, val, ok := splitFrontMatterLine(line)
+		if !ok {
+			continue
+		}
+		switch key {
+		case "title":
+			fm.Title = val
+		case "tags":
+			fm.Tags = normalizeFrontMatterTags(val)
+		case "format":
+			fm.Format = val
+		}
+	}
+	body := strings.Join(lines[end+1:], "\n")
+	// 闭合行后面的第一个空行是分隔用的，不算正文
+	body = strings.TrimPrefix(body, "\n")
+	return fm, body
+}
+
+// splitFrontMatterLine 拆一行 key: value，去掉值两侧的引号。
+func splitFrontMatterLine(line string) (key, val string, ok bool) {
+	line = strings.TrimSpace(strings.TrimRight(line, "\r"))
+	if line == "" || strings.HasPrefix(line, "#") {
+		return "", "", false
+	}
+	i := strings.Index(line, ":")
+	if i <= 0 {
+		return "", "", false
+	}
+	key = strings.ToLower(strings.TrimSpace(line[:i]))
+	val = strings.TrimSpace(line[i+1:])
+	if len(val) >= 2 && val[0] == '"' {
+		// 导出侧写的是 JSON 字符串（JSON 是 YAML 1.2 的子集），直接用 JSON 解转义
+		var out string
+		if err := json.Unmarshal([]byte(val), &out); err == nil {
+			val = out
+		}
+	} else if len(val) >= 2 && val[0] == '\'' {
+		if j := strings.LastIndex(val, "'"); j > 0 {
+			val = val[1:j]
+		}
+	}
+	return key, val, true
+}
+
+// normalizeFrontMatterTags 把 front-matter 里的标签写法归一成 JSON 数组字符串。
+//
+// 支持 [a, b]（本应用导出）与 a, b（手写）两种；解析不出来就给空数组，
+// 不让一次格式小错把整篇导入搞失败。
+func normalizeFrontMatterTags(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "[]"
+	}
+	if strings.HasPrefix(v, "[") {
+		var arr []string
+		if err := json.Unmarshal([]byte(v), &arr); err == nil {
+			if b, e := json.Marshal(arr); e == nil {
+				return string(b)
+			}
+		}
+		v = strings.Trim(v, "[]")
+	}
+	out := make([]string, 0, 4)
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(strings.Trim(p, `"'`)); p != "" {
+			out = append(out, p)
+		}
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
 // ExportNoteBatch 导出全部笔记文档（不含文件夹节点本身，层级体现在 Path）。
 func (d *Database) ExportNoteBatch() ([]NoteExport, error) {
-	nodes, err := d.ListNotesTree()
+	// 导出必须带正文，而树查询（ListNotesTree）为了性能只取轻量字段，
+	// 所以这里走带正文的变体，别换回 ListNotesTree。
+	nodes, err := d.ListNotesTreeWithContent()
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +196,7 @@ func (d *Database) ExportNoteBatch() ([]NoteExport, error) {
 			name = n.Keyword
 		}
 		cur, depth := n, 0
-		parts := []string{name}
+		parts := []string{escapeNotePathSegment(name)}
 		for cur.ParentID != "" && depth < 32 {
 			p, ok := byID[cur.ParentID]
 			if !ok || p.ID == cur.ID {
@@ -55,7 +206,7 @@ func (d *Database) ExportNoteBatch() ([]NoteExport, error) {
 			if pn == "" {
 				pn = p.Keyword
 			}
-			parts = append([]string{pn}, parts...)
+			parts = append([]string{escapeNotePathSegment(pn)}, parts...)
 			cur, depth = p, depth+1
 		}
 		return strings.Join(parts, "/")
@@ -66,10 +217,10 @@ func (d *Database) ExportNoteBatch() ([]NoteExport, error) {
 		if n.IsFolder || n.Keyword == NoteQuickKeyword {
 			continue
 		}
-		path := pathOf(n)
-		if !strings.HasSuffix(strings.ToLower(path), ".md") {
-			path += ".md"
-		}
+		// 无条件追加 .md：条件追加（名字已带 .md 就不加）在导入侧必须无条件
+		// TrimSuffix，于是名为「foo.md」的笔记往返一次就变成「foo」。多一层后缀
+		// 只是备份文件看着别扭，丢名字字符却是真丢数据。
+		path := pathOf(n) + ".md"
 		out = append(out, NoteExport{
 			Path:    path,
 			Content: n.Content,
@@ -89,6 +240,17 @@ func (d *Database) ExportNoteBatch() ([]NoteExport, error) {
 //
 // 靠首个非空白字符是否是 '[' 来分流，比先 Unmarshal 再猜更省一次大字符串拷贝。
 // ImportNoteBatch 的返回值用命名参数，是为了让 defer 里的索引重建能把错误带出去。
+//
+// 保留「只回 created」的旧签名给既有绑定用；需要区分新建/跳过的调用方走
+// ImportNoteBatchStats（前端目前用「总条数 - created」推算非新建数，见 NoteManagerPage）。
+func (d *Database) ImportNoteBatch(payload, parentID, fallbackName string) (created int, err error) {
+	stats, err := d.ImportNoteBatchStats(payload, parentID, fallbackName)
+	if stats != nil {
+		created = stats.Created
+	}
+	return created, err
+}
+
 // importNoteTitle 从单篇导入的 fallbackName 里取出笔记标题。
 //
 // 调用方可能直接传完整路径（拖一个 .md 进来时前端常带上打开对话框的路径），
@@ -109,27 +271,57 @@ func importNoteTitle(name string) string {
 	return name
 }
 
-func (d *Database) ImportNoteBatch(payload, parentID, fallbackName string) (created int, err error) {
+// ImportNoteBatchStats 导入一批笔记，返回新建/跳过的篇数。
+//
+// 同 (父目录, 名称) 已存在文档时**跳过**：不新建行、不覆盖正文、不留修订。
+// 旧实现无条件 createNoteDocLocked，导致「导出再导回来」结构翻倍、
+// 二次导入 created 恒等于总篇数；上一版改为原地覆盖，但备份往往比库里的
+// 编辑旧，覆盖会用旧数据冲掉新改动，所以最终收敛为跳过。
+// 同名但内容不同也按跳过处理：导入的目标是「不克隆、不破坏现状」，
+// 真想用备份内容还原某篇，走修订历史或单篇导出，而不是整批导入。
+func (d *Database) ImportNoteBatchStats(payload, parentID, fallbackName string) (stats *NoteImportStats, err error) {
 	if strings.TrimSpace(payload) == "" {
-		return 0, fmt.Errorf("导入内容为空")
+		return nil, fmt.Errorf("导入内容为空")
 	}
+	stats = &NoteImportStats{}
 	var items []NoteExport
 	if strings.HasPrefix(strings.TrimSpace(payload), "[") {
 		if err := json.Unmarshal([]byte(payload), &items); err != nil {
-			return 0, fmt.Errorf("导入文件格式不是有效的笔记 JSON: %w", err)
+			return nil, fmt.Errorf("导入文件格式不是有效的笔记 JSON: %w", err)
 		}
 	} else {
+		// 单篇 Markdown 可能带导出时写入的 front-matter：标题/标签/格式以它为准，
+		// 否则「单篇导出 → 再导入」会丢掉标签与 text 格式。
 		name := importNoteTitle(fallbackName)
-		if name == "" {
-			name = "导入的笔记"
+		fm, body := parseNoteFrontMatter(payload)
+		title := strings.TrimSpace(fm.Title)
+		if title == "" {
+			title = name
 		}
-		items = []NoteExport{{Path: name + ".md", Content: payload, Format: "markdown", Tags: "[]"}}
+		if title == "" {
+			title = "导入的笔记"
+		}
+		format := fm.Format
+		if format != "text" {
+			format = "markdown"
+		}
+		tags := fm.Tags
+		if tags == "" {
+			tags = "[]"
+		}
+		// 标题可能含 / 或 \，拼进 path 前必须转义，否则会被当成目录层级拆开
+		items = []NoteExport{{
+			Path:    escapeNotePathSegment(title) + ".md",
+			Content: body,
+			Format:  format,
+			Tags:    tags,
+		}}
 	}
 	if len(items) == 0 {
-		return 0, fmt.Errorf("导入文件里没有笔记")
+		return nil, fmt.Errorf("导入文件里没有笔记")
 	}
 	if len(items) > 2000 {
-		return 0, fmt.Errorf("一次最多导入 2000 篇，当前 %d 篇", len(items))
+		return nil, fmt.Errorf("一次最多导入 2000 篇，当前 %d 篇", len(items))
 	}
 
 	// 正文里的 [[...]] 是派生数据的真源，但 createNoteDocLocked 走 *Locked 变体
@@ -169,7 +361,9 @@ func (d *Database) ImportNoteBatch(payload, parentID, fallbackName string) (crea
 		}
 		segs := strings.Split(path, "/")
 		for i := range segs {
-			segs[i] = strings.TrimSpace(segs[i])
+			// 分段先反转义再 Trim：导出侧把名字里的 / 存成 %2F，
+			// 这里还原回来才是真正的名字（含空格的名字导出时不会被转义）。
+			segs[i] = strings.TrimSpace(unescapeNotePathSegment(segs[i]))
 		}
 		parent := parentID
 		key := ""
@@ -184,15 +378,26 @@ func (d *Database) ImportNoteBatch(payload, parentID, fallbackName string) (crea
 			}
 			id, e := d.findOrCreateNoteFolderLocked(parent, dir)
 			if e != nil {
-				return created, e
+				return stats, e
 			}
 			folders[key] = id
 			parent = id
 		}
-		name := strings.TrimSuffix(segs[len(segs)-1], ".md")
+		name := trimNoteMarkdownExt(segs[len(segs)-1])
 		if name == "" {
 			name = "未命名笔记"
 		}
+		// 先按 (父目录 + name) 查重：命中就整篇跳过，不新建行、不覆盖内容、
+		// 不动 updated_at。同名但内容不同同样跳过——库里那份可能比备份新。
+		existingID, e := d.findNoteDocIDLocked(parent, name)
+		if e != nil {
+			return stats, e
+		}
+		if existingID != "" {
+			stats.Skipped++
+			continue
+		}
+
 		format := item.Format
 		if format != "text" {
 			format = "markdown"
@@ -201,9 +406,10 @@ func (d *Database) ImportNoteBatch(payload, parentID, fallbackName string) (crea
 		if tags == "" {
 			tags = "[]"
 		}
+
 		n, e := d.createNoteDocLocked(parent, name, item.Content, format)
 		if e != nil {
-			return created, e
+			return stats, e
 		}
 		imported = append(imported, struct{ id, content string }{n.ID, item.Content})
 		// createNoteDocLocked 把 tags 固定成 []，这里补写导入文件里带的标签。
@@ -211,12 +417,28 @@ func (d *Database) ImportNoteBatch(payload, parentID, fallbackName string) (crea
 		// 留痕合理；但为了不让每篇导入都产生「空标签」垃圾修订，只在真有标签时写。
 		if tags != "[]" {
 			if e := d.updateNoteTagsByNameLocked(parent, name, tags); e != nil {
-				return created, e
+				return stats, e
 			}
 		}
-		created++
+		stats.Created++
 	}
-	return created, nil
+	return stats, nil
+}
+
+// findNoteDocIDLocked 按 (父目录 + 名称) 取同名文档 id，没有返回空串
+// （调用方需持 d.mu）。同名多条时取最后一条，与 updateNoteTagsByNameLocked 口径一致。
+func (d *Database) findNoteDocIDLocked(parentID, name string) (string, error) {
+	var id string
+	err := d.conn.QueryRow(`SELECT id FROM notes
+		WHERE parent_id = ? AND name = ? AND is_folder = 0 ORDER BY rowid DESC LIMIT 1`,
+		parentID, name).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 // findOrCreateNoteFolderLocked 按 (parent, name) 复用已有文件夹，没有才建

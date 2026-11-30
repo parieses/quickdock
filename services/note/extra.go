@@ -123,15 +123,16 @@ func (s *NoteService) ExportNotes() *services.ApiResult {
 
 // ImportNotes 批量导入。payload 为本工具导出的 JSON 数组或单篇 Markdown 文本；
 // parentId 为空表示导到根目录，fileName 只在单篇文本时用作标题。
+// 返回 created/skipped：同名（同父目录）已存在的文档一律跳过，导入幂等不克隆。
 func (s *NoteService) ImportNotes(payload, parentId, fileName string) *services.ApiResult {
 	if r := s.dbOK(); r != nil {
 		return r
 	}
-	n, err := s.App.DB.ImportNoteBatch(payload, parentId, fileName)
+	stats, err := s.App.DB.ImportNoteBatchStats(payload, parentId, fileName)
 	if err != nil {
 		return services.Fail(err)
 	}
-	return services.Ok(map[string]interface{}{"created": n})
+	return services.Ok(map[string]interface{}{"created": stats.Created, "skipped": stats.Skipped})
 }
 
 // ClipNote 网页剪藏入口：浏览器扩展 POST /vault/clip-note 经宿主调到这里。

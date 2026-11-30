@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // 密码库存储层。
@@ -247,6 +248,72 @@ func (d *Database) SaveCredential(in Credential) (*Credential, error) {
 		return nil, fmt.Errorf("更新密码条目失败: %w", err)
 	}
 	return &in, nil
+}
+
+// credentialPartialCols 增量更新允许写的列白名单。
+//
+// 用白名单而不是接受任意列名：导入侧拼错一个列名时应该写不进去并被发现，
+// 而不是静默更新到别的字段上。
+var credentialPartialCols = map[string]bool{
+	"name": true, "kind": true, "username": true, "secret": true, "host": true,
+	"port": true, "url": true, "notes": true, "tags": true, "favorite": true,
+	"use_count": true,
+}
+
+// UpdateCredentialPartial 只覆盖 set 里点名的列，其余列保留库里的旧值。
+//
+// 与 SaveCredential 的整行覆盖是刻意的分工：
+//   - 表单保存必须能真的清空备注/标签，所以走整行覆盖；
+//   - CSV 导入只带一部分列（KeePass 根本没有 notes/tags/favorite 列），
+//     命中已有条目时若照旧整行写回，一次导入就能把用户手写的备注、收藏
+//     和使用次数全部清空 —— 这正是「导入即灾难」的来源。
+//
+// in.Secret 是**密文**（加密由 internal/credentials 完成），set["secret"] 为真时才写入。
+func (d *Database) UpdateCredentialPartial(id string, in Credential, set map[string]bool) (*Credential, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	sets := make([]string, 0, len(set)+1)
+	args := make([]any, 0, len(set)+2)
+	add := func(col string, v any) {
+		if !credentialPartialCols[col] || !set[col] {
+			return
+		}
+		sets = append(sets, col+" = ?")
+		args = append(args, v)
+	}
+	add("name", in.Name)
+	add("kind", in.Kind)
+	add("username", in.Username)
+	add("secret", in.Secret)
+	add("host", in.Host)
+	add("port", in.Port)
+	add("url", in.URL)
+	add("notes", in.Notes)
+	add("tags", in.Tags)
+	add("favorite", b2i(in.Favorite))
+	add("use_count", in.UseCount)
+
+	if len(sets) == 0 {
+		return nil, fmt.Errorf("没有需要更新的字段")
+	}
+	sets = append(sets, "updated_at = ?")
+	args = append(args, now(), id)
+	res, err := d.conn.Exec("UPDATE credentials SET "+strings.Join(sets, ", ")+" WHERE id = ?", args...)
+	if err != nil {
+		return nil, fmt.Errorf("更新密码条目失败: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrCredentialNotFound
+	}
+	// 返回合并后的整条：导入要用它回填判重表，否则同一文件里后面的重复项
+	// 会拿旧快照去判断，导致本该合并的条目被当成更新对象再算一次。
+	c, err := scanCredential(d.conn.QueryRow(
+		"SELECT "+credentialCols+" FROM credentials WHERE id = ?", id))
+	if err != nil {
+		return nil, fmt.Errorf("读取密码条目失败: %w", err)
+	}
+	return c, nil
 }
 
 // DeleteCredential 物理删除。密码库不做回收站：留一份密文在库里与「我已经删了」的预期相悖。

@@ -297,6 +297,49 @@ func applySavedWinPos(app *application.App, opts *application.WebviewWindowOptio
 	}
 }
 
+// refreshLocalizedTitles 语言切换后刷新已创建窗口的标题。
+//
+// 标题在建窗时经 uiText 生成，语言切换不会重建窗口，已存在的窗口会停在旧语言。
+// 这里把五个自建窗口都刷一遍：SSH 是有边框标题栏的窗口，用户直接可见；其余四个
+// 无边框浮窗标题虽不显示，但任务栏 / 系统枚举窗口时仍用到，一并更新无副作用。
+// 未创建的窗口跳过——下次懒创建时自然用新语言的标题。
+//
+// 调用时机见 tray.go 对 quickdock:locale-changed 事件的订阅。
+func refreshLocalizedTitles() {
+	// 每个窗口引用都要持各自的锁取，理由同 saveAllFloatingPositions：
+	// 直接读包级变量会与懒创建 goroutine 的写构成 data race。
+	clipboardWinLock.Lock()
+	clipboardW := clipboardWin
+	clipboardWinLock.Unlock()
+	paletteWinLock.Lock()
+	paletteW := paletteWin
+	paletteWinLock.Unlock()
+	noteWinLock.Lock()
+	noteW := noteWin
+	noteWinLock.Unlock()
+	winmgrWinLock.Lock()
+	winmgrW := winmgrWin
+	winmgrWinLock.Unlock()
+	sshWinLock.Lock()
+	sshW := sshWin
+	sshWinLock.Unlock()
+
+	for _, e := range []struct {
+		title string
+		win   *application.WebviewWindow
+	}{
+		{uiText("快启坞 - 剪贴板", "QuickDock - Clipboard"), clipboardW},
+		{uiText("快启坞 - 笔记", "QuickDock - Notes"), noteW},
+		{uiText("快启坞 - SSH", "QuickDock - SSH"), sshW},
+		{uiText("快启坞 - 窗口管理", "QuickDock - Window Manager"), winmgrW},
+		{uiText("快启坞 - 命令面板", "QuickDock - Command Palette"), paletteW},
+	} {
+		if e.win != nil {
+			e.win.SetTitle(e.title)
+		}
+	}
+}
+
 // ===== 延迟窗口工厂 =====
 
 // hideOnCloseHook 返回一个 WindowClosing 钩子：默认取消关闭并隐藏窗口，
@@ -400,7 +443,7 @@ func hideFloatingWindow(win *application.WebviewWindow, posKey string, flag *ato
 // initClipboardWindow 创建剪贴板独立窗口（延迟初始化）
 func initClipboardWindow(app *application.App) *application.WebviewWindow {
 	opts := application.WebviewWindowOptions{
-		Title:            "快启坞 - 剪贴板",
+		Title:            uiText("快启坞 - 剪贴板", "QuickDock - Clipboard"),
 		Width:            clipWinWidth,
 		Height:           clipWinHeight,
 		Frameless:        true,
@@ -443,7 +486,7 @@ func initClipboardWindow(app *application.App) *application.WebviewWindow {
 // initNoteWindow 创建笔记独立窗口（延迟初始化，独立于剪贴板/命令面板）
 func initNoteWindow(app *application.App) *application.WebviewWindow {
 	opts := application.WebviewWindowOptions{
-		Title:            "快启坞 - 笔记",
+		Title:            uiText("快启坞 - 笔记", "QuickDock - Notes"),
 		Width:            clipWinWidth,
 		Height:           clipWinHeight,
 		Frameless:        true,
@@ -501,7 +544,7 @@ func initNoteWindow(app *application.App) *application.WebviewWindow {
 // 真退出（托盘退出 / 更新重启）时 hook 放行销毁，不做 Cancel。
 func initSshWindow(app *application.App) *application.WebviewWindow {
 	opts := application.WebviewWindowOptions{
-		Title:  "快启坞 - SSH",
+		Title:  uiText("快启坞 - SSH", "QuickDock - SSH"),
 		Width:  sshWinWidth,
 		Height: sshWinHeight,
 		// 按 uiZoom 放大：否则 1.15 缩放下把窗口拖到最小时，80 列终端仍会被裁。
@@ -555,7 +598,7 @@ func initSshWindow(app *application.App) *application.WebviewWindow {
 // initWinmgrWindow 创建窗口管理浮窗（延迟初始化：9 种布局模板，点格子把当前窗口贴过去）
 func initWinmgrWindow(app *application.App) *application.WebviewWindow {
 	opts := application.WebviewWindowOptions{
-		Title:            "快启坞 - 窗口管理",
+		Title:            uiText("快启坞 - 窗口管理", "QuickDock - Window Manager"),
 		Width:            winmgrWinWidth,
 		Height:           winmgrWinHeight,
 		Frameless:        true,
@@ -588,7 +631,7 @@ func initWinmgrWindow(app *application.App) *application.WebviewWindow {
 // initPaletteWindow 创建命令面板独立窗口（延迟初始化）
 func initPaletteWindow(app *application.App) *application.WebviewWindow {
 	opts := application.WebviewWindowOptions{
-		Title:            "快启坞 - 命令面板",
+		Title:            uiText("快启坞 - 命令面板", "QuickDock - Command Palette"),
 		Width:            paletteWinWidth,
 		Height:           paletteWinHeight,
 		Frameless:        true,

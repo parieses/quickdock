@@ -37,6 +37,13 @@ type Note struct {
 
 const noteCols = `id, keyword, content, category, name, parent_id, is_folder, sort, tags, is_note, format, created_at, updated_at`
 
+// noteColsLight 树查询用的轻量列集：去掉 content。
+//
+// 树只要结构 + 展示字段，几千篇正文一起拉回来在 IPC 序列化上就是几十 MB，
+// 页面每次新建/改名重拉整棵树都会卡一下。需要正文的地方按 id 单取
+// （GetNoteNode / GetNoteDoc）或走带正文的 ListNotesTreeWithContent。
+const noteColsLight = `id, keyword, category, name, parent_id, is_folder, sort, tags, is_note, format, created_at, updated_at`
+
 // noteColsQualified 供 JOIN notes_fts 的查询使用：FTS 虚表自己也有
 // name/content/tags 三列，裸列名会直接报 ambiguous column name。
 // items_fts 那条链路上是同样的处理，别把它简化回去。
@@ -50,6 +57,27 @@ func scanNoteNode(rows interface {
 	// 必须扫到临时 int 再转换：直接扫 &n.IsNote（bool）后又被 isNote 覆盖，
 	// 会让所有节点的 isNote 恒为 false（读模型与库里的 is_note 不一致）。
 	err := rows.Scan(&n.ID, &n.Keyword, &n.Content, &n.Category, &n.Name, &n.ParentID,
+		&isFolder, &n.Sort, &n.Tags, &isNote, &n.Format, &n.CreatedAt, &n.UpdatedAt)
+	n.IsFolder = isFolder != 0
+	n.IsNote = isNote != 0
+	if n.Format == "" {
+		n.Format = "markdown"
+	}
+	if n.UpdatedAt == "" {
+		n.UpdatedAt = n.CreatedAt
+	}
+	return &n, err
+}
+
+// scanNoteNodeLight 扫 noteColsLight（没有 content 列），公共字段的兜底与
+// scanNoteNode 保持一致——两处必须先改一个再改另一个，否则树与搜索的
+// format / updatedAt 默认值会分叉。
+func scanNoteNodeLight(rows interface {
+	Scan(dest ...interface{}) error
+}) (*Note, error) {
+	var n Note
+	var isFolder, isNote int
+	err := rows.Scan(&n.ID, &n.Keyword, &n.Category, &n.Name, &n.ParentID,
 		&isFolder, &n.Sort, &n.Tags, &isNote, &n.Format, &n.CreatedAt, &n.UpdatedAt)
 	n.IsFolder = isFolder != 0
 	n.IsNote = isNote != 0
@@ -147,11 +175,30 @@ func (d *Database) purgeNoteIndexOrphans() error {
 // 公开方法负责加锁 + 调 rebuildNoteIndex。ImportNoteBatch 走 *Locked 变体，
 // 整批结束后只重建一次（避免每篇都重建 → O(N²)）。
 
-// ListNotesTree 返回全量笔记树节点（含文件夹与文档），由前端拼树。
+// ListNotesTree 返回全量笔记树节点（含文件夹与文档，**不含正文**），由前端拼树。
+//
+// 正文不在这条查询里：5000 篇笔记的 content 一起拉回前端要几十 MB，而树只拿它
+// 来显示标题与结构。前端打开文档时按 id 单取（NoteService.GetNoteDoc）。
 func (d *Database) ListNotesTree() ([]Note, error) {
+	return d.listNotesTree(false)
+}
+
+// ListNotesTreeWithContent 返回带正文的全量节点，供导出 / 需要正文的批处理使用。
+// 页面树不要用它——那正是 ListNotesTree 去掉 content 的理由。
+func (d *Database) ListNotesTreeWithContent() ([]Note, error) {
+	return d.listNotesTree(true)
+}
+
+func (d *Database) listNotesTree(withContent bool) ([]Note, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	rows, err := d.conn.Query(`SELECT `+noteCols+` FROM notes
+	cols := noteColsLight
+	scan := scanNoteNodeLight
+	if withContent {
+		cols = noteCols
+		scan = scanNoteNode
+	}
+	rows, err := d.conn.Query(`SELECT `+cols+` FROM notes
 		WHERE keyword <> ? ORDER BY is_folder DESC, sort ASC, name ASC`, NoteQuickKeyword)
 	if err != nil {
 		return nil, err
@@ -159,7 +206,7 @@ func (d *Database) ListNotesTree() ([]Note, error) {
 	defer rows.Close()
 	var out []Note
 	for rows.Next() {
-		n, err := scanNoteNode(rows)
+		n, err := scan(rows)
 		if err != nil {
 			return nil, err
 		}

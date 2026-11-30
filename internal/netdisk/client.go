@@ -231,6 +231,9 @@ func (c *Client) List(ctx context.Context, dir string) ([]Entry, error) {
 
 	self := strings.TrimSuffix(dir, "/")
 	var out []Entry
+	// seen 按 path 判重：个别驱动对同一资源会同时给出带/不带尾斜杠两个 href，
+	// relFromHref 归一化后就是重复条目，前端按 path 作 key 渲染会撞 key + 重复行。
+	seen := make(map[string]bool, len(ms.Response))
 	for _, r := range ms.Response {
 		rel, ok := c.relFromHref(r.Href)
 		if !ok || rel == "" || rel == "/" {
@@ -252,6 +255,10 @@ func (c *Client) List(ctx context.Context, dir string) ([]Entry, error) {
 		if !isDir {
 			entry.Kind = string(fsview.KindByExt(path.Ext(name)))
 		}
+		if seen[entry.Path] {
+			continue
+		}
+		seen[entry.Path] = true
 		out = append(out, entry)
 	}
 	sort.Slice(out, func(i, j int) bool {

@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -69,6 +70,9 @@ var restoreCoreTables = []struct {
 //   - 机器绑定：app_state（存 sync_config / webdav_config，密码为本机密钥加密，换机解不开）
 //   - 下载任务：dl_tasks（gid 与磁盘上的 .aria2 控制文件绑定，换机即失效；
 //     未完成任务靠 aria2.session 恢复，故快照里不登记这张表）
+//   - 密码库：credentials（密文由本机 DPAPI 的 DEK 加密，搬过去也解不开，
+//     走独立的便携包，见 internal/credentials）
+//   - 派生索引：*_fts 及其影子表（恢复后按主表重建，见 rebuildKBChunkIndex）
 //
 // 这些表行数多、列随版本演进（CREATE TABLE + ALTER 叠加），故不做强类型映射，
 // 统一走 SnapshotPayload.Tables 的通用通道。
@@ -96,6 +100,17 @@ var syncExtraTables = []string{
 	"ssh_commands",
 	// 专注会话历史：用户攒下来的时间记录，换机器不该丢。
 	"focus_sessions",
+	// 知识库：分组 → 源 → 切片，顺序即插入顺序，父表必须排在子表之前
+	// （kb_sources.library_id 指向 kb_libraries，kb_chunks.source_id 指向 kb_sources）。
+	// 只带索引，不带原文件：源路径在换机后可能失效，但分组归属、切片正文
+	// 与向量都是用户花时间建的，丢了要重新解析 + 重新 embedding。
+	// kb_chunks_fts 不在其中：它是派生索引，恢复后由 rebuildKBChunkIndex 重灌。
+	"kb_libraries",
+	"kb_sources",
+	"kb_chunks",
+	// 脚本任务的元数据（策略 / 入口 / 依赖声明）。正文仍在 dataDir/scripts/<id>/，
+	// 目录本身不随快照走；换机后记录能回来，脚本文件要靠导出 zip 补。
+	"scripts",
 }
 
 // restorePayload 将完整快照载荷写回数据库（在事务内调用）。
@@ -230,7 +245,7 @@ func replaceTable(tx *sql.Tx, table string, rows []map[string]interface{}) error
 // insertRow 按「当前库实际列」与 row 的交集插入一行：
 // 备份中来自其他版本的未知列会被忽略，因此对新旧库的列差异免疫。
 // cols 由调用方一次性取好（整表插入时避免每行都 PRAGMA）。
-func insertRow(tx *sql.Tx, table string, row map[string]interface{}, cols map[string]bool) error {
+func insertRow(tx *sql.Tx, table string, row map[string]interface{}, cols map[string]string) error {
 	query, values, err := buildInsertRow(table, row, cols)
 	if err != nil || query == "" {
 		return err
@@ -242,13 +257,14 @@ func insertRow(tx *sql.Tx, table string, row map[string]interface{}, cols map[st
 // buildInsertRow 由 row 与实际列的交集拼出 INSERT 语句与参数值。
 // row 没有任何有效列时返回空串（无字段可插）。
 // 供 insertRow 与快照恢复的 prepared statement 复用两条路径共用。
-func buildInsertRow(table string, row map[string]interface{}, cols map[string]bool) (string, []interface{}, error) {
+func buildInsertRow(table string, row map[string]interface{}, cols map[string]string) (string, []interface{}, error) {
 	pairs := make([]kvPair, 0, len(row))
 	for col, val := range row {
-		if !cols[col] {
+		declType, ok := cols[col]
+		if !ok {
 			continue
 		}
-		pairs = append(pairs, kvPair{col, val})
+		pairs = append(pairs, kvPair{col, decodeBlobValue(declType, val)})
 	}
 	if len(pairs) == 0 {
 		return "", nil, nil
@@ -274,16 +290,38 @@ type kvPair struct {
 	val interface{}
 }
 
-// tableColumnsTx 读取表在当前库中的实际列集合（表名须先经 validateTable 校验）。
+// decodeBlobValue 还原 JSON 通道丢掉的 BLOB 类型。
+//
+// encoding/json 把 []byte 编成 base64 字符串（全库只有 kb_chunks.vec 是 BLOB）。
+// 原样当 TEXT 绑回去会被存成文本：长度对不上 dim*4，向量检索会把这一行
+// 静默跳过（BuildIndex 只按 Dim 过滤），语义搜索就此失效且没有任何报错。
+// 只在目标列声明为 BLOB 时解码，TEXT 列的字符串原样返回。
+func decodeBlobValue(declType string, val interface{}) interface{} {
+	if !strings.EqualFold(declType, "BLOB") {
+		return val
+	}
+	s, ok := val.(string)
+	if !ok {
+		return val
+	}
+	raw, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		return val
+	}
+	return raw
+}
+
+// tableColumnsTx 读取表在当前库中的实际列集合（列名 → 声明类型，表名须先经 validateTable 校验）。
 // 用 PRAGMA 而非硬编码白名单：列集合即真实结构，新增/删除列无需同步维护。
-func tableColumnsTx(tx *sql.Tx, table string) (map[string]bool, error) {
+// 带上声明类型是为了恢复时把 JSON 里的 base64 字符串还原成 BLOB（见 decodeBlobValue）。
+func tableColumnsTx(tx *sql.Tx, table string) (map[string]string, error) {
 	rows, err := tx.Query("PRAGMA table_info(" + table + ")")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	cols := map[string]bool{}
+	cols := map[string]string{}
 	for rows.Next() {
 		var (
 			cid, notnull, pk int
@@ -293,7 +331,7 @@ func tableColumnsTx(tx *sql.Tx, table string) (map[string]bool, error) {
 		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
 			return nil, err
 		}
-		cols[name] = true
+		cols[name] = ctype
 	}
 	return cols, rows.Err()
 }
@@ -391,9 +429,21 @@ func (d *Database) RestoreSnapshot(id string) error {
 	}
 	// notes 在事务里被 replaceTable 整表覆盖，而 notes_fts 已无触发器可自动同步
 	// （items_fts 靠 external-content 触发器能自同步，notes_fts 是普通内容表不行）。
+	// kb_chunks 同理：kb_chunks_fts 没有任何触发器，整表换行后 rowid 全变，
+	// 不重灌索引会指向旧行（甚至读到别的切片）。
 	// 事务提交、写锁释放后再重建一次，让索引与恢复后的正文一致。重建失败不回滚
 	// 已恢复的数据（正文是主体，索引是派生），下次启动 migrate 也会按行数差异自愈。
-	return d.rebuildNoteIndexWithLock()
+	if err := d.rebuildNoteIndexWithLock(); err != nil {
+		return err
+	}
+	return d.rebuildKBChunkIndexWithLock()
+}
+
+// rebuildKBChunkIndexWithLock 给「调用方没持 d.mu」的恢复入口用（快照 / JSON 整库覆盖）。
+func (d *Database) rebuildKBChunkIndexWithLock() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return rebuildKBChunkIndex(d.conn)
 }
 
 // ExportFullDataAsJSON 导出全部数据为 JSON 字符串（不创建快照记录）
@@ -422,6 +472,9 @@ func (d *Database) RestoreFromJSON(jsonStr string) error {
 	}); err != nil {
 		return err
 	}
-	// 同 RestoreSnapshot：事务内整表覆盖了 notes，提交后重建全文索引。
-	return d.rebuildNoteIndexWithLock()
+	// 同 RestoreSnapshot：事务内整表覆盖了 notes / kb_chunks，提交后重建全文索引。
+	if err := d.rebuildNoteIndexWithLock(); err != nil {
+		return err
+	}
+	return d.rebuildKBChunkIndexWithLock()
 }

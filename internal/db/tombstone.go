@@ -33,6 +33,9 @@ const (
 	RecycleItem      = "items"
 	RecycleNote      = "notes"
 	RecycleSchedule  = "schedules"
+	// RecycleTodo 一条待办。载荷含它的子任务行——删除是 `id=? OR parent_id=?`，
+	// 只恢复父行会把子任务永久留成孤儿（列表按父行分组，看不见也搜不到）。
+	RecycleTodo = "todos"
 	// RecycleAITask 一个 AI 任务（会话）。载荷含会话行 + 它的全部消息行。
 	RecycleAITask = "ai_tasks"
 	// RecycleAISpace 一个 AI 空间。载荷含空间行 + 其下全部任务 + 这些任务的全部消息。
@@ -158,6 +161,9 @@ func (d *Database) GetTombstonePayload(collection, id string) (*tombstonePayload
 // ai_messages —— 载荷是 map，遍历顺序随机，不显式排序时外键约束会稳定地拦。
 var restoreOrder = []string{
 	"workspaces", "scenes", "collections", "items", "notes",
+	// todos 无外键依赖，放在 notes 之后即可；子任务与父行同表，
+	// BulkInsert 逐行 upsert 不要求父行先写。
+	"todos",
 	"ai_spaces", "ai_conversations", "ai_messages",
 }
 

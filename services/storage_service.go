@@ -605,6 +605,13 @@ func (s *StorageService) DataImport(zipPath, vaultPassword string) *ApiResult {
 			s.emit(storageMigrateProgress{Phase: "error", Err: "合并数据库失败：" + merr.Error()})
 			return
 		}
+		// 合并时 FTS 表整表跳过（派生索引，灌包里的那份会与 items 触发器写的叠成
+		// 双份）。MergeDatabaseFile 末尾已按主表重建过一次，这里显式再调同一实现：
+		// 整机导入是唯一入口，宁可多扫一遍也要保证「合并后索引与主表一致」这条不变量
+		// 落在服务层可见。失败只记日志——行已经合并进来了，不该因此拦住文件补齐。
+		if rerr := db.RebuildSearchIndexes(filepath.Join(cur, platform.DataDirFileName)); rerr != nil {
+			logger.W("[storage] 导入后重建全文索引失败: %v", rerr)
+		}
 
 		// —— 补文件（同名跳过，本地优先）——
 		s.emit(storageMigrateProgress{Phase: "import_files", Message: "正在补齐文件…"})

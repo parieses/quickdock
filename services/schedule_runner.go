@@ -71,6 +71,21 @@ func parseTimeOfDay(s string) (int, int, int, bool) {
 	return h, m, sec, true
 }
 
+// schedLocalTime 构造本地时刻，并绕开夏令时「不存在的本地时间」。
+//
+// time.Date 遇到春季调表跳过的 02:00–02:59 时会把它规范化到 03:xx（02:30 变成
+// 03:30），与用户设的时间悄悄错开一小时。发现时/分被改写就顺延到当天 03:00，
+// 并落一条带「夏令时跳过」的日志，便于事后解释「今天为什么晚了半小时」。
+func schedLocalTime(y int, mon time.Month, d, h, m, s int) time.Time {
+	cand := time.Date(y, mon, d, h, m, s, 0, time.Local)
+	if cand.Hour() == h && cand.Minute() == m {
+		return cand
+	}
+	logger.W("[schedule] %s 的 %02d:%02d 处于夏令时空档，顺延到 03:00（夏令时跳过）",
+		cand.Format("2006-01-02"), h, m)
+	return time.Date(y, mon, d, 3, 0, 0, 0, time.Local)
+}
+
 // schedCatchupWindow 关机期间错过的调度点，最多回补这么久以内的。
 //
 // 本地应用夜间关机是常态：完全不补等于早上 9 点的日报永久消失；全补则会在
@@ -131,9 +146,12 @@ func computeNextRunRaw(t *db.ScheduledTask, fromStr string) string {
 		if !ok {
 			return ""
 		}
-		cand := time.Date(from.Year(), from.Month(), from.Day(), h, m, s, 0, time.Local)
+		cand := schedLocalTime(from.Year(), from.Month(), from.Day(), h, m, s)
 		if !cand.After(from) {
-			cand = cand.AddDate(0, 0, 1)
+			// 按「次日日期 + 原始时分」重新构造，而不是在已顺延的 03:00 上加一天：
+			// 否则夏令时那天之后的下一次会永久偏成 03:00。
+			nd := from.AddDate(0, 0, 1)
+			cand = schedLocalTime(nd.Year(), nd.Month(), nd.Day(), h, m, s)
 		}
 		return cand.Format(schedTimeLayout)
 
@@ -153,7 +171,7 @@ func computeNextRunRaw(t *db.ScheduledTask, fromStr string) string {
 			if !days[wd] {
 				continue
 			}
-			cand := time.Date(day.Year(), day.Month(), day.Day(), h, m, s, 0, time.Local)
+			cand := schedLocalTime(day.Year(), day.Month(), day.Day(), h, m, s)
 			if cand.After(from) {
 				return cand.Format(schedTimeLayout)
 			}
@@ -183,7 +201,7 @@ func computeNextRunRaw(t *db.ScheduledTask, fromStr string) string {
 			} else if d > lastDay {
 				d = lastDay
 			}
-			cand := time.Date(y, time.Month(mo), d, h, m, s, 0, time.Local)
+			cand := schedLocalTime(y, time.Month(mo), d, h, m, s)
 			if cand.After(from) {
 				return cand.Format(schedTimeLayout)
 			}
@@ -223,8 +241,15 @@ func parseWeekdays(csv string) map[int]bool {
 		if p == "" {
 			continue
 		}
-		if n, err := strconv.Atoi(p); err == nil && n >= 0 && n <= 6 {
-			out[n] = true
+		if n, err := strconv.Atoi(p); err == nil {
+			switch {
+			case n == 7:
+				// 用户/前端常用 7 表示周日，与 0 等价。旧实现只收 0-6，
+				// 「每周星期天」会被静默丢弃且排不出下一次。
+				out[0] = true
+			case n >= 0 && n <= 6:
+				out[n] = true
+			}
 		}
 	}
 	return out
@@ -1006,37 +1031,58 @@ func flattenResult(s string) string {
 	return s
 }
 
-// executeRecurringTodo 由重复待办触发生成一条具体待办
+// executeRecurringTodo 由重复待办触发时「推进原待办」，不再生成新实例。
+//
+// 旧实现每次 CreateTodo 一条新实例：模板自身既不隐藏、due 也不推进，于是模板
+// 永远停在旧日期（天天显示逾期），列表每天再 +1 条，勾完次日又冒出一条同名新条目。
+// 现在列表里始终只有一条：到点把 due_date 推到今天、状态拉回未完成；用户勾选完成
+// 后，次日调度会把它重新置为未完成。原待办的 recurrence 配置原样保留。
 func (a *AppService) executeRecurringTodo(t *db.ScheduledTask) (string, string) {
 	var p struct {
-		TodoID   string `json:"todoId"`
-		Title    string `json:"title"`
-		Priority string `json:"priority"`
-		DueDate  string `json:"dueDate"`
-		Note     string `json:"note"`
+		TodoID string `json:"todoId"`
 	}
 	if err := json.Unmarshal([]byte(t.Target), &p); err != nil {
 		return "fail", "解析待办负载失败：" + err.Error()
 	}
-	if p.Title == "" {
-		return "fail", "待办标题为空"
+	if strings.TrimSpace(p.TodoID) == "" {
+		return "fail", "待办负载缺少 todoId"
 	}
-	// 生成的实例携带原待办的标签（不再带 recurrence，避免无限递归）
-	tags := ""
-	if orig, gErr := a.DB.GetTodo(p.TodoID); gErr == nil {
-		tags = orig.Tags
+	orig, err := a.DB.GetTodo(p.TodoID)
+	if err != nil || orig == nil {
+		// 待办已被删除（且调度记录没被一并清掉）时不再反复重试，记一条跳过即可。
+		return "skipped", "原待办已不存在，本次跳过"
 	}
-	// 截止日按「本次生成的那一天」重算：payload 里的 dueDate 是建这条重复规则当天
-	// 的快照，原样沿用会让每天的实例都堆在同一个旧日期上（每天新增一条"上周到期"的任务）。
-	// 原截止日在未来（提前建好的）则保留，用户显式设的日期不该被覆盖。
-	due := p.DueDate
-	if today := time.Now().Format("2006-01-02"); due != "" && due < today {
-		due = today
+	today := time.Now().Format("2006-01-02")
+	if orig.DueDate == today {
+		// 同日重复触发（例如关机后补跑、手动立即运行）不该开新一轮，两种状态都要拦：
+		// - 已是今天的未完成状态：再推进一次只会刷新 reminder_sent，没有意义；
+		// - 今天刚勾完完成：推进会把完成状态抹掉（用户上午勾完、中午点一次「立即运行」，
+		//   待办又变回未完成）。本轮实例已收尾，等下次调度跨到新的一天再重置。
+		// completed_at 是 RFC3339（含时区），取本地日期段比对；为空或脏数据解析失败时
+		// 按「今天完成的」处理——宁可少推进一次，也不要把勾完的待办同日复活。
+		completedToday := true
+		if ct, err := time.Parse(time.RFC3339, orig.CompletedAt); err == nil {
+			completedToday = ct.Format("2006-01-02") == today
+		}
+		if orig.Status != "done" {
+			return "skipped", "待办已是今天的未完成状态，无需重复推进"
+		}
+		if completedToday {
+			return "skipped", "待办今天已完成，本轮不再推进"
+		}
 	}
-	if _, err := a.DB.CreateTodo(p.Title, p.Priority, due, p.Note, "", "", "", "", tags); err != nil {
-		return "fail", "创建待办失败：" + err.Error()
+	reminder := orig.ReminderTime
+	sent := orig.ReminderSent
+	if reminder != "" {
+		// reminder_time 是绝对时刻，跨天就失效。本次推到触发时刻并标记已发送：
+		// 这一轮提醒由定时任务自身的通知发出，避免提醒器 10 秒后再弹一次。
+		reminder = time.Now().Format(schedTimeLayout)
+		sent = true
 	}
-	return "ok", "已生成待办：" + p.Title
+	if err := a.DB.AdvanceRecurringTodo(orig.ID, today, reminder, sent); err != nil {
+		return "fail", "推进重复待办失败：" + err.Error()
+	}
+	return "ok", "已重置为今天的待办：" + orig.Title
 }
 
 // syncTodoSchedule 根据待办的 recurrence 配置同步对应的调度记录。
@@ -1047,9 +1093,10 @@ func (a *AppService) syncTodoSchedule(m *db.Todo) {
 	}
 	schedID := "recur-" + m.ID
 	var rc struct {
-		Kind      string `json:"kind"`
-		TimeOfDay string `json:"timeOfDay"`
-		Weekdays  string `json:"weekdays"`
+		Kind       string `json:"kind"`
+		TimeOfDay  string `json:"timeOfDay"`
+		Weekdays   string `json:"weekdays"`
+		DayOfMonth int    `json:"dayOfMonth"` // monthly 的原始日号（新数据才有）
 	}
 	if m.Recurrence != "" {
 		_ = json.Unmarshal([]byte(m.Recurrence), &rc)
@@ -1072,8 +1119,17 @@ func (a *AppService) syncTodoSchedule(m *db.Todo) {
 		ScheduleKind: rc.Kind,
 		TimeOfDay:    rc.TimeOfDay,
 		Weekdays:     rc.Weekdays,
+		DayOfMonth:   rc.DayOfMonth,
 		RunAt:        nowStr(),
 	}, nowStr())
+	enabled := true
+	if rc.Kind == "weekly" && len(parseWeekdays(rc.Weekdays)) == 0 {
+		// 每周但没有任何有效星期：旧实现会写一条 Enabled=true 且 NextRun="" 的任务，
+		// 界面上是「已启用」、实际永远不会跑。这里明确停用（前端保存前也会拦住）。
+		enabled = false
+		nextRun = ""
+		logger.W("QuickDock: 重复待办「%s」缺少有效星期，调度未启用", m.Title)
+	}
 
 	st := &db.ScheduledTask{
 		ID:           schedID,
@@ -1083,8 +1139,13 @@ func (a *AppService) syncTodoSchedule(m *db.Todo) {
 		ScheduleKind: rc.Kind,
 		TimeOfDay:    rc.TimeOfDay,
 		Weekdays:     rc.Weekdays,
-		Enabled:      true,
-		NextRun:      nextRun,
+		DayOfMonth:   rc.DayOfMonth,
+		// 待办到点是「没人盯着也要提醒」的场景：默认发一条系统通知（正文带执行结果），
+		// 不再依赖用户在排期页给这条内部任务单独开通知。
+		Notify:         true,
+		NotifyChannels: "system",
+		Enabled:        enabled,
+		NextRun:        nextRun,
 	}
 	if existing, err := a.DB.GetScheduledTask(schedID); err == nil {
 		st.Sort = existing.Sort

@@ -784,6 +784,8 @@ func main() {
 	// 剪贴板 / 笔记的「问 AI」同理，同一条 SSE（kind 区分场景）。
 	aiSvc.RegisterAskStream("clipboard", clipSvc.AskAIOverStream)
 	aiSvc.RegisterAskStream("note", noteSvc.AskAIOverStream)
+	// 知识库问答同样走 SSE：前端逐字显示，最终答案只取结果不叠加增量。
+	aiSvc.RegisterAskStream("kb", kbSvc.AskOverStream)
 
 	// MCP 服务门面：协议/传输在 internal/mcp，本门面注册业务工具并提供前端启停接口。
 	// 依赖剪贴板/工作空间/待办/诊断/系统/笔记/收藏/端口/集合/监控/知识库/下载器门面
