@@ -444,6 +444,22 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">一轮使用者视角走查：危险操作先确认，出错能就地重试，细节不再吞数据</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>按使用者视角把整站过了一遍，修掉 40 处体验问题。错误态和空态终于分开：AI、知识库、通知、站点、快照这些页面加载失败时会给出原因和「重试」按钮，本地重试一次就好，不必整页重载；原来一片空白或当成「没有数据」的地方，现在知道是真没有还是没拿回来。</li>
+          <li>危险操作统一前置确认：删站点、注销 PATH 里的版本、删插件、改 QuickDock 自己占用的端口、删 MCP 服务，都先说清楚要动哪一个、会有什么后果，再让你点确认。热键录制时按逗号、句号这类标点不再卡死，设置没保存就关窗会拦一下；Webhook 读取失败时禁止保存，免得把已有的机器人配置一按清空。</li>
+          <li>重复待办的循环改成推进原来那一条，不再每次生成一个新实例——周计划按日历日推进，夏令时切换那天也不会错位。笔记导入改成幂等、路径里有空格也能正确读写；凭据编辑只更新你改过的字段，备注、标签和收藏不会悄悄消失；书签可以整份导出成浏览器能再导入的 HTML。场景里的字段不再被丢掉，待办删除确认会写明对象和条数。</li>
+          <li>剪贴板列表改用缩略图加分页，不再一次把全部条目的 base64 拉回来，条目多了也翻得动；下载失败重试会带回这条任务原本的鉴权选项，不用重新填一遍，粘贴多行链接会自动切到批量模式。邮件验证码现在认得「重置密码」类请求邮件，日期按邮件原文重排并保留时区偏移。</li>
+          <li>设置页排版重做：主题切换改成紧凑分段控件，显示缩放扩到六档并标出百分比，另加一档独立的「文字大小」——只改字号、实时生效不用重启，和整窗缩放互不干扰；搜索范围收纳到页尾。浅色主题的次级文字、分类色与状态色调深，都过了对比度门槛；日志列表改并行加载，视口外的内容跳过渲染，长日志翻起来不卡。</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.59</span>
+          <span class="log-date">2026-11-26</span>
           <span class="log-title">文件搜索能用 Everything 语法了，Git 历史自画分支图，空闲自动锁</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -488,24 +504,6 @@
           <li>总览页脚本任务卡的新建与刷新图标回到右侧，不再夹在中间。</li>
         </ul>
       </details>
-
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.56</span>
-          <span class="log-date">2026-11-24</span>
-          <span class="log-title">新增脚本任务：JS / Python / Go / PHP 直接跑，AI 也能建脚本</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>新增「脚本任务」页：Python、JavaScript、Shell、Go、PHP 脚本可直接在界面里建、写代码、看文件与日志，支持手动、定时、文件变化和本地 HTTP 触发；每个脚本单独限制并发，取消执行会连同子进程一起终止，运行历史记下退出码、耗时与日志。</li>
-          <li>依赖随脚本走：Python 读 requirements.txt、Node 读 package.json、Go 读 go.mod、PHP 读 composer.json，首次运行自动安装，改完可一键重装；解释器优先用脚本指定的，其次是环境管理里装好的运行时，最后才找系统 PATH，venv 与便携 Go / PHP 都能对上。</li>
-          <li>AI 可以直接建脚本并一次写入代码与依赖文件，复杂脚本不用再手工搬运；写文件与运行都要逐次审批，运行还要求脚本自身勾选「允许 MCP 调用」，删除和改名不开放。</li>
-          <li>总览顶部新增「新建笔记 / 新建 AI 任务 / 新建脚本」快捷动作，并多了一张脚本状态卡：失败排最前、只列最近跑过的几条，点哪条就跳到那个脚本，跑完自动刷新。</li>
-          <li>定时任务新增「运行脚本」动作，从下拉里选已有脚本即可，到点同步跑完并把结果与摘要写进执行历史；脚本改名不用改任务。</li>
-          <li>环境管理的「更新总览」不再反复打上游：版本列表改为内存 + 落盘缓存、过期后台补齐，避免撞上匿名限额后把旧清单当成最新版显示。代码编辑器内核加载失败时会自动降级成可正常保存的纯文本，不再留下空白编辑区。</li>
-        </ul>
-      </details>
-
 
     </div>
 

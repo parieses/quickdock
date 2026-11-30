@@ -104,7 +104,7 @@
             <li><b>Workspace</b>: three panes — scenarios, collections, items — each with its own search row and empty state. With no collection selected the right pane shows a hint; that is expected.</li>
             <li><b>Dashboard</b>: the home page. A date bar on top carries the lunar date, solar terms, the day's traditional do's and don'ts and local weather (turn it off from the gear; the lunar calendar and almanac are computed offline). Below sit the readouts and cards: upcoming schedules, recent items, the file shelf, today's todos, script tasks, mail verification codes, ports, resident services, Git state, site health and AI usage. An abnormal readout turns red and pulses faintly; clicking any row lands on that page with the item selected.</li>
             <li><b>Settings</b> reopens on the page you left it on; the very first open lands on General. Switching pages inside the panel only swaps the right side — there are no second-level pages.</li>
-            <li>The interface scales proportionally under Settings → General. The main window and every detached window zoom together and the proportions stay put.</li>
+            <li>The interface scales proportionally under Settings → General in six steps (100% / 110% / 115% / 120% / 125% / 150%); the main window and every detached window zoom together, the proportions stay put, and a restart applies the change. The same page also has a separate "Text size" control: it scales only font sizes, leaves spacing, icons and windows alone, applies instantly with no restart, and is independent of UI zoom.</li>
             <li>The same page picks the window material (Mica, Acrylic or Mica Alt); restart to apply. The main window, the four floating panels, SSH and plugin windows all share one setting. On Windows 10, with system transparency off, or in high contrast, it falls back to solid colours — that is expected.</li>
           </ul>
         </section>
@@ -121,7 +121,7 @@
             <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>W</kbd> window tiling overlay, plus 15 more snap hotkeys under Settings → Window Management</li>
             <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>S</kbd> SSH terminal</li>
             <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>L</kbd> lock the UI (set a startup password under Settings → Security first)</li>
-            <li>All of them can be rebound under Settings → Hotkey Settings, effective immediately, no restart. If you forget one, type <code>cheatsheet</code> in the command palette; the sheet reads your current bindings.</li>
+            <li>All of them can be rebound under Settings → Hotkey Settings, effective immediately, no restart. Pressing punctuation such as commas or full stops while recording no longer freezes the dialog, and closing a window with unsaved changes asks first. If you forget one, type <code>cheatsheet</code> in the command palette; the sheet reads your current bindings.</li>
           </ul>
         </section>
 
@@ -159,7 +159,7 @@
           <ul>
             <li>Text, images and files are all recorded. Images live in <code>~/.quickdock/images/</code>.</li>
             <li>Tags come in two kinds: <b>Images</b>, <b>Files</b>, <b>All</b> and <b>Starred</b> filter by type; <b>URL</b>, <b>Email</b>, <b>Phone</b>, <b>JSON</b> and <b>Code</b> are smart categories that only apply to text.</li>
-            <li>Classification is computed and stored when an entry is written, so picking a tag reaches the whole history rather than the 1000 rows the All list loads by default.</li>
+            <li>Classification is computed and stored when an entry is written, so picking a tag reaches the whole history rather than the 1000 rows the All list loads by default. The list uses thumbnails with pagination instead of pulling every entry's image data at once, so long histories stay scrollable.</li>
             <li>Search runs against the whole database, not just the 1000 rows the list shows; type filters are pushed into the same query.</li>
             <li>An entry can be pasted as plain text, Markdown text or pretty-printed JSON. Several entries can be queued and pasted in sequence, with skip and clear controls.</li>
             <li>Under Settings → Clipboard you can ignore specific source windows, or pause capture for a number of minutes until you resume it. This affects what gets recorded, not what is stored.</li>
@@ -201,7 +201,7 @@
           <p>Open Todos from the sidebar; list and kanban views switch freely.</p>
           <ul>
             <li>Tasks can carry subtasks, tags, notes and an estimate.</li>
-            <li>Repeat rules cover daily, weekly and monthly; finishing one creates the next.</li>
+            <li>Repeat rules cover daily, weekly and monthly. A recurring todo advances the original entry and records the completion instead of spawning a new instance each cycle; weekly plans advance by calendar day, so a daylight-saving switch no longer shifts the schedule.</li>
             <li>A due time triggers a system notification.</li>
             <li>Pomodoro runs a countdown on the todo page and notifies when it ends; a webhook can push it to your phone under Settings → Robot Notifications, where extra channels (Bark, Discord, Slack, Ntfy, Gotify and a generic JSON webhook) can be added alongside the six built-in bots.</li>
             <li>Subtasks can be renamed, moved up or down, and given their own due date; the in-page search filters by title and notes.</li>
@@ -218,7 +218,7 @@
             <li>A state flip pushes a desktop notification, or DingTalk, WeCom, Feishu, ServerChan, PushPlus or Telegram.</li>
             <li>Trend charts cover 24 hours, 7 days and all time; the monitor list exports to CSV. The 24h p95 / p99 response-time percentiles are shown per monitor. Current average latency is compared against the 24h average (slower is flagged), each response bar fills against the timeout threshold, and a failed probe raises a banner above the card. A second tab, <b>Status</b>, gives a read-only overview with an exportable single-file HTML snapshot; it refreshes every 60 seconds and never opens a server port.</li>
             <li>Every notification also lands in the bell at the bottom of the sidebar; the bell can filter by kind and search, and clicking a notification jumps to the exact monitor, scheduled task, todo or AI conversation it came from. AI completion notices stay quiet while the window is in front of you.</li>
-            <li>Mail verification codes are set up right on that dashboard card: enter the address (servers for common providers such as QQ, 163, Gmail and Outlook are detected automatically), the port and an app password. New codes then appear on the card and in the bell, and clicking one copies it. The inbox is read-only — nothing is marked as read, no mail is sent or deleted, and bodies only pass through memory while the code is being extracted.</li>
+            <li>Mail verification codes are set up right on that dashboard card: enter the address (servers for common providers such as QQ, 163, Gmail and Outlook are detected automatically), the port and an app password. New codes then appear on the card and in the bell, and clicking one copies it. The inbox is read-only — nothing is marked as read, no mail is sent or deleted, and bodies only pass through memory while the code is being extracted. Password-reset requests are recognized separately, and dates follow the original RFC timezone offset from the message.</li>
             <li>With many monitors you can search, tick several to enable, disable or delete in bulk, and drag them into order. Deleted ones go to the single app-wide recycle bin (Settings &gt; History &gt; Recycle Bin, linked from the monitor header) and come back with logs and configuration; entries older than 30 days are purged automatically. A one-hour maintenance window pauses checks and alerts.</li>
           </ul>
         </section>
@@ -309,6 +309,7 @@
             <li>Log files can themselves be tailed: type <code>logtail</code> in the command palette, pick a file being written, and only new bytes are read every 500 ms.</li>
             <li>If a hotkey does nothing, something else probably claimed it. Change it under Settings → Hotkey Settings; it re-registers immediately.</li>
             <li>If a service won't start, check the validation output on its config page first, then the port overview to see whether another process holds the port.</li>
+            <li>A failed load no longer leaves a blank page: AI, the knowledge base, notifications, sites and snapshots show the reason with a Retry button, so you can retry in place instead of reloading. Deleting a site, deregistering a runtime from PATH, deleting a plugin, changing QuickDock's own port or deleting an MCP server always confirms first and names exactly what it will touch. A webhook that fails to load is never saved, so your existing bot configuration cannot be wiped.</li>
           </ul>
         </section>
 
@@ -353,7 +354,7 @@
             <li><b>Web autofill needs the browser extension</b> (Chrome / Edge, in <code>browser-ext/</code> in the repo): turn on "browser integration" in the vault page, click "copy connection key" and paste it into the extension's settings. It stays valid until you switch the toggle off, which revokes the key and stops the local listener immediately.</li>
             <li>The extension only offers entries that match the current domain — the whole vault never lands on someone else's screen — and filled values submit correctly on React / Vue sites. After login it offers to save, new passwords save automatically while changes still ask for confirmation, tracked per site so two different logins cannot overwrite each other.</li>
             <li>SSH hosts no longer need a password up front: you get asked at connect time, the answer goes into the vault and the host is remembered. If the password changed, entering the new one overwrites both the host and the vault entry. The host form also has a "fill from vault" button.</li>
-            <li>Anything else that needs a password uses the same channel: the caller asks once, a prompt appears inside the app where you can pick a saved entry or type one and save it in passing. Concurrent requests queue up instead of stacking two boxes.</li>
+            <li>Anything else that needs a password uses the same channel: the caller asks once, a prompt appears inside the app where you can pick a saved entry or type one and save it in passing. Concurrent requests queue up instead of stacking two boxes. Editing an existing entry updates only the fields you changed, so notes, tags and favorites are never cleared.</li>
           </ul>
         </section>
 
@@ -390,6 +391,7 @@
             <li>You see a preview before anything is written: how many were read, how many are new, how many duplicates and invalid URLs are skipped, and which collections the folders will become. Confirm, then it writes.</li>
             <li>Three maintenance jobs: <b>link check</b> (runs the list and marks each status), <b>find duplicates</b> (merge by URL) and <b>insights</b> (which sites you save most). Missing site icons fill in with one click.</li>
             <li>The list groups by collection and supports search on title and URL, drag ordering, per-entry rename and URL edits, copy URL and open in browser.</li>
+            <li>The current set can also be exported as Netscape HTML for a browser to re-import directly.</li>
             <li>There is no read/unread state: these entries are things to use, not a read-later queue.</li>
           </ul>
         </section>
