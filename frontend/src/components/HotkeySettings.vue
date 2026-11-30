@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { logErr } from '../utils/logger'
-import { ref, onMounted, onUnmounted, inject } from 'vue'
+import { ref, computed, onMounted, onUnmounted, inject } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Keyboard, RotateCcw, Monitor, Clipboard, Command, FileText, Camera, SquareTerminal, Lock } from '@lucide/vue'
 import { GetHotkeyConfig, SetHotkeyConfig, GetClipboardHotkeyConfig, SetClipboardHotkeyConfig, GetPaletteHotkeyConfig, SetPaletteHotkeyConfig, GetNoteHotkeyConfig, SetNoteHotkeyConfig, GetScreenshotHotkeyConfig, SetScreenshotHotkeyConfig, GetSshHotkeyConfig, SetSshHotkeyConfig, GetLockHotkeyConfig, SetLockHotkeyConfig } from '../../bindings/quickdock/services/appservice'
@@ -49,6 +49,18 @@ const message = ref('')
 // 旧版一律绿色，结果"热键冲突"这条报错看起来像成功提示。
 const msgTone = ref<'ok' | 'err'>('ok')
 const msgTimer = ref<ReturnType<typeof setTimeout> | null>(null)
+
+type CaptureType = 'app' | 'clipboard' | 'palette' | 'note' | 'screenshot' | 'ssh' | 'lock'
+// 录制只改本地 ref，落库只在「保存全部」。按热键分别记脏：「恢复默认」是单项
+// 即时落库，只清那一项的脏标记，两种语义不能混；关窗时由父组件据此拦截。
+const dirtyTypes = ref<CaptureType[]>([])
+function markDirty(type: CaptureType) {
+  if (!dirtyTypes.value.includes(type)) dirtyTypes.value = [...dirtyTypes.value, type]
+}
+function clearDirty(type: CaptureType) {
+  dirtyTypes.value = dirtyTypes.value.filter((x) => x !== type)
+}
+const hasUnsaved = computed(() => dirtyTypes.value.length > 0)
 
 function clearMsgTimer() {
   if (msgTimer.value !== null) {
@@ -123,6 +135,7 @@ function onGlobalKeyDown(e: KeyboardEvent) {
   // 都会被当成「录制快捷键」写进配置。必须短路。
   if (isAppLocked()) return
   if (!capturing.value) return
+  const type = capturing.value
 
   // Escape 只取消捕获，不关闭页面（不透传到 SettingsModal）
   if (e.code === 'Escape' || e.key === 'Escape') {
@@ -137,26 +150,35 @@ function onGlobalKeyDown(e: KeyboardEvent) {
   e.stopPropagation()
 
   const vk = toVK(e)
-  if (!vk) return
+  if (!vk) {
+    // 标点等不支持的键必须收尾：startCapture 已 SuspendHotkeys，直接 return
+    // 会让捕获态一直挂着、全局热键一直挂起，之后每次按键都被这里吞掉。
+    // 与上面的 Escape 分支同样退出捕获 + 恢复热键，再提示换键。
+    capturing.value = null
+    ResumeHotkeys()
+    toast.error(t('hotkeyUnsupportedKey'))
+    return
+  }
 
   const mods = (e.ctrlKey ? 2 : 0) | (e.altKey ? 1 : 0) | (e.shiftKey ? 4 : 0) | (e.metaKey ? 8 : 0)
   if ([0x10, 0x11, 0x12, 0x5B, 0x5C].includes(vk)) return
 
-  if (capturing.value === 'app') {
+  if (type === 'app') {
     currentVk.value = vk; currentModifiers.value = mods; currentLabel.value = toLabel(mods, vk)
-  } else if (capturing.value === 'clipboard') {
+  } else if (type === 'clipboard') {
     clipVk.value = vk; clipModifiers.value = mods; clipLabel.value = toLabel(mods, vk)
-  } else if (capturing.value === 'palette') {
+  } else if (type === 'palette') {
     paletteVk.value = vk; paletteModifiers.value = mods; paletteLabel.value = toLabel(mods, vk)
-  } else if (capturing.value === 'note') {
+  } else if (type === 'note') {
     noteVk.value = vk; noteModifiers.value = mods; noteLabel.value = toLabel(mods, vk)
-  } else if (capturing.value === 'screenshot') {
+  } else if (type === 'screenshot') {
     shotVk.value = vk; shotModifiers.value = mods; shotLabel.value = toLabel(mods, vk)
-  } else if (capturing.value === 'ssh') {
+  } else if (type === 'ssh') {
     sshVk.value = vk; sshModifiers.value = mods; sshLabel.value = toLabel(mods, vk)
-  } else if (capturing.value === 'lock') {
+  } else if (type === 'lock') {
     lockVk.value = vk; lockModifiers.value = mods; lockLabel.value = toLabel(mods, vk)
   }
+  markDirty(type)
   capturing.value = null
   ResumeHotkeys()
 }
@@ -246,6 +268,7 @@ async function saveAll() {
     unwrap(await SetLockHotkeyConfig(lockModifiers.value, lockVk.value))
     // 重新注册全局快捷键（含调色板/笔记/SSH 窗口），使新配置立即生效。
     await ResumeHotkeys()
+    dirtyTypes.value = []
     setMsgAndClear(t('hotkeySaved'), 2000)
   } catch (e) {
     msgTone.value = 'err'
@@ -256,37 +279,37 @@ async function saveAll() {
 
 async function resetAppDefault() {
   currentModifiers.value = 2; currentVk.value = 32; currentLabel.value = 'Ctrl+Space'
-  try { unwrap(await SetHotkeyConfig(2, 32)); await ResumeHotkeys(); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
+  try { unwrap(await SetHotkeyConfig(2, 32)); await ResumeHotkeys(); clearDirty('app'); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
 }
 
 async function resetClipDefault() {
   clipModifiers.value = 2; clipVk.value = 0xC0; clipLabel.value = 'Ctrl+`'
-  try { unwrap(await SetClipboardHotkeyConfig(2, 0xC0)); await ResumeHotkeys(); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
+  try { unwrap(await SetClipboardHotkeyConfig(2, 0xC0)); await ResumeHotkeys(); clearDirty('clipboard'); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
 }
 
 async function resetPaletteDefault() {
   paletteModifiers.value = 2; paletteVk.value = 0x4B; paletteLabel.value = 'Ctrl+K'
-  try { unwrap(await SetPaletteHotkeyConfig(2, 0x4B)); await ResumeHotkeys(); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
+  try { unwrap(await SetPaletteHotkeyConfig(2, 0x4B)); await ResumeHotkeys(); clearDirty('palette'); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
 }
 
 async function resetNoteDefault() {
   noteModifiers.value = 3; noteVk.value = 0x4E; noteLabel.value = 'Ctrl+Alt+N'
-  try { unwrap(await SetNoteHotkeyConfig(3, 0x4E)); await ResumeHotkeys(); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
+  try { unwrap(await SetNoteHotkeyConfig(3, 0x4E)); await ResumeHotkeys(); clearDirty('note'); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
 }
 
 async function resetSshDefault() {
   sshModifiers.value = 3; sshVk.value = 0x53; sshLabel.value = 'Ctrl+Alt+S'
-  try { unwrap(await SetSshHotkeyConfig(3, 0x53)); await ResumeHotkeys(); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
+  try { unwrap(await SetSshHotkeyConfig(3, 0x53)); await ResumeHotkeys(); clearDirty('ssh'); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
 }
 
 async function resetLockDefault() {
   lockModifiers.value = 3; lockVk.value = 0x4C; lockLabel.value = 'Ctrl+Alt+L'
-  try { unwrap(await SetLockHotkeyConfig(3, 0x4C)); await ResumeHotkeys(); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
+  try { unwrap(await SetLockHotkeyConfig(3, 0x4C)); await ResumeHotkeys(); clearDirty('lock'); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
 }
 
 async function resetScreenshotDefault() {
   shotModifiers.value = 0; shotVk.value = 0x70; shotLabel.value = 'F1'
-  try { unwrap(await SetScreenshotHotkeyConfig(0, 0x70)); await ResumeHotkeys(); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
+  try { unwrap(await SetScreenshotHotkeyConfig(0, 0x70)); await ResumeHotkeys(); clearDirty('screenshot'); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
 }
 
 function isDefault(type: 'app' | 'clipboard' | 'palette' | 'note' | 'screenshot' | 'ssh' | 'lock'): boolean {
@@ -302,8 +325,15 @@ function isDefault(type: 'app' | 'clipboard' | 'palette' | 'note' | 'screenshot'
   return false
 }
 
+// 关窗 / 离开本页时由父组件调用：无未保存改动直接放行，有则弹确认。
+// 卸载本身没法拦，所以真正的拦截点在 SettingsModal 的 close/selectMenu。
+async function confirmDiscard(): Promise<boolean> {
+  if (!hasUnsaved.value) return true
+  return toast.confirm(t('hotkeyUnsavedConfirm'))
+}
+
 // 暴露 capturing 状态给父组件（SettingsModal）
-defineExpose({ capturing })
+defineExpose({ capturing, confirmDiscard })
 </script>
 
 <template>
@@ -427,6 +457,13 @@ defineExpose({ capturing })
     <p class="hk-tip">
       <Keyboard :size="14" class="tip-icon" />
       {{ t('hotkeyTip') }}
+    </p>
+
+    <!-- 后端注册失败时只会在内存里回退，不会改写库里的配置；此页读的是库，
+         所以显示值可能与真正生效的键不一致，必须明确告知以托盘为准。 -->
+    <p class="hk-tip hk-tip-fallback">
+      <Keyboard :size="14" class="tip-icon" />
+      {{ t('hotkeyFallbackHint') }}
     </p>
 
     <CheatSheetModal :visible="showCheatSheet" :show-modify="false" @close="showCheatSheet = false" />
@@ -554,4 +591,6 @@ defineExpose({ capturing })
   line-height: 1.6;
 }
 .tip-icon { flex-shrink: 0; margin-top: 1px; }
+/* 回退提示：与普通说明区分，颜色用 warning 语义色提醒「显示值未必等于生效值」 */
+.hk-tip-fallback { margin-top: var(--space-2); color: var(--color-warning-ink); }
 </style>

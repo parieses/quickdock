@@ -112,7 +112,12 @@ function handleSceneClick(sceneId: string) {
 
 async function handleCreateScene(values: Record<string, string>) {
   try {
-    await store.addScene(values.name, values.type)
+    await store.addScene(
+      values.name,
+      values.type,
+      values.groupName,
+      values.noSearch === '1' ? 1 : 0,
+    )
     showSceneDialog.value = false
   } catch (e) {
     toast.error(t('createFailed') + ': ' + getErrorMessage(e))
@@ -177,6 +182,10 @@ function openCreate() {
     <!-- 场景列表：按 groupName 分组折叠；无分组时退化为单层列表（仍可拖拽排序） -->
     <nav class="qd-panel-body">
       <template v-if="displayScenes.length">
+        <!-- 分组态下跨组拖拽无意义被禁用：给出可见原因，别让人以为是拖不动的 bug -->
+        <p v-if="hasGroups && !store.hasSearch" class="qd-group-drag-hint">
+          {{ t('sceneGroupNoDragChange') }}
+        </p>
         <template v-for="grp in groupedScenes" :key="grp.name || 'ungrouped'">
           <div v-key-click
             v-if="hasGroups"
@@ -295,5 +304,13 @@ function openCreate() {
 }
 .qd-group-count { font-size: var(--text-2xs); opacity: 0.65; }
 .qd-group-list { list-style: none; margin: 0; padding: 0; }
+/* 分组态拖拽禁用的行内说明：小字弱化，但始终可见 */
+.qd-group-drag-hint {
+  margin: 0;
+  padding: 4px 10px;
+  color: var(--color-text-muted);
+  font-size: var(--text-2xs);
+  line-height: 1.5;
+}
 
 </style>

@@ -112,7 +112,13 @@ const cardEl = ref<HTMLElement | null>(null)
 // 换一条待审（或 rememberable 变了导致项数变化）时收起高亮，否则可能指向一个不存在的项
 watch(
   () => [props.call.id, opts.value.length],
-  () => { active.value = 0 },
+  () => {
+    active.value = 0
+    // 新的一条待审出现时把焦点收回卡片：用户可能刚才点过别处，
+    // 那时数字键不该再生效（见 onKey 的 contained 判定）。
+    // 但用户正在文本输入处打字时不抢：焦点被拽走比「键盘不生效」更糟。
+    if (!inEditable(document.activeElement)) cardEl.value?.focus()
+  },
 )
 
 function runAt(i: number) {
@@ -120,17 +126,35 @@ function runAt(i: number) {
   if (o) o.run()
 }
 
+/** 焦点落在文本输入处（input/textarea/contenteditable）时绝不接管按键：
+ *  用户正在打字，数字键是内容不是选择。 */
+function inEditable(el: EventTarget | null): boolean {
+  const t = el as HTMLElement | null
+  if (!t) return false
+  const tag = (t.tagName || '').toLowerCase()
+  return tag === 'input' || tag === 'textarea' || t.isContentEditable
+}
+
 /**
  * 数字键 1/2/3 直选、上下移动、回车确认。
  *
- * 只在「焦点不在输入控件里」时接管：审批期间主输入框是 disabled 的，但侧栏搜索框、
- * 设置页输入框仍可能被点到，那里敲数字不能变成「允许执行」。
+ * 接管要同时满足三道闸：① 审批条真实可见（组件虽随待审 v-if 挂载，
+ * 但仍要防父级 v-show / 动画中间态下响应）；② 有可选项；③ 焦点就在这张
+ * 卡片里且不在任何文本输入处。原来只排除 input/textarea/contentEditable，
+ * 结果焦点在侧栏、设置页甚至别的主按钮上时，按 1 会直接把命令批准执行、
+ * ↑↓ 被 preventDefault 吃掉——一次误触就是一次写盘/执行。卡片自己可聚焦
+ * （tabindex），出现时抢到焦点，所以「键盘能用」与「别处不受影响」两者兼得。
  */
 function onKey(e: KeyboardEvent) {
+  const card = cardEl.value
+  if (!card || !card.isConnected || card.getClientRects().length === 0) return
+  if (!opts.value.length) return
+  // 打字中的输入框完全放行，连 preventDefault 都不给它
+  if (inEditable(e.target)) return
+  if (!card.contains(document.activeElement)) return
+
   const el = document.activeElement as HTMLElement | null
   const tag = (el?.tagName || '').toLowerCase()
-  // 真·文本输入处一律不接管，否则在别处打字会变成「批准」
-  if (tag === 'input' || tag === 'textarea' || el?.isContentEditable) return
 
   const n = Number(e.key)
   if (Number.isInteger(n) && n >= 1 && n <= opts.value.length) {
@@ -157,14 +181,14 @@ function onKey(e: KeyboardEvent) {
 onMounted(() => {
   window.addEventListener('keydown', onKey)
   // 抢焦点做两件事：① Tab 能从卡片开始走；② 不抢的话焦点可能停在别处输入框，
-  // 那时数字键会被我们跳掉，卡片看起来「键盘没反应」。
-  cardEl.value?.focus()
+  // 那时数字键会被我们跳掉，卡片看起来「键盘没反应」。打字中不抢（见 watch）。
+  if (!inEditable(document.activeElement)) cardEl.value?.focus()
 })
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <template>
-  <div ref="cardEl" class="ai-approve-card" tabindex="-1">
+  <div ref="cardEl" class="ai-approve-card" tabindex="0">
     <div class="ai-approve-head">
       <div class="ai-approve-title">
         {{ t('aiApprovalAskTitle', { verb: toolVerb(call.name) }) }}

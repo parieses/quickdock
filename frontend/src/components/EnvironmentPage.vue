@@ -1327,14 +1327,37 @@ async function load() {
 // 刷新要重新探测每个运行时的版本/服务状态，几十次 IPC，不是瞬间完成 ——
 // 期间按钮必须转起来，否则用户会连点好几下。
 const refreshing = ref(false)
+// EnvRefresh 只是「已开始重扫」，真正的完成信号是 quickdock:env:refreshed 事件。
+// 之前 await 一返回就收转圈，界面立刻停止转动但读的还是旧缓存 ——
+// 等于告诉用户「刷完了」，其实什么都没变。
+const REFRESH_TIMEOUT_MS = 30000
+let refreshSettled: (() => void) | null = null
+let refreshTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 事件到达（或超时兜底）时放行等待中的刷新。非刷新期间调用是空操作。 */
+function settleRefreshWait() {
+  if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null }
+  const done = refreshSettled
+  refreshSettled = null
+  done?.()
+}
+
 async function refresh() {
   if (refreshing.value) return
   refreshing.value = true
   try {
+    // 先挂等待再触发：重扫很快时事件可能先于 EnvRefresh 返回
+    const done = new Promise<void>((resolve) => {
+      refreshSettled = () => resolve()
+      // 兜底：事件丢了（后端异常、通道未就绪）也不能让按钮永远转下去
+      refreshTimer = setTimeout(settleRefreshWait, REFRESH_TIMEOUT_MS)
+    })
     unwrap(await EnvRefresh())
+    await done
   } catch (e: any) {
     reportError(e, 'EnvironmentPage.refresh')
   } finally {
+    settleRefreshWait()
     refreshing.value = false
   }
 }
@@ -2087,8 +2110,9 @@ onMounted(() => {
   ensureCertLoaded()                   // 若初始选中即 mkcert，预载证书区块状态
   document.addEventListener('click', onDocClick)
   off = Events.On('quickdock:env:progress', onProgress)
-  // 后台重扫完成（启动扫描 / 手动刷新按钮 / 安装完成后）→ 重新读取持久化缓存
-  offRefreshed = Events.On('quickdock:env:refreshed', () => { load(); ensureCertLoaded(); statusPoller.requestNow(); refreshOllamaPanel() })
+  // 后台重扫完成（启动扫描 / 手动刷新按钮 / 安装完成后）→ 重新读取持久化缓存。
+  // 也要放行手动刷新那个还在转的按钮：转圈的生命周期跟着数据走，而不是 EnvRefresh 返回。
+  offRefreshed = Events.On('quickdock:env:refreshed', () => { settleRefreshWait(); load(); ensureCertLoaded(); statusPoller.requestNow(); refreshOllamaPanel() })
   offOllamaPull = Events.On('quickdock:env:ollama:pull', onOllamaPull)
   // 源体检：逐条结果 + 结束汇总（异步，避免长调用把界面卡住）
   offSourceCheck = Events.On('quickdock:env:sourcecheck', onSourceCheckEvent)
@@ -2133,6 +2157,8 @@ watch(() => pendingTarget.value, (p) => {
 }, { immediate: true })
 onUnmounted(() => {
   document.removeEventListener('click', onDocClick)
+  // 卸载时放行还在等事件的刷新，顺带清掉超时兜底定时器
+  settleRefreshWait()
   if (off) off()
   if (offRefreshed) offRefreshed()
   if (offOllamaPull) offOllamaPull()
@@ -3297,7 +3323,8 @@ const dialogCtx = reactive({
           <!-- 多版本：主行只留「选版本 + 安装」。镜像源 / 刷新列表 / 自定义源收进右侧
                高级选项——四件控件平铺一行时，窄窗换行会让安装按钮掉到第二排，
                与版本输入失去对应关系。 -->
-          <div v-if="!selected.singleVersion" class="install-main">
+          <template v-if="!selected.singleVersion">
+          <div class="install-main">
             <!-- 版本号输入 + 可选列表 -->
             <div class="install-input-wrap">
               <input
@@ -3358,6 +3385,13 @@ const dialogCtx = reactive({
               @click="install(selected)"
             >{{ s.installing ? t('installing') : t('install') }}</button>
           </div>
+          <!-- 版本列表拉取失败不该只藏在默认折叠的下拉里：输入旁常驻失败原因 + 重试。 -->
+          <div v-if="s.loadError" class="version-load-error-inline">
+            <span class="version-load-error-reason">{{ t('fetchFailed') }}: {{ s.loadError }}</span>
+            <button class="link-btn" :disabled="s.fetching" :title="t('retryLoadVersions')"
+                    @click="loadAvailable(selected.id)">{{ s.fetching ? t('loading') : t('retry') }}</button>
+          </div>
+          </template>
 
           <!-- 高级选项：镜像源 + 重新拉取 + 自定义模板 + 该运行时的镜像加速开关 -->
           <div v-if="!selected.singleVersion && s.advOpen" class="install-adv">
@@ -4106,6 +4140,12 @@ const dialogCtx = reactive({
 /* 安装区主行：输入框吃满，安装按钮与齿轮贴右 */
 .install-main { display: flex; align-items: center; gap: var(--space-4); }
 .install-main .install-input-wrap { flex: 1; min-width: 0; }
+/* 版本拉取失败的常驻提示：默认折叠时不点开也能看到原因和重试入口。 */
+.version-load-error-inline {
+  display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap;
+  margin-top: var(--space-2); font-size: var(--text-xs); color: var(--color-danger-ink);
+}
+.version-load-error-reason { min-width: 0; overflow-wrap: anywhere; }
 .adv-toggle {
   position: relative; flex: none; width: 32px; height: 32px; padding: 0;
   display: inline-flex; align-items: center; justify-content: center;

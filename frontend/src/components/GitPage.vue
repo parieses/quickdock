@@ -39,6 +39,7 @@ import { getErrorMessage } from '../utils/error'
 import { removeStored, writeStored } from '../utils/storage'
 import { logErr } from '../utils/logger'
 import { useToast } from '../composables/useToast'
+import { usePollScheduler } from '../composables/usePollScheduler'
 import { useGitClone } from '../composables/useGitClone'
 import { navigateTo, pendingTarget } from '../composables/bridge'
 import ConfirmDialog from './ConfirmDialog.vue'
@@ -135,6 +136,11 @@ const loading = ref(false)
 const busy = ref('')      // 正在跑的网络/切换动作（按钮转圈用）
 const checkoutName = ref('') // 正在切换的分支名：只让被点的那一行转圈
 const error = ref('')
+// 定时同步（每 5 分钟一次 fetch）失败态。失败时 ahead/behind 仍是上一次的快照，
+// 数字本身看不出「这是旧的」——断网几小时后工具栏还挂着 5 分钟前的读数，
+// 用户会当成最新。所以要在读数旁标明失败 + 上次成功时间，并留一个手动重试。
+const syncFailed = ref(false)
+const lastSyncAt = ref(0)
 const selectedFile = ref('')  // '' = 全部文件
 
 // ---- 工作区（待提交）----
@@ -144,6 +150,32 @@ const worktreeMode = ref(true)
 const worktree = ref<WorkingTree | null>(null)
 const worktreeDiff = ref('')
 const commitMsg = ref('')
+// ---- 提交信息草稿：Git 有意不进 KeepAlive，切走即卸载，commitMsg 会跟着丢。
+// 按仓库路径存 localStorage，切回来 / 切仓库时把「还没提交完的那句话」还给同一个仓库。
+// draftPath 记录当前 commitMsg 归属的仓库，切仓库时先按旧路径落盘，避免用新路径覆盖。
+const COMMIT_DRAFT_PREFIX = 'qd.git.commitDraft.'
+function commitDraftKey(path: string) { return path ? COMMIT_DRAFT_PREFIX + path : '' }
+let draftPath = ''
+function saveCommitDraft() {
+  const key = commitDraftKey(draftPath)
+  if (!key) return
+  if (commitMsg.value) writeStored(key, commitMsg.value)
+  else removeStored(key)
+}
+function loadCommitDraft(path: string): string {
+  const key = commitDraftKey(path)
+  if (!key) return ''
+  try { return localStorage.getItem(key) || '' } catch { return '' }
+}
+watch(activePath, (path) => {
+  saveCommitDraft()            // 此刻 draftPath 仍是旧仓库：先把旧草稿落盘
+  draftPath = path
+  // 换仓库：上一个仓库的同步失败标记与时间不属于新仓库，一并清掉
+  syncFailed.value = false
+  lastSyncAt.value = 0
+  commitMsg.value = loadCommitDraft(path)
+}, { flush: 'sync' })
+watch(commitMsg, () => saveCommitDraft(), { flush: 'sync' })
 const aiWriting = ref(false)
 const committing = ref(false)
 // amend：把暂存区改动并入上一次提交（信息留空 = 保留原信息）
@@ -966,11 +998,15 @@ function doCommit() {
 }
 
 async function performCommit() {
+  // 提交是针对发起时的仓库：期间若切了仓库，不能把新仓库的输入框和草稿一起清掉
+  const committedPath = activePath.value
+  const committedMsg = commitMsg.value
   committing.value = true
   try {
     if (amendMode.value) {
-      const r = unwrap<{ hash: string }>(await GitCommitAmend(activePath.value, commitMsg.value))
-      commitMsg.value = ''
+      const r = unwrap<{ hash: string }>(await GitCommitAmend(committedPath, committedMsg))
+      if (draftPath === committedPath) commitMsg.value = ''
+      removeStored(commitDraftKey(committedPath))
       amendMode.value = false
       await loadRepo(true)
       toast.success(t('git_amend_done', { h: r?.hash || '' }))
@@ -978,8 +1014,9 @@ async function performCommit() {
       const target = commits.value.find(c => c.hash.startsWith(r?.hash || '\x00'))
       if (target) void selectCommit(target)
     } else {
-      const r = unwrap<{ hash: string }>(await GitCommit(activePath.value, commitMsg.value, false))
-      commitMsg.value = ''
+      const r = unwrap<{ hash: string }>(await GitCommit(committedPath, committedMsg, false))
+      if (draftPath === committedPath) commitMsg.value = ''
+      removeStored(commitDraftKey(committedPath))
       await loadRepo(true)
       toast.success(t('git_committed', { h: r?.hash || '' }))
       // 提交完自动回到历史并选中新提交：刚做完的事应该看得见结果
@@ -1058,6 +1095,9 @@ async function doFetch() {
   try {
     unwrap(await GitFetch(activePath.value))
     await holdSpin(startedAt)
+    // 手动 fetch 成功同样刷新了远端 refs：失败标记要跟着撤销
+    syncFailed.value = false
+    lastSyncAt.value = Date.now()
     toast.success(t('git_fetched'))
     await loadRepo(true)
   } catch (e) {
@@ -1066,6 +1106,47 @@ async function doFetch() {
   } finally {
     busy.value = ''
   }
+}
+
+// 远端状态定时同步：ahead/behind 是本地拿 refs/remotes/* 比出来的，不 fetch 就是旧快照，
+// 远端推了新提交用户自己也看不到。每 5 分钟静默 fetch 一次。
+// 只刷新状态和分支：fetch 不改 HEAD，提交列表 / diff 不会变，没必要重拉 200 条日志。
+const REMOTE_SYNC_INTERVAL = 5 * 60 * 1000
+/** 「上次同步 09:12」：给绝对时刻而不是「x 分钟前」——相对时间不重新渲染就会骗人。 */
+const lastSyncLabel = computed(() => {
+  if (!lastSyncAt.value) return ''
+  const d = new Date(lastSyncAt.value)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+})
+
+async function syncRemote() {
+  const path = activePath.value
+  if (!path || gitMissing.value || busy.value || loading.value) return
+  try {
+    unwrap(await GitFetch(path))
+    if (path !== activePath.value) return
+    const [st, br] = await Promise.all([GitRepoStatus(path), GitBranches(path)])
+    if (path !== activePath.value) return
+    const nextStatus = unwrap<RepoStatus>(st)
+    const nextBranches = unwrap<BranchSet>(br)
+    if (nextStatus) status.value = nextStatus
+    if (nextBranches) branches.value = nextBranches
+    // 只有真的拿到新读数才算同步成功：fetch 成功但状态查询失败时数字仍是旧的
+    syncFailed.value = false
+    lastSyncAt.value = Date.now()
+  } catch (e) {
+    // 后台同步失败（离线 / 无权限）是常态：只记日志，不弹 toast 打断用户；
+    // 但失败事实要落到工具栏上（见 syncFailed），否则读数会冒充「最新」。
+    logErr('git.autoFetch', e)
+    if (path === activePath.value) syncFailed.value = true
+  }
+}
+const remoteSync = usePollScheduler(syncRemote, { interval: REMOTE_SYNC_INTERVAL })
+
+/** 手动重试定时同步：复用同一条链路，成败都只体现在工具栏，不弹 toast。 */
+function retrySync() {
+  if (busy.value || loading.value) return
+  void remoteSync.runNow()
 }
 
 async function doPull() {
@@ -1082,7 +1163,15 @@ async function doPull() {
     await loadRepo(true)
   } catch (e) {
     await holdSpin(startedAt)
-    reportError(e, 'git.pull')
+    // Pull 可能以「合并冲突」告终：仓库停在合并中，只把 git 的 stderr 甩给用户，
+    // 他不知道接下来该提交还是该退出。冲突时追加右键 Merge 用的那句自救指引
+    // （解决冲突后提交 / git merge --abort），网络类失败不追加，避免噪音。
+    const msg = getErrorMessage(e) || ''
+    if (/conflict|automatic merge failed/i.test(msg)) {
+      reportError(e, 'git.pull', { message: `${msg} ${t('git_ctx_merge_detail')}` })
+    } else {
+      reportError(e, 'git.pull')
+    }
   } finally {
     busy.value = ''
   }
@@ -2417,6 +2506,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
 onMounted(async () => {
   if (PREVIEW) { seedPreview(); return }
+  // 调度器要在挂载时同步启动：若等两次 await 后再 start，期间切走页面会让
+  // onUnmounted 的 stop() 先跑，随后这次 start() 就留下一个无主定时器。
+  remoteSync.start()
   // 环境探测与仓库清单并行：两件事互不依赖，串行会让空面板多空 200ms
   await Promise.all([loadRepos(), checkGitEnv()])
   await loadRepo()
@@ -2614,6 +2706,29 @@ const dialogCtx = reactive({
         <span class="bar-repo">{{ activeRepo?.name || t('git_no_repo') }}</span>
         <span v-if="activeRepo" class="bar-path" :title="activePath">{{ activePath }}</span>
         <span v-if="changeCount" class="bar-dirty">{{ t('git_changes', { n: changeCount }) }}</span>
+        <!-- 与远端对比的常驻读数：按钮上的箭头数字太像装饰，这里把「待拉取 / 待推送」
+             写成明确文案，fetch 后由定时同步静默更新。 -->
+        <span v-if="status" class="bar-sync" :class="{ 'is-stale': syncFailed }" :title="t('git_sync_tip')">
+          <span :class="['sync-item', { 'has-behind': status.behind }]">
+            <ArrowDown :size="10" />{{ t('git_pending_behind', { n: status.behind }) }}
+          </span>
+          <span :class="['sync-item', { 'has-ahead': status.ahead }]">
+            <ArrowUp :size="10" />{{ t('git_pending_ahead', { n: status.ahead }) }}
+          </span>
+        </span>
+        <!-- 定时同步失败：读数还是旧快照，必须就地标出来并提供重试（不弹 toast）。 -->
+        <button
+          v-if="syncFailed"
+          class="bar-sync-fail"
+          type="button"
+          :disabled="!!busy || loading"
+          :title="t('git_sync_retry_tip')"
+          @click="retrySync"
+        >
+          <AlertTriangle :size="10" />
+          <span>{{ lastSyncLabel ? t('git_sync_failed_last', { time: lastSyncLabel }) : t('git_sync_failed') }}</span>
+          <RefreshCw :size="10" />
+        </button>
       </div>
       <!-- 按 .qd-page-header 的动作规则收成两段：一组次要动作 + 1 个主按钮，
            中间一条短竖线。原来 7 个同级 ghost 平铺，看不出哪个是主操作。 -->
@@ -3307,6 +3422,30 @@ const dialogCtx = reactive({
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
 .bar-dirty { font-size: var(--text-xs); color: var(--color-warning-ink); flex-shrink: 0; }
+/* 与远端的对比读数：0 时用弱色维持「已检查过」的存在感，非 0 用警示 / 强调色。 */
+.bar-sync {
+  display: inline-flex; align-items: center; gap: var(--space-3); flex-shrink: 0;
+  font-size: var(--text-xs); color: var(--color-text-muted);
+}
+.sync-item { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.sync-item.has-behind { color: var(--color-warning-ink); }
+.sync-item.has-ahead { color: var(--color-accent-ink); }
+/* 同步失败时读数降一档：不是隐藏，而是让人先看到「这是旧的」再从旁边取数 */
+.bar-sync.is-stale { opacity: 0.6; }
+.bar-sync-fail {
+  display: inline-flex; align-items: center; gap: var(--space-2);
+  flex-shrink: 0;
+  height: 20px; padding: 0 var(--space-4);
+  font-family: inherit; font-size: var(--text-2xs); line-height: 1;
+  color: var(--color-warning-ink);
+  background: var(--color-warning-bg);
+  border: 1px solid var(--color-warning-border);
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.bar-sync-fail:hover:not(:disabled) { border-color: var(--color-warning-ink); }
+.bar-sync-fail:disabled { opacity: 0.5; cursor: default; }
 .bar-actions { display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; }
 .bar-actions .qd-btn { height: 26px; }
 .qd-btn-ghost.on { background: var(--color-bg-hover); color: var(--color-text-primary); }

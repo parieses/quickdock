@@ -52,6 +52,8 @@ const search = ref('')
 // 用它动态生成类型标签，新增 kind 不必再改前端硬编码列表。
 const backendKinds = ref<string[]>([])
 const loading = ref(false)
+// 拉取失败：与「真的没有通知」分开，失败时给出就地错误 + 重试
+const loadFailed = ref(false)
 /** 写操作防连点：markAll / clearAll / removeOne / 标已读共用一个闸，
     避免同一条通知被并发写、或清空与标记已读互相踩。 */
 const busy = ref(false)
@@ -119,8 +121,11 @@ async function load() {
     ])
     items.value = unwrap<{ items: NotifyItem[] }>(list)?.items || []
     unread.value = unwrap<number>(n) || 0
-  } catch {
-    // 通知列表不是业务闭环的一环：DB 未就绪时安静地留空，不弹错误
+    loadFailed.value = false
+  } catch (e) {
+    // 拉取失败不能渲染成「暂无通知」：标记失败、保留旧数据并提示原因。
+    loadFailed.value = true
+    reportError(e, 'notify.load')
   } finally {
     loading.value = false
   }
@@ -232,7 +237,11 @@ async function activate(n: NotifyItem) {
     }
     close()
     const dest = resolveTarget(n)
-    if (!dest) return
+    if (!dest) {
+      // 没有可跳转的目标：条目已在上面标记已读，明确告诉用户，避免「点了没反应」。
+      toast.success(t('ncNoTarget'))
+      return
+    }
     if ('settingsPage' in dest) { emit('open-settings', dest.settingsPage); return }
     // 待办页已有 pendingOpenTodoId 深链（滚动 + 高亮），复用它能真正落到那一条；
     // 其余页统一用 bridge 的 navigateTo 把 refId 挂到 pendingTarget，目标页 watch 取走。
@@ -386,13 +395,23 @@ watch(open, (v) => { if (v) void nextTick(placePanel) })
         />
 
         <div class="nc-list">
-          <button
+          <!-- 拉取失败但还有旧数据时给个就地提示；列表整体为空时由下面的空态承载错误 + 重试。 -->
+          <div v-if="loadFailed && shown.length" class="nc-load-error">
+            <span>{{ t('loadFailed') }}</span>
+            <button class="qd-btn qd-btn-sm" type="button" @click="load()">{{ t('retry') }}</button>
+          </div>
+          <!-- 行本身若也是 <button>，里面再放删除按钮就是嵌套交互元素（语义非法）。
+               因此行改成 role=button 的 div，保留键盘激活；删除改成真正的 button，Tab 可达。 -->
+          <div
             v-for="n in shown"
             :key="n.id"
             class="nc-item"
-            :class="[`lv-${n.level}`, { unread: !n.read }]"
-            :disabled="busy"
+            :class="[`lv-${n.level}`, { unread: !n.read, busy }]"
+            role="button"
+            tabindex="0"
             @click="activate(n)"
+            @keydown.enter.self="activate(n)"
+            @keydown.space.self.prevent="activate(n)"
           >
             <span class="nc-item-bar" />
             <span class="nc-item-main">
@@ -404,16 +423,19 @@ watch(open, (v) => { if (v) void nextTick(placePanel) })
               <span class="nc-item-title">{{ n.title }}</span>
               <span v-if="n.body" class="nc-item-body">{{ n.body }}</span>
             </span>
-            <span
+            <button
               class="nc-del"
+              type="button"
               :title="t('ncDelete')"
+              :aria-label="t('ncDelete')"
               @click.stop="removeOne(n)"
-            ><X :size="12" /></span>
-          </button>
+            ><X :size="12" /></button>
+          </div>
 
           <div v-if="!shown.length" class="nc-empty qd-empty">
             <BellOff :size="22" />
-            <span>{{ emptyText }}</span>
+            <span>{{ loadFailed ? t('loadFailed') : emptyText }}</span>
+            <button v-if="loadFailed" class="qd-btn qd-btn-sm" type="button" @click="load()">{{ t('retry') }}</button>
           </div>
         </div>
       </div>
@@ -525,6 +547,8 @@ watch(open, (v) => { if (v) void nextTick(placePanel) })
   transition: background var(--transition-fast);
 }
 .nc-item:hover { background: var(--color-bg-hover); }
+.nc-item:focus-visible { background: var(--color-bg-hover); outline: 1px solid var(--color-border-focus); outline-offset: -1px; }
+.nc-item.busy { cursor: default; }
 /* 未读用「左侧竖条 + 标题加重」，不用整行底色：
    整行变色时一屏 8 条全是未读，看着像全是错误。 */
 .nc-item-bar {
@@ -562,12 +586,24 @@ watch(open, (v) => { if (v) void nextTick(placePanel) })
 .nc-del {
   flex-shrink: 0; align-self: center;
   display: inline-flex; align-items: center; justify-content: center;
-  width: 20px; height: 20px; border-radius: var(--radius-sm);
-  color: var(--color-text-muted); opacity: 0;
+  width: 20px; height: 20px; padding: 0; border: none; border-radius: var(--radius-sm);
+  background: transparent; color: var(--color-text-muted); font-family: inherit;
+  opacity: 0; cursor: pointer;
   transition: opacity var(--transition-fast), color var(--transition-fast);
 }
-.nc-item:hover .nc-del { opacity: 1; }
-.nc-del:hover { color: var(--color-danger-text); background: var(--color-danger-bg); }
+/* 键盘可达：hover 才显示会让 Tab 聚焦到一个看不见的按钮。 */
+.nc-item:hover .nc-del,
+.nc-del:focus-visible { opacity: 1; }
+.nc-del:hover,
+.nc-del:focus-visible { color: var(--color-danger-text); background: var(--color-danger-bg); }
+
+.nc-load-error {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+  margin-bottom: var(--space-2); padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-danger-border); border-radius: var(--radius-sm);
+  background: var(--color-danger-bg); color: var(--color-danger-ink);
+  font-size: var(--text-xs);
+}
 
 .nc-empty {
   display: flex; flex-direction: column; align-items: center; gap: var(--space-4);

@@ -9,6 +9,7 @@
  */
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { Events } from '@wailsio/runtime'
 import { Image as ImageIcon, Link2, ArrowUp, Plus, Square, X } from '@lucide/vue'
 import type { AIConnector, AIHooksInfo, AIMentionItem, AIPrompt, AISkill } from '../types/ai'
 import type { PendingImage } from '../types'
@@ -116,6 +117,12 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
+// 没 Key 时输入框和发送键都是灰的：与落地页 AiHero 一样给一条自救入口。
+// 走全局 open-settings 事件通道（Sidebar / 命令面板同一条），落点就是模型/Key 配置页。
+function openAiSettings() {
+  try { Events.Emit('app:open-settings', 'ai:model') } catch { /* 主窗口未就绪时忽略 */ }
+}
+
 // 从 + 面板点技能后要把焦点还给输入框，否则光标停在面板按钮上，
 // 用户得先点一下输入框才能接着打正文。
 const inputEl = ref<InstanceType<typeof AiRichInput> | null>(null)
@@ -206,6 +213,12 @@ defineExpose({
          右边是权限 / 图片 / 链接 / 发送。 -->
     <div class="ai-input-bar">
       <div class="ai-input-bar-left">
+        <!-- 无 Key（含失效）：输入框和发送键全灰，这里给一条和落地页同款的自救入口 -->
+        <button
+          v-if="!props.hasKey"
+          class="qd-btn qd-btn-sm qd-btn-primary"
+          @click="openAiSettings"
+        >{{ t('aiGoSettings') }}</button>
         <!-- 运行中只收文字：技能要跟着一条新消息一起做上下文组装，图片要过闸门
              与落盘，两者都没法「插进已经跑起来的那一轮」。 -->
         <button

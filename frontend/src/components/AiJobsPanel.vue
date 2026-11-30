@@ -14,6 +14,7 @@ import { X } from '@lucide/vue'
 import { AIJobKill, AIJobLog, AIJobsList } from '../../bindings/quickdock/services/ai/aiservice'
 import { unwrap } from '../utils/api'
 import { useToast } from '../composables/useToast'
+import { reportError } from '../utils/reportError'
 
 /** 后端返回的一行（services/ai/ai_jobs.go 的 AIJobView）。 */
 interface AIJobView {
@@ -71,6 +72,8 @@ const STATUS_LABEL = computed<Record<string, string>>(() => ({
 }))
 
 let timer: ReturnType<typeof setInterval> | undefined
+/** 轮询连续失败次数：一旦失败就停轮询，别让后端挂掉时每 2.5s 刷一次错误。 */
+const pollFailures = ref(0)
 
 function stopPoll() {
   if (timer) {
@@ -84,7 +87,7 @@ function stopPoll() {
  * 全部结束后立刻停：面板开着不用也不该每 2.5 秒发一次请求。
  */
 function syncPoll() {
-  if (!props.open) {
+  if (!props.open || pollFailures.value > 0) {
     stopPoll()
     return
   }
@@ -98,7 +101,11 @@ function syncPoll() {
 async function load(fromPoll = false) {
   // 轮询路径不翻转 loading：面板开着且有任务运行时每 2.5s 翻一次
   // loading 会让条件渲染分支白白重渲染；只有手动刷新才需要转圈反馈。
-  if (!fromPoll) loading.value = true
+  if (!fromPoll) {
+    // 手动刷新/重试重新给轮询一次机会：轮询失败会把它置 1 并停掉定时器。
+    pollFailures.value = 0
+    loading.value = true
+  }
   try {
     const list = unwrap<AIJobView[]>(await AIJobsList(props.convId)) || []
     // 运行中的排最前：列表按开始时间倒序，昨天起的那个长跑任务会被今天跑完的
@@ -106,12 +113,24 @@ async function load(fromPoll = false) {
     jobs.value = list.slice().sort((a, b) => Number(b.running) - Number(a.running))
     errMsg.value = ''
   } catch (e: any) {
-    if (!fromPoll) errMsg.value = e?.message || String(e)
+    reportError(e, 'AiJobsPanel.load')
+    errMsg.value = t('loadFailed')
+    if (fromPoll) {
+      // 轮询也写就地错误提示，并停掉后续轮询：一次失败已经告诉用户了，
+      // 再每 2.5s 刷一遍只会更吵；手动重试会重新开启。
+      pollFailures.value++
+      stopPoll()
+    }
   } finally {
     if (!fromPoll) loading.value = false
     syncPoll()
     void scrollToFocus()
   }
+}
+
+/** 错误行的「重试」：手动重查并恢复轮询。 */
+function retryLoad() {
+  void load()
 }
 
 async function kill(j: AIJobView) {
@@ -276,7 +295,10 @@ onUnmounted(stopPoll)
       </div>
 
       <div v-if="!jobs.length && !loading" class="ai-jobs-empty qd-empty">{{ t('aiJobsEmpty') }}</div>
-      <div v-if="errMsg" class="ai-jobs-empty qd-empty is-err">{{ errMsg }}</div>
+      <div v-if="errMsg" class="ai-jobs-empty qd-empty is-err">
+        <span>{{ errMsg }}</span>
+        <button class="ai-jobs-retry" @click="retryLoad">{{ t('aiRetry') }}</button>
+      </div>
     </div>
 
     <p class="ai-jobs-hint">{{ t('aiJobsHint') }}</p>
@@ -523,6 +545,21 @@ onUnmounted(stopPoll)
 
 .ai-jobs-empty.is-err {
   color: var(--color-danger-ink);
+}
+
+.ai-jobs-retry {
+  margin-left: var(--space-3);
+  padding: 2px 10px;
+  border: 1px solid var(--color-danger);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-danger-ink);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.ai-jobs-retry:hover {
+  background: var(--color-danger);
+  color: var(--color-bg-primary);
 }
 
 .ai-jobs-hint {

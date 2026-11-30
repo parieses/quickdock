@@ -12,6 +12,7 @@ import QdSearchBox from './QdSearchBox.vue'
  * 队列位置、URI 编辑、文件勾选、任务级选项、Peers / 服务器 / 全局统计 / 全局选项。
  */
 import { ref, computed, watch, watchEffect, nextTick, onMounted, onUnmounted, toRaw } from 'vue'
+import { writeStored } from '../utils/storage'
 import { useI18n } from 'vue-i18n'
 import {
   Download, RefreshCw, Settings2, Search, X, Pause, Play, Trash2, Copy,
@@ -30,7 +31,7 @@ import type {
 } from '../composables/useDownloadTasks'
 import { useToast } from '../composables/useToast'
 import { useSaveAs } from '../composables/useSaveAs'
-import { navigateTo } from '../composables/bridge'
+import { navigateTo, pendingTarget } from '../composables/bridge'
 import { copyToClipboard } from '../utils/clipboard'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
@@ -48,7 +49,7 @@ const {
   pause, forcePause, resume, remove, forgetHistory, pauseMany, resumeMany, removeMany,
   pauseAll, resumeAll, purgeResults, changePosition, changeUri,
   detailOf, setTaskOption, setFileSelection, globalOptions, setGlobalOption,
-  engineInfo, shutdown, reveal, saveOptions, checkDisk, probeUrls, pickDir,
+  engineInfo, shutdown, reveal, saveOptions, checkDisk, probeUrls, pickDir, optsFor,
   scanImport, commitImport,
 } = useDownloadTasks()
 
@@ -441,7 +442,19 @@ let detailTimer: ReturnType<typeof setInterval> | null = null
 // ===== 分组 / 搜索 / 排序 / 选择 =====
 type FilterKey = 'all' | 'active' | 'waiting' | 'paused' | 'complete' | 'stopped'
 const filters: FilterKey[] = ['all', 'active', 'waiting', 'paused', 'complete', 'stopped']
-const filter = ref<FilterKey>('all')
+// 筛选偏好落 localStorage：与 Git/监控/笔记的持久化口径一致，重启不该回到「全部」。
+const DL_FILTER_KEY = 'qd.download.filter'
+function readDlFilter(): FilterKey {
+  try {
+    const v = localStorage.getItem(DL_FILTER_KEY)
+    if (v && (filters as string[]).includes(v)) return v as FilterKey
+  } catch {
+    /* 存储被禁用时回落默认 */
+  }
+  return 'all'
+}
+const filter = ref<FilterKey>(readDlFilter())
+watch(filter, (v) => writeStored(DL_FILTER_KEY, v))
 const query = ref('')
 const sortKey = ref('default')
 const sortDesc = ref(true)
@@ -580,6 +593,41 @@ function toggleCheck(gid: string) {
 function clearSelection() { selectedIds.value = new Set() }
 function closeDetail() { selectedId.value = '' }
 
+// ---- 通知中心深链定位 ----
+// 下载完成/失败通知把 gid 挂在 pendingTarget（page=download）；只切页不够，
+// 得选中那一条并滚到眼前。与 MonitorPage.focusMonitor 同一套做法。
+const flashGid = ref('')
+let flashGidTimer: number | null = null
+
+async function focusDownload(gid: string) {
+  // 目标可能先于任务快照到位（切页时 refreshTasks 还在路上）
+  let task = tasks.value.find((x) => x.gid === gid)
+  if (!task) { await refreshTasks(); task = tasks.value.find((x) => x.gid === gid) }
+  // 已清掉的任务 / 历史里也没有：静默忽略，不落到空白详情
+  if (!task) return
+  // 当前筛选 / 搜索会把目标藏在列表外，先放回可见集合
+  if (!inFilter(task, filter.value)) filter.value = 'all'
+  if (query.value) query.value = ''
+  selectedId.value = gid
+  await nextTick()
+  const el = document.querySelector<HTMLElement>(`[data-dl-gid="${gid.replace(/"/g, '\\"')}"]`)
+  if (!el) return
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  flashGid.value = gid
+  if (flashGidTimer) clearTimeout(flashGidTimer)
+  flashGidTimer = window.setTimeout(() => { flashGid.value = '' }, 1800)
+}
+
+function consumePendingTarget() {
+  const p = pendingTarget.value
+  if (!p || p.page !== 'download' || !p.target) return
+  const gid = p.target
+  // 取走即清空：否则下次正常进下载页会重复定位到旧任务
+  pendingTarget.value = null
+  void focusDownload(gid)
+}
+watch(pendingTarget, consumePendingTarget, { immediate: true })
+
 // ===== 展示辅助 =====
 function statusKey(s: string): string {
   const map: Record<string, string> = {
@@ -701,10 +749,10 @@ async function retryTask(task: DlTask) {
   }
   const u = (task.url || '').trim()
   if (!isSupportedUri(u)) { toast.error(t('dlRetryNoUrl')); return }
-  // DlTask 不保存添加时的 options（鉴权 / 请求头等）；DlAdd 虽支持 optsJSON 第三参，
-  // 但重试时拿不到原值。不改后端的前提下最小可行方案：重试前明确告知不保留高级选项。
-  toast.error(t('dlRetryOptsLost'))
-  await add(u, task.dir || '', '')
+  // 添加成功时 optsJSON 已按 URL 记在 useDownloadTasks 的 taskOpts 里，并回填到任务模型。
+  // 重试原样回传，鉴权 / 请求头 / 限速等高级选项不会丢；两个来源取其一，
+  // 覆盖「重试后快照已刷新」和「任务来自本地历史」两种情况。
+  await add(u, task.dir || '', task.options || optsFor(u))
 }
 
 // ===== 新建任务 =====
@@ -780,7 +828,7 @@ async function submit() {
       ok = failedGroups.length === 0
       if (okGroups > 0 || failedGroups.length > 0) {
         if (failedGroups.length) {
-          toast.error(t('dlBatchGroupPartial', {
+          toast.error(t('dlBatchPartialDetail', {
             ok: okGroups,
             failed: failedGroups.length,
             names: failedGroups.join('、'),
@@ -812,12 +860,17 @@ async function pasteLinks() {
     const text = (unwrap(await ReadText()) as string) || ''
     const trimmed = text.trim()
     if (!trimmed) { toast.error(t('dlClipboardEmpty')); return }
-    if (addMode.value === 'batch') batchText.value = batchText.value.trim() ? `${batchText.value.trim()}\n${trimmed}` : trimmed
-    else {
-      // 多行粘贴不再静默丢弃：明确告知只取了第一条，并给出批量模式的出路。
-      const lines = trimmed.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)
+    const lines = trimmed.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)
+    // 多行链接不再只取第一条：自动切到批量模式并把全部链接灌进去，
+    // 用户不用再手动切模式重粘一遍。已有的批量内容保留，新内容追加在后面。
+    if (addMode.value === 'batch' || lines.length > 1) {
+      addMode.value = 'batch'
+      const next = lines.join('\n')
+      batchText.value = batchText.value.trim() ? `${batchText.value.trim()}\n${next}` : next
+      // 不再弹 dlPasteFirstOnly：现文案是「只取第一条…请切到批量模式」，
+      // 与这里的自动切换行为相反，弹出来会误导用户。切换本身是可见反馈。
+    } else {
       url.value = lines[0] || ''
-      if (lines.length > 1) toast.success(t('dlPasteMultiHint', { count: lines.length }))
     }
   } catch (e) {
     reportError(e, 'download/paste')
@@ -1204,6 +1257,8 @@ function onKeydown(e: KeyboardEvent) {
 let offHostFiles: (() => void) | null = null
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
+  // 双重兜底：异步组件竞态下若 immediate 那次被跳过，挂载后再补一次（已消费则 no-op）
+  consumePendingTarget()
   offHostFiles = Events.On('download:files-dropped', (ev: { data?: string[] } | string[]) => {
     const data = Array.isArray(ev) ? ev : ev?.data
     if (Array.isArray(data)) onHostFiles(data)
@@ -1215,6 +1270,7 @@ onUnmounted(() => {
   offHostFiles = null
   if (diskTimer) clearTimeout(diskTimer)
   if (detailTimer) { clearInterval(detailTimer); detailTimer = null }
+  if (flashGidTimer) { clearTimeout(flashGidTimer); flashGidTimer = null }
 })
 </script>
 
@@ -1433,7 +1489,8 @@ onUnmounted(() => {
             <div v-else class="dl-list">
               <div v-key-click
                 v-for="task in visible" :key="task.gid" class="qd-card dl-item"
-                :class="{ 'is-current': selectedId === task.gid, 'is-checked': selectedIds.has(task.gid) }"
+                :data-dl-gid="task.gid"
+                :class="{ 'is-current': selectedId === task.gid, 'is-checked': selectedIds.has(task.gid), 'is-flash': flashGid === task.gid }"
                 @click="selectedId = task.gid" @contextmenu.prevent="openCtx($event, task)"
               >
                 <div class="dl-item-head">
@@ -1465,7 +1522,8 @@ onUnmounted(() => {
                   </template>
                   <button class="qd-icon-btn" :title="t('dlOpenFolder')" @click.stop="openFolder(task)"><Folder :size="14" /></button>
                   <button v-if="task.status === 'error' && !task.stale" class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlRetry') : t('dlNotRunningHint')" @click.stop="retryTask(task)"><RotateCcw :size="14" />{{ t('dlRetry') }}</button>
-                  <button class="qd-btn qd-btn-sm qd-btn-danger" @click.stop="confirmRemove(task)">{{ task.stale ? t('dlForgetRecord') : t('dlRemove') }}</button>
+                  <!-- stale 的「忘记记录」是本地 DB 操作，引擎停了也能用；真正的删除走 aria2，必须压灰 -->
+                  <button class="qd-btn qd-btn-sm qd-btn-danger" :disabled="!task.stale && !status.running" :title="task.stale ? t('dlForgetRecord') : (status.running ? t('dlRemove') : t('dlNotRunningHint'))" @click.stop="confirmRemove(task)">{{ task.stale ? t('dlForgetRecord') : t('dlRemove') }}</button>
                   <button class="qd-icon-btn" :title="t('dlDetail')" @click.stop="selectedId = task.gid"><Info :size="14" /></button>
                 </div>
               </div>
@@ -1493,7 +1551,7 @@ onUnmounted(() => {
         <button class="dl-ctx-item" :disabled="!status.running" :title="status.running ? '' : t('dlNotRunningHint')" @click="ctxMove(1)"><ArrowDown :size="14" />{{ t('dlMoveDown') }}</button>
       </template>
       <div class="dl-ctx-sep"></div>
-      <button class="dl-ctx-item is-danger" @click="ctxRemove"><Trash2 :size="14" />{{ ctxTask?.stale ? t('dlForgetRecord') : t('dlRemove') }}</button>
+      <button class="dl-ctx-item is-danger" :disabled="!ctxTask?.stale && !status.running" :title="ctxTask?.stale ? t('dlForgetRecord') : (status.running ? t('dlRemove') : t('dlNotRunningHint'))" @click="ctxRemove"><Trash2 :size="14" />{{ ctxTask?.stale ? t('dlForgetRecord') : t('dlRemove') }}</button>
     </div>
 
     <!-- 换电脑续传：旧会话给 URL，本机目录给 .aria2 / 数据文件 -->
@@ -1962,11 +2020,11 @@ onUnmounted(() => {
   <div class="dl-modal-body">
   </div>
   <template #footer>
-    <button v-if="!detailTask.stale && (detailTask.status === 'active' || detailTask.status === 'waiting')" class="qd-btn qd-btn-sm" @click="pause(detailTask.gid)">{{ t('dlPause') }}</button>
-    <button v-if="!detailTask.stale && detailTask.status === 'active'" class="qd-btn qd-btn-sm" @click="forcePause(detailTask.gid)">{{ t('dlForcePause') }}</button>
-    <button v-if="!detailTask.stale && detailTask.status === 'paused'" class="qd-btn qd-btn-sm" @click="resume(detailTask.gid)">{{ t('dlResume') }}</button>
-    <button v-if="!detailTask.stale && detailTask.status === 'error'" class="qd-btn qd-btn-sm" @click="retryTask(detailTask)"><RotateCcw :size="14" />{{ t('dlRetry') }}</button>
-    <button class="qd-btn qd-btn-sm qd-btn-danger" @click="confirmRemove(detailTask)">{{ detailTask.stale ? t('dlForgetRecord') : t('dlRemove') }}</button>
+    <button v-if="!detailTask.stale && (detailTask.status === 'active' || detailTask.status === 'waiting')" class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlPause') : t('dlNotRunningHint')" @click="pause(detailTask.gid)">{{ t('dlPause') }}</button>
+    <button v-if="!detailTask.stale && detailTask.status === 'active'" class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlForcePause') : t('dlNotRunningHint')" @click="forcePause(detailTask.gid)">{{ t('dlForcePause') }}</button>
+    <button v-if="!detailTask.stale && detailTask.status === 'paused'" class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlResume') : t('dlNotRunningHint')" @click="resume(detailTask.gid)">{{ t('dlResume') }}</button>
+    <button v-if="!detailTask.stale && detailTask.status === 'error'" class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlRetry') : t('dlNotRunningHint')" @click="retryTask(detailTask)"><RotateCcw :size="14" />{{ t('dlRetry') }}</button>
+    <button class="qd-btn qd-btn-sm qd-btn-danger" :disabled="!detailTask.stale && !status.running" :title="detailTask.stale ? t('dlForgetRecord') : (status.running ? t('dlRemove') : t('dlNotRunningHint'))" @click="confirmRemove(detailTask)">{{ detailTask.stale ? t('dlForgetRecord') : t('dlRemove') }}</button>
     <span class="dl-grow"></span>
     <button class="qd-btn qd-btn-sm" @click="openFolder(detailTask)"><Folder :size="14" />{{ t('dlOpenFolder') }}</button>
     <button class="qd-btn qd-btn-sm" @click="copyField(detailTask.path || detailTask.dir)">{{ t('dlCopyPath') }}</button>
@@ -2140,6 +2198,12 @@ onUnmounted(() => {
   border: 1px solid var(--color-danger-border); background: var(--color-danger-bg);
   color: var(--color-danger-ink); font-size: var(--text-xs);
 }
+/* 中性通告：说明性信息（如重试不保留高级选项），不用失败色 */
+.dl-note {
+  padding: var(--space-4) var(--space-5); border-radius: var(--radius-md);
+  border: 1px solid var(--color-border); background: var(--color-bg-secondary);
+  color: var(--color-text-secondary); font-size: var(--text-xs);
+}
 
 .dl-setup {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -2283,6 +2347,8 @@ onUnmounted(() => {
 .dl-item:hover { background: var(--color-bg-hover); }
 /* 勾选只由复选框表达，不铺底色；当前选中才是 select-bg + 3px 竖条（grid 用 inset） */
 .dl-item.is-current { background: var(--color-select-bg); box-shadow: inset 3px 0 0 var(--color-accent); }
+/* 通知深链定位：短暂描边提示「就是这一条」，1.8s 后自动撤掉 */
+.dl-item.is-flash { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .dl-item-head { display: flex; align-items: center; gap: var(--space-3); }
 .dl-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-md); color: var(--color-text-primary); }
 .dl-badge {

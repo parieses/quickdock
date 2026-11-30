@@ -203,7 +203,12 @@ onMounted(load)
           <span>{{ t('sshFileLoading') }}</span>
         </div>
 
-        <div v-else-if="loadErr" class="sfe-state sfe-state--err">{{ loadErr }}</div>
+        <div v-else-if="loadErr" class="sfe-state sfe-state--err">
+          <span>{{ loadErr }}</span>
+          <!-- 远端读取是一次性失败（连接抖动 / 临时断连），给用户原地重试的出口，
+               否则只能关窗重开；重试走同一个 load()，错误态与日志处理不变。 -->
+          <button class="sfe-btn qd-btn" @click="load">{{ t('retry') }}</button>
+        </div>
 
         <div v-else-if="binary" class="sfe-state">
           <AlertTriangle :size="18" class="sfe-warn-icon" />

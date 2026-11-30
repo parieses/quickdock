@@ -10,7 +10,7 @@ import PageHeader from './PageHeader.vue'
  *  3. 复制走 CopyCredentialSecret（后端写剪贴板 + 30 秒后比对清除），
  *     前端自己写剪贴板会绕过回环令牌，密码会被记进剪贴板历史。
  */
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Braces, Check, Cloud, Copy, Database, Download, Eye, EyeOff, GitBranch, Globe, KeyRound,
@@ -74,6 +74,65 @@ const form = reactive({
   favorite: false,
 })
 
+// ---- 表单草稿：密码库有意「切走即卸载」，但填一半的表单不该跟着消失。
+// 只把非敏感字段写进 sessionStorage（关掉标签页即失效）；secret / clearSecret 永不落盘，
+// 回来时只提示密码需要重新填。写入口只有用户编辑：fillForm / applyDraft 都用 suppress 屏蔽。
+const CRED_DRAFT_KEY = 'qd.credentials.formDraft'
+interface CredDraft {
+  name: string; kind: string; username: string; host: string; port: number
+  url: string; notes: string; tags: string; favorite: boolean
+}
+const draftRestored = ref(false)
+let suppressDraftSave = false
+let draftChecked = false
+
+function readDraft(): CredDraft | null {
+  try {
+    const raw = sessionStorage.getItem(CRED_DRAFT_KEY)
+    if (!raw) return null
+    const d = JSON.parse(raw) as CredDraft
+    return d && typeof d === 'object' ? d : null
+  } catch { return null }
+}
+function saveDraft() {
+  if (suppressDraftSave) return
+  const d: CredDraft = {
+    name: form.name, kind: form.kind, username: form.username,
+    host: form.host, port: form.port, url: form.url,
+    notes: form.notes, tags: form.tags, favorite: form.favorite,
+  }
+  try {
+    const empty = !d.name && !d.host && !d.username && !d.url && !d.notes && !d.tags && !d.port
+    if (empty) sessionStorage.removeItem(CRED_DRAFT_KEY)
+    else sessionStorage.setItem(CRED_DRAFT_KEY, JSON.stringify(d))
+  } catch { /* 存储不可用时草稿仅本次运行有效 */ }
+}
+function clearDraft() {
+  try { sessionStorage.removeItem(CRED_DRAFT_KEY) } catch { /* ignore */ }
+  draftRestored.value = false
+}
+function applyDraft(d: CredDraft) {
+  suppressDraftSave = true
+  try {
+    form.name = d.name || ''
+    form.kind = d.kind || 'login'
+    form.username = d.username || ''
+    form.host = d.host || ''
+    form.port = Number(d.port) || 0
+    form.url = d.url || ''
+    form.notes = d.notes || ''
+    form.tags = d.tags || ''
+    form.favorite = !!d.favorite
+    // secret / clearSecret 刻意不恢复：它们从没被写入草稿
+  } finally { suppressDraftSave = false }
+}
+// 只监听白名单字段：点「显示密码」/ 生成密码改 secret 不会被误记成一次编辑。
+watch(
+  () => [form.name, form.kind, form.username, form.host, form.port, form.url, form.notes, form.tags, form.favorite],
+  () => saveDraft(),
+  { flush: 'sync' },
+)
+
 const showSecret = ref(false)
 // 新建态没有选中条目，不能走 Reveal；眼睛只切本地密码框的明文。
 const showCreatePwd = ref(false)
@@ -99,10 +158,17 @@ interface TransferReport {
 
 const selected = computed(() => list.value.find((c) => c.id === selectedId.value) ?? null)
 const filtered = computed(() => {
-  const q = query.value.trim().toLowerCase()
-  if (!q) return list.value
-  return list.value.filter((c) =>
-    [c.name, c.username, c.host, c.tags].some((v) => (v || '').toLowerCase().includes(q)))
+  // 空格分隔按词 AND（大小写不敏感）：输入「阿里 邮箱」只留同时命中两个词的条目，
+  // 以前整串当子串比对，「阿里 邮箱」几乎永远搜不到东西。
+  const terms = query.value.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (!terms.length) return list.value
+  // url / notes 也要能搜到：密码库里「内网面板」这类条目往往只填了地址或备注，
+  // 光按名字/账号/主机/标签找会漏。
+  return list.value.filter((c) => {
+    const fields = [c.name, c.username, c.host, c.url, c.notes, c.tags]
+      .map((v) => (v || '').toLowerCase())
+    return terms.every((term) => fields.some((v) => v.includes(term)))
+  })
 })
 
 const kindOptions = computed(() => [
@@ -177,6 +243,52 @@ function onDocClick(e: MouseEvent) {
   moreOpen.value = false
 }
 
+/**
+ * 「更多」菜单的键盘操作：Esc 关闭、上下键在菜单项之间移动焦点。
+ *
+ * 之前只注册了 click，role="menu" 对外承诺的键盘语义一条都没实现——
+ * 用键盘打开菜单后焦点还停在触发按钮上，再按 Esc / ↓ 全部落空。
+ * 打开时把焦点送进第一项，关闭时还给按钮，焦点才不会丢到 body 上。
+ */
+const moreBtnEl = ref<HTMLButtonElement | null>(null)
+const moreMenuEl = ref<HTMLElement | null>(null)
+
+async function toggleMore() {
+  moreOpen.value = !moreOpen.value
+  if (moreOpen.value) {
+    await nextTick()
+    moreMenuEl.value?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus()
+  } else {
+    moreBtnEl.value?.focus()
+  }
+}
+
+function closeMore() {
+  if (!moreOpen.value) return
+  moreOpen.value = false
+  moreBtnEl.value?.focus()
+}
+
+function onMenuKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    e.stopPropagation()
+    closeMore()
+    return
+  }
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+  e.preventDefault()
+  const root = e.currentTarget as HTMLElement
+  const items = Array.from(root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'))
+  if (!items.length) return
+  const active = document.activeElement as HTMLElement | null
+  const at = items.indexOf(active as HTMLButtonElement)
+  let next: HTMLButtonElement | undefined
+  if (e.key === 'ArrowDown') next = at < 0 ? items[0] : items[(at + 1) % items.length]
+  else next = at < 0 ? items[items.length - 1] : items[(at - 1 + items.length) % items.length]
+  next?.focus()
+}
+
 async function loadAutoLock() {
   try {
     const st = unwrap<{ autoLockMinutes?: number }>(await LockStatus())
@@ -190,17 +302,57 @@ function fillForm(item: CredentialSummary | null) {
   showSecret.value = false
   showCreatePwd.value = false
   revealedSecret.value = ''
-  form.name = item?.name ?? ''
-  form.kind = item?.kind || 'login'
-  form.username = item?.username ?? ''
-  form.secret = ''
-  form.clearSecret = false
-  form.host = item?.host ?? ''
-  form.port = item?.port ?? 0
-  form.url = item?.url ?? ''
-  form.notes = item?.notes ?? ''
-  form.tags = item?.tags ?? ''
-  form.favorite = item?.favorite ?? false
+  // 程序回填不算用户编辑：否则 load() 会把刚读到的条目又写成一份草稿
+  suppressDraftSave = true
+  try {
+    form.name = item?.name ?? ''
+    form.kind = item?.kind || 'login'
+    form.username = item?.username ?? ''
+    form.secret = ''
+    form.clearSecret = false
+    form.host = item?.host ?? ''
+    form.port = item?.port ?? 0
+    form.url = item?.url ?? ''
+    form.notes = item?.notes ?? ''
+    form.tags = item?.tags ?? ''
+    form.favorite = item?.favorite ?? false
+  } finally { suppressDraftSave = false }
+  takeSnapshot()
+}
+
+// ---- 未保存修改：切换条目前必须先问一句 ----
+// 密码库是低频、慎重的编辑场景，填一半的名字/地址/备注被一次误点左栏就丢掉，
+// 用户往往事后才发现（而且没法撤回）。这里在 fillForm 时留一份快照，
+// 切换前和当前表单比一下即可——不需要额外的「dirty」标志位去各处维护。
+// 非敏感字段与草稿同一份白名单（多一个 clearSecret：勾了「清除密码」也是未保存的意图）。
+const DIRTY_FIELDS = ['name', 'kind', 'username', 'host', 'port', 'url', 'notes', 'tags', 'favorite', 'clearSecret'] as const
+let formSnapshot = ''
+// 密码单独记基线：点眼睛（Reveal）回填的是库里的原值，不该被当成一次未保存的编辑；
+// 但手输/生成的密码确实没保存，切走会丢，仍要算 dirty。
+let secretBaseline = ''
+
+function takeSnapshot() {
+  formSnapshot = JSON.stringify(DIRTY_FIELDS.map((k) => form[k]))
+  secretBaseline = form.secret
+}
+
+function isDirty(): boolean {
+  return formSnapshot !== JSON.stringify(DIRTY_FIELDS.map((k) => form[k])) || form.secret !== secretBaseline
+}
+
+// 连点两条时只弹一次确认：确认框是全局队列，重复 push 会叠两层。
+let switching = false
+
+/** 有未保存修改就确认一次；用户选「取消」则原地不动。 */
+async function confirmDiscard(): Promise<boolean> {
+  if (!isDirty()) return true
+  if (switching) return false
+  switching = true
+  try {
+    return await toast.confirm(t('credDiscardUnsaved'))
+  } finally {
+    switching = false
+  }
 }
 
 async function load(keepId = '') {
@@ -227,6 +379,15 @@ async function load(keepId = '') {
     reportError(e, 'CredentialsPage.load', { fallback: t('credLoadFailed') })
   } finally {
     loading.value = false
+    // 只在页面重新挂载（切走再回来）时恢复一次；保存/删除后的 load 不该把草稿盖回来。
+    if (!draftChecked) {
+      draftChecked = true
+      const d = readDraft()
+      if (d) {
+        applyDraft(d)
+        draftRestored.value = true
+      }
+    }
   }
 }
 
@@ -238,12 +399,19 @@ async function loadStatus() {
   }
 }
 
-function selectItem(item: CredentialSummary) {
+async function selectItem(item: CredentialSummary) {
+  if (item.id === selectedId.value) return
+  // 切条目 = 放弃当前编辑，但填一半的内容得先让用户点头（确认后才真正丢弃）
+  if (!(await confirmDiscard())) return
+  clearDraft()
   selectedId.value = item.id
   fillForm(item)
 }
 
-function createNew() {
+async function createNew() {
+  // 新建同样会覆盖当前表单：有未保存修改时先确认
+  if (!(await confirmDiscard())) return
+  clearDraft()              // 新建 = 放弃当前编辑（等同于「取消」）
   selectedId.value = ''
   fillForm(null)
   showSecret.value = false
@@ -279,6 +447,7 @@ async function save() {
       favorite: form.favorite,
     })
     const saved = unwrap<CredentialSummary>(res)
+    clearDraft()              // 保存成功：草稿使命结束
     toast.success(t('credSaved'))
     await load(saved?.id ?? selectedId.value)
     await loadStatus()
@@ -296,6 +465,7 @@ async function remove() {
   if (!ok) return
   try {
     unwrap(await DeleteCredential(item.id))
+    clearDraft()              // 条目都没了，草稿一并作废
     toast.success(t('credDeleted'))
     selectedId.value = ''
     await load()
@@ -320,6 +490,8 @@ async function toggleReveal() {
       await RevealCredential(item.id))
     revealedSecret.value = data?.secret ?? ''
     form.secret = data?.secret ?? ''
+    // 回填的是库里已有的密码：把基线一起推平，否则「看一眼密码再切条目」会被当成未保存修改。
+    secretBaseline = form.secret
     showSecret.value = true
   } catch (e) {
     reportError(e, 'CredentialsPage.reveal', { fallback: t('credRevealFailed') })
@@ -448,7 +620,10 @@ async function runTransfer() {
         skipped: rep.skipped, failed: rep.failed,
       })
       if (rep.errors?.length) transferResult.value += ` ${rep.errors.join('; ')}`
-      toast.success(t('credTransferImportedShort'))
+      // 有失败条目时不能再报「导入成功」：toast 一闪而过，内联结果用户未必会看，
+      // 必须在这里把失败数说出来（warning 级文案，toast 无 warning 时用 error 通道）。
+      if (rep.failed > 0) toast.error(t('credTransferPartiallyFailed', { n: rep.failed }))
+      else toast.success(t('credTransferImportedShort'))
       await load()
       await loadStatus()
     }
@@ -510,15 +685,23 @@ onUnmounted(() => {
           </button>
           <div class="cred-more-wrap">
             <button
+              ref="moreBtnEl"
               class="qd-icon-btn"
               type="button"
               :title="t('credMore')"
               :aria-expanded="moreOpen"
-              @click.stop="moreOpen = !moreOpen"
+              @click.stop="toggleMore"
+              @keydown.esc.stop="closeMore"
             >
               <MoreHorizontal :size="16" />
             </button>
-            <div v-if="moreOpen" class="cred-more" role="menu">
+            <div
+              v-if="moreOpen"
+              ref="moreMenuEl"
+              class="cred-more"
+              role="menu"
+              @keydown="onMenuKeydown"
+            >
               <button
                 class="cred-more-item"
                 role="menuitem"
@@ -641,6 +824,11 @@ onUnmounted(() => {
 
       <section class="cred-detail">
         <div class="cred-form">
+          <!-- 切走再回来时恢复的是非敏感草稿：明确告知密码需要重新填 -->
+          <div v-if="draftRestored" class="cred-draft-hint">
+            <span>{{ t('credDraftRestored') }}</span>
+            <span>{{ t('credDraftPasswordHint') }}</span>
+          </div>
           <div class="cred-row">
             <label class="cred-field">
               <span class="cred-label">{{ t('credName') }}</span>
@@ -1319,6 +1507,16 @@ onUnmounted(() => {
   line-height: 1.5;
   color: var(--color-text-muted);
 }
+
+/* 草稿恢复提示：两条并列，密码那句用警示色强调「需要重新填」。 */
+.cred-draft-hint {
+  display: flex; flex-direction: column; gap: 2px;
+  margin-bottom: var(--space-3); padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm); background: var(--color-accent-bg);
+  font-size: var(--text-xs); line-height: 1.5;
+}
+.cred-draft-hint span:first-child { color: var(--color-accent-ink); }
+.cred-draft-hint span:last-child { color: var(--color-warning-ink); }
 
 .cred-textarea {
   height: auto;

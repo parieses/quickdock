@@ -37,6 +37,15 @@ const rootEl = ref<HTMLElement | null>(null)
 const inputEl = ref<HTMLInputElement | null>(null)
 let countdown: number | undefined
 let shakeTimer: number | undefined
+// 输满长度后的自动提交定时器：留一小段缓冲给「最后一位打错、退格改」的修正。
+let autoSubmitTimer: number | undefined
+
+function cancelAutoSubmit() {
+  if (autoSubmitTimer !== undefined) {
+    clearTimeout(autoSubmitTimer)
+    autoSubmitTimer = undefined
+  }
+}
 
 function focusInput() {
   nextTick(() => {
@@ -69,21 +78,27 @@ async function refreshRetry() {
   if (retryLeft.value > 0) startCountdown()
 }
 
-// 密码输满自动提交。
+// 密码输满延迟 400ms 自动提交。
 //
 // 只认「刚好等于记录长度」这一种情形：多打一个字符说明用户还在改，不抢跑；
 // 长度未知（pwdLen=0）时完全不插手，保持回车提交。
 // 计数必须按 code point（[...str].length）——后端存的是 len([]rune(pwd))，
 // 用 String.length 会让含 emoji 的密码永远对不上（代理对算 2）。
 function onPasswordInput(e: Event) {
+  // 任何输入变化都先撤销上一轮排队：退格修正最后一位时不能提交旧密码。
+  cancelAutoSubmit()
   if (recoveryMode.value || pwdLen.value <= 0 || busy.value || retryLeft.value > 0) return
   // 输入法组合中不判长度：拼音中途的字符数可能刚好撞上密码长度，会抢在选字前提交
   if ((e as InputEvent).isComposing) return
   const el = e.target as HTMLInputElement | null
   if (!el) return
   if ([...el.value].length !== pwdLen.value) return
-  // nextTick 再提交：v-model 与 @input 挂在同一个事件上，此刻 password.value 未必已同步
-  void nextTick(() => { if (!busy.value) submit() })
+  // 400ms 缓冲让用户来得及改最后一位；期间再输入（含退格）会取消这次排队。
+  autoSubmitTimer = window.setTimeout(() => {
+    autoSubmitTimer = undefined
+    // nextTick 再提交：v-model 与 @input 挂在同一个事件上，此刻 password.value 未必已同步
+    void nextTick(() => { if (!busy.value) submit() })
+  }, 400)
 }
 
 function startCountdown() {
@@ -105,6 +120,8 @@ function stopCountdown() {
 }
 
 async function submit() {
+  // 手动回车/点解锁时不让排队的自动提交再补一刀（失败后会拿已清空的密码重复提交）。
+  cancelAutoSubmit()
   if (busy.value || retryLeft.value > 0) return
   const pwd = password.value
   if (!recoveryMode.value && !pwd) {
@@ -143,6 +160,7 @@ async function submit() {
 }
 
 function toggleRecovery() {
+  cancelAutoSubmit()
   recoveryMode.value = !recoveryMode.value
   errMsg.value = ''
   focusInput()
@@ -191,6 +209,7 @@ onUnmounted(() => {
   document.removeEventListener('keydown', onGlobalKeyDown, true)
   setAppLocked(false)
   stopCountdown()
+  cancelAutoSubmit()
   if (shakeTimer !== undefined) clearTimeout(shakeTimer)
 })
 </script>

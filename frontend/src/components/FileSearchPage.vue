@@ -52,7 +52,7 @@ const selected = ref<Set<string>>(new Set())
 const activePath = ref('')
 const previewSearching = ref(false)
 const previewExpanded = ref(false)
-// 结果列表的键盘焦点索引（与鼠标选中解耦：↑↓ 只移动焦点，Enter 才定位/打开）。
+// 结果列表的键盘焦点索引（与鼠标选中解耦：↑↓ 只移动焦点，Enter 打开文件、Shift+Enter 定位）。
 const activeIndex = ref(0)
 const listRef = ref<HTMLElement | null>(null)
 const queryInputRef = ref<HTMLInputElement | null>(null)
@@ -363,11 +363,12 @@ function onKeydown(e: KeyboardEvent) {
       e.preventDefault()
       const r = rows.value[activeIndex.value]
       if (!r?.path) return
-      // 与鼠标单击/双击一致：设为当前预览、单选该行，再定位到所在文件夹。
+      // Enter 与鼠标操作对齐：直接打开文件；定位文件夹由 Shift+Enter
+      // 或行尾的「定位」按钮承担，不再让回车只干定位这件反直觉的事。
       activePath.value = r.path
       selected.value = new Set([r.path])
       lastAnchor = activeIndex.value
-      void runOn([r], 'reveal')
+      void runOn([r], e.shiftKey ? 'reveal' : 'open')
       break
     }
   }
@@ -571,7 +572,6 @@ function onKeydown(e: KeyboardEvent) {
                 @click="onRowClick($event, i, r.path || '')"
                 @dblclick="rowAction($event, r, 'reveal')"
                 @contextmenu.prevent="addRowToKB($event, r)"
-                @mouseenter="activeIndex = i"
               >
                 <span class="qd-row-icon"><FileIcon :size="15" /></span>
                 <span class="fs-row-main">
@@ -1041,7 +1041,10 @@ function onKeydown(e: KeyboardEvent) {
 .fs-dir { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); }
 .fs-time { flex-shrink: 0; font-size: var(--text-xs); color: var(--color-text-muted); white-space: nowrap; }
 .fs-row-actions { display: flex; flex-shrink: 0; gap: var(--space-1); opacity: 0; }
-.fs-row:hover .fs-row-actions, .fs-row.active .fs-row-actions { opacity: 1; }
+/* focus-within：Tab 进到行内按钮时也要显形，否则键盘焦点落在了一个透明按钮上。 */
+.fs-row:hover .fs-row-actions,
+.fs-row.active .fs-row-actions,
+.fs-row:focus-within .fs-row-actions { opacity: 1; }
 
 /* 窄窗（约 900px 以下）双栏会把列表和预览都挤得太窄，改为上下堆叠：
    列表占上半、预览移到下方，各自保留独立滚动，不再横向抢宽度。 */

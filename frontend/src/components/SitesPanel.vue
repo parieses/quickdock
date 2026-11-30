@@ -65,6 +65,14 @@ const hasPHP = ref(false)
 const caTrusted = ref(false)
 const caMessage = ref('')
 const busy = ref(false)
+// 列表和证书状态分开记账：证书检查失败不该把已经加载出来的站点列表误判成「加载失败」。
+const listFailed = ref(false)
+const certFailed = ref(false)
+const loadFailed = computed(() => listFailed.value || certFailed.value)
+
+async function retryLoad() {
+  await Promise.all([load(), loadCert()])
+}
 
 // 新增 / 编辑弹窗。两种用途共用一个弹窗：字段完全一致，分成两套必然漂移。
 const formOpen = ref(false)
@@ -103,7 +111,9 @@ async function load() {
       backends.value = res.backends ?? []
       hasPHP.value = !!res.hasPHP
     }
+    listFailed.value = false
   } catch (e) {
+    listFailed.value = true
     logErr('SitesPanel.load', e)
   }
 }
@@ -114,7 +124,9 @@ async function loadCert() {
     const st = unwrap<{ exe: boolean; rootTrusted: boolean; message: string }>(await EnvCertStatus())
     caTrusted.value = !!st?.rootTrusted
     caMessage.value = st?.message ?? ''
+    certFailed.value = false
   } catch (e) {
+    certFailed.value = true
     logErr('SitesPanel.loadCert', e)
   }
 }
@@ -160,6 +172,8 @@ async function toggleEnabled(s: SiteItem) {
 }
 
 async function remove(s: SiteItem) {
+  // 站点删除会同时改动本地配置与 hosts，不可撤销：先确认，取消则不删。
+  if (!(await toast.confirm(t('siteDeleteConfirm', { name: s.domain })))) return
   try {
     unwrap(await SitesDelete(s.id))
     if (editingId.value === s.id) closeForm()
@@ -570,8 +584,14 @@ onMounted(() => { load(); loadCert() })
         >{{ t('siteAdd') }}</button>
       </div>
       <!-- 一个站点都没建、又没装服务器软件：把要求直接放在被禁用按钮旁边，这是最该看到它的位置 -->
-      <p v-if="!sites.length && !serverAvailable" class="block-hint warn">{{ t('siteNeedServer') }}</p>
-      <div v-if="sites.length" class="site-list">
+      <p v-if="!loadFailed && !sites.length && !serverAvailable" class="block-hint warn">{{ t('siteNeedServer') }}</p>
+      <!-- 加载失败必须和「还没有站点」区分开：给出错误与重试，别让用户以为数据丢了。 -->
+      <div v-if="loadFailed && (listFailed || !sites.length)" class="empty-state qd-empty site-load-error">
+        <div class="empty-icon">!</div>
+        <div class="empty-text">{{ t('loadFailed') }}</div>
+        <button class="op-btn qd-btn" type="button" @click="retryLoad">{{ t('retry') }}</button>
+      </div>
+      <div v-else-if="sites.length" class="site-list">
         <div v-for="s in sites" :key="s.id" class="site-row">
           <div class="site-main">
             <a class="site-domain" :href="siteURL(s)" @click.prevent="openSite(s)">{{ s.domain }}</a>

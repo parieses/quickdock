@@ -31,6 +31,7 @@ import { downloadText, downloadBlob, safeFileName } from '../utils/download'
 import { invalidateLinkTargets } from '../constants/linkEvents'
 import {
   ListNotesTree,
+  GetNoteDoc,
   RecentNotes,
   SearchNotesTree,
   CreateNoteFolder,
@@ -172,7 +173,29 @@ function loadTreePrefs() {
 }
 function persistTreeWidth() { writeStored(TREE_W_KEY, String(treeWidth.value)) }
 function persistTreeCollapsed() { writeStored(TREE_C_KEY, treeCollapsed.value ? '1' : '0') }
-function toggleTreeCollapsed() { treeCollapsed.value = !treeCollapsed.value; persistTreeCollapsed() }
+// 900px 以下自动收起树，但不写 localStorage：离开窄窗要恢复用户原来的偏好。
+const narrow = ref(false)
+const treeAutoCollapsed = ref(false)
+const treeVisible = computed(() => !treeCollapsed.value && !treeAutoCollapsed.value)
+function toggleTreeCollapsed() {
+  // 窄窗下先抵掉自动折叠，让「展开树」这个动作真的能看见树。
+  if (treeAutoCollapsed.value) { treeAutoCollapsed.value = false; return }
+  treeCollapsed.value = !treeCollapsed.value
+  persistTreeCollapsed()
+}
+// 900px 窄窗断点：树（250px）+ 大纲（240px）+ 分屏会把编辑/预览挤到两百多像素。
+// 进入窄窗自动收树并关大纲，样式侧再把分屏改成上下单栏（见样式末尾 @media）。
+let narrowMq: MediaQueryList | null = null
+function applyNarrow(matches: boolean) {
+  narrow.value = matches
+  if (matches) {
+    treeAutoCollapsed.value = true
+    outlineOpen.value = false
+  } else {
+    treeAutoCollapsed.value = false
+  }
+}
+function onNarrowMq(e: MediaQueryListEvent) { applyNarrow(e.matches) }
 
 // 分割线拖拽：按下后跟随鼠标改宽度，按 .notes-body 左缘换算（树贴着 body 左边）。
 let resizing = false
@@ -206,50 +229,82 @@ const batchTagText = ref('')
 const moveTarget = ref('')
 const showBatchDel = ref(false)
 function askBatchDelete() { if (selectedCount.value) showBatchDel.value = true }
+// 批量操作逐条请求，单条失败不能中断整批：记下失败 id，结束后统一汇报
+// 「完成 n 条，失败 m 条」，并把选择收窄到失败项，让用户能原地重试。
+function reportBatchResult(done: number, failed: Set<string>) {
+  if (failed.size) {
+    selectedIds.value = failed
+    toast.error(t('notesBatchPartial', { done, failed: failed.size }))
+  } else {
+    clearSelection()
+  }
+}
 async function confirmBatchDelete() {
   const ids = [...selectedIds.value]
   if (!ids.length) return
-  try {
-    for (const id of ids) unwrap(await DeleteNoteNode(id))
-    if (ids.includes(selectedDocId.value)) { selectedDocId.value = ''; docContent.value = ''; docTagsText.value = '' }
-    toast.success(t('deleted'))
-  } catch (e) { reportError(e, 'NoteManagerPage.confirmBatchDelete') } finally {
-    showBatchDel.value = false; clearSelection(); await load()
+  let done = 0
+  const failed = new Set<string>()
+  for (const id of ids) {
+    try { unwrap(await DeleteNoteNode(id)); done++ }
+    catch (e) { failed.add(id); reportError(e, 'NoteManagerPage.confirmBatchDelete', { silent: true }) }
   }
+  // 当前打开的文档若已删掉才清空编辑器；删除失败则保持原样，方便重试。
+  if (ids.includes(selectedDocId.value) && !failed.has(selectedDocId.value)) {
+    selectedDocId.value = ''; docContent.value = ''; docTagsText.value = ''
+  }
+  showBatchDel.value = false
+  reportBatchResult(done, failed)
+  if (!failed.size) toast.success(t('deleted'))
+  await load()
 }
 async function batchMove() {
   const target = moveTarget.value
   if (!target) return
   const ids = [...selectedIds.value]
-  try {
-    for (const id of ids) unwrap(await MoveNoteNode(id, target))
-    toast.success(t('notesBatchMoved', { count: ids.length }))
-  } catch (e) { reportError(e, 'NoteManagerPage.batchMove') } finally {
-    clearSelection(); moveTarget.value = ''; await load()
+  let done = 0
+  const failed = new Set<string>()
+  for (const id of ids) {
+    try { unwrap(await MoveNoteNode(id, target)); done++ }
+    catch (e) { failed.add(id); reportError(e, 'NoteManagerPage.batchMove', { silent: true }) }
   }
+  reportBatchResult(done, failed)
+  if (!failed.size) {
+    moveTarget.value = ''
+    toast.success(t('notesBatchMoved', { count: done }))
+  }
+  await load()
 }
 async function batchTag() {
   const tag = batchTagText.value.trim()
   if (!tag) return
   await flushPendingSave() // 先把当前文档落盘（正文与标签以编辑器为准）
   const ids = [...selectedIds.value]
-  try {
-    for (const id of ids) {
-      const node = nodes.value.find(n => n.id === id)
-      if (!node || node.isFolder) continue
-      // 只改标签，不要把 node.content 回写：本地树是 load 时的快照，
-      // 万一比库里旧（外部 MCP / AI 改过，或保存还没同步），这一写就把正文覆盖了。
-      // UpdateNoteDocTags 走 db 层只 UPDATE tags，正文原封不动。
-      const cur = parseTagsS(node.tags)
-      if (!cur.includes(tag)) cur.push(tag)
-      const tagsJSON = JSON.stringify(cur)
+  let done = 0
+  const failed = new Set<string>()
+  for (const id of ids) {
+    const node = nodes.value.find(n => n.id === id)
+    if (!node || node.isFolder) continue
+    // 只改标签，不要把 node.content 回写：本地树是 load 时的快照，
+    // 万一比库里旧（外部 MCP / AI 改过，或保存还没同步），这一写就把正文覆盖了。
+    // UpdateNoteDocTags 走 db 层只 UPDATE tags，正文原封不动。
+    const cur = parseTagsS(node.tags)
+    if (!cur.includes(tag)) cur.push(tag)
+    const tagsJSON = JSON.stringify(cur)
+    try {
       unwrap(await UpdateNoteDocTags(id, tagsJSON))
       applyLocalTags(id, tagsJSON)
+      done++
+    } catch (e) {
+      failed.add(id)
+      reportError(e, 'NoteManagerPage.batchTag', { silent: true })
     }
-    toast.success(t('notesBatchTagDone', { count: ids.length }))
-  } catch (e) { reportError(e, 'NoteManagerPage.batchTag') } finally {
-    clearSelection(); batchTagText.value = ''; await load()
   }
+  reportBatchResult(done, failed)
+  if (!failed.size) {
+    batchTagText.value = ''
+    toast.success(t('notesBatchTagDone', { count: done }))
+  }
+  await load()
 }
 
 const docContent = ref('')
@@ -305,9 +360,8 @@ function parseTagsS(json: string): string[] {
   try { const a = JSON.parse(json || '[]'); return Array.isArray(a) ? a.filter((x: unknown) => typeof x === 'string') : [] } catch { return [] }
 }
 
-async function load() {
-  loading.value = true
-  loadFailed.value = false
+async function load(silent = false) {
+  if (!silent) { loading.value = true; loadFailed.value = false }
   try {
     const r = unwrap<Note[]>(await ListNotesTree())
     // 快捷笔记与树节点共用一张表：它的 keyword 固定，name 会回退成 keyword，
@@ -324,6 +378,7 @@ async function load() {
     }
     nodes.value = list
     allNodes.value = list
+    loadFailed.value = false
     void loadTags()
     void loadRecentEdited()
     if (selectedDocId.value && !nodes.value.find(n => n.id === selectedDocId.value)) {
@@ -336,9 +391,15 @@ async function load() {
       pendingOpenNoteId.value = ''
     }
   } catch (e) {
-    loadFailed.value = true
-    reportError(e, 'NoteManager:load')
-  } finally { loading.value = false }
+    // 静默重拉（切回保活页 / 收到 note:changed）失败只记日志：保留旧树，
+    // 不弹 toast，也不把整栏切成错误态，避免切页时闪一下。
+    if (silent) {
+      logErr('NoteManager:load', e)
+    } else {
+      loadFailed.value = true
+      reportError(e, 'NoteManager:load')
+    }
+  } finally { if (!silent) loading.value = false }
 }
 
 // 树搜索的请求序号：防抖只减少请求数，不保证顺序，旧响应后到会把新结果（或整棵树）盖掉。
@@ -694,10 +755,11 @@ function applyLocalTags(id: string, tagsJSON: string) {
 /**
  * 保存成功后同步本地树缓存里的正文 / 标签 / 时间。
  *
- * 正文必须一起同步：onDoc 切文档时是从树节点读 content，而 ListNotesTree 只在
- * load 时拉一次。以前只同步 tags + updatedAt，新建笔记保存成功后本地节点里的
- * content 仍是建文档时的空串 —— 切到别的笔记再切回来，编辑器就被这个空串覆盖，
- * 随后任意一次自动保存还会把空串写回 DB，显示异常变成真正的内容丢失。
+ * 树节点本身不带正文（ListNotesTree 已改成轻量字段），onDoc 是按 id 单取正文的；
+ * 但本地缓存里保留一份最新正文仍有两处用处：重新打开同一篇时不必等一次 RPC，
+ * 搜索结果的命中片段也拿它来渲染。以前这里只同步 tags + updatedAt，新建笔记
+ * 保存成功后本地节点里的 content 仍是空串——切走再切回来时编辑器用空串覆盖，
+ * 随后自动保存还会把空串写回 DB，显示异常就变成真正的内容丢失。
  *
  * 与 applyLocalTags 分开：批量打标签不改正文，那几处只动 tags 就够了。
  */
@@ -710,6 +772,9 @@ function applyLocalDoc(id: string, content: string, tagsJSON: string) {
     n.tags = tagsJSON
     n.updatedAt = stamp
   }
+  // 「最近编辑」按后端 updatedAt 排序：本地快照虽改了时间，列表本身仍是旧顺序。
+  // 两条保存路径（自动保存 / 显式保存）都走这里，落盘成功后静默重拉一次即可。
+  void loadRecentEdited()
 }
 
 let docSwitchSeq = 0
@@ -728,9 +793,20 @@ async function onDoc(d: Note) {
   // 树里的 n 是 buildTree 浅拷出来的 TreeNode，可能还是保存前的旧快照；
   // 按 id 取本地最新节点，实在找不到（搜索子集）再退回传入对象。
   const fresh = nodes.value.find(x => x.id === d.id) ?? allNodes.value.find(x => x.id === d.id) ?? d
+  // 树查询已经不带正文（5000 篇时整表 content 会把左栏拖住），正文改为按 id 单取。
+  // 取失败绝不能继续切：编辑器会变成空白，随后任意一次自动保存就把空串写回库里，
+  // 「打不开」会变成「内容没了」。留在当前文档并提示重试。
+  let full: Note | null = null
+  try {
+    full = unwrap<Note | null>(await GetNoteDoc(fresh.id))
+  } catch (e) {
+    reportError(e, 'NoteManager:getDoc')
+    return
+  }
+  if (seq !== docSwitchSeq) return
   selectedDocId.value = fresh.id
-  docContent.value = fresh.content || ''
-  docTagsText.value = parseTagsS(fresh.tags).join(', ')
+  docContent.value = full?.content ?? ''
+  docTagsText.value = parseTagsS(full?.tags ?? fresh.tags).join(', ')
   // 展开祖先
   let cur = fresh.parentId
   const s = new Set(expanded.value)
@@ -769,12 +845,28 @@ const docStats = computed(() => {
   return { chars, words: cjk + en, lines }
 })
 
-/** 导出当前文档为 .md（纯文本导出，导出的是原文而不是渲染结果）。 */
+/**
+ * 导出当前文档为 .md（纯文本导出，导出的是原文而不是渲染结果）。
+ *
+ * 头部写 YAML front-matter（title / tags / format）：不带元数据的话，
+ * 单篇导出的文件再导入回来就只剩正文 —— 标题靠文件名（含转义与 .md 后缀），
+ * 标签与 text 格式直接消失。值用 JSON.stringify 生成，JSON 是 YAML 1.2 的子集，
+ * 引号与转义规则由它兜住（标题里有冒号、引号都不会破坏结构）。
+ */
 function exportDoc() {
   const doc = selectedDoc.value
   if (!doc) return
   const base = safeFileName(doc.name || doc.keyword || '', 'note')
-  downloadText(`${base}.md`, docContent.value, 'text/markdown')
+  const tags = parseTagsS(buildTagsJSON(docTagsText.value))
+  const meta = [
+    '---',
+    `title: ${JSON.stringify(doc.name || base)}`,
+    `tags: ${JSON.stringify(tags)}`,
+    `format: ${doc.format === 'text' ? 'text' : 'markdown'}`,
+    '---',
+    '',
+  ].join('\n')
+  downloadText(`${base}.md`, meta + docContent.value, 'text/markdown')
   toast.success(t('notesExported', { name: `${base}.md` }))
 }
 
@@ -796,14 +888,60 @@ async function exportAll() {
 }
 const importInput = ref<HTMLInputElement | null>(null)
 function pickImportFile() { importInput.value?.click() }
+
+/**
+ * 解码导入文件。
+ *
+ * `file.text()` 恒按 UTF-8 解，GBK/GB18030 的 .md（Windows 记事本的老默认编码、
+ * 大量中文 Markdown 教程文件）会静默变成一屏「锟斤拷」存进库里，原文件还看不出问题。
+ * 所以自己读 ArrayBuffer：先剥 BOM，UTF-8 严格解码失败再按 GBK 试一次；
+ * 两种都不成说明是 UTF-16 之外的非中文编码，直接告知转存，别把乱码写进笔记。
+ * TextDecoder('gbk') 是浏览器内置能力（WebView2 支持），不引依赖。
+ */
+function decodeImportText(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf)
+  // BOM 优先级最高：UTF-16 文本按 UTF-8 解会失败，按 GBK 解**不会**失败但全是乱码。
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return new TextDecoder('utf-16le').decode(bytes.subarray(2))
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return new TextDecoder('utf-16be').decode(bytes.subarray(2))
+  }
+  let start = 0
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) start = 3
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(start))
+  } catch { /* 不是合法 UTF-8，按 GBK 再试 */ }
+  try {
+    return new TextDecoder('gbk', { fatal: true }).decode(bytes.subarray(start))
+  } catch {
+    throw new Error(t('notesImportEncodingUnsupported'))
+  }
+}
+
+/** 导入文件里到底有多少篇：JSON 备份按数组长度算，单篇 Markdown 恒为 1。 */
+function countImportItems(text: string): number {
+  if (!text.trimStart().startsWith('[')) return 1
+  try {
+    const arr = JSON.parse(text)
+    return Array.isArray(arr) ? arr.length : 1
+  } catch {
+    return 1
+  }
+}
+
 async function onImportFile(e: Event) {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file) return
   try {
-    const text = await file.text()
+    const text = decodeImportText(await file.arrayBuffer())
     const res = unwrap<{ created: number }>(await ImportNotes(text, '', file.name))
-    toast.success(t('notesImportDone', { count: res?.created ?? 0 }))
+    const created = res?.created ?? 0
+    // 后端 ImportNoteBatch 只回 created（绑定签名不变），覆盖数 = 总篇数 - 新建数：
+    // 每个条目必然落在「新建」或「覆盖」之一，这个差值是准确的。
+    const updated = Math.max(0, countImportItems(text) - created)
+    toast.success(t('notesImportDoneDetail', { created, updated }))
     invalidateLinkTargets() // 批量导入的笔记也要立刻进互链候选
     await load()
   } catch (err) {
@@ -1493,10 +1631,18 @@ async function renameCurrent() {
   }
 }
 
+let firstLoadDone = false
 onMounted(async () => {
   loadTreePrefs(); loadNoteView()
+  // 窄窗断点只影响布局偏好，不落盘（离开窄窗恢复用户原来的树/大纲状态）。
+  if (typeof window.matchMedia === 'function') {
+    narrowMq = window.matchMedia('(max-width: 900px)')
+    narrowMq.addEventListener('change', onNarrowMq)
+    applyNarrow(narrowMq.matches)
+  }
   // 「最近笔记」深链监听常驻（KeepAlive 组件只挂载一次）
   offPaletteLocate = Events.On('palette:locate', onPaletteLocate)
+  offNoteChanged = Events.On('note:changed', () => { if (firstLoadDone) void load(true) })
   docEditorHost.value?.addEventListener('paste', onEditorPaste, true)
   document.addEventListener('mousedown', onWikiDocDown, true)
   document.addEventListener('mousedown', onMdHelpDocDown, true)
@@ -1504,10 +1650,13 @@ onMounted(async () => {
   // 先等树加载完再消费「新建笔记」请求：并发的两次 load 谁后回谁生效，
   // 先建后载会把刚建的那条从树上盖掉（详情已开、树里找不到）。
   await load()
+  firstLoadDone = true
   consumeCreateNote()
 })
 onBeforeUnmount(() => {
+  narrowMq?.removeEventListener('change', onNarrowMq)
   offPaletteLocate?.()
+  offNoteChanged?.()
   docEditorHost.value?.removeEventListener('paste', onEditorPaste, true)
   document.removeEventListener('mousedown', onWikiDocDown, true)
   document.removeEventListener('mousedown', onMdHelpDocDown, true)
@@ -1549,6 +1698,8 @@ const recentEditedBlockRef = ref<HTMLElement | null>(null)
 const recentEditedFlash = ref(false)
 const pendingRecentLocate = ref(false)
 let offPaletteLocate: (() => void) | null = null
+// 回收站恢复笔记后广播 note:changed（见 RecycleBinPage）：本页常驻，静默刷新即可。
+let offNoteChanged: (() => void) | null = null
 function onPaletteLocate(ev: any) {
   if (window.location.hash) return // 事件广播到所有窗口，独立窗口忽略
   const p: any = ev?.data ?? ev
@@ -1566,7 +1717,16 @@ async function locateRecentEdited() {
   setTimeout(() => { recentEditedFlash.value = false }, 1600)
 }
 watch(pendingRecentLocate, (v) => { if (v) void locateRecentEdited() })
-onActivated(() => { if (pendingRecentLocate.value) void locateRecentEdited() })
+onActivated(() => {
+  // 保活页切走期间可能在别处改过笔记（含回收站恢复）：回来静默重拉整棵树。
+  // 首次挂载后的第一次激活跳过，onMounted 已经 load 过，避免重复请求。
+  // load 不传 silent 时会闪空态，这里只保留旧树直到响应回来。
+  if (firstLoadDone) {
+    if (searchQuery.value.trim()) void doSearch()
+    else void load(true)
+  }
+  if (pendingRecentLocate.value) void locateRecentEdited()
+})
 </script>
 
 <template>
@@ -1595,7 +1755,7 @@ onActivated(() => { if (pendingRecentLocate.value) void locateRecentEdited() })
 
     <div class="notes-body">
       <!-- 左：树 -->
-      <div class="notes-tree" :style="{ width: treeWidth + 'px' }" v-show="!treeCollapsed">
+      <div class="notes-tree" :style="{ width: treeWidth + 'px' }" v-show="treeVisible">
         <!-- 两组就够了：新建（会改变内容）/ 树与选择（只改变看法）。
              原来每两个图标就插一根分隔线，7 个按钮被切成 4 段，反而比不分组更碎。 -->
         <div class="tree-toolbar">
@@ -1619,8 +1779,8 @@ onActivated(() => { if (pendingRecentLocate.value) void locateRecentEdited() })
             <button v-if="selectMode" class="tt-btn" :title="allSelected ? t('selectedCount', { count: selectedCount }) : t('notesSelectAllDocs')" @click="toggleSelectAll">
               <component :is="allSelected ? CheckSquare : Square" :size="13" />
             </button>
-            <button class="tt-btn" :title="treeCollapsed ? t('notesExpandTree') : t('notesCollapseTree')" @click="toggleTreeCollapsed">
-              <component :is="treeCollapsed ? PanelLeft : PanelLeftClose" :size="13" />
+            <button class="tt-btn" :title="treeVisible ? t('notesCollapseTree') : t('notesExpandTree')" @click="toggleTreeCollapsed">
+              <component :is="treeVisible ? PanelLeftClose : PanelLeft" :size="13" />
             </button>
           </div>
           <span class="tt-sep"></span>
@@ -1711,16 +1871,21 @@ onActivated(() => { if (pendingRecentLocate.value) void locateRecentEdited() })
                 <div v-if="rowSnippet(n).length" class="sr-snippet"><template v-for="(p, i) in rowSnippet(n)" :key="i"><mark v-if="p.hit" class="tn-hl">{{ p.s }}</mark><template v-else>{{ p.s }}</template></template></div>
               </div>
             </div>
+            <!-- 搜索/标签无命中：v-for 空转会让左栏整块空白，必须显式给空态 -->
+            <div v-if="!flatResults.length" class="tree-empty">
+              <Search :size="20" class="tree-empty-icon" />
+              <p class="tree-empty-text">{{ t('notesSearchEmpty') }}</p>
+            </div>
           </template>
         </div>
       </div>
 
       <!-- 树收起后的恢复条 -->
-      <div v-key-click v-if="treeCollapsed" class="tree-reopen" :title="t('notesExpandTree')" @click="toggleTreeCollapsed">
+      <div v-key-click v-if="!treeVisible" class="tree-reopen" :title="t('notesExpandTree')" @click="toggleTreeCollapsed">
         <PanelLeft :size="16" />
       </div>
       <!-- 可拖拽分割线：调树宽 -->
-      <div v-if="!treeCollapsed" class="tree-splitter" @mousedown="startResize"></div>
+      <div v-if="treeVisible" class="tree-splitter" @mousedown="startResize"></div>
 
       <!-- 右：文档编辑 -->
       <div class="notes-editor">
@@ -1731,7 +1896,7 @@ onActivated(() => { if (pendingRecentLocate.value) void locateRecentEdited() })
           <button :class="{ active: graphOpen }" @click="openGraph()"><Network :size="13" />{{ t('graphTab') }}</button>
           <button :class="{ active: historyOpen }" @click="openHistory()"><History :size="13" />{{ t('notesHistory') }}</button>
           <span class="ne-viewtabs-spacer"></span>
-          <button v-if="!graphOpen && !historyOpen && selectedDoc && outlineHeadings.length" :class="{ active: outlineOpen }" :title="t('outlineTitle')" @click="outlineOpen = !outlineOpen"><PanelRight :size="13" /></button>
+          <button v-if="!graphOpen && !historyOpen && selectedDoc && outlineHeadings.length && !narrow" :class="{ active: outlineOpen }" :title="t('outlineTitle')" @click="outlineOpen = !outlineOpen"><PanelRight :size="13" /></button>
         </div>
         <NoteGraphPanel v-if="graphOpen" class="ne-graph-overlay" @close="graphOpen = false" @open-target="onGraphOpenTarget" />
         <!-- 修订历史：与图谱同级的覆盖层，不卸载编辑器宿主（光标/撤销历史保留） -->
@@ -1916,6 +2081,7 @@ onActivated(() => { if (pendingRecentLocate.value) void locateRecentEdited() })
               class="ne-outline-dock"
               :headings="outlineHeadings"
               :active-line="outlineActiveLine"
+              :doc-key="selectedDocId"
               @jump="onOutlineJump"
               @fold="onOutlineFold"
               @unfold="onOutlineUnfold"
@@ -2472,5 +2638,18 @@ onActivated(() => { if (pendingRecentLocate.value) void locateRecentEdited() })
 .nh-preview-foot {
   flex-shrink: 0; display: flex; justify-content: flex-end;
   padding: var(--space-3) var(--space-4); border-top: 1px solid var(--color-border);
+}
+
+/* 900px 窄窗：树自动收起、大纲自动关闭后，分屏若仍左右并排，源码和预览
+   各只剩半宽。这里改成上下单栏，两块各占一半高度、各自滚动。 */
+@media (max-width: 900px) {
+  .ne-split { flex-direction: column; }
+  .ne-editor {
+    flex: 1 1 0;
+    border-right: none;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .ne-editor.ne-editor-only { border-bottom: none; }
+  .ne-preview { flex: 1 1 0; min-height: 0; }
 }
 </style>

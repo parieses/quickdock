@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import PageHeader from './PageHeader.vue'
-import { ref, computed, onMounted, inject, type Component } from 'vue'
+import { ref, computed, watch, onMounted, inject, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
@@ -8,7 +8,7 @@ import { useWorkspaceStore } from '../stores/workspace'
 import {
   ListRecycle, RestoreRecycle, RestoreRecycleToDefault, PurgeRecycle, ClearRecycle,
 } from '../../bindings/quickdock/services/recycle/recycleservice'
-import { Boxes, LayoutGrid, Layers, Bookmark, FileText, RefreshCw, Trash2, Undo2, Timer, MessageSquare, Folder, Activity } from '@lucide/vue'
+import { Boxes, LayoutGrid, Layers, Bookmark, FileText, RefreshCw, Trash2, Undo2, Timer, MessageSquare, Folder, Activity, ListChecks } from '@lucide/vue'
 import { Events } from '@wailsio/runtime'
 import type { ToastAPI } from '../types'
 
@@ -42,6 +42,7 @@ const TYPE_FILTERS: { value: string; labelKey: string }[] = [
   { value: 'collections', labelKey: 'recycleTypeCollection' },
   { value: 'items', labelKey: 'recycleTypeItem' },
   { value: 'notes', labelKey: 'recycleTypeNote' },
+  { value: 'todos', labelKey: 'recycleTypeTodo' },
   { value: 'schedules', labelKey: 'recycleTypeSchedule' },
   { value: 'ai_tasks', labelKey: 'recycleTypeAITask' },
   { value: 'ai_spaces', labelKey: 'recycleTypeAISpace' },
@@ -55,6 +56,7 @@ const TYPE_ICON: Record<string, Component> = {
   collections: Layers,
   items: Bookmark,
   notes: FileText,
+  todos: ListChecks,
   schedules: Timer,
   // AI 任务与空间：空间带目录（文件夹图标），任务是单条对话。
   ai_tasks: MessageSquare,
@@ -68,6 +70,7 @@ const TYPE_LABEL: Record<string, string> = {
   collections: 'recycleTypeCollection',
   items: 'recycleTypeItem',
   notes: 'recycleTypeNote',
+  todos: 'recycleTypeTodo',
   schedules: 'recycleTypeSchedule',
   ai_tasks: 'recycleTypeAITask',
   ai_spaces: 'recycleTypeAISpace',
@@ -78,6 +81,12 @@ const TYPE_LABEL: Record<string, string> = {
 const visibleFilters = computed(() => {
   const present = new Set(entries.value.map(e => e.collection))
   return TYPE_FILTERS.filter(f => f.value === '' || present.has(f.value))
+})
+
+// 删掉当前筛选类型的最后一条后，chip 会消失但筛选状态还指着它，列表空得莫名其妙。
+// 类型一旦不再存在就退回「全部」，让筛选状态始终和可见 chip 一致。
+watch(visibleFilters, filters => {
+  if (typeFilter.value && !filters.some(f => f.value === typeFilter.value)) typeFilter.value = ''
 })
 
 const visibleEntries = computed(() =>
@@ -96,6 +105,18 @@ function keyOf(e: RecycleEntry): string {
 // 彻底删除监控后主动喊一声，免得切回去还看到旧的软删状态。
 function notifyMonitorsChanged() {
   try { Events.Emit('monitor:changed') } catch { /* 事件通道未就绪时静默 */ }
+}
+
+// 笔记页同样常驻：恢复/删除笔记后广播 note:changed（NoteManagerPage 里有监听）。
+// 待办 / 日程没有现成的事件通道，且两页在 onActivated 已做 stale-while-revalidate
+// 重拉，故这里不凭空发一个没人监听的事件。
+function notifyNotesChanged() {
+  try { Events.Emit('note:changed') } catch { /* 事件通道未就绪时静默 */ }
+}
+
+function notifyCollectionChanged(collection: string) {
+  if (collection === 'monitors') notifyMonitorsChanged()
+  else if (collection === 'notes') notifyNotesChanged()
 }
 
 function fmtTime(iso: string): string {
@@ -153,7 +174,7 @@ async function restore(e: RecycleEntry) {
     }
     entries.value = entries.value.filter(x => keyOf(x) !== k)
     toast?.success?.(t('recycleRestored', { name: e.label || typeLabel(e.collection) }))
-    if (e.collection === 'monitors') notifyMonitorsChanged()
+    notifyCollectionChanged(e.collection)
     await refreshWorkspace()
   } catch (err: any) {
     toast?.error?.(getErrorMessage(err))
@@ -179,7 +200,7 @@ async function purge(e: RecycleEntry) {
   try {
     unwrap(await PurgeRecycle(e.collection, e.id))
     entries.value = entries.value.filter(x => keyOf(x) !== k)
-    if (e.collection === 'monitors') notifyMonitorsChanged()
+    notifyCollectionChanged(e.collection)
   } catch (err: any) {
     toast?.error?.(getErrorMessage(err))
   } finally {
@@ -192,12 +213,14 @@ async function clearAll() {
     const ok = await toast.confirm(t('recycleClearConfirm', { n: entries.value.length }))
     if (!ok) return
   }
-  // 清空会连带硬删所有软删监控，即便用户没在监控页也要让那边重取一次。
+  // 清空会连带硬删所有软删监控 / 笔记，即便用户没在那两页也要让它们重取一次。
   const hadMonitors = entries.value.some(e => e.collection === 'monitors')
+  const hadNotes = entries.value.some(e => e.collection === 'notes')
   try {
     unwrap(await ClearRecycle())
     entries.value = []
     if (hadMonitors) notifyMonitorsChanged()
+    if (hadNotes) notifyNotesChanged()
   } catch (e: any) {
     toast?.error?.(getErrorMessage(e))
   }

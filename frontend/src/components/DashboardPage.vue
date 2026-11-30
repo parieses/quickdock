@@ -435,9 +435,12 @@ async function copyCode(m: MailCode) {
   }
 }
 
-/** 快捷复制最新一条验证码：邮件卡里按账号分组，这里只取列表首条（loadMailCodes 已按时间倒序）。 */
+/** 快捷复制只认「真有验证码的验证码邮件」：安全提醒（password/login/reset）没有 code，
+ *  旧构建没有 kind 字段按 code 处理；取列表里第一条符合的（loadMailCodes 已按时间倒序）。 */
+function isValidMailCode(m: MailCode) { return (m.kind || 'code') === 'code' && !!m.code.trim() }
+const latestValidMailCode = computed(() => mailCodes.value.find(isValidMailCode) || null)
 async function quickCopyCode() {
-  const first = mailCodes.value[0]
+  const first = latestValidMailCode.value
   if (first) await copyCode(first)
 }
 
@@ -816,7 +819,9 @@ const gitRepos = ref<GitRepoRow[]>([])
 const monStats = ref<Record<string, MonitorStat>>({})
 const monLogs = ref<Record<string, CheckPoint[]>>({})
 
-const loading = ref(false)
+// 首次加载从 true 起：六块读数在数据到位前必须显示占位符，不能先摆一排 0
+// 冒充真实值（0 个待办 / 0 个端口和「还没读」在视觉上无法区分）。
+const loading = ref(true)
 const failed = ref<Record<string, boolean>>({})
 
 // 挂在 nowTick 上：60 秒定时器跨零点后这里会跟着重算，待办到期分布与逾期数
@@ -1277,7 +1282,7 @@ async function loadAIUsage() {
 
 // ---- B1「接下来」+ B2「近 7 天活动」----
 // 都用已有绑定，不新增后端方法。定时任务nextRun由后端算好，直接读。
-interface DashScheduleRun { runAt: string; status: string }
+interface DashScheduleRun { taskId: string; runAt: string; status: string }
 const schedules = ref<ScheduledTask[]>([])
 const scheduleRuns = ref<DashScheduleRun[]>([])
 const activityFailed = ref(false)
@@ -1302,14 +1307,22 @@ async function loadActivity() {
   }
 }
 
+/** action='todo' 是「待办重复」在调度层的内部实现，入口与展示都在待办页（SchedulePage
+ *  也做同样的过滤）。它不是可跳转的日程，也不是用户眼里的定时任务：混进「接下来」
+ *  会点出一条死链，执行次数算进「近 7 天」还会让数字对不上可见的日程。 */
+const todoDerivedIds = computed(() => new Set(
+  schedules.value.filter(s => s.action === 'todo').map(s => s.id),
+))
+
 /** 近 7 天定时任务执行次数（skipped 不算执行，与 SchedulePage 统计口径一致）。 */
 const schedRuns7d = computed(() => {
   const cutoff = new Date(nowTick.value)
   cutoff.setDate(cutoff.getDate() - 7)
   const cut = cutoff.getTime()
   return scheduleRuns.value.filter(r => {
+    if (r.status === 'skipped' || todoDerivedIds.value.has(r.taskId)) return false
     const ts = new Date(r.runAt.replace(' ', 'T')).getTime()
-    return ts >= cut && r.status !== 'skipped'
+    return ts >= cut
   }).length
 })
 
@@ -1318,6 +1331,7 @@ interface NextItem { id: string; label: string; sub: string; ts: number; page: s
 const nextItems = computed<NextItem[]>(() => {
   const out: NextItem[] = []
   for (const s of schedules.value) {
+    if (s.action === 'todo') continue
     if (!s.enabled || !s.nextRun) continue
     const ts = new Date(s.nextRun.replace(' ', 'T')).getTime()
     if (!Number.isFinite(ts) || ts < nowTick.value) continue
@@ -1658,7 +1672,7 @@ function cardOrder(id: DashCardId): number {
 }
 function cardTitle(id: DashCardId): string {
   const keys: Record<DashCardId, string> = {
-    next: 'dashNextTitle', recent: 'dash_recent', shelf: 'shelfTitle', todo: 'dash_today_todo', mail: 'mailTitle',
+    next: 'dashNextTitle', recent: 'dash_recent_global', shelf: 'shelfTitle', todo: 'dash_today_todo', mail: 'mailTitle',
     scripts: 'dash_scripts',
     ports: 'dash_ports', resident: 'dash_env_resident', git: 'dash_git',
     monitor: 'dash_health', ai: 'dash_ai_usage',
@@ -1720,7 +1734,10 @@ async function openItemDirect(it: CollectionItem) {
   try {
     unwrap(await OpenItem(it.id))
   } catch (e) {
-    reportError(e, 'dashboard.openItem')
+    // 「全局最近使用」可能含别的工作空间的条目，但后端按 id 直接打开、不切空间也不跳转，
+    // 所以不存在「被踢回另一个空间」。这里只需保证失败一定有说明：
+    // 条目被删（后端回「条目不存在或已被删除」）照常透出，消息为空时兜一句「打开失败」。
+    reportError(e, 'dashboard.openItem', { fallback: t('ltOpenFailed') })
   }
 }
 
@@ -1921,7 +1938,7 @@ onMounted(async () => {
     if (it && p?.icon) it.icon = p.icon
   })
   lastRefresh.value = new Date()
-  if (PREVIEW) { seedPreview(); startPage(); return }
+  if (PREVIEW) { seedPreview(); loading.value = false; startPage(); return }
   void refreshAll()
   startPage()
   await loadDayPrefs()
@@ -1970,9 +1987,10 @@ onUnmounted(() => {
         </div>
         <span class="qd-action-sep"></span>
         <div class="qd-action-group">
-          <button class="qd-btn qd-btn-ghost" :disabled="!mailCodes.length" :title="t('dashQuickCopyCode')"
+          <button class="qd-btn qd-btn-ghost" :disabled="!latestValidMailCode"
+                  :title="latestValidMailCode ? t('dashQuickCopyCode') : t('dashQuickCopyCodeEmpty')"
                   @click="quickCopyCode">
-            <Copy :size="13" />{{ t('dashQuickCopyCode') }}
+            <Copy :size="13" />{{ latestValidMailCode ? t('dashQuickCopyCode') : t('dashQuickCopyCodeEmpty') }}
           </button>
           <button class="qd-btn qd-btn-ghost" :disabled="loading" :title="t('dash_refresh')" @click="refreshAll()">
             <RefreshCw :size="13" :class="{ spin: loading }" />
@@ -2120,8 +2138,9 @@ onUnmounted(() => {
           <div class="band-grid">
             <button class="readout" :class="{ 'is-failed': readoutFailed.todo }" @click="goOverdue">
               <span class="r-label"><ListTodo :size="12" />{{ t('dash_stat_todo') }}</span>
-              <span class="r-num">{{ readoutFailed.todo ? '—' : openTodos.length }}</span>
-              <span v-if="readoutFailed.todo" class="r-foot danger">{{ t('dash_load_failed') }}</span>
+              <span class="r-num">{{ loading || readoutFailed.todo ? '—' : openTodos.length }}</span>
+              <span v-if="loading" class="r-foot">{{ t('loading') }}</span>
+              <span v-else-if="readoutFailed.todo" class="r-foot danger">{{ t('dash_load_failed') }}</span>
               <span v-else class="r-foot" :class="{ danger: overdue > 0 }">
                 <template v-if="overdue">{{ t('dash_stat_overdue', { n: overdue }) }}</template>
                 <template v-else>{{ t('dash_stat_due_today', { n: todayDue }) }}</template>
@@ -2131,37 +2150,42 @@ onUnmounted(() => {
             <button class="readout" :class="{ alert: downMonitors.length > 0, 'is-failed': readoutFailed.monitor }"
                     @click="go('monitor', downMonitors.length ? downMonitors[0].id : '')">
               <span class="r-label"><Activity :size="12" />{{ t('dash_stat_monitor') }}</span>
-              <span class="r-num">{{ readoutFailed.monitor ? '—' : downMonitors.length }}</span>
-              <span v-if="readoutFailed.monitor" class="r-foot danger">{{ t('dash_load_failed') }}</span>
+              <span class="r-num">{{ loading || readoutFailed.monitor ? '—' : downMonitors.length }}</span>
+              <span v-if="loading" class="r-foot">{{ t('loading') }}</span>
+              <span v-else-if="readoutFailed.monitor" class="r-foot danger">{{ t('dash_load_failed') }}</span>
               <span v-else class="r-foot">{{ t('dash_stat_monitor_foot', { n: enabledMonitors.length }) }}</span>
             </button>
 
             <button class="readout" :class="{ 'is-failed': readoutFailed.env }" @click="go('environments')">
               <span class="r-label"><Server :size="12" />{{ t('dash_stat_env') }}</span>
-              <span class="r-num">{{ readoutFailed.env ? '—' : residentServices.length }}</span>
-              <span v-if="readoutFailed.env" class="r-foot danger">{{ t('dash_load_failed') }}</span>
+              <span class="r-num">{{ loading || readoutFailed.env ? '—' : residentServices.length }}</span>
+              <span v-if="loading" class="r-foot">{{ t('loading') }}</span>
+              <span v-else-if="readoutFailed.env" class="r-foot danger">{{ t('dash_load_failed') }}</span>
               <span v-else class="r-foot">{{ t('dash_stat_env_foot', { n: installedRuntimes.length }) }}</span>
             </button>
 
             <button class="readout" :class="{ 'is-failed': readoutFailed.port }" @click="go('environments', 'ports')">
               <span class="r-label"><Plug :size="12" />{{ t('dash_stat_port') }}</span>
-              <span class="r-num">{{ readoutFailed.port ? '—' : ports.length }}</span>
-              <span v-if="readoutFailed.port" class="r-foot danger">{{ t('dash_load_failed') }}</span>
+              <span class="r-num">{{ loading || readoutFailed.port ? '—' : ports.length }}</span>
+              <span v-if="loading" class="r-foot">{{ t('loading') }}</span>
+              <span v-else-if="readoutFailed.port" class="r-foot danger">{{ t('dash_load_failed') }}</span>
               <span v-else class="r-foot">{{ t('dash_stat_port_foot') }}</span>
             </button>
 
             <button class="readout" :class="{ 'is-failed': readoutFailed.item }" @click="go('workspace')">
               <span class="r-label"><FolderOpen :size="12" />{{ t('dash_stat_items') }}</span>
-              <span class="r-num">{{ readoutFailed.item ? '—' : items.length }}</span>
-              <span v-if="readoutFailed.item" class="r-foot danger">{{ t('dash_load_failed') }}</span>
+              <span class="r-num">{{ loading || readoutFailed.item ? '—' : items.length }}</span>
+              <span v-if="loading" class="r-foot">{{ t('loading') }}</span>
+              <span v-else-if="readoutFailed.item" class="r-foot danger">{{ t('dash_load_failed') }}</span>
               <span v-else class="r-foot">{{ t('dash_stat_items_foot') }}</span>
             </button>
 
             <button class="readout" :class="{ 'is-failed': readoutFailed.git }"
                     @click="go('git', firstDirtyRepoPath)">
               <span class="r-label"><FolderGit2 :size="12" />{{ t('dash_git') }}</span>
-              <span class="r-num">{{ readoutFailed.git ? '—' : gitRepos.length }}</span>
-              <span v-if="readoutFailed.git" class="r-foot danger">{{ t('dash_load_failed') }}</span>
+              <span class="r-num">{{ loading || readoutFailed.git ? '—' : gitRepos.length }}</span>
+              <span v-if="loading" class="r-foot">{{ t('loading') }}</span>
+              <span v-else-if="readoutFailed.git" class="r-foot danger">{{ t('dash_load_failed') }}</span>
               <span v-else class="r-foot">{{ t('dash_git_dirty', { n: dirtyRepos }) }}</span>
             </button>
           </div>
@@ -2434,7 +2458,9 @@ onUnmounted(() => {
             <section v-if="cardVisible('recent')" class="card span-6" :style="{ order: cardOrder('recent') }">
               <header class="card-head">
                 <FolderOpen :size="13" class="t-ic" />
-                <span class="card-title">{{ t('dash_recent') }}</span>
+                <!-- 后端 GetMostUsedItems 没有 workspaceId 参数，这里拿到的是全库统计；
+                     标题必须写明「全局」，否则会被当成当前工作空间的最近使用。 -->
+                <span class="card-title">{{ t('dash_recent_global') }}</span>
                 <button class="card-link" @click="go('workspace')">
                   {{ t('dash_view_all') }}<ChevronRight :size="11" />
                 </button>

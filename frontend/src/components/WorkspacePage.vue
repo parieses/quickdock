@@ -50,7 +50,7 @@ try {
  */
 import { ref, computed, defineAsyncComponent, watch, onMounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PanelLeft, PanelLeftClose, X } from '@lucide/vue'
+import { PanelLeft, PanelLeftClose } from '@lucide/vue'
 import { useWorkspaceStore } from '../stores/workspace'
 // 命令面板「点结果 → 落到具体场景/集合」：目标由 bridge 的 pendingTarget 带过来
 import { pendingTarget } from '../composables/bridge'
@@ -277,9 +277,23 @@ watch([() => store.loading, () => store.workspaces.length], () => { void tryAppl
       </div>
     </PageHeader>
 
-    <!-- 空状态引导页（首次使用，无工作空间）：整页占满页头以下的剩余区域 -->
+    <!-- 加载失败错误态：必须排在引导之前。此前 store.error 只在常规内容分支有条横幅，
+         而首屏加载失败时 workspaces 为空，会先命中下面的 OnboardingPage，
+         把「连不上后端」误显示成「欢迎使用 / 首次使用」。 -->
+    <div v-if="store.error" class="ws-load-error">
+      <div class="ws-load-error-inner">
+        <p class="ws-load-error-title">{{ t('loadFailed') }}</p>
+        <p class="ws-load-error-msg">{{ store.error }}</p>
+        <button class="qd-btn qd-btn-primary" :disabled="store.loading" @click="store.fetchWorkspaces()">
+          {{ t('retry') }}
+        </button>
+      </div>
+    </div>
+
+    <!-- 空状态引导页（加载成功但确实没有工作空间）：整页占满页头以下的剩余区域。
+         加 !store.loading 是为了重试/首拉期间不闪出「欢迎使用」。 -->
     <OnboardingPage
-      v-if="store.workspaces.length === 0"
+      v-else-if="!store.loading && store.workspaces.length === 0"
       class="ws-guide"
       @open-settings="emit('open-settings', $event)"
     />
@@ -294,10 +308,6 @@ watch([() => store.loading, () => store.workspaces.length], () => { void tryAppl
 
     <!-- 常规内容 -->
     <template v-else>
-      <div v-if="store.error" class="ws-error-bar">
-        <span class="ws-error-text">{{ store.error }}</span>
-        <button class="ws-error-close" @click="store.error = ''" :title="t('close')"><X :size="13" /></button>
-      </div>
       <div class="ws-body">
         <!-- 三栏起点：场景 → 集合 → 项目，共用同一条顶部基线。
              标签已移入页头，这里直接从页头下缘开始，不再多占一行 -->
@@ -367,29 +377,30 @@ watch([() => store.loading, () => store.workspaces.length], () => { void tryAppl
   }
 }
 
-.ws-error-bar {
+/* 加载失败错误态：占满页头以下区域，居中给出错误原因与重试按钮，
+   与「首次使用」引导互斥，避免把后端故障误读成空数据。 */
+.ws-load-error {
+  flex: 1;
+  min-height: 0;
   display: flex;
   align-items: center;
-  gap: var(--space-4);
-  margin: var(--space-4) var(--space-5) 0;
-  padding: var(--space-3) 10px;
-  border-radius: var(--radius-sm);
-  background: var(--color-danger-bg);
-  border: 1px solid var(--color-danger-border);
+  justify-content: center;
+  padding: var(--space-6);
+}
+.ws-load-error-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  max-width: 520px;
+  text-align: center;
+}
+.ws-load-error-title { font-weight: 600; }
+.ws-load-error-msg {
   color: var(--color-danger-ink);
   font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
-.ws-error-text { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws-error-close {
-  background: none;
-  border: none;
-  cursor: pointer;
-  color: inherit;
-  font-size: var(--text-sm);
-  padding: var(--space-1) var(--space-2);
-  opacity: 0.7;
-}
-.ws-error-close:hover { opacity: 1; }
 /* 条目深链落点：配合 flashItemRow 的短暂高亮（ItemList 行由 :deep 命中） */
 :deep(.qd-row.qd-link-flash) { background: var(--color-accent-bg); outline: 1px solid var(--color-accent-border); }
 </style>

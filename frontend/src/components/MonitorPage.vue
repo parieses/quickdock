@@ -241,9 +241,11 @@ const summary = computed(() => {
 })
 
 // ---- 加载 ----
-async function refresh() {
+/** keepError：后台轮询/自动刷新不清错误——错误要留到用户手动刷新成功或离开页面，
+ *  否则 5s 一轮的轮询会把刚出现的错误提示立刻抹掉，用户根本来不及看。 */
+async function refresh(keepError = false) {
   loading.value = true
-  error.value = ''
+  if (!keepError) error.value = ''
   try {
     // 两条查询无依赖，并行发起，减少一次 Wails 往返（每次 binding 调用都是序列化 round-trip）
     const [mons, st] = await Promise.all([ListMonitors(), ListMonitorStats()])
@@ -391,7 +393,8 @@ function intervalVal(): number {
 
 /** 机器人 Webhook 是全局配置，跳设置页去改（本页不重复实现一份表单）。 */
 function openNotifySettings() {
-  try { Events.Emit('app:open-settings', 'notify') } catch { /* 事件通道未就绪时静默，不阻塞新建监控 */ }
+  // 静默 catch 会让按钮看起来「点了没反应」：事件通道未就绪时必须说出来。
+  try { Events.Emit('app:open-settings', 'notify') } catch { toast.error(t('mon_channel_not_ready')) }
 }
 
 function openCreate() {
@@ -588,7 +591,7 @@ const viewMode = ref<'active' | 'status'>('active')
 
 /** 回收站的唯一入口，落到设置的历史页并直接切到回收站分段。 */
 function openRecycleBin() {
-  try { Events.Emit('app:open-settings', 'history:recycle') } catch { /* 事件通道未就绪时静默 */ }
+  try { Events.Emit('app:open-settings', 'history:recycle') } catch { toast.error(t('mon_channel_not_ready')) }
 }
 
 // 两项视图的标签；计数不放进 tabs 数据，而是在 #tab 插槽里渲染——
@@ -988,7 +991,7 @@ async function pollTick() {
   if (polling) { scheduleNext(); return }
   polling = true
   try {
-    await refresh()
+    await refresh(true)
     // 重新加载展开的监控日志：图表组件 watch 数据变化自动重绘
     for (const id of expanded.value) {
       await loadLogs(id)
@@ -1035,7 +1038,7 @@ function startPolling() {
   pageActive = true
   if (needsRefresh) {
     needsRefresh = false
-    void refresh() // 后台期间的数据是过期的，切回来立刻补一次
+    void refresh(true) // 后台期间的数据是过期的，切回来立刻补一次（自动刷新不清错误）
   }
   document.addEventListener('visibilitychange', onVisibility)
   // 行内 ⋯ 菜单的点击外部关闭：跟着页面激活态挂/卸，
@@ -1060,7 +1063,7 @@ let offMonitorChanged: (() => void) | null = null
 onMounted(() => {
   refresh()
   startPolling()
-  offMonitorChanged = Events.On('monitor:changed', () => { void refresh() })
+  offMonitorChanged = Events.On('monitor:changed', () => { void refresh(true) })
 })
 onActivated(startPolling)
 onDeactivated(stopPolling)

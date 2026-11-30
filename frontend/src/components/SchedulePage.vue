@@ -11,6 +11,7 @@ defineOptions({ name: KEEP_ALIVE.schedule })
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
 import { logErr } from '../utils/logger'
+import { writeStored } from '../utils/storage'
 import { matchesTextOrPinyin } from '../utils/pinyin'
 // 通知中心「点通知 → 落到具体定时任务」：深链目标由 bridge 的 pendingTarget 带过来
 import { pendingTarget } from '../composables/bridge'
@@ -42,7 +43,19 @@ import {
 const { t, locale } = useI18n()
 
 // 视图 tab：列表 / 统一日历。日历作为本页的一个 tab，不占侧栏导航项（铁律 6）。
-const viewMode = ref<'list' | 'calendar'>('list')
+// 偏好落 localStorage，与其他页的视图选择保持同一口径。
+const SCHED_VIEW_KEY = 'qd.schedule.viewMode'
+function readSchedView(): 'list' | 'calendar' {
+  try {
+    const v = localStorage.getItem(SCHED_VIEW_KEY)
+    if (v === 'list' || v === 'calendar') return v
+  } catch {
+    /* 存储被禁用时回落默认 */
+  }
+  return 'list'
+}
+const viewMode = ref<'list' | 'calendar'>(readSchedView())
+watch(viewMode, (v) => writeStored(SCHED_VIEW_KEY, v))
 // 日历自带一份数据（它同时拉待办与定时任务），本页 refresh 触不到它：
 // 新建/保存后要显式让它重拉，否则日历上刚建的任务不出现。
 const calendarRef = ref<InstanceType<typeof UnifiedCalendar> | null>(null)
@@ -296,6 +309,15 @@ function parseLocal(s: string): number {
   return Number.isFinite(ms) ? ms : 0
 }
 
+/** 超过一周就不再报「400 天前 / 400 天后」：这个量级的天数没人能换算，
+ *  直接给日期更有用。今年省略年份，跨年才带 YYYY。 */
+function absDate(ms: number): string {
+  const d = new Date(ms)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const md = `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  return d.getFullYear() === new Date(nowTs.value).getFullYear() ? md : `${d.getFullYear()}-${md}`
+}
+
 /** 返回「还有 X」这类相对时间；已到期返回空串（由调用方显示「即将执行」）。 */
 function leftText(task: ScheduledTask): string {
   const ts = parseLocal(task.nextRun)
@@ -308,7 +330,9 @@ function leftText(task: ScheduledTask): string {
   if (min < 60) return t('sched_left_min', { n: min })
   const hour = Math.floor(min / 60)
   if (hour < 24) return t('sched_left_hr', { n: hour })
-  return t('sched_left_day', { n: Math.round(hour / 24) })
+  const day = Math.round(hour / 24)
+  if (day <= 7) return t('sched_left_day', { n: day })
+  return absDate(ts)
 }
 
 /** 「2 小时前」：上次执行结果旁边必须带时间，否则「✅ 已完成」永远像刚刚完成的。 */
@@ -321,7 +345,9 @@ function agoText(when: string): string {
   if (min < 60) return t('sched_ago_min', { n: min })
   const hr = Math.floor(min / 60)
   if (hr < 24) return t('sched_ago_hr', { n: hr })
-  return t('sched_ago_day', { n: Math.round(hr / 24) })
+  const day = Math.round(hr / 24)
+  if (day <= 7) return t('sched_ago_day', { n: day })
+  return absDate(ts)
 }
 
 // ---- 拖拽排序 ----
@@ -412,6 +438,11 @@ const fNotifyPolicy = ref('always')
 function toInput(s: string): string { return s ? s.replace(' ', 'T') : '' }
 function fromInput(s: string): string { return s ? s.replace('T', ' ') : '' }
 
+/** 一次性任务的时间必须完整到分钟。半截值（'YYYY-MM-DDT'）后端解析失败只会回
+ *  「执行时间已过」，看起来像刚填的时间莫名过期——前端先按格式挡住。 */
+const RUNAT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/
+function runAtComplete(s: string): boolean { return RUNAT_RE.test(s) }
+
 // 三个时间字段仍以单一字符串为源（YYYY-MM-DDTHH:MM:SS），拆成 date + time 两个原生框
 // 只是输入方式；buildPayload / openEdit / 有效期比较的口径都不变。
 // 原生 datetime-local 在中文 WebView 下占位符是 "yyyy/mm/日 --:--:--"，改 CSS 改不掉，
@@ -442,6 +473,9 @@ function splitDateTime(source: Ref<string>) {
   const time = computed({
     get: () => source.value.slice(11),
     set: (t: string) => {
+      // 清空时间就整串清空，别拼出 'YYYY-MM-DDT' 这种半截值：后端解析失败
+      // 只会统一报「执行时间已过」，用户会以为自己填的是将来时间却被拒。
+      if (!t) { source.value = ''; return }
       // 用户先填了时间、日期还空着时补今天，别把时间丢掉
       source.value = `${source.value.slice(0, 10) || todayStr()}T${t}`
     },
@@ -623,7 +657,11 @@ async function save() {
   formErr.value = ''
   if (!p.name) { formErr.value = t('sched_err_name'); return }
   if (!p.target) { formErr.value = t('sched_err_target'); return }
-  if (p.scheduleKind === 'once' && !p.runAt) { formErr.value = t('sched_err_runat'); return }
+  // 一次性任务：日期或时间任一处为空、或拼出来不是完整时刻，都直接拦下。
+  // 之前只判非空，半截值漏到后端被解析失败，统一回「执行时间已过」，方向完全误导。
+  if (p.scheduleKind === 'once' && !runAtComplete(fRunAt.value)) {
+    formErr.value = t('sched_err_runat'); return
+  }
   if (p.scheduleKind === 'weekly' && !p.weekdays) { formErr.value = t('sched_err_weekday'); return }
   // 完整语法交给后端校验（前端只挡空值）：两边各写一份解析器迟早会不一致。
   if (p.scheduleKind === 'cron' && !p.cronExpr) { formErr.value = t('sched_err_cron'); return }
@@ -658,12 +696,15 @@ async function toggleEnabled(t0: ScheduledTask) {
 // ---- 批量启停 ----
 // 临时全停（会议投屏等）不该一条条点。后端只处理普通任务，待办派生任务不受影响。
 const bulkBusy = ref(false)
-const allOn = computed(() => tasks.value.length > 0 && tasks.value.every(x => x.enabled))
+// 按钮语义看「是否还有启用任务」，不是 every(enabled)：混合启用态下 every() 为 false，
+// 页头会显示「恢复所有」，想全停反而得先恢复再暂停。只要有一条启用就显示「暂停所有」，
+// 点击目标是全停；只有全停（hasEnabled=false）时才「恢复所有」。
+const hasEnabled = computed(() => tasks.value.some(x => x.enabled))
 async function toggleAllEnabled() {
   bulkBusy.value = true
   error.value = ''
   try {
-    await unwrap(await SetAllScheduledTasksEnabled(!allOn.value))
+    await unwrap(await SetAllScheduledTasksEnabled(!hasEnabled.value))
     await refresh()
   } catch (e) {
     error.value = getErrorMessage(e)
@@ -817,8 +858,16 @@ function stopPage() {
   needsRefresh = true
   stopTick()
 }
+// 首次挂载紧随的 onActivated 跳过：onMounted 里已经同时拉过任务和脚本选项。
+let scriptOptionsInited = false
 onMounted(() => { void refresh(); startPage(); void loadScriptOptions() })
-onActivated(startPage)
+onActivated(() => {
+  startPage()
+  // 切回来时补一次脚本选项：用户可能刚在脚本页新建/改名，
+  // 只这一次轻量请求即可，不必整页 refresh（那会清掉列表滚动位置）。
+  if (scriptOptionsInited) void loadScriptOptions()
+  else scriptOptionsInited = true
+})
 onDeactivated(stopPage)
 
 // 后端每次运行收尾都会广播一次。异步 AI 任务常常是在用户看着列表/历史时才结束，
@@ -902,12 +951,12 @@ async function openTaskFromCalendar(id: string) {
       </template>
       <div class="qd-page-actions">
         <div class="qd-action-group">
-          <!-- 临时全停（会议投屏等）不该一条条点：全启用时显示「暂停所有」，否则「恢复所有」 -->
+          <!-- 临时全停（会议投屏等）不该一条条点：只要还有启用任务就显示「暂停所有」，全停才是「恢复所有」 -->
           <button class="qd-btn" :disabled="bulkBusy || tasks.length === 0" @click="toggleAllEnabled"
-                  :title="allOn ? t('sched_pause_all') : t('sched_resume_all')">
-            <Pause v-if="allOn" :size="14" />
+                  :title="hasEnabled ? t('sched_pause_all') : t('sched_resume_all')">
+            <Pause v-if="hasEnabled" :size="14" />
             <Play v-else :size="14" />
-            {{ allOn ? t('sched_pause_all') : t('sched_resume_all') }}
+            {{ hasEnabled ? t('sched_pause_all') : t('sched_resume_all') }}
           </button>
           <!-- 机器人地址是全局一份，配置入口统一收在设置里；这里只做跳转，避免两个入口改同一份数据 -->
           <button class="qd-btn" :title="t('notifyGoSettings')" @click="openNotifySettings">
@@ -926,7 +975,10 @@ async function openTaskFromCalendar(id: string) {
       <button :class="{ active: viewMode === 'calendar' }" @click="viewMode = 'calendar'"><CalendarDays :size="13" />{{ t('schedViewCalendar') }}</button>
     </div>
 
-    <div v-if="error" class="sched-error">{{ error }}</div>
+    <div v-if="error" class="sched-error">
+      <span class="sched-error-text">{{ error }}</span>
+      <button class="qd-btn qd-btn-sm" @click="refresh()">{{ t('retry') }}</button>
+    </div>
     <div v-if="runNotice" class="sched-run-notice" role="status">
       <LoaderCircle :size="14" class="spin" />
       <span class="sched-run-text">{{ runNotice }}<span v-if="runProgress" class="sched-run-step"> · {{ runProgress }}</span></span>
@@ -985,13 +1037,19 @@ async function openTaskFromCalendar(id: string) {
 
     <!-- 列表 -->
     <div v-if="viewMode === 'list'" class="sched-list">
-      <div v-if="!loading && tasks.length === 0" class="sched-empty">
+      <!-- 冷启动先出加载占位：此前任务列表还是空的，「没有找到匹配的任务」
+           会在真实数据回来前闪一下（空载态那条分支是靠 !loading 挡住的）。 -->
+      <div v-if="loading" class="sched-empty">
+        <p>{{ t('loading') }}</p>
+      </div>
+
+      <div v-else-if="tasks.length === 0" class="sched-empty">
         <AlarmClock :size="20" class="empty-icon" />
         <p>{{ t('sched_empty') }}</p>
         <p class="empty-hint">{{ t('sched_empty_hint') }}</p>
       </div>
 
-      <div v-else-if="filteredTasks.length === 0" class="sched-empty">
+      <div v-else-if="!loading && filteredTasks.length === 0" class="sched-empty">
         <Search :size="20" class="empty-icon" />
         <p>{{ t('sched_no_match') }}</p>
       </div>
@@ -1408,10 +1466,13 @@ async function openTaskFromCalendar(id: string) {
 }
 
 .sched-error {
+  display: flex; align-items: center; gap: var(--space-3);
   margin: var(--space-5) var(--space-7) 0; padding: var(--space-4) var(--space-5); font-size: var(--text-sm);
   color: var(--color-danger-ink); background: var(--color-danger-bg);
   border: 1px solid var(--color-danger-border); border-radius: var(--radius-md); flex-shrink: 0;
 }
+/* 错误文案占满剩余宽度，重试按钮始终贴在行尾 */
+.sched-error-text { flex: 1; min-width: 0; }
 /* 立即运行同步等待提示：把「最长 30 秒」提到眼前，别让用户对着转圈干等 */
 .sched-run-notice {
   display: flex; align-items: center; gap: var(--space-2);
@@ -1658,5 +1719,24 @@ async function openTaskFromCalendar(id: string) {
    它不是本次操作的动作，只是一条注记。 */
 .nf-link { font-size: var(--text-xs); color: var(--color-accent-ink); cursor: pointer; text-decoration: underline dotted; }
 .nf-link:hover { color: var(--color-accent-hover); }
+
+/* 900px 窄窗（含 125%/150% 高 DPI 缩放）：统计条原本是「不换行的统计文字 +
+   固定 184px 图表」，再叠加 .sched-page 的 overflow:hidden，右端会被直接裁掉。
+   这里让统计条可换行、图表让位，同时收紧行内边距与图标，操作按钮才不会跑出可视区。 */
+@media (max-width: 900px) {
+  .sched-stats { flex-wrap: wrap; row-gap: var(--space-2); padding-left: var(--space-5); padding-right: var(--space-5); }
+  .stat-sum { flex-wrap: wrap; row-gap: var(--space-1); }
+  .stat-bars { display: none; }
+  .sched-viewtabs,
+  .sched-toolbar,
+  .sched-list { padding-left: var(--space-5); padding-right: var(--space-5); }
+  .sched-error,
+  .sched-run-notice { margin-left: var(--space-5); margin-right: var(--space-5); }
+  .sched-item { gap: var(--space-2); padding: var(--space-4) var(--space-3); }
+  .item-icon { width: 30px; height: 30px; }
+  .item-meta { gap: var(--space-2); }
+  .meta-left-group { gap: var(--space-2); }
+  .meta-last { max-width: 160px; }
+}
 
 </style>

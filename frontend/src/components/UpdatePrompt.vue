@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { X, Download, Clock, Ban } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import { parseReleaseNotes } from '../utils/releaseNotes'
@@ -19,9 +19,71 @@ const emit = defineEmits<{
   skip: []
 }>()
 
-function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') emit('later')
+const panelEl = ref<HTMLElement | null>(null)
+
+const FOCUSABLE = [
+  'button:not([disabled])',
+  'a[href]:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',')
+
+function panelFocusables(): HTMLElement[] {
+  const panel = panelEl.value
+  if (!panel) return []
+  return Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+    (n) => n.getClientRects().length > 0,
+  )
 }
+
+/**
+ * Esc 关闭、Tab 循环都挂在 window 上：遮罩/面板本身永远拿不到焦点，
+ * 元素级 @keydown 只会静默失效。监听器常驻、按 visible 门控，
+ * 比随 v-if 反复挂卸更不易漏 removeEventListener。
+ */
+function onWindowKey(e: KeyboardEvent) {
+  if (!props.visible) return
+  if (e.key === 'Escape') {
+    // 弹窗是顶层遮罩，Esc 只该关它自己，不能再透传给底下的页面级 Esc 链
+    e.stopPropagation()
+    emit('later')
+    return
+  }
+  if (e.key === 'Tab') {
+    const panel = panelEl.value
+    if (!panel) return
+    const list = panelFocusables()
+    if (!list.length) return
+    const first = list[0]
+    const last = list[list.length - 1]
+    const active = document.activeElement
+    const outside = !panel.contains(active)
+    if (e.shiftKey && (active === first || outside)) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && (active === last || outside)) {
+      e.preventDefault()
+      first.focus()
+    }
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onWindowKey, true))
+onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKey, true))
+
+// 打开时把初始焦点放进弹窗主体（跳过右上角关闭钮），Tab 才有明确的循环起点
+watch(
+  () => props.visible,
+  (v) => {
+    if (!v) return
+    requestAnimationFrame(() => {
+      const list = panelFocusables().filter((n) => !n.classList.contains('up-close'))
+      ;(list[0] ?? panelEl.value)?.focus()
+    })
+  },
+)
 
 // CI 生成的 release notes 是 `git log --pretty=format="- %s"` 的逐行要点，
 // 解析成紧凑列表渲染；无要点（纯段落文本）时回退为 <pre> 原样展示。
@@ -35,9 +97,8 @@ const noteItems = computed(() => parseReleaseNotes(props.releaseNotes))
         v-if="visible"
         class="up-overlay"
         @mousedown.self="emit('later')"
-        @keydown="onKey"
       >
-        <div class="up-panel" tabindex="-1">
+        <div ref="panelEl" class="up-panel" tabindex="-1">
           <div class="up-header">
             <div class="up-title">{{ t('updateAvailable') }} {{ version }}</div>
             <button class="up-close" :title="t('updateLater')" @click="emit('later')">

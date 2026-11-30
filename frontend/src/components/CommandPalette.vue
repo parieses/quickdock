@@ -9,7 +9,7 @@ import {
   Monitor, RefreshCw, Keyboard, ScrollText, Maximize2, ListChecks, BookOpen, Download, Database, Timer,
   ListOrdered, ShieldCheck, History, Wrench, Bell, Info, Bot
 } from '@lucide/vue'
-import { HidePaletteWindow, GetLastCopiedText, CaptureSelection, CaptureFullScreen, OpenNoteFromPalette, OpenTodoFromPalette, NavigateMainWindow } from '../../bindings/quickdock/services/appservice'
+import { HidePaletteWindow, GetLastCopiedText, CaptureSelection, CaptureFullScreen, OpenNoteFromPalette, OpenTodoFromPalette, NavigateMainWindow, PaletteOpenSettings } from '../../bindings/quickdock/services/appservice'
 import { CreateSnapshot } from '../../bindings/quickdock/services/snapshot/snapshotservice'
 import { ExecuteSystemCommand } from '../../bindings/quickdock/services/system/systemservice'
 import { OpenItemWithQuery } from '../../bindings/quickdock/services/collection/collectionservice'
@@ -415,11 +415,15 @@ function emitToMain(event: string, payload: any) {
 
 // 打开设置并落到指定页。名字不叫 openHotkeySettings 是因为它现在被两条命令共用
 // （备忘单「去修改」→ hotkeys，实时尾随 → logs）。
-function openSettingsPage(page: string) {
+async function openSettingsPage(page: string) {
   showCheatSheet.value = false
   closePalette()
-  // 走与托盘「打开设置」同一条事件通道（App.vue 的 app:open-settings 支持带页签）
-  try { Events.Emit('app:open-settings', page) } catch (e) { logErr('[CmdPalette] open-settings:', e) }
+  // 面板与主窗口是两个 WebView：必须经后端唤起主窗口再广播事件，与托盘「打开设置」同路。
+  try {
+    unwrap(await PaletteOpenSettings(page))
+  } catch (e) {
+    logErr('[CmdPalette] PaletteOpenSettings:', e)
+  }
 }
 
 // ---- 拼音缓存预热 ----
@@ -706,6 +710,11 @@ function onGlobalKey(e: KeyboardEvent) {
   if (e.key === 'Escape') return
   // 备忘单打开时导航键归它，方向键别去动背后的结果列表
   if (showCheatSheet.value) return
+  // 结果项自带 v-key-click（Enter/Space 会合成 click）。若这里再执行一次
+  // executeSelected，同一次回车会跑两遍、还可能先跑当前高亮项。方向键仍要放行
+  // 给下面的 onKeydown，所以只跳过 Enter/Space，不整体 return。
+  const focused = document.activeElement as HTMLElement | null
+  if ((e.key === 'Enter' || e.key === ' ') && focused?.closest('.result-item')) return
   if (navFocused()) return
   onKeydown(e)
 }
@@ -1121,7 +1130,15 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div v-if="displayGroups.length === 0 && !inlineQuicklink && !inlineCreateKind" class="palette-empty">
+    <!-- 冷启动首次打开时数据还在异步拉取，先给加载占位，不要闪「没有找到任何结果」。 -->
+    <div
+      v-if="loading && displayGroups.length === 0 && !inlineQuicklink && !inlineCreateKind"
+      class="palette-empty palette-loading"
+    >
+      <Search :size="20" class="empty-icon" />
+      <p class="empty-title">{{ t('loading') }}</p>
+    </div>
+    <div v-else-if="displayGroups.length === 0 && !inlineQuicklink && !inlineCreateKind" class="palette-empty">
       <Search :size="20" class="empty-icon" />
       <p class="empty-title">{{ t('cmdEmptyTitle') }}</p>
       <p class="empty-desc">{{ t('cmdEmptyDesc') }}</p>
@@ -1407,6 +1424,12 @@ onUnmounted(() => {
 }
 .empty-title { font-size: var(--text-base); font-weight: 500; color: var(--color-text-secondary); margin: 0; }
 .empty-desc { font-size: var(--text-sm); color: var(--color-text-muted); margin: 0; text-align: center; max-width: 360px; line-height: 1.5; }
+/* 加载占位：图标轻微呼吸，明确「还在取数据」而不是「没有结果」。 */
+.palette-loading .empty-icon { animation: palette-loading-pulse 1.2s ease-in-out infinite; }
+@keyframes palette-loading-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
 
 .palette-footer {
   display: flex; align-items: center; gap: var(--space-7);

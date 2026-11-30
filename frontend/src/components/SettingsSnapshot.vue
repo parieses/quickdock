@@ -82,7 +82,7 @@ async function loadSnapshots() {
     const result = unwrap<Snapshot[]>(await ListSnapshots())
     snapshots.value = result ?? []
   } catch (e) {
-    showSnapshotMsg(t('snapshotRestoreFailed') + ': ' + getErrorMessage(e))
+    showSnapshotMsg(t('snapshotLoadFailed') + ': ' + getErrorMessage(e))
   }
 }
 
@@ -189,7 +189,7 @@ async function handleDeleteSnapshot(id: string) {
     showSnapshotMsg(t('snapshotDeleted'))
     await loadSnapshots()
   } catch (e) {
-    showSnapshotMsg(t('snapshotRestoreFailed') + ': ' + getErrorMessage(e))
+    showSnapshotMsg(t('snapshotDeleteFailed') + ': ' + getErrorMessage(e))
   }
 }
 

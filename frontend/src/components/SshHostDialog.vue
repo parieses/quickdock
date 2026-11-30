@@ -851,10 +851,7 @@ function onKeydown(e: KeyboardEvent) {
   color: var(--color-text-disabled);
 }
 
-/* 原生 select 的下拉面板在深色主题下要显式声明配色，否则是白底黑字 */
-select.fd-input {
-  color-scheme: dark;
-}
+/* 原生 select 的配色跟随全局主题（color-scheme 由全局统一声明），不在此写死 */
 
 .fd-area {
   resize: vertical;
@@ -956,10 +953,7 @@ select.fd-input {
   align-items: flex-start;
 }
 
-/* 原生 select 在深色主题下要声明 color-scheme，否则下拉面板白底黑字。 */
-.hd-adv select.field-input {
-  color-scheme: dark;
-}
+/* select 的 color-scheme 跟随全局主题声明，不在弹窗内写死 */
 
 .hd-adv textarea.field-input {
   min-height: 56px;

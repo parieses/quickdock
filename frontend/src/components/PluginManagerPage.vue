@@ -64,6 +64,9 @@ const loading = ref(true)
 // 读取失败与「真的一个插件都没装」必须分开：以前失败只弹一次 toast，
 // 页面随后渲染「还没有插件，拖入此区域安装」，用户会以为插件全丢了。
 const loadFailed = ref(false)
+// 静默刷新失败（列表里已经有内容）：旧数据还在屏上，不该被错误页替换。
+// 单独一个状态，只在顶部挂一条内联提示 + 重试。
+const reloadFailed = ref(false)
 const operating = ref<Set<string>>(new Set())
 
 // 插件「新安装/更新」角标：首次打开后清除
@@ -229,8 +232,9 @@ async function loadLogs() {
 }
 function toggleHistory() {
   historyOpen.value = !historyOpen.value
-  // 失败态留给显式「重试」按钮处理，避免每次展开/收起都静默重拉一次。
-  if (historyOpen.value && execLogs.value.length === 0 && !execLogsFailed.value) loadLogs()
+  // 每次展开都重拉：跑完命令收起再展开、或保活页切走回来，都要看到最新历史。
+  // 失败态也照常重试（loadLogs 自己会重置 execLogsFailed），不必等用户手动点「重试」。
+  if (historyOpen.value) void loadLogs()
 }
 function toggleLogDetail(id: string) {
   expandedLog.value = expandedLog.value === id ? null : id
@@ -359,6 +363,7 @@ async function loadPlugins(opts?: { silent?: boolean }) {
   try {
     plugins.value = (unwrap(await ListPlugins()) || []) as PluginInfo[]
     loadFailed.value = false
+    reloadFailed.value = false
     await loadIcons()
     // 加载「新」角标集合
     try {
@@ -366,8 +371,15 @@ async function loadPlugins(opts?: { silent?: boolean }) {
       if (Array.isArray(flags)) newFlags.value = new Set(flags as string[])
     } catch (e) { logErr('PluginManagerPage', e) }
   } catch (e) {
-    loadFailed.value = true
-    toast?.error?.(t('pluginLoadFailed') + ': ' + getErrorMessage(e))
+    // 静默刷新失败时列表里还有旧数据：置 loadFailed 会把整个九宫格换成错误页，
+    // 用户以为插件全没了。保留旧列表，只在顶部给一条内联错误 + 重试。
+    if (opts?.silent && plugins.value.length) {
+      reloadFailed.value = true
+      logErr('PluginManagerPage.loadPlugins', e)
+    } else {
+      loadFailed.value = true
+      toast?.error?.(t('pluginLoadFailed') + ': ' + getErrorMessage(e))
+    }
   } finally {
     loading.value = false
   }
@@ -383,6 +395,8 @@ watch(themeName, () => { void loadIcons() })
 // ---- 强制终止进程（进程锁目录导致更新/卸载失败时用）----
 async function killPlugin(p: PluginInfo) {
   if (operating.value.has(p.id)) return
+  // 强杀会丢插件未保存的数据，等同卸载级别的副作用：先确认再动手。
+  if (!(await toast?.confirm?.(t('pluginKillConfirm', { name: pluginName(p, locale) })))) return
   operating.value.add(p.id)
   try {
     unwrap(await KillPlugin(p.id))
@@ -817,6 +831,7 @@ function startPolling() {
   if (needsRefresh) {
     needsRefresh = false
     void refreshStatuses() // 切回来先补一次，免得第一眼是过期状态
+    if (historyOpen.value) void loadLogs() // 历史恰好展开着时，执行记录也补一次
   }
   if (statusTimer === undefined) statusTimer = window.setInterval(refreshStatuses, 3000)
 }
@@ -907,6 +922,13 @@ onUnmounted(() => {
         >{{ cat }} <span class="cat-count">{{ plugins.filter(p => p.category === cat).length }}</span></button>
       </div>
       <QdSearchBox v-model="pluginQuery" class="plugin-search" :icon-size="12" :placeholder="t('pluginSearchPh')" />
+    </div>
+
+    <!-- 静默刷新失败：旧列表还留着，只在顶部提示，不夺走已加载的九宫格 -->
+    <div v-if="reloadFailed && plugins.length" class="plugin-reload-fail">
+      <XCircle :size="13" />
+      <span>{{ t('pluginReloadFailed') }}</span>
+      <button class="qd-btn qd-btn-sm" @click="reloadPlugins()">{{ t('statusRetry') }}</button>
     </div>
 
     <!-- 加载中 -->
@@ -1080,6 +1102,14 @@ onUnmounted(() => {
             <component v-else :is="ctaMap[p.id].icon" :size="11" />
             <span>{{ ctaMap[p.id].label }}</span>
           </button>
+          <!-- 卸载必须常驻可见：原来只藏在 hover 图标组里，首次用户根本找不到入口 -->
+          <button
+            class="card-cta card-uninstall"
+            :disabled="operating.has(p.id)"
+            :title="t('pluginUninstall')"
+            @click.stop="onUninstall(p)"
+            @dblclick.stop
+          >{{ t('pluginUninstall') }}</button>
         </div>
       </div>
     </div>
@@ -1267,6 +1297,19 @@ onUnmounted(() => {
   align-items: center; justify-content: center;
   gap: 10px; color: var(--color-text-muted);
 }
+/* 静默刷新失败的内联条：不占满屏，也不遮挡下面的旧列表 */
+.plugin-reload-fail {
+  display: flex; align-items: center; gap: var(--space-3);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--text-xs);
+  color: var(--color-warning-ink);
+  background: var(--color-warning-bg);
+  border: 1px solid var(--color-warning-border);
+  border-radius: var(--radius-sm);
+}
+.plugin-reload-fail svg { flex-shrink: 0; }
+.plugin-reload-fail span { flex: 1; min-width: 0; }
 /* 空状态图标：一根细线图标直接浮在深底上，容易被读成「没加载出来」。
    给一层方底 + 细边，它才是一个完整的标识。
    盒子固定 44（= .qd-empty-icon），图标一律 20：早先靠 padding + content-box
@@ -1559,6 +1602,14 @@ onUnmounted(() => {
 }
 .card-cta.is-primary:hover { background: var(--color-accent); border-color: transparent; color: var(--color-accent-text); }
 .card-cta:disabled { color: var(--color-text-disabled); cursor: default; }
+/* 常驻卸载入口：沿用同一枚胶囊的尺寸，只用危险色区分，不引入新 token */
+.card-uninstall { color: var(--color-danger-ink); }
+.card-uninstall:hover {
+  background: var(--color-danger-bg);
+  border-color: var(--color-danger-border);
+  color: var(--color-danger-ink);
+}
+.card-uninstall:disabled { color: var(--color-text-disabled); }
 
 /* ---- 分类 Tabs ---- */
 /* 搜索框跟分类 tab 同一行靠右：装得多时先搜再筛，比先筛再翻更快 */

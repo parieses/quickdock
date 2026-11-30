@@ -1,3 +1,11 @@
+<script lang="ts">
+// 组件外（模块级）的索引进度快照：本页不在 KeepAlive 白名单，切走即销毁，
+// 组件内的 status 会跟着丢。把最后一次状态留在模块作用域，切回来先恢复进度条，
+// 再由 restoreIndexProgress 向后端校准（见下方 onMounted / onActivated）。
+// 不做成响应式：读它的时刻组件已经重新挂载，由本地 ref 接住即可。
+let kbIndexSnapshot: unknown = null
+</script>
+
 <script setup lang="ts">
 import PageHeader from './PageHeader.vue'
 // KnowledgePage.vue — 本地文档知识库
@@ -14,7 +22,7 @@ import PageHeader from './PageHeader.vue'
 //    的唯一手段 —— 没有它，用户只能怀疑整个功能是坏的。
 // 4) 文档列表只表示意状态不搬文件。移除只是删索引，磁盘上的原文件不动，
 //    所以确认框要写清楚这一点，否则用户不敢点。
-import { computed, nextTick, onScopeDispose, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onMounted, onScopeDispose, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Events } from '@wailsio/runtime'
 import {
@@ -29,13 +37,14 @@ import QdTabs from './QdTabs.vue'
 import QdSearchBox from './QdSearchBox.vue'
 import { useToast } from '../composables/useToast'
 import { unwrap } from '../utils/api'
+import { askOverStream } from '../utils/aiAskStream'
 import { formatBytes } from '../utils/bytes'
 import { getErrorMessage } from '../utils/error'
 import { logErr } from '../utils/logger'
 import { SelectLocalFiles, SelectLocalDirectory } from '../../bindings/quickdock/services/appservice'
 import {
   ListKBSources, AddKBFiles, AddKBFolder, RemoveKBSource, ScanKB, ReindexKBSource,
-  ReindexAll, GetKBStatus, ListKBChunks, SearchKB, AskKB, GetKBSettings, SaveKBSettings, CancelKBIndex,
+  ReindexAll, GetKBStatus, ListKBChunks, SearchKB, GetKBSettings, SaveKBSettings, CancelKBIndex,
   ListKBLibraries, CreateKBLibrary, RenameKBLibrary, DeleteKBLibrary, MoveKBSource,
 } from '../../bindings/quickdock/services/kb/kbservice'
 
@@ -72,6 +81,8 @@ interface KBSource {
   chunkCount: number
   pageCount: number
   err: string
+  /** 前端派生标记：解析层提示这份是扫描件 / 无文本层 PDF，未 OCR 前搜不到内容。 */
+  ocrHint?: boolean
 }
 
 // KBLibrary 知识库分组。name 为空 = 默认库，显示名按当前语言给。
@@ -138,6 +149,8 @@ interface KBStatus {
   vecMissing?: number
   /** 上一次索引结束时仍有切片没向量时，这里是剩余数（终态提示用）。 */
   vecPending?: number
+  /** 最近一次索引是否提示过「扫描件未 OCR」： KBStatus 接口本身不返回，靠事件补上。 */
+  ocrHint?: boolean
 }
 
 // 索引阶段里「还在跑」的那几个。其余（ready / failed / missing / embed-partial）
@@ -156,10 +169,18 @@ interface AskMessage {
   pending?: boolean
   /** 这句回答对应的问题原文：点引用时用它给右栏片段做高亮。 */
   question?: string
+  /** 空结果时叠加 OCR 提示：扫描件没文本层，问了也搜不到。 */
+  ocrHint?: boolean
+  /** 回答失败：渲染成错误气泡 + 重试按钮，不与正常回答混在一起。 */
+  failed?: boolean
 }
 
 const sources = ref<KBSource[]>([])
-const status = ref<KBStatus | null>(null)
+// 先用模块级快照接住上次的进度：本页切走会被销毁，重新挂载时后端可能还在索引，
+// 如果从 null 起等接口返回，进度条会先消失一截。
+const status = ref<KBStatus | null>((kbIndexSnapshot as KBStatus | null) ?? null)
+// 进度是原地改字段的（见 bindEvents），deep 才能把每次变化写回模块快照。
+watch(status, (v) => { kbIndexSnapshot = v }, { deep: true, immediate: true })
 const loading = ref(false)
 // 左栏列表加载失败：与「这个库是空的」分开，否则用户以为文档全丢了会重新导入一遍
 const sourcesFailed = ref(false)
@@ -170,6 +191,8 @@ const chunksLoading = ref(false)
 // 知识库分组。libId 为空串 = 「全部」视图（跨库检索）。
 // 默认就是全部：刚装上只有一个库时，先看全量比先教用户建库更有用。
 const libraries = ref<KBLibrary[]>([])
+// 库列表加载失败：与「库没建全」分开，失败时保留旧数据并就地给出重试入口
+const librariesFailed = ref(false)
 const libId = ref('')
 // 建库 / 改名的弹窗。id 为空表示新建。icon 存 Lucide 图标名（字符串）。
 const libraryModal = reactive({ open: false, id: '', name: '', icon: 'BookOpen' })
@@ -203,6 +226,9 @@ const query = ref('')
 const hits = ref<SearchHit[]>([])
 const searched = ref(false)
 const searching = ref(false)
+// 检索失败的原因。失败与「搜到 0 条」是两件事：不单独记，界面会拿
+// 「没有命中」的文案把真实错误盖掉，用户只会以为库里确实没内容。
+const searchFailed = ref('')
 const searchMode = ref('')
 const searchElapsed = ref(0)
 const searchFallback = ref(false)
@@ -324,8 +350,11 @@ async function loadLibraries() {
     if (libId.value && !libraries.value.some(l => l.id === libId.value)) {
       libId.value = ''
     }
+    librariesFailed.value = false
   } catch (e) {
-    logErr('kb', e)
+    // 失败时不清空 libraries：宁可显示上次的库，也不要让用户以为库全没了。
+    librariesFailed.value = true
+    reportError(e, 'kb')
   }
 }
 
@@ -336,7 +365,10 @@ async function loadSources() {
     const list = unwrap<KBSource[]>(await ListKBSources(want)) ?? []
     // 期间切了库：旧库的列表不能盖到新库上（标题是新的、左栏还是旧文档）
     if (libId.value !== want) return
-    sources.value = list
+    // OCR 提示只随索引事件下发、后端列表接口没有这个字段，刷新时按 id 带过去，
+    // 否则终态事件刚置上的标记会被紧随其后的 refreshAll 冲掉。
+    const ocrIds = new Set(sources.value.filter(s => s.ocrHint).map(s => s.id))
+    sources.value = list.map(s => ({ ...s, ocrHint: ocrIds.has(s.id) || !!s.ocrHint }))
     sourcesFailed.value = false
   } catch (e) {
     if (libId.value !== want) return
@@ -364,6 +396,27 @@ async function loadStatus() {
     reportError(e, 'kb')
   }
 }
+
+/**
+ * 切回本页时把在跑的索引接回来。没进 KeepAlive，切页期间 kb:index-progress
+ * 随 onScopeDispose 解绑；只靠本地快照的话，若索引是在离开期间开始的就看不到。
+ * 已恢复出 running 进度时不再多打一次接口，剩下的交给 refreshAll 校准。
+ */
+async function restoreIndexProgress() {
+  if (status.value?.running) return
+  try {
+    const st = unwrap<KBStatus>(await GetKBStatus())
+    if (!st) return
+    st.running = st.running && isRunningStage(st.stage)
+    if (st.running) status.value = st
+  } catch (e) {
+    logErr('kb', e)
+  }
+}
+
+onMounted(() => { void restoreIndexProgress() })
+// 本页当前不在 KeepAlive 白名单，但白名单以后可能调整；挂上 onActivated 无害。
+onActivated(() => { void restoreIndexProgress() })
 
 async function loadSettings() {
   try {
@@ -504,7 +557,11 @@ async function addFolder() {
     const dir = unwrap<string>(await SelectLocalDirectory(t('kbPickFolderTitle')))
     if (!dir) return
     const res = unwrap<{ added: number }>(await AddKBFolder(libId.value, dir, true))
-    if (res && res.added > 0) toast.success(t('kbAddedCount', { n: res.added }))
+    if (res) {
+      if (res.added > 0) toast.success(t('kbAddedCount', { n: res.added }))
+      // 目录里没有支持的文件 / 全都已在库：以前这里静默关窗，用户会以为点了没反应。
+      else toast.success(t('kbAddNone'))
+    }
     await refreshAll()
   } catch (e) {
     reportError(e, 'kb')
@@ -516,7 +573,10 @@ async function rescan() {
     const res = unwrap<{ queued: number; missing: number }>(await ScanKB())
     if (res) {
       if (res.queued > 0) toast.success(t('kbQueuedCount', { n: res.queued }))
-      else toast.success(t('kbScanNoChange'))
+      else if (!res.missing) toast.success(t('kbScanNoChange'))
+      // 源文件被移走/改名后扫描只会把它标 missing，不提示的话左侧列表只是
+      // 状态点变色，用户不会意识到「这篇的磁盘原文件已经不在了」。
+      if (res.missing > 0) toast.error(t('kbScanMissing', { n: res.missing }))
     }
     await refreshAll()
   } catch (e) {
@@ -688,23 +748,30 @@ let searchSeq = 0
 watch(query, () => {
   if (searchTimer) clearTimeout(searchTimer)
   const q = query.value.trim()
-  if (q.length < 3) {
-    // 关键词短到不检索时，也要作废在途请求：否则它回来会把结果填回空搜索框下面
+  // 只拦空串。此前连 1–2 字也拦（后端 trigram 索引单位是 3 字），但后端对
+  // FTS 零命中会补一次 LIKE 兜底（见 services/kb searchKB），短词中文逐字
+  // 上屏完全可搜 —— 前端再拦一层只会让用户以为功能是坏的。
+  if (!q) {
+    // 清空输入时也要作废在途请求：否则它回来会把结果填回空搜索框下面
     searchSeq++
     hits.value = []
     searched.value = false
     searching.value = false
+    searchFailed.value = ''
     return
   }
+  // 新查询一输入就撤掉上一次的失败态，否则旧错误会挂在新关键词下面。
+  searchFailed.value = ''
   // 250ms 防抖：每次检索要走向量接口（几百毫秒），逐字触发会把请求堆成雪崩。
   searchTimer = setTimeout(() => { void runSearch() }, 250)
 })
 
 async function runSearch() {
   const q = query.value.trim()
-  if (q.length < 3) return
+  if (!q) return // 空串拦截；1–2 字由后端 LIKE 兜底，前端不再拦
   const seq = ++searchSeq
   searching.value = true
+  searchFailed.value = ''
   try {
     const res = unwrap<{ hits: SearchHit[]; mode: string; elapsedMs: number; vecFallback: boolean }>(
       await SearchKB(q, settings.topN, libId.value),
@@ -720,6 +787,7 @@ async function runSearch() {
       // 只在仍是最新查询时清结果并提示：旧请求的失败不该干扰新查询的展示。
       hits.value = []
       searched.value = true
+      searchFailed.value = getErrorMessage(e)
       reportError(e, 'KnowledgePage.runSearch')
     }
     logErr('kb', e)
@@ -736,6 +804,7 @@ function clearQuery() {
   query.value = ''
   hits.value = []
   searched.value = false
+  searchFailed.value = ''
 }
 
 // 高亮：按空格把查询拆成词，只标 2 字以上的词。
@@ -751,7 +820,10 @@ function highlightParts(text: string, q: string): { t: string; hit: boolean }[] 
 
 // ---- 问答 ----
 
-const STREAM_ID = 'kb-ask'
+// 与面板类问 AI 共用本地 SSE（见 utils/aiAskStream.ts）。Wails 事件
+// ai:ask-delta 在绑定方法返回后才投递，逐字流会变成「整段蹦出 + 与最终答案叠加」，
+// 因此这里只认 SSE 增量：onDelta 期间临时预览，done 后用最终 answer 覆盖。
+let askSeq = 0
 
 function scrollAskToBottom() {
   nextTick(() => {
@@ -768,25 +840,56 @@ function askQuestion(text: string) {
   void sendQuestion()
 }
 
+// 失败气泡的「重试」：撤掉这条失败的问答对，用同一句问题重新发一次。
+function retryAsk(m: AskMessage) {
+  const q = (m.question ?? '').trim()
+  if (!q || asking.value) return
+  const idx = messages.value.indexOf(m)
+  if (idx >= 0) {
+    if (idx > 0 && messages.value[idx - 1]?.role === 'user') messages.value.splice(idx - 1, 2)
+    else messages.value.splice(idx, 1)
+  }
+  askQuestion(q)
+}
+
 async function sendQuestion() {
   const q = question.value.trim()
   if (!q || asking.value) return
   messages.value.push({ role: 'user', text: q })
-  const reply: AskMessage = { role: 'assistant', text: '', pending: true, question: q }
+  // 必须是 reactive 代理：onDelta 要边收边改同一个对象，裸对象塞进数组后
+  // 直接改字段不会触发更新，逐字流会卡到请求结束才一次性显示。
+  const reply = reactive<AskMessage>({ role: 'assistant', text: '', pending: true, question: q })
   messages.value.push(reply)
   question.value = ''
   asking.value = true
   scrollAskToBottom()
   tab.value = 'ask'
 
+  const seq = ++askSeq
   try {
-    const res = unwrap<{ answer: string; citations: SearchHit[] }>(
-      await AskKB({ question: q, sourceId: scopeSourceId.value, libraryId: libId.value, streamId: STREAM_ID, topN: settings.topN }),
+    const res = await askOverStream<{ answer: string; citations: SearchHit[]; model: string; elapsedMs: number }>(
+      'kb',
+      { question: q, sourceId: scopeSourceId.value, libraryId: libId.value, topN: settings.topN },
+      {
+        onDelta: (s) => {
+          // 迟到的旧轮增量不能盖到新问题下面；这里只是临时预览。
+          if (seq !== askSeq) return
+          reply.text += s
+          scrollAskToBottom()
+        },
+      },
     )
+    if (seq !== askSeq) return
     reply.pending = false
+    // 覆盖而不是追加：增量只是临时预览，最终 answer 才是权威，避免整段显示两遍。
     reply.text = res?.answer || ''
     reply.citations = res?.citations ?? []
-    if (!reply.text) reply.text = t('kbAskNoHit')
+    if (!reply.text) {
+      reply.text = t('kbAskNoHit')
+      reply.ocrHint = askScope.value === 'doc'
+        ? !!selectedSource.value?.ocrHint
+        : !!status.value?.ocrHint
+    }
     // 「答案 → 原文」闭环：限定在单篇文档提问时，回答一落地就把右栏跳到第一条引用，
     // 用户不用自己去点引用再找段落。整库问答不抢这一下——引用可能来自别的文档。
     const first = reply.citations[0]
@@ -794,11 +897,13 @@ async function sendQuestion() {
       void openHit(first, q)
     }
   } catch (e) {
+    if (seq !== askSeq) return
     reply.pending = false
-    reply.text = getErrorMessage(e)
-    logErr('kb', e)
+    // 错误原文不塞进回答气泡：标 failed 走独立的错误样式 + 重试，避免被当成正常回答。
+    reply.failed = true
+    reportError(e, 'kb')
   } finally {
-    asking.value = false
+    if (seq === askSeq) asking.value = false
     scrollAskToBottom()
   }
 }
@@ -868,6 +973,8 @@ function statusKey(s: string) {
 function docMetaLine(s: KBSource) {
   if (s.status === 'failed' && s.err) return s.err
   const parts = [
+    // 扫描件没有文本层：状态显示 ready 但检索/问答都找不到内容，必须就地说明。
+    s.ocrHint ? t('kbOcrHint') : '',
     s.chunkCount > 0 ? t('kbChunkCount', { n: s.chunkCount }) : t(statusKey(s.status)),
     formatBytes(s.size, ''),
     relTime(s.mtime),
@@ -916,21 +1023,18 @@ function bindEvents() {
       if (d.stage === 'embed-partial') {
         status.value.vecPending = d.vecPending ?? 0
       }
+      // 扫描件 / 无文本层 PDF：解析层只在终态事件里带 ocrHint。
+      // 只在明确给出布尔值时更新，避免中途 progress 事件把标记冲掉。
+      if (typeof d.ocrHint === 'boolean') {
+        status.value.ocrHint = d.ocrHint
+        const src = sources.value.find(s => s.id === d.sourceId)
+        if (src) src.ocrHint = d.ocrHint
+      }
     }
     // 终态都刷一次清单：状态点与块数都变了。embed-partial 同样是终态
     // （文档已可检索，只是部分切片没向量），不刷新的话统计一直是旧的。
     if (d && (d.stage === 'ready' || d.stage === 'failed' || d.stage === 'missing' || d.stage === 'embed-partial')) {
       void refreshAll()
-    }
-  }))
-
-  unsubscribers.push(Events.On('ai:ask-delta', (ev: any) => {
-    const d = ev?.data ?? ev
-    if (!d || d.id !== STREAM_ID) return
-    const last = messages.value[messages.value.length - 1]
-    if (last && last.role === 'assistant') {
-      last.text += d.delta || ''
-      scrollAskToBottom()
     }
   }))
 }
@@ -941,6 +1045,7 @@ bindEvents()
 
 onScopeDispose(() => {
   if (searchTimer) clearTimeout(searchTimer)
+  askSeq++ // 销毁后迟到的流式增量不再写回已卸载的组件
   unsubscribers.forEach(fn => { try { fn() } catch { /* 取消订阅失败无影响 */ } })
 })
 </script>
@@ -1006,6 +1111,10 @@ onScopeDispose(() => {
         <!-- 库切换：单行横向滚动。左栏只有 288px，换行会把文档列表挤掉半屏，
              而库一般五六个，滚动比换行更省纵向空间。 -->
         <div class="kb-libs">
+          <button v-if="librariesFailed" class="kb-libs-failed" :title="t('retry')" @click="loadLibraries()">
+            <AlertCircle :size="12" />
+            {{ t('loadFailed') }} · {{ t('retry') }}
+          </button>
           <button class="kb-lib-chip" :class="{ active: libId === '' }" @click="selectLibrary('')">
             <Layers :size="12" />
             <span class="kb-lib-name">{{ t('kbLibraryAll') }}</span>
@@ -1075,7 +1184,7 @@ onScopeDispose(() => {
             <component :is="iconFor(s.ext)" :size="15" class="kb-doc-icon" />
             <span class="kb-doc-main">
               <span class="kb-doc-name">{{ s.name }}</span>
-              <span class="kb-doc-meta" :class="{ bad: s.status === 'failed' }">{{ docMetaLine(s) }}</span>
+              <span class="kb-doc-meta" :class="{ bad: s.status === 'failed', ocr: s.ocrHint }">{{ docMetaLine(s) }}</span>
             </span>
             <span class="kb-doc-actions">
               <span v-key-click class="kb-doc-reindex" :title="t('kbReindex')" :aria-label="t('kbReindex')" @click="reindexOne(s, $event)">
@@ -1141,7 +1250,6 @@ onScopeDispose(() => {
                 :placeholder="t('kbSearchPlaceholder')"
                 @clear="clearQuery"
               />
-              <p v-if="query.trim().length > 0 && query.trim().length < 3" class="kb-hint">{{ t('kbSearchTooShort') }}</p>
               <p v-if="searchFallback" class="kb-hint warn">{{ t('kbSearchFallback') }}</p>
             </div>
           </div>
@@ -1219,10 +1327,18 @@ onScopeDispose(() => {
                 </div>
               </div>
 
-              <div v-if="searched && !hits.length && !searching" class="kb-empty">
+              <!-- 检索失败：必须与「搜到 0 条」区分，否则真实错误会被空结果文案盖掉。 -->
+              <div v-if="searched && searchFailed && !searching" class="kb-empty">
+                <AlertCircle :size="22" />
+                <p class="kb-empty-title">{{ t('kbSearchFailed') }}</p>
+                <p class="kb-empty-desc">{{ searchFailed }}</p>
+                <button class="qd-btn qd-btn-sm" @click="runSearch()">{{ t('retry') }}</button>
+              </div>
+              <div v-else-if="searched && !hits.length && !searching" class="kb-empty">
                 <Search :size="22" />
                 <p class="kb-empty-title">{{ t('kbSearchEmpty') }}</p>
                 <p class="kb-empty-desc">{{ t('kbAskNoHit') }}</p>
+                <p v-if="status?.ocrHint" class="kb-hint warn kb-empty-hint">{{ t('kbOcrHint') }}</p>
               </div>
               <p v-if="hits.length" class="kb-result-count">{{ t('kbHitCount', { n: hits.length }) }}</p>
               <article v-for="h in hits" :key="h.chunkId" class="kb-hit" @click="openHit(h)">
@@ -1256,18 +1372,24 @@ onScopeDispose(() => {
               <Sparkles :size="22" />
               <p class="kb-empty-title">{{ t('kbAskEmptyTitle') }}</p>
               <p class="kb-empty-desc">{{ t('kbAskEmptyDesc') }}</p>
+              <p v-if="status?.ocrHint" class="kb-hint warn kb-empty-hint">{{ t('kbOcrHint') }}</p>
               <!-- 空对话也给出可点的问题，省掉「第一句问什么」的停顿 -->
               <div v-if="suggestedPrompts.length" class="kb-ov-prompts kb-ask-prompts">
                 <button v-for="p in suggestedPrompts" :key="p" class="kb-ov-prompt" @click="askQuestion(p)">{{ p }}</button>
               </div>
             </div>
             <div v-for="(m, i) in messages" :key="i" class="kb-msg" :class="m.role">
-              <div class="kb-msg-body">
-                <template v-if="m.pending && !m.text">
+              <div class="kb-msg-body" :class="{ failed: m.failed }">
+                <template v-if="m.failed">
+                  <span class="kb-msg-failed">{{ t('kbReplyFailed') }}</span>
+                  <button class="kb-msg-retry qd-btn qd-btn-sm" @click="retryAsk(m)">{{ t('retry') }}</button>
+                </template>
+                <template v-else-if="m.pending && !m.text">
                   <span class="kb-typing">{{ t('kbAskThinking') }}</span>
                 </template>
                 <template v-else>{{ m.text }}</template>
               </div>
+              <p v-if="m.ocrHint" class="kb-hint warn kb-empty-hint">{{ t('kbOcrHint') }}</p>
               <div v-if="m.citations?.length" class="kb-cites">
                 <span class="kb-cites-label">{{ t('kbCitation') }}</span>
                 <button
@@ -1696,6 +1818,11 @@ onScopeDispose(() => {
   color: var(--color-danger-ink);
 }
 
+/* 扫描件提示用警示色，和「失败」的红色区分：文档是可用的，只是搜不到内容。 */
+.kb-doc-meta.ocr {
+  color: var(--color-warning-ink);
+}
+
 /* 操作按钮常驻占位、靠透明度显隐。
    原来用 display:none 切换，hover 时按钮凭空插入会把文件名挤短一截，行会跳。 */
 .kb-doc-actions {
@@ -2021,6 +2148,23 @@ onScopeDispose(() => {
 
 .kb-typing {
   color: var(--color-text-muted);
+}
+
+/* 回答失败：错误样式 + 重试，和正常回答气泡明显区分。 */
+.kb-msg-body.failed {
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-bg);
+  color: var(--color-danger-ink);
+}
+
+.kb-msg-failed {
+  display: block;
+  margin-bottom: var(--space-3);
+  color: var(--color-danger-ink);
+}
+
+.kb-msg-retry {
+  align-self: flex-start;
 }
 
 .kb-cites {
@@ -2560,6 +2704,11 @@ onScopeDispose(() => {
   color: var(--color-warning-ink);
 }
 
+/* 空态/消息里的 OCR 提示：沿用 .kb-hint.warn 的警示色，父级 flex 已有 gap。 */
+.kb-empty-hint {
+  margin-top: 0;
+}
+
 /* 终态的部分失败提示：跟在页头下方，和进度条占同一位置，不额外撑高页面。 */
 .kb-partial-hint {
   padding: 0 var(--space-5);
@@ -2673,6 +2822,23 @@ onScopeDispose(() => {
 .kb-lib-chip:hover {
   background: var(--color-bg-hover);
   color: var(--color-text-primary);
+}
+
+/* 库列表加载失败时的就地提示：点一下就重试，不用去别处找刷新按钮。 */
+.kb-libs-failed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-danger-border);
+  border-radius: var(--radius-full);
+  background: var(--color-danger-bg);
+  color: var(--color-danger-ink);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  cursor: pointer;
 }
 
 .kb-lib-chip.active {

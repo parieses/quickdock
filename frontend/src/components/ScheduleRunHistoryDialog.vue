@@ -57,10 +57,18 @@ function exportCsv() {
   downloadCsv(`schedule-${name}-${new Date().toISOString().slice(0, 10)}.csv`, [head, ...rows])
 }
 
+/** 耗时按 秒/分/时/天 分档：2 分钟的任务显示「125.00 s」得自己算，
+ *  分以上保留 1 位小数即可（单位走既有 sched_unit_* 词条，数字与单位分开）。 */
 function fmtDuration(ms: number): string {
   if (!ms || ms < 0) return '—'
   if (ms < 1000) return ms + ' ms'
-  return (ms / 1000).toFixed(2) + ' s'
+  const sec = ms / 1000
+  if (sec < 60) return Math.round(sec) + ' ' + t('sched_unit_sec')
+  const min = sec / 60
+  if (min < 60) return min.toFixed(1) + ' ' + t('sched_unit_min')
+  const hr = min / 60
+  if (hr < 24) return hr.toFixed(1) + ' ' + t('sched_unit_hour')
+  return (hr / 24).toFixed(1) + ' ' + t('sched_unit_day')
 }
 
 /** AI 动作的执行结果串形如 '会话 <convID> · <摘要>'，能提取出 convID 就给个跳转入口。 */

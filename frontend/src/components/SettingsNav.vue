@@ -33,10 +33,12 @@ function toggle(entry: { id: string; labelKey: string }) {
 
 // ---- 拖拽排序（管道在 useDragSort，与场景栏共用一份）----
 // 顺序按全量有序列表（含隐藏项）：隐藏项保留自己的位置，恢复时原地回归。
-const { dragId, dragOverIndex, onDragStart, onDragOver, onDrop, onDragEnd } = useDragSort({
+const { dragId, dragOverIndex, onDragStart, onDragOver, onDrop, onDragEnd, moveByKey } = useDragSort({
   ids: () => orderedNav.value.map((e) => e.id),
   onReorder: (ids) => { reorderNav(ids) },
 })
+// moveByKey 走与拖拽同一条 ids()/onReorder 管道，最终仍落到 reorderNav，
+// 所以键盘重排与拖拽的持久化、隐藏项占位语义完全一致。
 
 function resetAll() {
   const changed = resetNav()
@@ -64,11 +66,15 @@ function restoreAll() {
         v-for="(entry, i) in orderedNav"
         :key="entry.id"
         draggable="true"
+        tabindex="0"
+        :title="t('navDragHint')"
         :class="['snv-row', { hidden: isHidden(entry.id), dragging: dragId === entry.id, 'drop-before': dragOverIndex === i && dragId && dragId !== entry.id }]"
         @dragstart="onDragStart(entry.id, $event, i)"
         @dragover="onDragOver(i, $event)"
         @drop="onDrop(entry.id, $event)"
         @dragend="onDragEnd"
+        @keydown.alt.up.prevent="moveByKey(entry.id, -1)"
+        @keydown.alt.down.prevent="moveByKey(entry.id, 1)"
       >
         <GripVertical :size="14" class="snv-grip" :title="t('navDragHint')" />
         <component :is="entry.icon" :size="14" class="snv-icon" />
@@ -115,6 +121,8 @@ function restoreAll() {
   transition: background-color var(--transition-fast), opacity var(--transition-fast), box-shadow var(--transition-fast);
 }
 .snv-row:hover { background: var(--color-bg-hover); }
+/* 行现在可聚焦（键盘 Alt+↑/↓ 重排），必须让用户看得见焦点落在哪一行 */
+.snv-row:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .snv-row.dragging { opacity: 0.45; }
 /* 落点指示线：用 box-shadow inset 画，不加额外 DOM */
 .snv-row.drop-before { box-shadow: inset 0 2px 0 0 var(--color-accent); }

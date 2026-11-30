@@ -58,6 +58,7 @@ interface RecurrenceForm {
   kind: string      // none | daily | weekly | monthly
   timeOfDay: string // HH:MM
   weekdays: string  // 逗号分隔 0-6（0=周日）
+  dayOfMonth?: number // monthly：用户设定的「几号」，跨小月保留（31 → 28 → 31）
 }
 
 const todos = ref<Todo[]>([])
@@ -117,12 +118,14 @@ function toggleFocusStats() {
 
 // 命令面板的「专注统计」动作经 pendingTarget 深链过来（面板是独立窗口，不共享 Pinia）。
 // 与 pendingOpenTodoId 同一口径：消费即清空，避免下次进本页又自动弹一次。
+// immediate：从命令面板首次进入本页时组件是冷挂载，target 在 setup 之前就写好了，
+// 不立即跑一次 watch，浮层永远不会弹（只有本页已打开过才正常）。
 watch(pendingTarget, (t) => {
   if (!t || t.page !== 'todo' || t.target !== 'focus-stats') return
   pendingTarget.value = null
   showFocusStats.value = true
   showFocusHist.value = false
-})
+}, { immediate: true })
 
 // SQLite 对 ±HH:MM 时区后缀的支持早于 'Z'，后端 now() 也是这个格式；
 // 不用 toISOString()（Z 结尾在老版本 SQLite 可能解析成 NULL，julianday 比较会失效）。
@@ -344,8 +347,13 @@ onUnmounted(stopFocusTimer)
 const viewYear = ref(new Date().getFullYear())
 const viewMonth = ref(new Date().getMonth()) // 0-based
 const selectedDate = ref('')                  // '' = 未排期；否则 YYYY-MM-DD
+// 跨午夜：computed 里裸读 new Date() 没有任何响应式依赖，Vue 会把第一次算出的
+// 日期永久缓存下来——过了零点「逾期 / 今天 / 四象限」和新建默认截止日都停在昨天
+// （DashboardPage 的 nowTick 同一处方）。定时器只负责让这里失效，日期语义仍是本地时间。
+const nowTick = ref(Date.now())
+let dayTimer: number | null = null
 const todayStr = computed(() => {
-  const d = new Date()
+  const d = new Date(nowTick.value)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 })
 
@@ -407,14 +415,41 @@ function parseRecurrence(jsonStr: string): RecurrenceForm {
         kind: o.kind || 'none',
         timeOfDay: o.timeOfDay || '09:00',
         weekdays: o.weekdays || '',
+        dayOfMonth: Number.isInteger(o.dayOfMonth) && o.dayOfMonth >= 1 && o.dayOfMonth <= 31
+          ? o.dayOfMonth : undefined,
       }
     }
   } catch { /* ignore */ }
   return def
 }
-function recurrenceToJSON(f: RecurrenceForm): string {
+/**
+ * 组装重复配置 JSON。
+ * monthly 额外写入 dayOfMonth：只按截止日算「几号」会让 2 月钳到 28 之后永久漂到 28，
+ * 把用户原始选择的日号存下来，后端只在小月钳制、次月回到 31。
+ * dueDate 是弹窗里当前选中的截止日（空则退回表单里带的值）。
+ */
+function recurrenceToJSON(f: RecurrenceForm, dueDate = ''): string {
   if (!f.kind || f.kind === 'none') return ''
-  return JSON.stringify({ kind: f.kind, timeOfDay: f.timeOfDay || '09:00', weekdays: f.weekdays || '' })
+  const o: Record<string, string | number> = {
+    kind: f.kind, timeOfDay: f.timeOfDay || '09:00', weekdays: f.weekdays || '',
+  }
+  if (f.kind === 'monthly') {
+    const picked = Number((dueDate || '').slice(8, 10))
+    const day = picked >= 1 && picked <= 31 ? picked : f.dayOfMonth
+    if (day) o.dayOfMonth = day
+  }
+  return JSON.stringify(o)
+}
+/**
+ * 「每周」必须有至少一个有效星期（0-7，7=周日，后端会归一成 0）。
+ * 空值过去会原样透传，后端排不出 next_run 却仍把任务写成 Enabled=true，
+ * 表现为「保存成功但永远不提醒」。
+ */
+function recurrenceInvalid(kind: string, weekdays: string): boolean {
+  if (kind !== 'weekly') return false
+  const days = weekdays.split(',').map(v => v.trim()).filter(Boolean)
+    .filter(v => /^\d+$/.test(v) && Number(v) >= 0 && Number(v) <= 7)
+  return days.length === 0
 }
 const WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六']
 function recurrenceLabel(todo: Todo): string {
@@ -481,7 +516,20 @@ const allTags = computed(() => {
 })
 
 // ---- 4.3 状态 + 看板视图 ----
-const viewMode = ref<'list' | 'kanban' | 'quadrant'>('list')
+// 视图偏好落 localStorage：Git 历史范围、监控间隔都是这个口径，待办没理由
+// 每次重启都退回列表（切页有 KeepAlive，重启没有）。
+const TODO_VIEW_KEY = 'qd.todo.viewMode'
+function readTodoView(): 'list' | 'kanban' | 'quadrant' {
+  try {
+    const v = localStorage.getItem(TODO_VIEW_KEY)
+    if (v === 'list' || v === 'kanban' || v === 'quadrant') return v
+  } catch {
+    /* 存储被禁用时回落默认，不影响功能 */
+  }
+  return 'list'
+}
+const viewMode = ref<'list' | 'kanban' | 'quadrant'>(readTodoView())
+watch(viewMode, (v) => writeStored(TODO_VIEW_KEY, v))
 const KANBAN_STATUSES = ['todo', 'doing', 'done'] as const
 const STATUS_ORDER: Record<string, string[]> = {
   todo: ['doing', 'done', 'todo'],
@@ -805,11 +853,14 @@ function isDoneToday(x: Todo): boolean {
   return x.done && (x.completedAt || '').slice(0, 10) === todayStr.value
 }
 const selectedTodos = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase()
+  // 空格分词、逐词 AND：输入「周报 周五」时不再把整串当一个子串去比（那样必空）。
+  // 大小写归一交给 matchesTextOrPinyin；缓存键带上词序，避免不同词共用拼音缓存。
+  const tokens = searchQuery.value.trim().toLowerCase().split(/\s+/).filter(Boolean)
   let list: Todo[]
-  if (q) {
+  if (tokens.length) {
     list = todos.value.filter(x =>
-      x.parentId === '' && matchesTextOrPinyin([x.title, x.note, x.tags], q, 't:' + x.id))
+      x.parentId === '' && tokens.every((q, i) =>
+        matchesTextOrPinyin([x.title, x.note, x.tags], q, `t:${x.id}:${i}`)))
   } else if (selectedDate.value === '') {
     list = todos.value.filter(x => x.dueDate === '' && x.parentId === '')
   } else {
@@ -834,6 +885,9 @@ const selectedTodos = computed(() => {
 })
 
 const remainingCount = computed(() => selectedTodos.value.filter(x => !x.done).length)
+// 「清空已完成」作用于全部待办（ClearCompletedTodos 不按当前筛选范围清），
+// 所以条数从全量 todos 算，不能用只含当前视图结果的 selectedTodos。
+const completedCount = computed(() => todos.value.filter(x => x.done).length)
 
 // ---- 空状态 ----
 // 空态不再放第二颗「添加」按钮（上方快捷输入框已经是最显眼的 CTA），
@@ -902,6 +956,9 @@ function goToday() {
   selectedDate.value = todayStr.value
 }
 function selectDate(ds: string) {
+  // 搜索态下 selectedTodos 走的是全局过滤分支，selectedDate 完全不参与，
+  // 于是「点日期没反应」。点日期就代表要看这一天，先退出搜索让日期筛选生效。
+  if (searchQuery.value) searchQuery.value = ''
   selectedDate.value = ds
   const [y, m] = ds.split('-').map(Number)
   viewYear.value = y; viewMonth.value = m - 1
@@ -934,14 +991,16 @@ function openCreate() {
   // 未指定日期时默认落在今天，避免新建的待办静默掉进「未排期」
   cDueDate.value = selectedDate.value || todayStr.value
   cNote.value = ''
-  // 时间字段预填当前日期（跟随截止日，未选日期则今天）：开始=当前时刻、结束=+1h、提醒与开始同刻。
+  // 时间字段预填当前日期（跟随截止日，未选日期则今天）：开始=当前时刻、结束=+1h。
   // 原生 datetime-local 空值时日期段是 yyyy/mm/日，用户得从年份一格格拨到今天，太费事。
+  // 提醒必须留空：预填当前时刻会让「只填标题就保存」立刻弹提醒。空值经 fromInput('') → ''
+  // 传给后端，后端只扫 reminder_time <> ''，所以空值就是「不设提醒」；只有用户显式填写才传时间。
   const baseDay = cDueDate.value
   const startD = new Date(`${baseDay}T${toLocalInput(new Date()).slice(11)}`)
   const endD = new Date(startD.getTime() + 60 * 60 * 1000)
   cStart.value = toLocalInput(startD)
   cEnd.value = toLocalInput(endD)
-  cReminder.value = cStart.value
+  cReminder.value = ''
   cTags.value = ''
   cRecKind.value = 'none'
   cRecTime.value = '09:00'
@@ -951,16 +1010,22 @@ function openCreate() {
 async function createTodo() {
   const title = cTitle.value.trim()
   if (!title) { formErr.value = t('todoErrTitle'); return }
+  if (recurrenceInvalid(cRecKind.value, cRecWeekdays.value)) {
+    formErr.value = t('todoErrWeeklyDays'); return
+  }
   formErr.value = ''
   try {
     await unwrap(await CreateTodo(
       title, cPriority.value, cDueDate.value, cNote.value,
       fromInput(cStart.value), fromInput(cEnd.value), fromInput(cReminder.value),
-      recurrenceToJSON({ kind: cRecKind.value, timeOfDay: cRecTime.value, weekdays: cRecWeekdays.value }),
+      recurrenceToJSON({ kind: cRecKind.value, timeOfDay: cRecTime.value, weekdays: cRecWeekdays.value }, cDueDate.value),
       tagsTextToJSON(cTags.value),
     ))
     showCreate.value = false
     invalidateLinkTargets() // 新待办立刻可当互链目标，不等候选缓存 TTL
+    // 搜索/标签筛选会把刚建的条目过滤掉，看起来像「没建成」；成功后回到无筛选视图。
+    searchQuery.value = ''
+    activeTag.value = ''
     await refresh()
   } catch (e) {
     formErr.value = getErrorMessage(e)
@@ -988,6 +1053,9 @@ async function quickCreate() {
     ))
     quickTitle.value = ''
     invalidateLinkTargets() // 新待办立刻可当互链目标
+    // 同弹窗创建：清掉搜索/标签筛选，否则新条目被 selectedTodos 过滤掉、像没建成。
+    searchQuery.value = ''
+    activeTag.value = ''
     await refresh()
   } catch (e) {
     reportError(e, 'TodoPage.quickCreate')
@@ -1045,9 +1113,17 @@ async function saveEdit() {
   if (!editing.value) return
   const title = editTitle.value.trim()
   if (!title) { formErr.value = t('todoErrTitle'); return }
+  if (recurrenceInvalid(editRecKind.value, editRecWeekdays.value)) {
+    formErr.value = t('todoErrWeeklyDays'); return
+  }
   formErr.value = ''
   const orig = editing.value
-  const editedRec = recurrenceToJSON({ kind: editRecKind.value, timeOfDay: editRecTime.value, weekdays: editRecWeekdays.value })
+  // 截止日没改就沿用原 recurrence 里的 dayOfMonth：调度器把 31 号的任务推进到
+  // 2/28 后，用户只是改个标题再保存，不该把「每月 31 号」一起改成 28 号。
+  const editedRec = recurrenceToJSON(
+    { kind: editRecKind.value, timeOfDay: editRecTime.value, weekdays: editRecWeekdays.value },
+    editDueDate.value === orig.dueDate ? '' : editDueDate.value,
+  )
   const editedTags = tagsTextToJSON(editTags.value)
   const editedStart = fromInput(editStart.value)
   const editedEnd = fromInput(editEnd.value)
@@ -1181,7 +1257,23 @@ function onCompleteClick(todo: Todo) {
 //               这是前端能做到的最接近语义；完整序列需要后端按范围批量生成，见报告。
 async function completeRecurring(todo: Todo, scope: EditScope) {
   completeScopeFor.value = ''
-  if (scope === 'all') { await toggle(todo); return }
+  if (scope === 'all') {
+    // 「全部（整个重复系列）」= 结束系列。只调 toggle 会把模板标成完成、却把
+    // recurrence 留在原处，次日调度再把它拉回未完成，看起来「结束系列」没生效。
+    // 这里顺手把 recurrence 清空：UpdateTodo 落库后后端 SyncTodoSchedule 会删掉
+    // 派生的 recur-<id> 调度记录，两件事同一个已有入口完成。
+    try {
+      await unwrap(await UpdateTodo(
+        todo.id, todo.title, todo.priority, todo.dueDate, todo.note,
+        todo.startTime, todo.endTime, todo.reminderTime, '',
+        todo.tags as unknown as string, 'done',
+      ))
+      await refresh()
+    } catch (e) {
+      error.value = getErrorMessage(e)
+    }
+    return
+  }
   // 顺序很重要：先落「本次」的完成记录，再推进模板。
   // 反过来的话，模板已推进而本次没建成 → 本周期既无完成记录、列表里也再看不到这条（数据丢失）。
   let created: Todo | null = null
@@ -1291,6 +1383,8 @@ async function focusPendingTodo() {
   }
   if (!target) return
   selectedDate.value = target.dueDate // '' = 未排期，与 selectedTodos 的取值口径一致
+  // 搜索/标签筛选会把目标行藏起来，DOM 里没有它，scrollIntoView 就静默失效（对照 SchedulePage.focusTask）。
+  if (searchQuery.value) searchQuery.value = ''
   if (activeTag.value && !parseTags(target.tags).includes(activeTag.value)) activeTag.value = ''
   if (viewMode.value !== 'list') viewMode.value = 'list' // 看板视图下没有可滚动的单行
   await nextTick()
@@ -1337,6 +1431,8 @@ function startPage() {
   if (pageActive) return
   pageActive = true
   attachGlobal()
+  // 定时器在系统休眠/后台节流期间可能被拉长，回到本页先对齐一次「今天」。
+  nowTick.value = Date.now()
   if (needsRefresh) { needsRefresh = false; void refresh() }
 }
 function stopPage() {
@@ -1348,6 +1444,8 @@ function stopPage() {
 onMounted(() => {
   selectedDate.value = todayStr.value
   void refresh()
+  // 30 秒一拍足够跨过零点（最多晚半分钟才换日），也不会给常驻页面添负担。
+  dayTimer = window.setInterval(() => { nowTick.value = Date.now() }, 30_000)
   // 专注计时可能在上次离开本页时仍在跑（状态在 localStorage 里），先接上再渲染
   restoreFocus()
   // id 可能在组件创建之前就已写入（先切页、后 mount），watch 不会回溯触发
@@ -1359,6 +1457,7 @@ onActivated(startPage)
 onDeactivated(stopPage)
 onUnmounted(() => {
   if (highlightTimer) clearTimeout(highlightTimer)
+  if (dayTimer !== null) { clearInterval(dayTimer); dayTimer = null }
   detachGlobal()
 })
 // 注意：focusTimer 刻意不停。它只负责刷新显示，但计时完成通知也在 tickFocus 里
@@ -1441,7 +1540,10 @@ onUnmounted(() => {
       </div>
     </PageHeader>
 
-    <div v-if="error" class="todo-error">{{ error }}</div>
+    <div v-if="error" class="todo-error">
+      <span class="todo-error-text">{{ error }}</span>
+      <button class="qd-btn qd-btn-sm" @click="refresh()">{{ t('retry') }}</button>
+    </div>
 
     <div class="todo-body">
       <!-- 左侧：月历 -->
@@ -1949,13 +2051,13 @@ onUnmounted(() => {
 
     <ConfirmDialog
       :visible="showDelConfirm"
-      :message="t('todoDelete') + '?'"
+      :message="t('todoDeleteConfirm', { name: delTodo?.title ?? '' })"
       @confirm="confirmDel"
       @cancel="showDelConfirm = false"
     />
     <ConfirmDialog
       :visible="showClearConfirm"
-      :message="t('todoClearCompleted') + '?'"
+      :message="t('todoClearCompletedConfirm', { n: completedCount })"
       @confirm="confirmClear"
       @cancel="showClearConfirm = false"
     />
@@ -2062,10 +2164,13 @@ onUnmounted(() => {
 .cal-month { font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary); min-width: 84px; text-align: center; }
 
 .todo-error {
+  display: flex; align-items: center; gap: var(--space-3);
   margin: var(--space-5) var(--space-7) 0; padding: var(--space-4) var(--space-5); font-size: var(--text-sm);
   color: var(--color-danger-ink); background: var(--color-danger-bg);
   border: 1px solid var(--color-danger-border); border-radius: var(--radius-md); flex-shrink: 0;
 }
+/* 错误文案独占剩余宽度：重试按钮固定在行尾，长错误信息也不会把它挤走 */
+.todo-error-text { flex: 1; min-width: 0; }
 
 .todo-body { display: flex; gap: var(--space-6); flex: 1; min-height: 0; padding: 14px var(--space-7) var(--space-6); }
 
@@ -2460,6 +2565,8 @@ onUnmounted(() => {
 .rec-pill { color: var(--color-text-secondary); }
 .todo-actions { display: flex; gap: var(--space-1); opacity: 0; transition: opacity var(--transition-fast); }
 .todo-item:hover .todo-actions { opacity: 1; }
+/* 键盘 Tab 进到行内按钮时同样显形：只靠 hover 会让焦点落在完全透明的按钮上 */
+.todo-item:focus-within .todo-actions { opacity: 1; }
 .act {
   width: 26px; height: 26px; display: flex; align-items: center; justify-content: center;
   border: none; background: transparent; color: var(--color-text-muted);

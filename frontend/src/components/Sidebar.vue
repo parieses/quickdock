@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, inject, computed, onMounted, onUnmounted, type Component } from 'vue'
+import { ref, inject, computed, nextTick, onMounted, onUnmounted, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import NavBadge from './NavBadge.vue'
 import NotificationCenter from './NotificationCenter.vue'
@@ -58,12 +58,39 @@ function openSettingsPage(page: string) {
 // 用 fixed 定位跟随鼠标：菜单要浮在侧栏之上且能被全局 document click 关闭，
 // 放进侧栏内会被 overflow:hidden 裁掉。
 const navMenu = ref<{ id: string; x: number; y: number } | null>(null)
+const navMenuEl = ref<HTMLElement | null>(null)
+// 首帧先隐藏再量尺寸：贴边时菜单高/宽未知，只能等渲染完再决定是否向内翻转。
+const navMenuPlacing = ref(false)
+
+// 把菜单钳进视口：右侧/下方放不下时先向内翻转（从光标左侧/上方展开），
+// 再兜底夹到边缘，保证 900px 窄窗口下点最后一两项也不会被裁。
+function placeNavMenu(id: string) {
+  const el = navMenuEl.value
+  const m = navMenu.value
+  if (!el || !m || m.id !== id) return
+  const rect = el.getBoundingClientRect()
+  const gap = 8
+  const x = m.x + rect.width > window.innerWidth - gap ? m.x - rect.width : m.x
+  const y = m.y + rect.height > window.innerHeight - gap ? m.y - rect.height : m.y
+  navMenu.value = {
+    id,
+    x: Math.max(gap, Math.min(x, window.innerWidth - rect.width - gap)),
+    y: Math.max(gap, Math.min(y, window.innerHeight - rect.height - gap)),
+  }
+  navMenuPlacing.value = false
+}
+
 function openNavMenu(id: string, e: MouseEvent) {
   e.preventDefault()
   e.stopPropagation()
+  navMenuPlacing.value = true
   navMenu.value = { id, x: e.clientX, y: e.clientY }
+  nextTick(() => placeNavMenu(id))
 }
-function closeNavMenu() { navMenu.value = null }
+function closeNavMenu() {
+  navMenu.value = null
+  navMenuPlacing.value = false
+}
 
 function menuHide(id: string) {
   // 先取名字再隐藏：隐藏后它就从 visibleNav 里消失了
@@ -125,7 +152,7 @@ function onCollapseLeave(el: Element) {
 
 // 点击外部关闭：右键菜单 / 已隐藏浮层共用（避免多个浮层互相打架）
 function onDocumentClick() {
-  navMenu.value = null
+  closeNavMenu()
   showHidden.value = false
 }
 
@@ -195,6 +222,27 @@ const navItems = computed<NavItemView[]>(() =>
     }
   }),
 )
+
+// 被右键隐藏的项同样可能有后台活动（典型：AI 回答生成中把 AI 藏了）。
+// 复用 navItems 的同一套 dot / 角标计算，隐藏不等于「活动消失」。
+const hiddenItems = computed<NavItemView[]>(() =>
+  hiddenNav.value.map((e) => {
+    const dot = e.dot ? DOT_PROVIDERS[e.dot]() : undefined
+    return {
+      id: e.id,
+      icon: e.icon,
+      label: t(e.labelKey),
+      active: e.id === props.currentPage,
+      busy: props.busyPage === e.id,
+      disabled: props.busyPage === e.id,
+      title: t(e.labelKey),
+      dot: dot?.cls,
+      dotTitle: dot?.title,
+    }
+  }),
+)
+// 折叠组自己也要给出「里面有活动」的信号，否则默认折叠时用户完全看不见。
+const hiddenHasActivity = computed(() => hiddenItems.value.some((it) => !!it.dot))
 </script>
 
 <template>
@@ -223,7 +271,12 @@ const navItems = computed<NavItemView[]>(() =>
       <!-- 已隐藏项的栖身之所：隐藏不等于删除，这里始终可以取回。
            只有在「当前可见项被隐藏」或「收起态」时才会出现；也可以从设置 → 导航管理。 -->
       <div v-if="hiddenNav.length" class="hidden-group">
-        <button class="nav-item hidden-toggle" :title="t('navHiddenWhere')" @click="toggleHidden($event)">
+        <button
+          class="nav-item hidden-toggle"
+          :class="{ 'has-activity': hiddenHasActivity }"
+          :title="t('navHiddenWhere')"
+          @click="toggleHidden($event)"
+        >
           <EyeOff :size="14" />
           <span>{{ t('navHiddenCount', { n: hiddenNav.length }) }}</span>
           <ChevronDown :size="13" class="hidden-caret" :class="{ open: showHidden }" />
@@ -238,21 +291,24 @@ const navItems = computed<NavItemView[]>(() =>
           <div v-if="showHidden" class="hidden-list" :class="{ 'as-popover': collapsed }" @click.stop>
             <!-- 外层必须是 div：里面还有一个「取回」按钮，<button> 不能嵌套 <button> -->
             <div
-              v-for="e in hiddenNav"
-              :key="e.id"
+              v-for="it in hiddenItems"
+              :key="it.id"
               class="nav-item hidden-item"
-              :class="{ active: e.id === currentPage }"
+              :class="{ active: it.active }"
               role="button"
               tabindex="0"
-              :title="t(e.labelKey)"
-              @click="emit('navigate', e.id)"
-              @keydown.enter.prevent="emit('navigate', e.id)"
-              @keydown.space.prevent="emit('navigate', e.id)"
-              @contextmenu="openNavMenu(e.id, $event)"
+              :title="it.title"
+              @click="emit('navigate', it.id)"
+              @keydown.enter.prevent="emit('navigate', it.id)"
+              @keydown.space.prevent="emit('navigate', it.id)"
+              @contextmenu="openNavMenu(it.id, $event)"
             >
-              <component :is="e.icon" :size="14" />
-              <span>{{ t(e.labelKey) }}</span>
-              <button class="hidden-restore" :title="t('navRestore')" @click.stop="showNav(e.id)">
+              <component :is="it.icon" :size="14" />
+              <span>{{ it.label }}</span>
+              <!-- 与可见导航项同一套活动点 / 角标渲染 -->
+              <span v-if="it.dot" class="nav-dot" :class="it.dot" :title="it.dotTitle"></span>
+              <NavBadge :id="it.id" />
+              <button class="hidden-restore" :title="t('navRestore')" @click.stop="showNav(it.id)">
                 <RotateCcw :size="12" />
               </button>
             </div>
@@ -290,7 +346,9 @@ const navItems = computed<NavItemView[]>(() =>
     <Teleport to="body">
       <div v-key-click
         v-if="navMenu"
+        ref="navMenuEl"
         class="nav-menu"
+        :class="{ placing: navMenuPlacing }"
         :style="{ top: navMenu.y + 'px', left: navMenu.x + 'px' }"
         @click.stop
       >
@@ -456,6 +514,9 @@ const navItems = computed<NavItemView[]>(() =>
 /* 可点击的按钮，不是禁用项：默认就用 secondary，hover 再提到 primary */
 .hidden-toggle { color: var(--color-text-secondary); }
 .hidden-toggle:hover, .sidebar.collapsed .hidden-toggle:hover { color: var(--color-text-primary); }
+/* 里面有后台活动（如隐藏了 AI 仍在生成）时，折叠组本身也要看得见 */
+.hidden-toggle.has-activity { color: var(--color-accent-ink); font-weight: 600; }
+.hidden-toggle.has-activity:hover { color: var(--color-accent); }
 .hidden-caret { margin-left: auto; color: var(--color-text-disabled); transition: transform var(--transition-base); }
 .hidden-caret.open { transform: rotate(180deg); }
 .hidden-list { display: flex; flex-direction: column; gap: 1px; padding-left: var(--space-4); border-left: 1px dashed var(--color-border); margin: var(--space-1) 0 0 10px; }
@@ -520,6 +581,8 @@ const navItems = computed<NavItemView[]>(() =>
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-md);
 }
+/* 量尺寸的首帧不可见，避免菜单先在视口外闪一下再翻回来 */
+.nav-menu.placing { visibility: hidden; }
 .nav-menu-title {
   padding: var(--space-2) var(--space-4) var(--space-3);
   font-size: var(--text-xs);

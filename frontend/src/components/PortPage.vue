@@ -17,6 +17,8 @@ const kw = ref('')
 const loading = ref(true)
 const error = ref('')
 const killPid = ref<number | null>(null)
+// 命中 QuickDock 自身依赖的服务时，确认框改用更强的警示文案。
+const killSelf = ref(false)
 const showKillConfirm = ref(false)
 const killing = ref(false)
 let refreshTimer: ReturnType<typeof setInterval> | null = null
@@ -49,12 +51,14 @@ async function load(silent = false) {
 
 function askKill(p: PortInfo) {
   killPid.value = p.pid
+  killSelf.value = !!p.self
   showKillConfirm.value = true
 }
 async function confirmKill() {
   const pid = killPid.value
   showKillConfirm.value = false
   killPid.value = null
+  killSelf.value = false
   if (pid == null || killing.value) return
   killing.value = true
   try {
@@ -127,7 +131,13 @@ onUnmounted(() => {
           <span v-if="p.self" class="port-self-badge">{{ t('portsSelf') }}</span>
         </span>
         <span class="port-path" :title="t('portsPath') + '：' + (p.path || t('portsPathUnknown'))">{{ p.path || '—' }}</span>
-        <button class="port-kill" :disabled="killing" @click="askKill(p)" :title="t('portsKill')">
+        <button
+          class="port-kill"
+          :class="{ 'is-self': p.self }"
+          :disabled="killing"
+          @click="askKill(p)"
+          :title="p.self ? t('portsKillSelfConfirm') : t('portsKill')"
+        >
           <Trash2 :size="13" /> {{ killing ? t('portsKilling') : t('portsKill') }}
         </button>
       </div>
@@ -135,7 +145,7 @@ onUnmounted(() => {
 
     <ConfirmDialog
       :visible="showKillConfirm"
-      :message="t('portsKillConfirm', { pid: killPid ?? '' })"
+      :message="killSelf ? t('portsKillSelfConfirm') : t('portsKillConfirm', { pid: killPid ?? '' })"
       @confirm="confirmKill"
       @cancel="showKillConfirm = false"
     />
@@ -209,4 +219,6 @@ onUnmounted(() => {
 .port-kill { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); padding: var(--space-2) 9px; border-radius: var(--radius-sm); cursor: pointer; border: 1px solid var(--color-border); background: transparent; color: var(--color-danger-ink); transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast); }
 .port-kill:hover { background: var(--color-danger-bg); border-color: var(--color-danger-border); }
 .port-kill:disabled { color: var(--color-text-disabled); border-color: var(--color-border); cursor: default; }
+/* 自身服务的结束按钮要一眼看出「比普通结束更危险」 */
+.port-kill.is-self { border-color: var(--color-danger-border); background: var(--color-danger-bg); }
 </style>

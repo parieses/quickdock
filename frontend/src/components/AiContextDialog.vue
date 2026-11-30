@@ -83,6 +83,11 @@ async function load() {
   }
 }
 
+/** 失败文案旁的「重试」：原样重拉一次，成功时上面的 load 会把文案换掉。 */
+function retryLoad() {
+  void load()
+}
+
 watch(
   () => [props.open, props.convId] as const,
   ([open]) => {
@@ -207,7 +212,10 @@ void n // 保留 i18n 的数字格式化入口，后续要按语言显示千分�
 
         <div class="ctx-body">
           <p v-if="loading" class="ctx-hint">{{ t('aiCtxLoading') }}</p>
-          <p v-else-if="!stats" class="ctx-hint is-bad">{{ t('aiCtxLoadFail') }}</p>
+          <div v-else-if="!stats" class="ctx-load-fail">
+            <p class="ctx-hint is-bad">{{ t('aiCtxLoadFail') }}</p>
+            <button class="ctx-retry" @click="retryLoad">{{ t('aiRetry') }}</button>
+          </div>
 
           <template v-else>
             <!-- 进度条：分母是「出站上限」，不是物理窗口 —— 后者超一点不会立刻死，
@@ -358,6 +366,27 @@ void n // 保留 i18n 的数字格式化入口，后续要按语言显示千分�
 }
 
 .ctx-hint.is-bad { color: var(--color-danger-ink); }
+
+.ctx-load-fail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.ctx-retry {
+  flex-shrink: 0;
+  padding: 2px 10px;
+  border: 1px solid var(--color-danger);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-danger-ink);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.ctx-retry:hover {
+  background: var(--color-danger);
+  color: var(--color-bg-primary);
+}
 
 .ctx-meter-top {
   display: flex;

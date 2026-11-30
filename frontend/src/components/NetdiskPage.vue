@@ -169,13 +169,13 @@ const crumbs = computed(() => {
 const ready = computed(() => !!gw.value?.installed && !!gw.value?.running)
 
 /**
- * 列表展示数据：当前目录模式下按关键词过滤，然后排序。
+ * 列表展示数据：当前目录与深搜结果都按「当前关键词」过滤，然后排序。
+ * 深搜后改词若跳过过滤，列表会停在旧结果、横幅却报新词——两种数据对不上。
  * 目录永远排最前——文件管理器里养成的预期，搜索时同样适用。
  */
 const displayEntries = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
-  const list =
-    searchMode.value || !kw ? entries.value.slice() : entries.value.filter((e) => e.name.toLowerCase().includes(kw))
+  const list = !kw ? entries.value.slice() : entries.value.filter((e) => e.name.toLowerCase().includes(kw))
   const sign = sortAsc.value ? 1 : -1
   return list.sort((a, b) => {
     if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
@@ -192,8 +192,17 @@ const allSelected = computed(
   () => displayEntries.value.length > 0 && displayEntries.value.every((e) => selected.value.includes(e.path)),
 )
 
+/** 网关可用性指纹：running/installed/needSetup/地址任一变化都意味着当前
+ *  列表与勾选已经不属于这个网关，必须重载；不变则纯状态刷新不能动列表。 */
+function gatewayAvailabilityKey(): string {
+  const g = gw.value
+  if (!g) return ''
+  return [g.installed, g.running, g.needSetup, g.davUrl, g.adminUrl].join('|')
+}
+
 async function refreshStatus(silent = false) {
   try {
+    const prevKey = gatewayAvailabilityKey()
     gw.value = unwrap<GatewayInfo>(await NetdiskStatus())
     statusError.value = ''
     // 后端在 Status 里探测过根目录：没存储时直接进引导页，不再发那次注定
@@ -203,19 +212,24 @@ async function refreshStatus(silent = false) {
       entries.value = []
       return
     }
-    if (ready.value) await loadDir(dir.value)
+    // 30s 轮询是纯状态刷新：可用性没变就别 loadDir，否则会清空搜索词/模式/多选，
+    // 用户勾完文件停 30s 上下文全丢。手动刷新与可用性变化（stopped/needSetup →
+    // ready、换了网关）仍照常重载（loadDir 自带清上下文语义）。
+    const changed = gatewayAvailabilityKey() !== prevKey
+    if (ready.value && (!silent || changed)) await loadDir(dir.value)
   } catch (e) {
     // 轮询失败不弹 toast：网关长时间崩溃时不能每 30s 刷一条错误。日志照记。
     reportError(e, 'NetdiskPage.refreshStatus', { silent })
-    // 状态探测失败不能让页面继续停在过期的「运行中」：切到已停止态并清掉旧列表，
-    // 下次轮询 / 手动刷新恢复后再重新拉。
-    if (gw.value?.running) {
-      gw.value = { ...gw.value, running: false }
-      entries.value = []
-    } else if (!gw.value) {
+    // 探测失败 ≠ 网关卡死。RPC 超时/断网时后端返回的是请求失败，不能据此把
+    // 「运行中」改写成「已停止」：那会把用户引向「启动网关」，而进程其实还活着，
+    // 点了只会撞端口占用。保留运行态 + 显式重试提示；真实停止由成功的那次探测
+    // 返回 running=false 来判定。
+    if (!gw.value) {
       // 首屏就失败：没有任何 gw 可供分支渲染，必须自带错误落点，
       // 否则页面空白（看着像一直在加载），用户不知道该点哪里。
       statusError.value = getErrorMessage(e)
+    } else if (gw.value.running) {
+      statusError.value = t('netdiskProbeRetry')
     }
   }
 }
@@ -263,10 +277,30 @@ async function installGateway() {
   installPct.value = -1
   try {
     unwrap(await EnvInstall('openlist', '', '', ''))
+    // 收尾完全依赖 quickdock:env:progress 事件：事件丢了（后端异常退出、通道未就绪）
+    // 按钮会永久停在「安装中」。与 EnvironmentPage.install 一样挂超时兜底，
+    // 到点复位 busy 并给可重试的错误，而不是让整页卡死。
+    void (async () => {
+      const settled = await waitInstallSettled()
+      if (settled) return
+      busy.value = ''
+      installPct.value = -1
+      installText.value = ''
+      toast.error(t('netdiskInstallTimeout'))
+    })()
   } catch (e) {
     busy.value = ''
     reportError(e, 'NetdiskPage.install')
   }
+}
+
+/** 等安装事件把 busy 清掉；超时返回 false，由调用方复位并报错。 */
+async function waitInstallSettled(timeoutMs = 20 * 60 * 1000): Promise<boolean> {
+  const start = Date.now()
+  while (busy.value === 'install' && Date.now() - start < timeoutMs) {
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  }
+  return busy.value !== 'install'
 }
 
 async function startGateway() {
@@ -326,21 +360,17 @@ async function downloadFile(e: Entry) {
     const dest = unwrap<string>(await SelectSavePath(t('netdiskSaveTitle'), e.name)) || ''
     if (!dest) return
     unwrap(await NetdiskDownload(e.path, dest))
-    jobs.value = [
-      {
-        key: 'down:' + e.path,
-        name: e.name,
-        dir: 'down',
-        index: 0,
-        count: 0,
-        percent: 0,
-        done: 0,
-        total: -1,
-        phase: 'downloading',
-        err: '',
-      },
-      ...jobs.value,
-    ]
+    // 统一走 upsertJob：同一文件连下两次时按 key 复用同一行并重置进度，
+    // 不能直接 unshift（会出现两行相同 key，第二行收不到事件永远 0%）。
+    upsertJob('down', {
+      path: e.path,
+      name: e.name,
+      done: 0,
+      total: -1,
+      percent: 0,
+      phase: 'downloading',
+      err: '',
+    }, 0, 0)
   } catch (err) {
     reportError(err, 'NetdiskPage.download')
   }
@@ -468,7 +498,15 @@ async function confirmDelete() {
       await NetdiskDelete(JSON.stringify(targets.map((t) => t.path))),
     )
     if (res?.failed?.length) {
-      toast.error(t('netdiskDeletePartial', { deleted: res.deleted, failed: res.failed.length }))
+      // 只报数量用户无法定位是哪个文件失败：沿用 sendToDownloader 的折叠样式列出失败文件名。
+      // 不复用 netdiskSendPartialDetail —— 那句文案是「交给下载器」，用在删除上语义相反。
+      const names = res.failed.slice(0, 10)
+      const more = res.failed.length > 10 ? t('netdiskMoreItems', { count: res.failed.length - 10 }) : ''
+      toast.error(t('netdiskDeletePartialDetail', {
+        deleted: res.deleted,
+        failed: res.failed.length,
+        names: [...names, more].filter(Boolean).join('、'),
+      }))
     } else {
       toast.success(t('netdiskDeleted', { count: targets.length }))
     }
@@ -527,7 +565,7 @@ async function sendToDownloader(items: Entry[]) {
       // 只报数量用户无法定位是哪个文件失败：沿用 confirmDelete 的折叠样式列出失败文件名。
       const names = res.failed.slice(0, 10)
       const more = res.failed.length > 10 ? t('netdiskMoreItems', { count: res.failed.length - 10 }) : ''
-      toast.error(t('ndSendPartialDetail', {
+      toast.error(t('netdiskSendPartialDetail', {
         added: res.added,
         failed: res.failed.length,
         names: [...names, more].filter(Boolean).join('、'),
@@ -824,6 +862,7 @@ onMounted(async () => {
   await refreshStatus()
   // 网关可能在页面停留期间崩溃 / 被外部停掉；30s 轻量轮询状态，
   // 异常时 refreshStatus 会切「已停止」并清旧列表，不用点目录才知道。
+  // 纯状态变化不重载目录，用户勾选/搜索不会被轮询无声清掉。
   statusTimer = setInterval(() => {
     if (!busy.value) void refreshStatus(true)
   }, 30_000)
@@ -1002,6 +1041,13 @@ function shortTime(s: string): string {
     </section>
 
     <template v-else-if="ready">
+      <!-- 探测失败但网关照旧按运行态展示：给重试，不把用户引向「启动网关」 -->
+      <div v-if="statusError" class="nd-probe">
+        <span>{{ statusError }}</span>
+        <button class="qd-btn qd-btn-sm" :disabled="loading" @click="() => refreshStatus()">
+          <RefreshCw :size="13" />{{ t('netdiskRetryConnect') }}
+        </button>
+      </div>
       <div class="nd-bar">
         <button class="qd-btn qd-btn-sm nd-up" :disabled="dir === '/' || loading" @click="goUp">
           <ArrowUp :size="14" />{{ t('netdiskUp') }}
@@ -1049,7 +1095,7 @@ function shortTime(s: string): string {
       <!-- 搜索模式提示：结果来自递归搜索，点「返回」回到目录 -->
       <div v-if="searchMode" class="nd-search-banner">
         <Search :size="13" />
-        <span>{{ t('netdiskSearchResult', { kw: keyword, count: entries.length }) }}</span>
+        <span>{{ t('netdiskSearchResult', { kw: keyword, count: displayEntries.length }) }}</span>
         <button class="nd-crumb" @click="exitSearch">{{ t('netdiskSearchBack') }}</button>
       </div>
 
@@ -1086,7 +1132,7 @@ function shortTime(s: string): string {
         </div>
         <div v-if="loading" class="nd-tip">{{ t('netdiskLoading') }}</div>
         <div v-else-if="!displayEntries.length" class="nd-tip">
-          {{ keyword.trim() && !searchMode ? t('netdiskSearchEmpty', { kw: keyword }) : t('netdiskEmptyDir') }}
+          {{ keyword.trim() ? t('netdiskSearchEmpty', { kw: keyword }) : t('netdiskEmptyDir') }}
         </div>
         <template v-else>
           <div
@@ -1473,6 +1519,24 @@ function shortTime(s: string): string {
 }
 .nd-bulk-clear {
   margin-left: auto;
+}
+
+/* 状态探测失败：网关仍在运行，只是这次没问到。用警告色提示重试，别渲染成停止态 */
+.nd-probe {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-5);
+  border: 1px solid var(--color-warning-border);
+  border-radius: var(--radius-md);
+  background: var(--color-warning-bg);
+  color: var(--color-warning-ink);
+  font-size: var(--text-sm);
+}
+.nd-probe > span {
+  flex: 1;
+  min-width: 0;
 }
 
 /* 窄窗口下按钮只留图标：搜索框和面包屑比按钮文字更值得占位置 */

@@ -11,6 +11,7 @@ import { ref, watch, inject, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
+import { logErr } from '../utils/logger'
 import type { ToastAPI } from '../types'
 import {
   GetWebhookConfig, SetWebhookConfig, TestWebhook,
@@ -32,6 +33,9 @@ const pushplus = ref('')
 const telegram = ref('')
 const loading = ref(false)
 const saving = ref(false)
+// 读取失败必须和「本来就没配过」区分开：否则点保存会把已有地址整份覆盖成空。
+// 与 SettingsSecurity 的 loadFailed 同思路：失败即禁用保存，只留重试入口。
+const loadFailed = ref(false)
 const testing = ref('') // 正在测试的平台 kind（''=空闲）
 const msg = ref('')
 const msgOk = ref(false)
@@ -58,14 +62,19 @@ async function load() {
     serverchan.value = cfg?.serverchan || ''
     pushplus.value = cfg?.pushplus || ''
     telegram.value = cfg?.telegram || ''
-  } catch {
-    // 读取失败则展示空表单，保存时后端会再校验
+    loadFailed.value = false
+  } catch (e) {
+    // 不把读取失败当空配置：保留表单现状、禁用保存，让用户先重试。
+    logErr('SettingsNotify.load', e)
+    loadFailed.value = true
   } finally {
     loading.value = false
   }
 }
 
 async function save() {
+  // 双保险：按钮已禁用，函数入口也拦一次，避免读失败时整份覆盖已有地址
+  if (loadFailed.value) return
   saving.value = true
   msg.value = ''
   try {
@@ -286,9 +295,13 @@ watch(() => props.visible, (v) => {
       </template>
 
       <div v-if="msg" :class="['nt-msg', { ok: msgOk }]">{{ msg }}</div>
+      <p v-if="loadFailed" class="nt-msg">{{ t('webhookLoadFailed') }}</p>
 
       <div class="nt-actions">
-        <button class="qd-btn qd-btn-primary" :disabled="saving || loading" @click="save">
+        <button v-if="loadFailed" class="btn btn-secondary btn-sm" :disabled="loading" @click="load">
+          {{ t('retry') }}
+        </button>
+        <button class="qd-btn qd-btn-primary" :disabled="saving || loading || loadFailed" @click="save">
           {{ saving ? t('saving') : t('save') }}
         </button>
       </div>
@@ -384,7 +397,7 @@ watch(() => props.visible, (v) => {
 .nt-row .qd-input { flex: 1; min-width: 0; }
 .nt-msg { margin-top: var(--space-3); font-size: var(--text-sm); color: var(--color-text-secondary); word-break: break-all; line-height: 1.5; }
 .nt-msg.ok { color: var(--color-success-ink); }
-.nt-actions { display: flex; justify-content: flex-end; margin-top: var(--space-4); }
+.nt-actions { display: flex; justify-content: flex-end; align-items: center; gap: var(--space-2); margin-top: var(--space-4); }
 /* 扩展渠道行：字段较多，用 flex-wrap 让窄面板自动换行，不挤成横向滚动条 */
 .ntx-empty { font-size: var(--text-sm); color: var(--color-text-muted); margin: var(--space-3) 0; }
 .ntx-row {

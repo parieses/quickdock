@@ -21,8 +21,8 @@ import QdSearchBox from './QdSearchBox.vue'
 import ConfigEditor from './ConfigEditor.vue'
 import { KEEP_ALIVE } from '../pages/keepAlive'
 defineOptions({ name: KEEP_ALIVE.script })
-import { pendingCreateScript, pendingOpenScriptId } from '../composables/bridge'
-import { computed, onMounted, onBeforeUnmount, onActivated, ref, watch } from 'vue'
+import { pendingCreateScript, pendingOpenScriptId, pendingTarget } from '../composables/bridge'
+import { computed, nextTick, onMounted, onBeforeUnmount, onActivated, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Events } from '@wailsio/runtime'
 import {
@@ -122,8 +122,11 @@ const current = computed(() => scripts.value.find(s => s.id === currentId.value)
 
 /** 列表至少成功拉过一次。没有它，首帧 scripts 还是空数组时会把欢迎页闪出来。 */
 const listReady = ref(false)
+/** 最近一次拉列表是否失败：失败≠没有脚本，不能落进「首次使用」引导页。 */
+const listFailed = ref(false)
+const listErr = ref('')
 /** 一条脚本都没有：左右两栏合并成全屏引导页，而不是左边喊「还没有」、右边喊「去左边选」 */
-const isEmpty = computed(() => listReady.value && scripts.value.length === 0)
+const isEmpty = computed(() => listReady.value && !listFailed.value && scripts.value.length === 0)
 const hasFilter = computed(() => !!keyword.value.trim() || !!langFilter.value || onlyFailed.value)
 function clearFilters() {
   keyword.value = ''
@@ -154,12 +157,17 @@ async function loadScripts(keep = true) {
   loading.value = true
   try {
     scripts.value = unwrap<ScriptRec[]>(await ListScripts()) || []
+    listFailed.value = false
+    listErr.value = ''
     if (keep && currentId.value && !scripts.value.some(s => s.id === currentId.value)) {
       currentId.value = ''
     }
   } catch (e) {
     logErr('script.list', e)
-    toastErr(getErrorMessage(e))
+    // 失败要留痕：只剩一个 toast 的话，页面会装成「一条脚本都没有」，用户以为数据丢了
+    listFailed.value = true
+    listErr.value = getErrorMessage(e)
+    toastErr(listErr.value)
   } finally {
     // 失败也算「拉过一次」：否则首屏会停在「左边空、右边让去左边选」的悖论里
     listReady.value = true
@@ -582,6 +590,8 @@ const runs = ref<ScriptRunRow[]>([])
 const runsLoading = ref(false)
 const runLogText = ref('')
 const runLogMissing = ref(false)
+/** 读日志失败的原因：原位显示，否则弹窗标题已是 B、正文还停在 A 的内容上 */
+const runLogErr = ref('')
 const viewingRun = ref<ScriptRunRow | null>(null)
 const patch = ref<PatchInfo | null>(null)
 const healing = ref(false)
@@ -601,6 +611,10 @@ async function loadRuns() {
 async function viewRun(run: ScriptRunRow) {
   viewingRun.value = run
   patch.value = null
+  // 先清干净再拉：上一条的正文不能留在这条下面（串台比空白更难发现）
+  runLogText.value = ''
+  runLogMissing.value = false
+  runLogErr.value = ''
   try {
     const data = unwrap<{ content: string; missing?: boolean }>(await GetScriptRunLog(run.id, 0))
     runLogText.value = data?.content || ''
@@ -610,8 +624,13 @@ async function viewRun(run: ScriptRunRow) {
       try { patch.value = JSON.parse(run.aiPatch) } catch { patch.value = null }
     }
   } catch (e) {
-    toastErr(getErrorMessage(e))
+    runLogErr.value = getErrorMessage(e)
+    toastErr(runLogErr.value)
   }
+}
+/** 弹窗里重试读日志：沿用 viewingRun，避免用户关掉再找那条记录 */
+function retryViewRun() {
+  if (viewingRun.value) void viewRun(viewingRun.value)
 }
 
 async function heal(run: ScriptRunRow) {
@@ -1176,6 +1195,9 @@ async function openHit(h: LogHit) {
   if (run) { await viewRun(run); return }
   // 命中项可能在已经加载的历史之外（列表只拉最近 N 条）：直接按 runId 读，
   // 后端会把 run 元数据一起返回，状态/触发来源不会丢。
+  runLogText.value = ''
+  runLogMissing.value = false
+  runLogErr.value = ''
   try {
     const data = unwrap<{ content: string; missing?: boolean; run?: ScriptRunRow }>(
       await GetScriptRunLog(h.runId, 0))
@@ -1184,7 +1206,10 @@ async function openHit(h: LogHit) {
     runLogText.value = data?.content || ''
     runLogMissing.value = !!data?.missing
   } catch (e) {
-    toastErr(getErrorMessage(e))
+    // 拿不到这次运行的元数据：宁可不开弹窗，也不要顶着上一条的标题显示空正文
+    viewingRun.value = null
+    runLogErr.value = getErrorMessage(e)
+    toastErr(runLogErr.value)
   }
 }
 
@@ -1236,18 +1261,61 @@ function onKeydown(e: KeyboardEvent) {
   }
 }
 
+// ---------- 通知中心定位 ----------
+/** 刚被定位到的脚本：短暂描边，告诉用户「失败的是这一条」 */
+const flashScriptId = ref('')
+let flashTimer: number | null = null
+const scrListEl = ref<HTMLElement | null>(null)
+
+/** 选中目标脚本并把它滚进可视区。列表已加载完才调用。 */
+async function focusScript(id: string) {
+  // 通知可能来自「刚在别处建好的脚本」，本地列表还是旧的：补拉一次
+  if (!scripts.value.some(s => s.id === id)) await loadScripts()
+  // 已删除 / 换了机器：静默忽略，别把用户丢进空白详情
+  if (!scripts.value.some(s => s.id === id)) return
+  // 筛选会把目标藏在列表之外（DOM 里根本没这一行），先清掉才滚得到
+  if (hasFilter.value) clearFilters()
+  if (id !== currentId.value) await selectScript(id)
+  await nextTick()
+  const el = scrListEl.value?.querySelector<HTMLElement>(
+    `[data-script-id="${id.replace(/"/g, '\\"')}"]`)
+  if (!el) return
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  flashScriptId.value = id
+  if (flashTimer) clearTimeout(flashTimer)
+  flashTimer = window.setTimeout(() => { flashScriptId.value = '' }, 1800)
+}
+
+/** 取走即清空：留着的话下次从侧栏进来会莫名其妙又跳到旧脚本 */
+function consumePendingTarget() {
+  const p = pendingTarget.value
+  if (!p || p.page !== 'script' || !p.target) return
+  // 首次加载还没落地：交给 onMounted/onActivated 里的 consumeDeepLink（它先拉列表）
+  if (!listReady.value) return
+  const id = p.target
+  pendingTarget.value = null
+  void focusScript(id)
+}
+// 已经在脚本页时点通知：页面不会重挂，只有 watch 能接住
+watch(pendingTarget, consumePendingTarget)
+
 // ---------- 生命周期 ----------
-/** 消费总览卡片的深链：开新建弹窗 / 选中某条脚本。列表已加载完才调用。 */
+/** 消费总览卡片 / 通知中心的深链：开新建弹窗 / 选中某条脚本。列表已加载完才调用。 */
 function consumeDeepLink() {
   if (pendingCreateScript.value) {
     pendingCreateScript.value = false
     openCreate()
   }
+  // 通知中心：切到本页时带着失败的脚本 id，优先于总览卡片的深链
+  const target = pendingTarget.value
+  const notifyId = target && target.page === 'script' ? target.target : ''
+  if (notifyId) pendingTarget.value = null
   const id = pendingOpenScriptId.value
-  if (!id) return
-  pendingOpenScriptId.value = ''
-  // 列表里没有这个 id（刚被删/换了机器）就静默忽略，别把用户丢进空白的详情。
-  if (scripts.value.some(s => s.id === id)) void selectScript(id)
+  if (id) pendingOpenScriptId.value = ''
+  // 两条深链都指向「某条脚本」，合并成一次定位；列表里没有（刚被删/换了机器）
+  // 时 focusScript 会静默忽略，别把用户丢进空白的详情。
+  const want = notifyId || id
+  if (want) void focusScript(want)
 }
 
 onMounted(async () => {
@@ -1263,6 +1331,7 @@ onActivated(async () => {
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
+  if (flashTimer) clearTimeout(flashTimer)
   offLog?.(); offRun?.(); offChanged?.()
 })
 </script>
@@ -1274,45 +1343,61 @@ onBeforeUnmount(() => {
         <!-- 计数跟着标题走：放在 #titles 里会掉到第二行，变成一个孤零零的数字 -->
         <h2 class="qd-page-title">{{ t('scr_title') }}<span class="scr-count">({{ scripts.length }})</span></h2>
       </template>
-      <!-- 空状态时整条工具栏都没有意义（没有可搜/可筛/可刷新的数据），
-           只留标题 + 全屏引导页，避免出现两颗「新建」按钮 -->
-      <div v-if="scripts.length" class="scr-head-actions">
-        <QdSearchBox v-model="keyword" class="scr-search" :icon-size="14" :placeholder="t('scr_search')" />
-        <!-- 语言筛选与「只看失败」统一成胶囊，宽度和高度跟搜索框齐平 -->
-        <label class="scr-pill" :class="{ on: !!langFilter }" :title="t('scr_allLangs')">
-          <span>{{ langFilter ? langText(langFilter) : t('scr_allLangs') }}</span>
-          <ChevronDown :size="12" />
-          <select v-model="langFilter" class="scr-pill-select" :aria-label="t('scr_allLangs')">
-            <option value="">{{ t('scr_allLangs') }}</option>
-            <option v-for="l in LANGS" :key="l" :value="l">{{ langText(l) }}</option>
-          </select>
-        </label>
-        <button class="scr-pill" :class="{ on: onlyFailed }" :aria-pressed="onlyFailed"
-          :title="t('scr_onlyFailed')" @click="onlyFailed = !onlyFailed">
-          <AlertTriangle :size="12" />
-          <span>{{ t('scr_onlyFailed') }}</span>
-        </button>
-        <span class="scr-sep" aria-hidden="true"></span>
-        <button class="scr-btn" :title="t('scr_trigger')" @click="openTrigger">
-          <Webhook :size="15" />
-        </button>
-        <!-- 导入 = 从磁盘拿进来。改用「进入方框的箭头」，不再是容易读成导出的向上箭头 -->
-        <button class="scr-btn" :title="t('scr_import')" @click="importScript">
-          <Import :size="15" />
-        </button>
+      <!-- 工具条：依赖数据的控件跟着 scripts.length 走，刷新按钮常驻 ——
+           列表拉取失败时它是页面上唯一能自救的入口；空态也不重复摆「新建」 -->
+      <div class="scr-head-actions">
+        <template v-if="scripts.length">
+          <QdSearchBox v-model="keyword" class="scr-search" :icon-size="14" :placeholder="t('scr_search')" />
+          <!-- 语言筛选与「只看失败」统一成胶囊，宽度和高度跟搜索框齐平 -->
+          <label class="scr-pill" :class="{ on: !!langFilter }" :title="t('scr_allLangs')">
+            <span>{{ langFilter ? langText(langFilter) : t('scr_allLangs') }}</span>
+            <ChevronDown :size="12" />
+            <select v-model="langFilter" class="scr-pill-select" :aria-label="t('scr_allLangs')">
+              <option value="">{{ t('scr_allLangs') }}</option>
+              <option v-for="l in LANGS" :key="l" :value="l">{{ langText(l) }}</option>
+            </select>
+          </label>
+          <button class="scr-pill" :class="{ on: onlyFailed }" :aria-pressed="onlyFailed"
+            :title="t('scr_onlyFailed')" @click="onlyFailed = !onlyFailed">
+            <AlertTriangle :size="12" />
+            <span>{{ t('scr_onlyFailed') }}</span>
+          </button>
+          <span class="scr-sep" aria-hidden="true"></span>
+          <button class="scr-btn" :title="t('scr_trigger')" @click="openTrigger">
+            <Webhook :size="15" />
+          </button>
+          <!-- 导入 = 从磁盘拿进来。改用「进入方框的箭头」，不再是容易读成导出的向上箭头 -->
+          <button class="scr-btn" :title="t('scr_import')" @click="importScript">
+            <Import :size="15" />
+          </button>
+        </template>
         <button class="scr-btn" :title="t('scr_refresh')" @click="loadScripts()">
           <RefreshCw :size="15" :class="{ spin: loading }" />
         </button>
-        <span class="scr-sep" aria-hidden="true"></span>
-        <button class="scr-btn primary" @click="openCreate">
-          <Plus :size="15" /> {{ t('scr_new') }}
-        </button>
+        <template v-if="scripts.length">
+          <span class="scr-sep" aria-hidden="true"></span>
+          <button class="scr-btn primary" @click="openCreate">
+            <Plus :size="15" /> {{ t('scr_new') }}
+          </button>
+        </template>
       </div>
     </PageHeader>
 
     <div class="scr-body">
       <!-- 首帧还没拉到列表：先转圈，别让「左边空 / 右边去左边选」的错误状态闪一下 -->
       <div v-if="!listReady" class="scr-boot"><LoaderCircle :size="18" class="spin" /></div>
+
+      <!-- 拉取失败：这不是「一条都没有」，不能让用户对着模板卡以为自己数据没了 -->
+      <div v-else-if="listFailed && !scripts.length" class="scr-list-fail">
+        <AlertTriangle :size="22" />
+        <p>{{ t('scr_listLoadFailed') }}</p>
+        <p v-if="listErr" class="scr-list-fail-msg">{{ listErr }}</p>
+        <button class="scr-btn primary sm" :disabled="loading" @click="loadScripts()">
+          <LoaderCircle v-if="loading" :size="13" class="spin" />
+          <RefreshCw v-else :size="13" />
+          {{ t('scr_retry') }}
+        </button>
+      </div>
 
       <!-- 一条脚本都没有：不摆两个互相指路的空框，直接合并成全屏引导页 -->
       <div v-else-if="isEmpty" class="qd-guide scr-guide">
@@ -1372,7 +1457,7 @@ onBeforeUnmount(() => {
 
       <template v-else>
       <!-- 左：脚本列表 -->
-      <aside class="scr-list">
+      <aside ref="scrListEl" class="scr-list">
         <div v-if="!filtered.length" class="scr-list-empty">
           <FileCode2 :size="22" />
           <p>{{ t('scr_noMatch') }}</p>
@@ -1380,7 +1465,8 @@ onBeforeUnmount(() => {
         </div>
         <button
           v-for="s in filtered" :key="s.id" class="scr-item"
-          :class="{ active: s.id === currentId }" @click="selectScript(s.id)"
+          :class="{ active: s.id === currentId, flash: s.id === flashScriptId }"
+          :data-script-id="s.id" @click="selectScript(s.id)"
         >
           <span class="scr-item-dot" :style="{ background: statusColor(s.lastStatus) }" />
           <span class="scr-item-main">
@@ -1730,7 +1816,7 @@ onBeforeUnmount(() => {
         <button class="scr-btn ghost sm" :class="{ active: logFollow }" @click="logFollow = !logFollow">
           {{ t('scr_logFollow') }}
         </button>
-        <button v-if="viewingRun" class="scr-btn ghost sm" @click="viewingRun = null; runLogText = ''">
+        <button v-if="viewingRun" class="scr-btn ghost sm" @click="viewingRun = null; runLogText = ''; runLogErr = ''">
           {{ t('scr_backLive') }}
         </button>
         <button class="scr-btn ghost sm" @click="copyLog"><Copy :size="12" /> {{ t('scr_copy') }}</button>
@@ -1740,8 +1826,16 @@ onBeforeUnmount(() => {
       </div>
       <div ref="logBox" class="scr-log-body" @scroll.passive="onLogScroll">
         <template v-if="viewingRun">
-          <p v-if="runLogMissing" class="muted">{{ t('scr_logMissing') }}</p>
-          <pre class="scr-log-pre">{{ runLogText || t('scr_logEmpty') }}</pre>
+          <div v-if="runLogErr" class="scr-log-fail">
+            <AlertTriangle :size="14" />
+            <span>{{ t('scr_runLogFailed') }}</span>
+            <span class="scr-log-fail-msg">{{ runLogErr }}</span>
+            <button class="scr-btn sm" @click="retryViewRun">{{ t('scr_retry') }}</button>
+          </div>
+          <template v-else>
+            <p v-if="runLogMissing" class="muted">{{ t('scr_logMissing') }}</p>
+            <pre class="scr-log-pre">{{ runLogText || t('scr_logEmpty') }}</pre>
+          </template>
         </template>
         <template v-else>
           <p v-if="!logLines.length" class="muted">{{ t('scr_logIdle') }}</p>
@@ -1781,7 +1875,7 @@ onBeforeUnmount(() => {
     <QdModal
       v-if="viewingRun" :model-value="true" width="min(920px, 92vw)"
       :title="t('scr_runDetail', { time: fmtTime(viewingRun.startedAt), trigger: triggerLabel(viewingRun.trigger) })"
-      @update:model-value="viewingRun = null; runLogText = ''"
+      @update:model-value="viewingRun = null; runLogText = ''; runLogErr = ''"
     >
       <div class="scr-detail">
         <div class="scr-detail-meta">
@@ -1805,7 +1899,14 @@ onBeforeUnmount(() => {
             </button>
           </div>
         </div>
-        <pre class="scr-log-pre tall">{{ runLogText || t('scr_logEmpty') }}</pre>
+        <!-- 读日志失败：正文必须是空的，否则会顶着这场的标题显示上一场的内容 -->
+        <div v-if="runLogErr" class="scr-log-fail">
+          <AlertTriangle :size="14" />
+          <span>{{ t('scr_runLogFailed') }}</span>
+          <span class="scr-log-fail-msg">{{ runLogErr }}</span>
+          <button class="scr-btn sm" @click="retryViewRun">{{ t('scr_retry') }}</button>
+        </div>
+        <pre v-else class="scr-log-pre tall">{{ runLogText || t('scr_logEmpty') }}</pre>
       </div>
     </QdModal>
 
@@ -1933,6 +2034,18 @@ onBeforeUnmount(() => {
 
 .scr-body { display: flex; flex: 1 1 auto; min-height: 0; }
 .scr-boot { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--color-text-muted); }
+/* 列表拉取失败：占满内容区，和「首次使用」引导页明确区分开 */
+.scr-list-fail {
+  flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: var(--space-3); padding: var(--space-8) var(--space-5); text-align: center;
+  color: var(--color-text-secondary);
+}
+.scr-list-fail > svg { color: var(--color-danger-ink); }
+.scr-list-fail p { margin: 0; font-size: var(--text-sm); }
+.scr-list-fail-msg {
+  font-size: var(--text-xs) !important; font-family: var(--font-mono);
+  color: var(--color-text-muted); max-width: 70%; word-break: break-all;
+}
 /* 列表栏给一档更亮的底色 + 深一档的分割线：深色下只靠 1px 边框分不开两块区域 */
 .scr-list {
   width: 250px; flex-shrink: 0; border-right: 1px solid var(--color-border-light);
@@ -1944,6 +2057,8 @@ onBeforeUnmount(() => {
 .scr-item { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; text-align: left; cursor: pointer; color: var(--color-text-primary); font-family: inherit; }
 .scr-item:hover { background: var(--color-bg-hover); }
 .scr-item.active { background: var(--color-accent-bg); border-color: var(--color-accent-border); }
+/* 通知中心定位过来的那一条：描边亮一下，告诉用户「失败的是它」 */
+.scr-item.flash { border-color: var(--color-accent); background: var(--color-accent-bg); }
 .scr-item-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
 .scr-item-main { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; gap: 2px; }
 .scr-item-name { display: flex; align-items: center; gap: 4px; font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1951,7 +2066,9 @@ onBeforeUnmount(() => {
 .scr-item-meta { display: flex; gap: var(--space-2); font-size: var(--text-xs); color: var(--color-text-muted); }
 .scr-lang { padding: 0 4px; border-radius: 3px; background: var(--color-bg-tertiary); }
 .scr-item-act { opacity: 0; }
-.scr-item:hover .scr-item-act { opacity: 1; }
+/* 键盘用户点到「置顶」时也必须看得见按钮：只靠 :hover 等于把它藏起来 */
+.scr-item:hover .scr-item-act,
+.scr-item:focus-within .scr-item-act { opacity: 1; }
 .scr-item-act button { background: transparent; border: none; color: var(--color-text-muted); cursor: pointer; padding: 2px; }
 .scr-item-act button:hover { color: var(--color-accent-ink); }
 
@@ -1984,7 +2101,9 @@ onBeforeUnmount(() => {
 .scr-file.active { background: var(--color-accent-bg); color: var(--color-accent-ink); }
 .scr-file-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scr-file-del { opacity: 0; }
-.scr-file:hover .scr-file-del { opacity: 1; }
+/* 同上：Tab 到这一行时删除图标要显形，否则键盘用户找不到删除入口 */
+.scr-file:hover .scr-file-del,
+.scr-file:focus-within .scr-file-del { opacity: 1; }
 .scr-file-new { padding: 2px var(--space-2) var(--space-2); }
 .scr-file-new input { width: 100%; background: var(--color-bg-tertiary); border: 1px solid var(--color-accent-border); border-radius: var(--radius-sm); padding: 2px 5px; color: var(--color-text-primary); font-size: var(--text-xs); font-family: var(--font-mono); }
 .scr-files-empty { font-size: var(--text-xs); color: var(--color-text-muted); padding: var(--space-2); }
@@ -2047,6 +2166,15 @@ onBeforeUnmount(() => {
 .scr-log-body { flex: 1 1 auto; overflow: auto; padding: var(--space-2) var(--space-5); }
 .scr-log-pre { margin: 0; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.55; color: var(--color-text-secondary); white-space: pre-wrap; word-break: break-all; }
 .scr-log-pre.tall { flex: 1 1 auto; overflow: auto; max-height: 52vh; }
+/* 读日志失败：原位说清楚原因，比只弹一次 toast 好定位 */
+.scr-log-fail {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2);
+  padding: var(--space-2) var(--space-3); margin-bottom: var(--space-2);
+  border: 1px solid var(--color-danger); border-radius: var(--radius-sm);
+  background: var(--color-danger-bg); color: var(--color-danger-ink);
+  font-size: var(--text-xs);
+}
+.scr-log-fail-msg { flex: 1 1 auto; font-family: var(--font-mono); color: var(--color-text-muted); word-break: break-all; }
 .scr-line-err { color: var(--color-danger-ink); }
 
 .scr-detail { display: flex; flex-direction: column; gap: var(--space-3); }
@@ -2058,4 +2186,21 @@ onBeforeUnmount(() => {
 
 .spin { animation: scr-spin .9s linear infinite; }
 @keyframes scr-spin { to { transform: rotate(360deg) } }
+
+/* ---------- 窄窗（≤900px） ---------- */
+/* 右侧被裁的两个来源：工具条（132px 参数框 + 7 个按钮）不肯折行，
+   以及左 250px 列表 + 180px 文件树把编辑区挤到 0。这里分别处理。 */
+@media (max-width: 900px) {
+  .scr-head-actions { flex-wrap: wrap; row-gap: var(--space-2); justify-content: flex-end; }
+  .scr-toolbar { flex-wrap: wrap; row-gap: var(--space-2); padding: var(--space-3) var(--space-4); }
+  /* 标题独占一行，动作组另起一行铺满，按钮才有地方折 */
+  .scr-title-wrap { flex: 1 1 100%; }
+  .scr-run-actions { flex-wrap: wrap; row-gap: var(--space-2); margin-left: 0; }
+  .scr-args { flex: 0 1 132px; min-width: 72px; }
+  .scr-tabs { flex-wrap: wrap; row-gap: var(--space-2); }
+  /* 两栏都收窄：文件树让位给编辑区，脚本名靠省略号截断 */
+  .scr-list { width: 190px; }
+  .scr-files { width: 132px; }
+  .scr-log-head { flex-wrap: wrap; row-gap: var(--space-2); }
+}
 </style>

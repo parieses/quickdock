@@ -687,8 +687,11 @@ async function saveExtManifestJson() {
       disabled: !!e.cfg.disabled,
     })
   }
-  // 一个合法项都没有时等于清空全部外部 server，先问一句再落盘
-  if (!items.length && extServers.value.length && !(await toast.confirm(t('aiExtJsonClearConfirm')))) return
+  // 整份替换的删除是静默的：只要当前库里有、新 JSON 里没有的 server 都会被移除。
+  // 删一个也要先问（原来只有全清空才确认）；全清空是它的特例——names 就是全部，
+  // 用同一条确认即可，不再叠两层弹窗。
+  const removed = extServers.value.map((s) => s.name).filter((n) => !taken.has(n))
+  if (removed.length && !(await toast.confirm(t('mcpJsonDeleteConfirm', { names: removed.join('、') })))) return
   if (!(await commitExt(items))) {
     if (extError.value) toast.error(extError.value)
     return

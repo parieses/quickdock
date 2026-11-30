@@ -79,7 +79,8 @@ async function handleCreate(values: Record<string, string>) {
   isCreating.value = true
   try {
     if (isScene.value) {
-      await store.addScene(values.name, values.type)
+      // 与 SceneRail 新建分支一致：把分组/不参与搜索一并落库，空状态引导建的同样生效。
+      await store.addScene(values.name, values.type, values.groupName || '', values.noSearch === '1' ? 1 : 0)
     } else {
       await store.addCollection(values.name, values.type, values.openStrategy || 'single')
     }

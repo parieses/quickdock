@@ -34,7 +34,7 @@ import { fmtCost, fmtTokens } from '../utils/format'
 import { downloadText, safeFileName } from '../utils/download'
 import { useAiMarkdownBlocks } from '../composables/useAiMarkdownBlocks'
 import { useAiAttachments } from '../composables/useAiAttachments'
-import { useAiAttachedFiles, hasDocFiles } from '../composables/useAiAttachedFiles'
+import { useAiAttachedFiles, hasDocFiles, type AttachedFile } from '../composables/useAiAttachedFiles'
 import { useAiMention } from '../composables/useAiMention'
 import { useAiRuns } from '../composables/useAiRuns'
 import type { PlanCardState } from '../composables/useAiRuns'
@@ -147,6 +147,8 @@ const msgWindow = ref(MSG_PAGE_SIZE)
 const hasMoreEarlier = ref(false)
 const loadingEarlier = ref(false)
 const spaces = ref<AISpace[]>([])
+/** 空间列表拉取失败：不清空已有空间，改用就地横条给出重试入口。 */
+const spacesFailed = ref(false)
 const activeId = ref('')
 const messages = ref<AIMessage[]>([])
 // 会话切换过渡：切走时先让消息区淡出，等新会话的数据 + 视口都就绪再淡入。
@@ -341,7 +343,11 @@ async function approveHooks(on: boolean) {
   if (!dir) return
   try {
     unwrap(await AISetHooksApproved(dir, on))
-    aiHooks.value = null
+    // 批准/撤销批准后重新读一次，而不是把 aiHooks 置空：
+    // 置空会让 found 变 false，「编辑钩子」这个常驻入口随之消失（AiComposer 的
+    // v-if 看的就是 found），用户想再改命令就只剩翻目录一条路。
+    // 重读后 approved 跟着变：批准时警告条消失、入口留下；撤销时警告条回来。
+    await loadAIHooks()
   } catch (e) {
     // 静默会让「钩子明明点了批准却仍不生效」变成一个没有出口的困惑，必须给可见反馈。
     reportError(e, 'ai.approveHooks')
@@ -581,8 +587,13 @@ async function continueGeneration() {
   }
   // 这是发给后端的续写触发词，不是 UI 展示文案（后端 isResumeCommand 同时识别中英文）。
   // 用中文固定值而非 t()：确保任何界面语言下都能命中同一条 resume 路径。
+  // 输入框只是「借」给触发词用一下：send() 组装完消息会清空它。用户正在打的草稿
+  // 先收起来，send 取走触发词后立刻还回去——不等流式结束，否则生成期间草稿一直消失。
+  const draft = input.value
   input.value = '继续'
-  await send()
+  const sending = send()
+  input.value = draft
+  await sending
 }
 
 // —— Mermaid 图渲染调度 ——
@@ -749,6 +760,83 @@ const {
 
 // 历史消息图片懒加载：把后端存盘（file 类）的路径读回 dataUrl，回填到消息的 imgList。
 // url 类直发链接，无需加载。返回供模板渲染用的图片数组（file 类未加载完毕时 dataUrl 为空）。
+//
+// 常驻内存的上限：一个贴了几十张图的会话，原图 dataUrl 动辄几 MB 一张，逐条常驻会让
+// 内存随会话长度线性涨。所以列表里只放「长边 400 的缩略图」，原图点开时再按 path 读一次
+// （见 openImgViewer）；缩略图也按总字节做 LRU，超过 128MB 就从最旧的一张开始释放。
+const IMG_THUMB_MAX_EDGE = 400
+const IMG_CACHE_BUDGET = 128 * 1024 * 1024
+// 按最近使用从旧到新排列。只记「哪些 img 对象挂着缩略图」，不复制 dataUrl 字符串。
+const imgCache: { img: AIMsgImage; bytes: number }[] = []
+let imgCacheBytes = 0
+
+// dataUrl 是 base64，实际字节数约为字符数的 3/4；用 ceiling 保守估算。
+function dataUrlBytes(s: string) {
+  return Math.ceil((s.length * 3) / 4)
+}
+
+// 记入 LRU 并回填。超预算时清空最旧那一张的 dataUrl——气泡会显示「图片不可用」，
+// 切回该会话时 resolveMessageImages 会重新读盘，不会永久丢图。
+function cacheThumb(img: AIMsgImage, dataUrl: string) {
+  const i = imgCache.findIndex((e) => e.img === img)
+  if (i >= 0) {
+    imgCacheBytes -= imgCache[i].bytes
+    imgCache.splice(i, 1)
+  }
+  img.dataUrl = dataUrl
+  const bytes = dataUrlBytes(dataUrl)
+  imgCache.push({ img, bytes })
+  imgCacheBytes += bytes
+  while (imgCacheBytes > IMG_CACHE_BUDGET && imgCache.length) {
+    const old = imgCache[0]
+    // 当前这张自己就超预算时不能把自己清掉，否则等于白读
+    if (old.img === img) break
+    imgCache.shift()
+    imgCacheBytes -= old.bytes
+    old.img.dataUrl = ''
+  }
+}
+
+// 刚看过的图移到最后，避免 LRU 把大图优先踢掉。
+function touchImgCache(img: AIMsgImage) {
+  const i = imgCache.findIndex((e) => e.img === img)
+  if (i < 0) return
+  const [e] = imgCache.splice(i, 1)
+  imgCache.push(e)
+}
+
+// canvas 缩到长边 400。GIF 直接原样返回（画进 canvas 会只剩第一帧），
+// 本来就小于 400 的也原样返回（省一次编码，且不重压已压缩过的图）。
+function makeThumb(full: string): Promise<string> {
+  if (full.startsWith('data:image/gif')) return Promise.resolve(full)
+  return new Promise((resolve) => {
+    const im = new Image()
+    im.onload = () => {
+      try {
+        const w = im.naturalWidth || im.width
+        const h = im.naturalHeight || im.height
+        if (!w || !h) { resolve(full); return }
+        const scale = Math.min(1, IMG_THUMB_MAX_EDGE / Math.max(w, h))
+        if (scale >= 1) { resolve(full); return }
+        const cw = Math.max(1, Math.round(w * scale))
+        const ch = Math.max(1, Math.round(h * scale))
+        const cv = document.createElement('canvas')
+        cv.width = cw
+        cv.height = ch
+        const ctx = cv.getContext('2d')
+        if (!ctx) { resolve(full); return }
+        ctx.drawImage(im, 0, 0, cw, ch)
+        // webp 体积约为 png 的 1/5；编码器不可用时 toDataURL 会静默退回 png。
+        const out = cv.toDataURL('image/webp', 0.82)
+        // 透明图别转 jpeg（alpha 会变黑底），所以退回 png 而不是 jpeg。
+        resolve(out.startsWith('data:image/') ? out : full)
+      } catch { resolve(full) }
+    }
+    im.onerror = () => resolve(full)
+    im.src = full
+  })
+}
+
 async function resolveMessageImages(msgs: AIMessage[]) {
   // 先解析引用结构，再把所有待加载的 file 类图一次性并发拉回。
   // 一张一张 await 时，N 张图的总耗时是 N 次往返之和——打开一个贴过图的
@@ -790,8 +878,10 @@ async function resolveMessageImages(msgs: AIMessage[]) {
   }
   await Promise.all(Array.from(byPath.entries()).map(async ([path, imgs]) => {
     try {
-      const d = unwrap<string>(await AILoadImage(path))
-      if (d) for (const img of imgs) img.dataUrl = d
+      const full = unwrap<string>(await AILoadImage(path))
+      if (!full) return
+      const thumb = await makeThumb(full)
+      for (const img of imgs) cacheThumb(img, thumb)
     } catch { /* 读不到图不阻断对话，缩略图留空 */ }
   }))
 }
@@ -1076,10 +1166,18 @@ watch(convQuery, (v) => {
 async function loadSpaces() {
   try {
     spaces.value = (unwrap<AISpace[]>(await AIListSpaces()) ?? []) as AISpace[]
+    spacesFailed.value = false
   } catch (e) {
-    // 空间表是新增的：老库升级失败时不该把整个侧栏搞坏，静默按「没有空间」处理。
-    spaces.value = []
+    // 拉失败不等于「没有空间」：保留已有的列表，给出就地重试入口。
+    // 以前静默清空会让人以为空间全没了，还可能误删/误建。
+    spacesFailed.value = true
+    reportError(e, 'AIPage.loadSpaces')
   }
+}
+
+/** 空间横条的重试：重新拉一次，成功时上面的 loadSpaces 会自己收起横条。 */
+function retrySpaces() {
+  void loadSpaces()
 }
 
 async function loadConversations() {
@@ -1221,6 +1319,8 @@ async function selectConv(id: string, msgId?: string) {
   // 换会话先淡出消息区；真正的数据加载与几百条 markdown 渲染都在不可见期完成，
   // 末尾数据就绪后再淡入。只在同一会话被重复点开（id 未变）时跳过，避免无谓闪烁。
   const switchGen = ++convSwitchGen
+  // 切走之前先把当前输入按「原来那条会话」存起来，后面才知道该还原谁的草稿。
+  const fromConvId = activeId.value
   if (activeId.value !== id) {
     // 几何已由 ResizeObserver 提前量好，这里只读缓存、不碰 DOM 布局。
     msgSwitching.value = true
@@ -1271,8 +1371,16 @@ async function selectConv(id: string, msgId?: string) {
     pendingSpaceId.value = ''
     // 流式缓冲不用清：每条流各存一份（见 AIRun），切过来看到的就是这条会话
     // 自己的半截回答，别的 run 一个字节都不会漏到这一页。
-    // 待发送的 @ 引用必须清：切会话之后 cwd 可能变了，旧路径带过去只会被后端一堆拒。
-    resetComposerState()
+    // 待发送草稿跟着会话走：先把 A 的正文/附件存到 A 名下，再取 B 自己的那份。
+    // 不这么做的话，A 里没发出去的半句话会原样留在 B 的输入框里，回车就发错会话。
+    // 同一个会话被重复点开（fromConvId === id）时不能动输入框，只清 @ 引用。
+    if (fromConvId !== id) {
+      stashComposerDraft(fromConvId)
+      restoreComposerDraft(id)
+    } else {
+      mentions.value = []
+      mentionItems.value = []
+    }
     pageError.value = ''
     // 从搜索命中点进来时取整段历史：目标消息可能不在首屏 50 条里。
     await loadMessages(id, !!msgId)
@@ -2302,8 +2410,10 @@ function revealSpace(spaceId: string, opts?: { flash?: boolean }) {
 // 再走统一的 send()。失败就停在落地页，草稿还在。
 async function heroSend() {
   if (!hasKey.value) return
-  // 正文为空（只有空白、或只有一个正在叫技能菜单的 `/`）：不该发出一条空消息
-  if (!canSendText.value && !attachments.value.length) return
+  // 正文为空（只有空白、或只有一个正在叫技能菜单的 `/`）：不该发出一条空消息。
+  // 但附件（图片 / 插入文件）本身就是内容——与输入框发送键的启用条件同口径，
+  // 否则「只插文件」时按钮亮着，点下去在这里被拦成静默无反应。
+  if (!canSendText.value && !attachments.value.length && !attachedFiles.value.length) return
   // 从落地页发起后 hero 会卸载、composer 挂载，面板状态是同一份——
   // 不收起的话，一进对话就顶着一个没被要求的弹层。
   plusOpen.value = false
@@ -2326,6 +2436,8 @@ async function heroSend() {
 // 不在「新建」这一刻就建会话，是因为那样每点一次就多一条空对话——
 // 用户往往是点了又改主意，空会话会越攒越多。
 function beginBlankTask() {
+  // 离开当前会话去空白页：还没发出去的正文/附件记在它名下，切回来还能接着写。
+  stashComposerDraft(activeId.value)
   activeId.value = ''
   messages.value = []
   // 后台可能还有别的任务在跑（用户新建任务前没有停它）：那些流各有各的 run，
@@ -2501,8 +2613,49 @@ function newTaskInSpace(s: AISpace) {
 // 清掉输入侧那些「属于上一条未发送草稿」的东西。
 //
 // 流式缓冲已经不用清了：它们挂在各自的 run 上（见 AIRun），run 结束即销毁。
-// 这里只留真正会黏到下一条任务上的：@ 引用 chip 与它们的内容候选项。
+// 这里清的是真正会黏到下一条任务上的：正文、附件、@ 引用 chip 与候选项。
+// 只要「离开」这个动作发生（新建空白任务），输入框就该是空的；
+// 「切去别的会话再切回来」不走这里，走草稿存取（见 stashComposerDraft）。
 function resetComposerState() {
+  input.value = ''
+  attachments.value = []
+  attachedFiles.value = []
+  mentions.value = []
+  mentionItems.value = []
+}
+
+// —— 未发送草稿（按会话，只存内存）——
+// 之前切会话只清 @ 引用，正文和附件原样留着：在 A 打了一半切到 B，
+// 那半句就在 B 的输入框里，顺手一回车就发进了错误的会话。
+// 现在离开哪个会话就把草稿记在哪个会话名下，切回来再还原；
+// 不落盘——草稿是临时态，重启后还在反而会让人以为「我什么时候写的这句话」。
+type ComposerDraft = {
+  input: string
+  attachments: PendingImage[]
+  attachedFiles: AttachedFile[]
+}
+const composerDrafts = new Map<string, ComposerDraft>()
+
+function stashComposerDraft(convId: string) {
+  // 落地页/空白任务没有会话 id，不占草稿位；它的清空由 beginBlankTask 负责。
+  if (!convId) return
+  if (!input.value.trim() && !attachments.value.length && !attachedFiles.value.length) {
+    composerDrafts.delete(convId)
+    return
+  }
+  composerDrafts.set(convId, {
+    input: input.value,
+    attachments: attachments.value.slice(),
+    attachedFiles: attachedFiles.value.slice(),
+  })
+}
+
+function restoreComposerDraft(convId: string) {
+  const d = convId ? composerDrafts.get(convId) : undefined
+  input.value = d?.input ?? ''
+  attachments.value = d ? d.attachments.slice() : []
+  attachedFiles.value = d ? d.attachedFiles.slice() : []
+  // @ 引用仍不恢复：它绑的是那个会话当时的 cwd，路径在新上下文里未必还合法。
   mentions.value = []
   mentionItems.value = []
 }
@@ -2522,6 +2675,8 @@ async function delConv(id: string) {
     forgetRun(id)
     delete convRunState.value[id]
     if (activeId.value === id) beginBlankTask()
+    // 会话进回收站后它的草稿也没有归宿了，别让内存里留着一份永远打不开的输入。
+    composerDrafts.delete(id)
     await loadConversations()
     toast.success(t('aiMovedToRecycle'))
   } catch (e) {
@@ -2570,6 +2725,8 @@ const retryPending = ref(false)
 
 function canRetry(): boolean {
   if (runOf(activeId.value)) return false
+  // 加载失败（搜索/拉会话）时可能一条 user 消息都没有，但横条仍需要重试按钮。
+  if (pageError.value) return true
   return messages.value.some((m) => m.role === 'user')
 }
 
@@ -2581,11 +2738,38 @@ function retryLast() {
     setConvError(activeId.value, '')
     pageError.value = ''
     retryPending.value = true
-    input.value = m.content
-    attachments.value = attachmentsFromImages(m.imgList)
-    send()
+    // imgList 里历史图只有缩略图（见 resolveMessageImages），重发要还原成原图：
+    // 否则重试一次就把模型收到的图降到 400px，细节全丢。读盘失败就退回缩略图。
+    // 先读图再一次性灌进输入框 + 发送，避免 await 期间用户改了输入框却发出旧内容。
+    const next = attachmentsFromImages(m.imgList)
+    void (async () => {
+      await Promise.all((m.imgList || []).map(async (img, i) => {
+        if (img.kind !== 'file' || !img.path || !next[i]) return
+        try {
+          const d = unwrap<string>(await AILoadImage(img.path))
+          if (d) next[i].dataUrl = d
+        } catch { /* 原图读不到：沿用缩略图 */ }
+      }))
+      input.value = m.content
+      attachments.value = next
+      send()
+    })()
     return
   }
+}
+
+/**
+ * AiMessageList 错误横条的「重试」总入口。横条上的错误有两个来源，必须分流：
+ * 生成失败（run.error / convErrors）重发上一句提问；pageError（搜索/拉会话失败）
+ * 重跑那次加载。绝不能把加载失败的重试变成重发提问——那会凭空产生新费用。
+ * 判定顺序与 errorMsg 的优先级保持一致。
+ */
+function retryFromError() {
+  if (!activeRun.value?.error && !convErrors.value[activeId.value] && pageError.value) {
+    retryPageLoad()
+    return
+  }
+  retryLast()
 }
 
 async function regenTitle() {
@@ -3043,6 +3227,10 @@ let listsLoadedOnce = false
 
 onActivated(() => {
   pageActive.value = true
+  // Esc 监听跟着「页面是否在前台」一起挂/摘：切走时若只翻转 pageActive 而把
+  // 监听留在 document 上，用户在别的页面按 Esc 会把后台这轮生成停掉。
+  // 同函数重复 add 会被浏览器去重（首次挂载时 onMounted 已加过一次）。
+  document.addEventListener('keydown', onGlobalKeydown)
   aiFinishedUnread.value = false
   // 回来时正看着的那条就算「已经看过了」：它的点是在别的页面期间攒下来的
   if (activeId.value) delete convRunState.value[activeId.value]
@@ -3059,6 +3247,9 @@ onActivated(() => {
 })
 onDeactivated(() => {
   pageActive.value = false
+  // 切页立刻摘掉全局 Esc：后台生成不能因为用户在别的页面按 Esc 被中止。
+  // 注意别在这里关预览/收面板——回来时 onActivated 只重挂监听，不做状态还原。
+  document.removeEventListener('keydown', onGlobalKeydown)
   reportAIPageVisible(false)
 })
 
@@ -3277,13 +3468,34 @@ function onDocMouseDown(e: MouseEvent) {
 // 图片全屏查看器：缩略图点击放大。放组件级状态而非每条消息各自持有，
 // 同一时刻最多预览一张图；点遮罩 / Esc 关闭，点图不关（防误触）。
 const imgViewer = ref<AIMsgImage | null>(null)
+// 全屏看原图：imgList 里只留 400px 缩略图，原图按需读盘、关闭即释放，
+// 否则点开一张 10MB 的图就让它常驻到下次切会话。
+const imgViewerFull = ref('')
+let imgViewerGen = 0
 function openImgViewer(img: AIMsgImage) {
   imgViewer.value = img
+  imgViewerFull.value = ''
+  touchImgCache(img)
+  if (!img.path) return // 本次会话新发的图，imgList 里就是原图
+  const gen = ++imgViewerGen
+  const path = img.path
+  void (async () => {
+    try {
+      const d = unwrap<string>(await AILoadImage(path))
+      // 期间用户又点了别的图 / 关了查看器：丢弃这次结果
+      if (gen === imgViewerGen && imgViewer.value === img) imgViewerFull.value = d || ''
+    } catch { /* 读不到就退回缩略图 */ }
+  })()
 }
 function closeImgViewer() {
+  imgViewerGen++
   imgViewer.value = null
+  imgViewerFull.value = ''
 }
 function onGlobalKeydown(e: KeyboardEvent) {
+  // 兜底：监听已被 onDeactivated 摘掉，但只要处理函数被别处调用（或摘挂时序有缝），
+  // 都不能在非前台状态下抢按键——那会把后台生成停掉。
+  if (!pageActive.value) return
   // Ctrl+Shift(B)：开合右侧面板（与常见 AI 工作台同快捷键）
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'b') {
     e.preventDefault()
@@ -3301,6 +3513,11 @@ function onGlobalKeydown(e: KeyboardEvent) {
   if (imgViewer.value) closeImgViewer()
   else if (htmlPreview.value) closeHtmlPreview()
   else if (ctxTarget.value) closeCtxMenu()
+  // 后台任务 / 大纲是覆盖在消息区上的浮层，Esc 的第一语义是「收起浮层」。
+  // 漏掉这两个时，生成中打开面板按 Esc 会直接把这一轮停掉——面板还开着，
+  // 用户想收的只是面板，代价却是丢掉一段已经跑了很久的回答。
+  else if (jobsOpen.value) { jobsOpen.value = false; jobsFocus.value = '' }
+  else if (digestOpen.value) digestOpen.value = false
   else if (!composing && streamingHere.value) stop()
 }
 
@@ -3657,6 +3874,12 @@ onUnmounted(() => {
         <button class="ai-landing-error-retry" @click="retryPageLoad">{{ t('aiRetry') }}</button>
       </div>
 
+      <!-- 空间列表拉取失败：不清空已有空间，就地给一条带重试的提示。 -->
+      <div v-if="spacesFailed" class="ai-landing-error" role="alert">
+        <span class="ai-landing-error-text">{{ t('loadFailed') }}</span>
+        <button class="ai-landing-error-retry" @click="retrySpaces">{{ t('aiRetry') }}</button>
+      </div>
+
       <!-- 空态落地页：新建任务不走弹窗，直接在这一页选空间/提问，提示词从输入框
            左侧的 + 面板取。空间随首条请求落库；标题下面直接是输入框，没有模式排。 -->
       <AiHero
@@ -3794,7 +4017,7 @@ onUnmounted(() => {
         @open-jobs="openJobsAt"
         @run-plan="runPlan"
         @open-usage="openMessageUsage"
-        @retry="retryLast"
+        @retry="retryFromError"
         @msg-click="onMsgClick"
         @msg-mouseup="onMsgMouseUp"
         @msg-contextmenu="onMsgContextMenu"
@@ -4051,7 +4274,7 @@ onUnmounted(() => {
     <input ref="fileInputEl" type="file" accept="image/*" multiple hidden @change="onPickFiles" />
     <Teleport to="body">
       <div v-if="imgViewer" class="ai-img-viewer" @click="closeImgViewer">
-        <img v-key-click :src="imgViewer.dataUrl || imgViewer.url || ''" :alt="imgViewer.name" @click.stop />
+        <img v-key-click :src="imgViewerFull || imgViewer.dataUrl || imgViewer.url || ''" :alt="imgViewer.name" @click.stop />
       </div>
     </Teleport>
 

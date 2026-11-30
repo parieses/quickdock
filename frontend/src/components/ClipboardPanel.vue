@@ -15,12 +15,14 @@ import {
   ListClipboardEntries,
   ListClipboardEntriesByType,
   ListClipboardEntriesBySmartType,
+  ListPinnedClipboardEntries,
   SearchClipboardEntries,
   CopyClipboardEntry,
   PasteClipboardEntry,
   PasteClipboardText,
   HideWindow,
   GetClipboardImageBase64,
+  GetClipboardThumbnailBase64,
   HideClipboardWindow,
   TogglePinClipboardEntry,
   ExportClipboard,
@@ -48,6 +50,11 @@ import { reportError } from '../utils/reportError'
 const { t } = useI18n()
 const toast = inject<ToastAPI>('toast')!
 const sa = useSaveAs()
+
+// 空态里「去设置」走与命令面板同一条事件通道，直达剪贴板采集设置。
+function openClipboardSettings() {
+  try { Events.Emit('app:open-settings', 'clipboard') } catch { /* 主窗口未就绪时忽略 */ }
+}
 
 const props = withDefaults(defineProps<{
   compact?: boolean
@@ -80,6 +87,9 @@ const loadError = ref('')
 const refreshTimer = ref<number | null>(null)
 const imageCache = ref<Record<string, string>>({})
 const imageLoading = ref<Record<string, boolean>>({})
+// 图片原文件被删 / 读盘失败：与「还在加载」区分开，卡片要给出原因和重试入口，
+// 否则这块会永久停在灰图标上，看起来像界面卡住。
+const imageFailed = ref<Record<string, boolean>>({})
 const listRef = ref<HTMLElement | null>(null)
 const selectedIndex = ref(0)
 const searchBoxRef = ref<InstanceType<typeof QdSearchBox> | null>(null)
@@ -96,17 +106,42 @@ const knownSources = computed(() => {
   return [...set]
 })
 const observerRef = ref<IntersectionObserver | null>(null)
-const IMAGE_CACHE_MAX = 60
+// 图片缓存按「总字节」封顶的 LRU：以前是固定 60 张，一张 4K 截图 base64 就有
+// 好几 MB，60 张能把渲染进程吃到几百 MB。现在 64MB 上限 + 最久未用淘汰。
+const IMAGE_CACHE_MAX_BYTES = 64 * 1024 * 1024
+// key 的迭代顺序即 LRU 顺序（命中时先 delete 再 set 移到末尾）。
+const imageCacheBytes = new Map<string, number>()
+let imageCacheTotal = 0
 const NOTE_INPUT = ref<string>('')
 const noteEditingId = ref<string | null>(null)
 
+function touchImage(id: string) {
+  const size = imageCacheBytes.get(id)
+  if (size === undefined) return
+  imageCacheBytes.delete(id)
+  imageCacheBytes.set(id, size)
+}
+
 function cacheImage(id: string, dataUri: string) {
-  const keys = Object.keys(imageCache.value)
-  if (keys.length >= IMAGE_CACHE_MAX && !imageCache.value[id]) {
-    delete imageCache.value[keys[0]]
+  // base64 的字符数 ≈ 字节数 × 4/3，这里直接用字符数做上限口径：
+  // 只会估多不会估少，宁可早淘汰也不把内存算漏。
+  const size = dataUri.length
+  const prev = imageCacheBytes.get(id)
+  if (prev !== undefined) {
+    imageCacheTotal -= prev
+    imageCacheBytes.delete(id)
+  }
+  imageCacheBytes.set(id, size)
+  imageCacheTotal += size
+  for (const [oldId, oldSize] of imageCacheBytes) {
+    if (imageCacheTotal <= IMAGE_CACHE_MAX_BYTES || oldId === id) break
+    imageCacheBytes.delete(oldId)
+    imageCacheTotal -= oldSize
+    delete imageCache.value[oldId]
   }
   imageCache.value[id] = dataUri
   imageLoading.value[id] = false
+  imageFailed.value[id] = false
 }
 
 // ---- 智能分类标签 ----
@@ -158,6 +193,32 @@ const activeSecondaryTag = computed(() => secondaryTags.value.find(x => x.id ===
 // （image/file 不是 text 的子类 —— 曾经统一套了 text 前置条件，
 //   导致点「图片」标签永远筛不出任何条目；智能分类下推的是 text_type 而非 content_type。）
 
+// 搜索词按空格拆成多个词，逐词 AND（大小写不敏感）。
+const searchTerms = computed(() =>
+  searchQuery.value.toLowerCase().trim().split(/\s+/).filter(Boolean)
+)
+
+// 拼音只对 200 字以内的短文本计算：pinyin-pro 对整段全文（几 KB 的日志/代码）
+// 逐条跑会把列表过滤拖成秒级。超长文本直接跳过拼音，原文子串命中仍然有效。
+const PINYIN_MAX_CHARS = 200
+
+function entryHit(e: ClipboardEntry, term: string): boolean {
+  const text = e.textContent || ''
+  if (text.toLowerCase().includes(term)) return true
+  if (text.length > PINYIN_MAX_CHARS) return false
+  // 拼音命中：这是「纯过滤」列表（不像命令面板会按分数排序把弱命中压下去），
+  // 若用全拼 includes 判定，输入 "de" 会命中几乎所有含「的」的记录，噪音太大。
+  const parts = pinyinOf(text, 'cb:' + e.id)
+  // 1) 首字母前缀：输入 hjgl 命中「环境管理…」开头，最准。
+  if (parts.init.startsWith(term)) return true
+  // 2) 长文本中间命中：一段日志/代码里的「环境管理」在中间时，只比开头永远搜不到。
+  //    但 1~2 个字母在千字文本的首字母串里几乎必然出现（676 种组合 × 上千个位置），
+  //    纯噪音，所以只有 3 个字母以上才放开到任意位置；全拼再多收一位。
+  if (term.length < 3) return false
+  if (parts.init.includes(term)) return true
+  return term.length >= 4 && parts.full.includes(term)
+}
+
 const filteredEntries = computed(() => {
   let list = entries.value
   // 按时间过滤
@@ -179,24 +240,10 @@ const filteredEntries = computed(() => {
   if (tag && tag.id !== 'all') {
     list = filterByTag(list, tag.id)
   }
-  // 按搜索词筛选
-  const q = searchQuery.value.toLowerCase().trim()
-  if (q) {
-    list = list.filter(e => {
-      const text = e.textContent || ''
-      if (text.toLowerCase().includes(q)) return true
-      // 拼音命中：这是「纯过滤」列表（不像命令面板会按分数排序把弱命中压下去），
-      // 若用全拼 includes 判定，输入 "de" 会命中几乎所有含「的」的记录，噪音太大。
-      const parts = pinyinOf(text, 'cb:' + e.id)
-      // 1) 首字母前缀：输入 hjgl 命中「环境管理…」开头，最准。
-      if (parts.init.startsWith(q)) return true
-      // 2) 长文本中间命中：一段日志/代码里的「环境管理」在中间时，只比开头永远搜不到。
-      //    但 1~2 个字母在千字文本的首字母串里几乎必然出现（676 种组合 × 上千个位置），
-      //    纯噪音，所以只有 3 个字母以上才放开到任意位置；全拼再多收一位。
-      if (q.length < 3) return false
-      if (parts.init.includes(q)) return true
-      return q.length >= 4 && parts.full.includes(q)
-    })
+  // 按搜索词筛选：逐词 AND，每个词命中原文或拼音即可
+  const terms = searchTerms.value
+  if (terms.length) {
+    list = list.filter(e => terms.every(term => entryHit(e, term)))
   }
   // 按来源筛选（前端字段，无需下推 SQL）
   if (sourceFilter.value !== 'all') {
@@ -206,21 +253,32 @@ const filteredEntries = computed(() => {
 })
 
 // 搜索命中高亮：把 text 中命中 query 的部分切分为片段数组 [{text, hit}]
+// 多词查询命中任意一个词都要标出来，否则「阿里 邮箱」这种组合搜索看不到高亮。
 function highlight(text: string, query: string): { text: string; hit: boolean }[] {
-  const q = (query || '').toLowerCase().trim()
+  const terms = (query || '').toLowerCase().split(/\s+/).filter(Boolean)
   const out: { text: string; hit: boolean }[] = []
-  if (!q || !text) return [{ text: text || '', hit: false }]
+  if (!terms.length || !text) return [{ text: text || '', hit: false }]
   const lower = text.toLowerCase()
   let i = 0
   while (i < text.length) {
-    const idx = lower.indexOf(q, i)
-    if (idx < 0) {
-      if (i < text.length) out.push({ text: text.slice(i), hit: false })
+    // 从当前位置找出最早出现的那个词；同位置取更长的词（避免短词切碎长词）
+    let best = -1
+    let bestLen = 0
+    for (const term of terms) {
+      const idx = lower.indexOf(term, i)
+      if (idx < 0) continue
+      if (best < 0 || idx < best || (idx === best && term.length > bestLen)) {
+        best = idx
+        bestLen = term.length
+      }
+    }
+    if (best < 0) {
+      out.push({ text: text.slice(i), hit: false })
       break
     }
-    if (idx > i) out.push({ text: text.slice(i, idx), hit: false })
-    out.push({ text: text.slice(idx, idx + q.length), hit: true })
-    i = idx + q.length
+    if (best > i) out.push({ text: text.slice(i, best), hit: false })
+    out.push({ text: text.slice(best, best + bestLen), hit: true })
+    i = best + bestLen
   }
   return out
 }
@@ -385,8 +443,11 @@ function resetScrollOnHide() {
 // ---- 懒加载图片 ----
 function observeImage(el: HTMLElement | null, entryId: string) {
   if (!el || !observerRef.value) return
-  // 如果已缓存，直接显示
-  if (imageCache.value[entryId]) return
+  // 如果已缓存，直接显示（并把它移到 LRU 末尾，刚看过的图不该先被淘汰）
+  if (imageCache.value[entryId]) {
+    touchImage(entryId)
+    return
+  }
   observerRef.value.observe(el)
 }
 
@@ -405,11 +466,23 @@ function onImageObserved(entries: IntersectionObserverEntry[]) {
 
 async function loadImage(id: string) {
   try {
-    const b64 = unwrap<string>(await GetClipboardImageBase64(id))
+    // 列表只取缩略图（后端长边 ≤400px，老记录首次请求时懒生成）；
+    // 原图只在「存为图片」时按需读取，见 saveImageAs。
+    const b64 = unwrap<string>(await GetClipboardThumbnailBase64(id))
     cacheImage(id, 'data:image/png;base64,' + b64)
-  } catch {
+  } catch (e) {
     imageLoading.value[id] = false
+    imageFailed.value[id] = true
+    logErr('ClipboardPanel.loadImage', e)
   }
+}
+
+// 失败后 observer 已 unobserve，只能由用户点重试重新走一次读取。
+function retryImage(id: string) {
+  if (imageLoading.value[id]) return
+  imageFailed.value[id] = false
+  imageLoading.value[id] = true
+  void loadImage(id)
 }
 
 // 只在有图片条目时才创建 observer
@@ -428,14 +501,19 @@ watch(hasImages, (val) => {
 const baseEntries = ref<ClipboardEntry[]>([])
 
 let entriesLoadGen = 0
+// 收藏分页：后端按 is_pinned 逐页取（每页 50），不再一次拉全量 5000 条全文。
+const PINNED_PAGE_SIZE = 50
+const pinnedLoaded = ref(0)
+const pinnedHasMore = ref(false)
+const pinnedLoading = ref(false)
+
 async function loadEntries() {
   const gen = ++entriesLoadGen
   try {
     const push = queryPushForTag(activeTag.value)
-    // 收藏标签无法下推 SQL（bindings 无 isPinned 参数）：收藏态 limit=0 拉全量，
-    // 再由 filterByTag 按 isPinned 过滤。否则只能在前 1000 条里筛，老收藏永远不出现。
-    const limit = push.push === 'favorite' ? 0 : (props.compact ? 300 : CLIPBOARD_MAX_LOAD)
+    const limit = props.compact ? 300 : CLIPBOARD_MAX_LOAD
     // 按当前标签把类型过滤下推到 SQL：
+    //  - 收藏 → 后端 is_pinned 分页（每次 50 条）
     //  - image/file → content_type 整类（ListClipboardEntriesByType）
     //  - 智能分类（url/email/json/code/phone）→ text_type 列（ListClipboardEntriesBySmartType，
     //    content_type 固定为 text），同样在库内过滤，既快又覆盖全量历史。
@@ -445,16 +523,23 @@ async function loadEntries() {
     const q = searchQuery.value.trim()
     // 基础集合始终载入；有搜索词时额外发一次全库搜索，两次并发，
     // 别让「搜全库」把正常的 30s 刷新拖成串行两趟。
-    const baseP = push.push === 'contentType'
-      ? ListClipboardEntriesByType(limit, push.value)
-      : push.push === 'smartType'
-        ? ListClipboardEntriesBySmartType(limit, push.value)
-        : ListClipboardEntries(limit)
+    const baseP = push.push === 'favorite'
+      ? ListPinnedClipboardEntries(0, PINNED_PAGE_SIZE)
+      : push.push === 'contentType'
+        ? ListClipboardEntriesByType(limit, push.value)
+        : push.push === 'smartType'
+          ? ListClipboardEntriesBySmartType(limit, push.value)
+          : ListClipboardEntries(limit)
     const searchP = q ? SearchClipboardEntries(limit, q, ct, st) : Promise.resolve(null)
     const [baseR, searchR] = await Promise.all([baseP, searchP])
     if (gen !== entriesLoadGen) return // 已有更新的刷新，丢弃过期响应
     const base = (unwrap(baseR as any) || []) as ClipboardEntry[]
     baseEntries.value = base
+    if (push.push === 'favorite') {
+      // 只有收藏态维护分页游标；搜索态命中的条目另行合并，不参与游标。
+      pinnedLoaded.value = base.length
+      pinnedHasMore.value = base.length >= PINNED_PAGE_SIZE
+    }
     if (!q) {
       entries.value = base
     } else {
@@ -491,6 +576,26 @@ function retryLoad() {
   loading.value = true
   loadError.value = ''
   void loadEntries()
+}
+
+// 收藏「加载更多」：后端每页 50 条，追加而不是替换，已载入的不会重新解码图片。
+async function loadMorePinned() {
+  if (pinnedLoading.value || !pinnedHasMore.value) return
+  pinnedLoading.value = true
+  try {
+    const next = (unwrap<ClipboardEntry[]>(
+      await ListPinnedClipboardEntries(pinnedLoaded.value, PINNED_PAGE_SIZE)) || []) as ClipboardEntry[]
+    const seen = new Set(entries.value.map(e => e.id))
+    const add = next.filter(e => !seen.has(e.id))
+    entries.value = [...entries.value, ...add]
+    baseEntries.value = [...baseEntries.value, ...add]
+    pinnedLoaded.value += next.length
+    pinnedHasMore.value = next.length >= PINNED_PAGE_SIZE
+  } catch (e) {
+    reportError(e, 'ClipboardPanel.loadMorePinned')
+  } finally {
+    pinnedLoading.value = false
+  }
 }
 
 // 标签切换后若下推方式变了，必须重新查库（已载入的集合不再是所需的那一类）。
@@ -538,12 +643,11 @@ async function revealEntry(entry: ClipboardEntry) {
 
 async function saveImageAs(entry: ClipboardEntry) {
   try {
-    let dataUrl = imageCache.value[entry.id]
-    if (!dataUrl) {
-      const b64 = unwrap<string>(await GetClipboardImageBase64(entry.id))
-      dataUrl = 'data:image/png;base64,' + b64
-      cacheImage(entry.id, dataUrl)
-    }
+    // 必须单独取原图：imageCache 里存的是长边 ≤400px 的缩略图，
+    // 直接拿它存盘会把用户的截图变成一张糊图。
+    // 原图也不放进 imageCache —— 一张几 MB，会把列表缓存的额度一次吃光。
+    const b64 = unwrap<string>(await GetClipboardImageBase64(entry.id))
+    const dataUrl = 'data:image/png;base64,' + b64
     // data URL → Blob → 交给浏览器的下载通道（WebView2 会落到「下载」目录）。
     // 不用后端另开保存对话框：一条链条两个进程，且这条路径失败时无从提示。
     const blob = await (await fetch(dataUrl)).blob()
@@ -1160,11 +1264,63 @@ function closeMenus() { closeMoreMenu(); closeTopMenus() }
 // （那边没有 KeepAlive）。所以所有全局监听必须跟着激活态挂/摘，且启停要幂等：
 // 首次挂载时 onMounted 与 onActivated 都会触发，重复注册会出现两个 30s 轮询、
 // 两次事件回调，还会在别的页面响应本页的 keydown / click。
+// ---- 轮询 ----
+// 只拉最近 200 条，且只更新列表里已有条目的可变元数据（copyCount / 置顶 / 备注），
+// 不整表替换：整表替换会把滚动位置、展开态、图片缓存一起重置，还要把 1000 条全文
+// 重新读一遍。新出现的条目单独插到头部即可。
+const POLL_LIMIT = 200
+async function pollRefresh() {
+  if (document.hidden) return
+  // 列表为空时没有「头部元数据」可更新，直接走一次全量载入。
+  if (!entries.value.length) {
+    void loadEntries()
+    return
+  }
+  try {
+    const latest = (unwrap<ClipboardEntry[]>(await ListClipboardEntries(POLL_LIMIT)) || []) as ClipboardEntry[]
+    if (!latest.length) return
+    const byId = new Map<string, ClipboardEntry>(entries.value.map(e => [e.id, e]))
+    let changed = false
+    for (const fresh of latest) {
+      const cur = byId.get(fresh.id)
+      if (!cur) continue
+      if (cur.copyCount !== fresh.copyCount || cur.isPinned !== fresh.isPinned || cur.note !== fresh.note) {
+        cur.copyCount = fresh.copyCount
+        cur.isPinned = fresh.isPinned
+        cur.note = fresh.note
+        changed = true
+      }
+    }
+    // 搜索态不插入新条目：结果集混了全库命中，直接插头部会让顺序错位。
+    if (!searchQuery.value.trim()) {
+      const fresh = latest.filter(f => !byId.has(f.id))
+      if (fresh.length) {
+        insertAtHead(fresh)
+        changed = true
+      }
+    }
+    if (changed) void loadTotal()
+  } catch (e) {
+    logErr('ClipboardPanel.pollRefresh', e) // 轮询失败静默：下一轮会再试，不打断界面
+  }
+}
+
+function insertAtHead(fresh: ClipboardEntry[]) {
+  // latest 是「置顶优先 + 时间倒序」，逐条 unshift 会反转顺序，先整体倒序再铺到头部。
+  const head = [...fresh].reverse()
+  entries.value = [...head, ...entries.value]
+  baseEntries.value = [...head, ...baseEntries.value]
+}
+
 function attachGlobal() {
   if (refreshTimer.value !== null) return
-  refreshTimer.value = window.setInterval(loadEntries, 30000)
+  refreshTimer.value = window.setInterval(pollRefresh, 30000)
   clipboardEventOffs.push(
-    Events.On('clipboard:updated', loadEntries),
+    // 新复制只补元数据/插头部，不再整表重载（旧实现每次复制都读 1000 条全文）。
+    Events.On('clipboard:updated', () => {
+      if (entries.value.length) void pollRefresh()
+      else void loadEntries()
+    }),
     // 每次唤起再对齐一次：事件监听虽然常驻，但窗口隐藏期间的广播一旦漏掉，
     // 浮窗就会一直挂着过期的队列，直到下次入队才自愈。
     Events.On('clipboard:shown', () => { clearSearch(); void loadPasteQueue() }),
@@ -1420,7 +1576,14 @@ onUnmounted(() => {
       <div v-if="filteredEntries.length === 0" class="clipboard-empty">
         <ClipboardList :size="20" class="empty-icon" />
         <!-- 区分「库里真的一条都没有」与「有记录但被当前筛选滤空」，后者给出去掉筛选的入口 -->
-        <p v-if="entries.length === 0" class="empty-text">{{ t('noClipboardRecords') }}</p>
+        <template v-if="entries.length === 0">
+          <p class="empty-text">{{ t('noClipboardRecords') }}</p>
+          <!-- 新用户不知道「复制即自动采集」：空态补一句机制说明 + 设置入口 -->
+          <p class="empty-text empty-hint">
+            {{ t('clipEmptyHint') }}
+            <button class="qd-btn qd-btn-sm" @click="openClipboardSettings">{{ t('settings') }}</button>
+          </p>
+        </template>
         <template v-else>
           <p class="empty-text">{{ searchQuery ? t('noMatchClipboard') : t('clipNoRecordsFiltered') }}</p>
           <button class="qd-btn qd-btn-sm" @click="showAllRecords">{{ t('clipSwitchToAll') }}</button>
@@ -1440,7 +1603,6 @@ onUnmounted(() => {
           'multi': multiSelect
         }]"
         @click="handleCardClick(entry)"
-        @mouseenter="selectedIndex = idx"
       >
         <label v-if="multiSelect" class="cb-check" @click.stop>
           <input type="checkbox" :checked="checkedIds.includes(entry.id)" @change="toggleChecked(entry.id)" />
@@ -1459,6 +1621,11 @@ onUnmounted(() => {
               class="cb-img-el"
               alt=""
             />
+            <div v-else-if="imageFailed[entry.id]" class="cb-img-ph cb-img-failed">
+              <AlertCircle :size="18" />
+              <span>{{ t('cbImageLoadFailed') }}</span>
+              <button class="cb-img-retry" @click.stop="retryImage(entry.id)">{{ t('retry') }}</button>
+            </div>
             <div v-else class="cb-img-ph">
               <ImageIcon :size="22" />
             </div>
@@ -1628,6 +1795,14 @@ onUnmounted(() => {
         <ChevronRight :size="14" />
       </button>
       <span class="page-total">{{ t('cbPageRange', { from: pageFrom, to: pageTo, total: filteredEntries.length }) }}</span>
+    </div>
+
+    <!-- 收藏分页：后端每页 50 条，滚动到底点「加载更多」，不再一次拉全量 -->
+    <div v-if="!compact && activeTag === 'favorite' && pinnedHasMore" class="clipboard-more">
+      <button class="qd-btn qd-btn-sm" :disabled="pinnedLoading" @click="loadMorePinned">
+        <Loader2 v-if="pinnedLoading" :size="13" class="clipboard-spin" />
+        <span>{{ pinnedLoading ? t('loading') : t('cbLoadMore') }}</span>
+      </button>
     </div>
 
     <div v-if="loading && !entries.length" class="clipboard-loading">
@@ -1884,6 +2059,26 @@ onUnmounted(() => {
   display: flex; align-items: center; justify-content: center;
   color: var(--color-text-disabled);
 }
+/* 读取失败：给出原因与重试，不再永久停在灰占位 */
+.cb-img-failed {
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  text-align: center;
+}
+.cb-img-retry {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-primary);
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.cb-img-retry:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
 .cb-img-path {
   font-size: var(--text-2xs); color: var(--color-text-muted);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -2059,6 +2254,11 @@ onUnmounted(() => {
 }
 .clipboard-empty .empty-text { font-size: var(--text-md); color: var(--color-text-secondary); }
 .clipboard-empty .empty-text + .qd-btn { margin-top: var(--space-3); }
+/* 机制说明比主提示小一号，且不抢主提示的视觉重量 */
+.clipboard-empty .empty-hint {
+  font-size: var(--text-xs); color: var(--color-text-muted);
+  display: flex; align-items: center; justify-content: center; gap: var(--space-2);
+}
 
 .clipboard-loading {
   display: flex; align-items: center; justify-content: center;
@@ -2068,6 +2268,14 @@ onUnmounted(() => {
 .clipboard-load-error { flex-direction: column; gap: var(--space-3); }
 .clipboard-spin { animation: clipboard-rotate 0.9s linear infinite; }
 @keyframes clipboard-rotate { to { transform: rotate(360deg); } }
+
+/* 收藏「加载更多」：与分页条同样贴底居中，占用固定高度避免列表跳动 */
+.clipboard-more {
+  display: flex; align-items: center; justify-content: center;
+  padding: var(--space-4); flex-shrink: 0;
+  border-top: 1px solid var(--color-border);
+}
+.clipboard-more .qd-btn { gap: var(--space-2); }
 
 /* 剪贴板分页 */
 .clipboard-pagination {

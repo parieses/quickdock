@@ -162,7 +162,16 @@ function resolvePage(key: string): string {
 function applyInitialPage(raw?: string) {
   if (!raw) return
   const idx = raw.indexOf(':')
-  activePage.value = resolvePage(idx < 0 ? raw : raw.slice(0, idx))
+  const page = resolvePage(idx < 0 ? raw : raw.slice(0, idx))
+  // 深链可能来自旧版本或手改的 URL：未命中当前菜单就回第一页，
+  // 否则右侧没有分支会渲染，只剩一片空白。
+  const known = menuItems.value.some((m) => m.key === page) || footerItems.value.some((m) => m.key === page)
+  if (!known) {
+    activePage.value = menuItems.value[0]?.key || 'preferences'
+    activeTab.value = ''
+    return
+  }
+  activePage.value = page
   activeTab.value = idx < 0 ? '' : raw.slice(idx + 1)
 }
 
@@ -215,6 +224,9 @@ function onSearchKeydown(e: KeyboardEvent) {
   if (e.key === 'Enter') { e.preventDefault(); searchGoFirst() }
   else if (e.key === 'Escape') {
     e.preventDefault()
+    // 必须拦住冒泡：document 级 onGlobalKeydown 与 overlay 的 @keydown 都会
+    // 直接 close()，不 stop 的话搜索词刚清空、整个设置就已经关了。
+    e.stopPropagation()
     if (settingsQuery.value) settingsQuery.value = ''
     else close()
   }
@@ -252,8 +264,25 @@ function rememberPage(key: string) {
   }
 }
 
-function selectMenu(key: string) {
-  activePage.value = resolvePage(key)
+// 快捷键页只改本地 ref、落库在「保存全部」。关窗 / 切走时先问一次，确认才丢弃；
+// 取消则原地不动。onUnmounted 拦不住卸载，所以拦截点放在父组件的关闭与切页入口。
+// busy 防止模板 @keydown 与 document 监听同一次 Escape 连弹两个确认框。
+let discardConfirmBusy = false
+async function askDiscardHotkeys(): Promise<boolean> {
+  if (discardConfirmBusy) return false
+  if (!hotkeyRef.value) return true
+  discardConfirmBusy = true
+  try {
+    return await hotkeyRef.value.confirmDiscard()
+  } finally {
+    discardConfirmBusy = false
+  }
+}
+
+async function selectMenu(key: string) {
+  const target = resolvePage(key)
+  if (activePage.value === 'hotkeys' && target !== 'hotkeys' && !(await askDiscardHotkeys())) return
+  activePage.value = target
   // 手动点菜单 = 「进这一页的默认视图」；不清的话会沿用上次深链留下的页内分段
   activeTab.value = ''
   // 选了就走：过滤条件留着，从设置页返回根菜单时反而要找半天为什么少了一半
@@ -261,7 +290,8 @@ function selectMenu(key: string) {
   if (activePage.value) rememberPage(activePage.value)
 }
 
-function close() {
+async function close() {
+  if (!(await askDiscardHotkeys())) return
   activePage.value = null
   activeTab.value = ''
   emit('close')
@@ -1059,6 +1089,9 @@ async function setLocale(newLocale: string) {
   try {
     // code!=0 必须抛错：否则语言当下切了、重启又变回去，用户还不知道失败了。
     unwrap(await SetValue('locale', newLocale))
+    // 跨 WebView 广播（与 theme-changed 同思路）：命令面板、剪贴板浮窗、笔记窗口
+    // 各自跑一份 App，只改本窗 i18n 会让它们停在旧语言，直到重启才变。
+    try { Events.Emit('quickdock:locale-changed', newLocale) } catch (e) { logErr('SettingsModal.locale', e) }
   } catch (e) {
     // 持久化失败就回滚到旧语言，界面与下次启动的落库状态保持一致，别留下「假切换」。
     currentLocale.value = oldLocale
@@ -1214,7 +1247,9 @@ const showHidden = ref(false)
 
 async function toggleShowHidden() {
   try {
-    await SetSearchShowHidden(!showHidden.value)
+    // 与 toggleAutoStart 一样必须 unwrap：后端 code!=0 时不能翻转开关，
+    // 否则界面显示「已开启」而库里还是关着。
+    unwrap(await SetSearchShowHidden(!showHidden.value))
     showHidden.value = !showHidden.value
   } catch (e) {
     toast.error(t('saveFailed2') + ': ' + getErrorMessage(e))
@@ -1279,7 +1314,7 @@ async function toggleAutoStart() {
             </template>
 
             <p v-if="settingsQuery.trim() && !menuGroups.length && !footerItems.length" class="settings-search-empty">
-              {{ t('settingsNoMatch') }}
+              {{ t('settingsNoMatch') }}<br>{{ t('settingsElsewhereHint') }}
             </p>
 
             <!-- 置底：日志 / 关于（都不是配置项，单独一行不参与分组） -->

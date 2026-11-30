@@ -191,14 +191,27 @@ const sa = useSaveAs()
 /** 逐条回复的「另存为」：共享菜单一次给出笔记 / 待办 / 知识库三个目标。 */
 function saveAsMsg(e: MouseEvent, m: AIMessage) {
   if (!m.content) return
+  // 键盘（Enter / Space）触发的 click 里 detail === 0，clientX/Y 恒为 0——
+  // 直接用坐标会让菜单弹到窗口左上角。这时改用按钮自身的 rect 定位，
+  // 菜单贴着按钮出现（useSaveAs.open 已支持传 DOMRect）。
+  let at: { x: number; y: number } | DOMRect = { x: e.clientX, y: e.clientY }
+  if (e.detail === 0) {
+    const btn = e.currentTarget as HTMLElement | null
+    at = btn ? btn.getBoundingClientRect() : at
+  }
   sa.open(
     {
       text: m.content,
       source: 'ai',
       sourceMeta: { convId: props.activeId, messageId: m.id },
     },
-    { x: e.clientX, y: e.clientY },
+    at,
   )
+  // 菜单是 Teleport 到 body 的全局实例：打开后把焦点放到第一项，
+  // 否则键盘用户停在触发按钮上，菜单可见却不可操作（Tab 会直接跳走）。
+  void nextTick(() => {
+    document.querySelector<HTMLElement>('.sa-menu .sa-item')?.focus()
+  })
 }
 
 // —— 单条费用（气泡尾部）——

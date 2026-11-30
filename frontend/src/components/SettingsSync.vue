@@ -128,7 +128,9 @@ async function restoreBackup(name: string) {
   loading.value = true
   try {
     unwrap(await SyncDownloadAndRestore(name))
-    showMsg(t('restoreSuccess'))
+    // 桌面端没有「刷新页面」入口：恢复后 emit close 关掉设置、store.initialize()
+    // 重拉数据即可生效，提示文案不能再让用户去找不存在的刷新按钮。
+    showMsg(t('restoreSuccessDesktop'))
     setTimeout(async () => { emit('close'); await store.initialize() }, 800)
   } catch (e) { showMsg(t('snapshotRestoreFailed') + ': ' + getErrorMessage(e)) }
   finally { loading.value = false }

@@ -122,13 +122,24 @@ const KIND_VERB: Record<string, string> = {
   ssh_batch: 'activityKindSshBatch',
 }
 
+/** 超过一周直接给日期：「400 天前」没法读，摘要是哪天发生的才是用户要的信息。
+ *  今年省略年份，跨年才带 YYYY。 */
+function absDate(ts: number): string {
+  const d = new Date(ts)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const md = `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  return d.getFullYear() === new Date(now.value).getFullYear() ? md : `${d.getFullYear()}-${md}`
+}
+
 function ago(ts: number): string {
   if (!ts) return ''
   const diff = now.value - ts
   if (diff < 60_000) return t('activityJustNow')
   if (diff < 3_600_000) return t('activityMinAgo', { n: Math.floor(diff / 60_000) })
   if (diff < 86_400_000) return t('activityHourAgo', { n: Math.floor(diff / 3_600_000) })
-  return t('activityDayAgo', { n: Math.floor(diff / 86_400_000) })
+  const day = Math.floor(diff / 86_400_000)
+  if (day <= 7) return t('activityDayAgo', { n: day })
+  return absDate(ts)
 }
 
 function verb(kind: string): string {

@@ -3,9 +3,10 @@
  * 常驻大纲侧栏：按标题层级缩进列出 headings，点击定位到源行、逐节折叠、
  * 一键全折叠 / 全展开。全部文案走主流程已加好的 outline* 这一组 i18n key。
  *
- * 折叠状态记在组件本地：props 只有 headings / activeLine，拿不到编辑器里
- * 「哪一节真的被折了」，所以以「点过 fold 就当作已折叠」为准发方向明确的
- * 指令（@fold / @unfold），而不是让父层猜要不要 toggle。
+ * 折叠状态记在组件本地：拿不到编辑器里「哪一节真的被折了」，所以以
+ * 「点过 fold 就当作已折叠」为准发方向明确的指令（@fold / @unfold），
+ * 而不是让父层猜要不要 toggle。折叠键是「文档 id + 行号」，换文档时整表作废，
+ * 免得新文档里同号标题误显示成已折叠。
  */
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -20,6 +21,8 @@ interface Heading {
 const props = defineProps<{
   headings: Heading[]
   activeLine?: number
+  // 当前文档 id：折叠状态按文档隔离，切换时重置
+  docKey?: string
 }>()
 
 const emit = defineEmits<{
@@ -33,28 +36,34 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-// 已折叠的行号集合。Set 的内容变更不触发响应，故每次都整体换成新 Set。
-const folded = ref<Set<number>>(new Set())
+// 已折叠集合：键为「文档 id + 行号」，避免跨文档同号标题串状态。
+// Set 的内容变更不触发响应，故每次都整体换成新 Set。
+const folded = ref<Set<string>>(new Set())
+
+function foldKey(line: number): string {
+  return `${props.docKey ?? ''}\u0000${line}`
+}
 
 function isFolded(line: number): boolean {
-  return folded.value.has(line)
+  return folded.value.has(foldKey(line))
 }
 
 function toggleFold(line: number) {
+  const key = foldKey(line)
   const next = new Set(folded.value)
-  if (next.has(line)) {
-    next.delete(line)
+  if (next.has(key)) {
+    next.delete(key)
     folded.value = next
     emit('unfold', line)
   } else {
-    next.add(line)
+    next.add(key)
     folded.value = next
     emit('fold', line)
   }
 }
 
 function collapseAll() {
-  folded.value = new Set(props.headings.map((h) => h.line))
+  folded.value = new Set(props.headings.map((h) => foldKey(h.line)))
   emit('foldAll')
 }
 
@@ -63,16 +72,21 @@ function expandAll() {
   emit('unfoldAll')
 }
 
-// 文档切换 / 标题增删后，丢掉已不存在的行号，免得新文档里恰好同号的标题
-// 一上来就显示成「已折叠」。
+// 换文档：整表作废，绝不把上一份文档的折叠状态带到新文档。
+watch(
+  () => props.docKey,
+  () => { folded.value = new Set() },
+)
+
+// 标题增删后丢掉已不存在的行号，避免编辑内容后残留幽灵折叠标记。
 watch(
   () => props.headings,
   (list) => {
-    const alive = new Set(list.map((h) => h.line))
+    const alive = new Set(list.map((h) => foldKey(h.line)))
     let changed = false
-    const next = new Set<number>()
-    for (const l of folded.value) {
-      if (alive.has(l)) next.add(l)
+    const next = new Set<string>()
+    for (const k of folded.value) {
+      if (alive.has(k)) next.add(k)
       else changed = true
     }
     if (changed) folded.value = next

@@ -213,9 +213,12 @@ function onDragStart(e: DragEvent) {
 .tn-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tn-count { font-size: var(--text-2xs); color: var(--color-text-muted); background: var(--color-bg-tertiary); border-radius: var(--radius-md); padding: 0 var(--space-3); flex-shrink: 0; }
 
-/* hover 操作按钮：常在 hover 显示半透明，hover 变实 */
+/* hover 操作按钮：常在 hover 显示半透明，hover 变实。
+   focus-within 必须带上：行内按钮只有靠键盘 Tab 才能到达，只写 :hover 时
+   焦点落在看不见（opacity:0）的按钮上，键盘用户完全不知道自己选到了什么。
+   与 ScriptPage 的行尾按钮同一写法。 */
 .tn-actions { display: inline-flex; align-items: center; gap: 1px; flex-shrink: 0; opacity: 0; transition: opacity var(--transition-fast); }
-.tn-row:hover .tn-actions, .tn-row.active .tn-actions { opacity: 1; }
+.tn-row:hover .tn-actions, .tn-row.active .tn-actions, .tn-row:focus-within .tn-actions { opacity: 1; }
 .tn-act {
   display: inline-flex; align-items: center; justify-content: center;
   width: 20px; height: 20px; border: none; background: transparent;

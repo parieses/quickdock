@@ -13,12 +13,13 @@ import PageHeader from './PageHeader.vue'
 // 没有阅读状态（未读→在读→已读）：那是稍后读工具的语义，这里的条目是「要用的东西」，
 // 加了没人会维护。
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
+import { writeStored } from '../utils/storage'
 import { useI18n } from 'vue-i18n'
 import { KEEP_ALIVE } from '../pages/keepAlive'
 import {
-  ArrowLeft, ArrowUpDown, Bookmark, Check, CheckSquare, Copy, CopyCheck, ExternalLink, FilePlus2,
-  Folder, Globe, Globe2, GripVertical, Link2Off, Loader2, Pencil, Plus, RefreshCw, Sparkles,
-  Trash2,
+  AlertCircle, ArrowLeft, ArrowUpDown, Bookmark, Check, CheckSquare, Copy, CopyCheck, Download, ExternalLink,
+  FilePlus2, Folder, Globe, Globe2, GripVertical, Link2Off, Loader2, MoreHorizontal, Pencil, Plus, RefreshCw,
+  Sparkles, Trash2, X,
 } from '@lucide/vue'
 import QdModal from './QdModal.vue'
 import QdSearchBox from './QdSearchBox.vue'
@@ -27,12 +28,14 @@ import { useToast } from '../composables/useToast'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
 import { logErr } from '../utils/logger'
+import { downloadBlob } from '../utils/download'
+import { matchesTextOrPinyin } from '../utils/pinyin'
 import { SelectLocalFile } from '../../bindings/quickdock/services/appservice'
 import {
   DeleteCollection, OpenAllInCollection, OpenItem, ReorderCollections, UpdateCollection,
 } from '../../bindings/quickdock/services/collection/collectionservice'
 import {
-  ApplyMovedURL, BuildCurationInsight, FillIcons, FindDuplicates, ImportBookmarks, ImportBrowserBookmarks,
+  ApplyMovedURL, BuildCurationInsight, ExportBookmarks, FillIcons, FindDuplicates, ImportBookmarks, ImportBrowserBookmarks,
   LinkCheckStatus, ListBookmarks, ListBrowserSources, ListHealth, MergeDuplicates, PreviewBrowserImport,
   PreviewImport, StartLinkCheck,
 } from '../../bindings/quickdock/services/bookmark/bookmarkservice'
@@ -105,6 +108,9 @@ const health = ref<Record<string, HealthRow>>({})
 const keyword = ref('')
 const tab = ref<TabKey>('all')
 const loading = ref(false)
+// 列表接口失败要区别于「真的没有书签」：否则 catch 只弹一条 toast，
+// 页面回落到「还没有书签 + 导入」，用户会以为库是空的。
+const loadFailed = ref(false)
 const iconsBusy = ref(false)
 const iconsFilled = ref(0)
 
@@ -112,6 +118,8 @@ const iconsFilled = ref(0)
 const importOpen = ref(false)
 const sources = ref<SourceInfo[]>([])
 const sourcesLoading = ref(false)
+// 读取浏览器书签来源失败 ≠ 没有可用来源：前者要报错 + 重试，后者才是「去用 HTML 导入」。
+const sourcesFailed = ref(false)
 const preview = ref<Preview | null>(null)
 const previewKey = ref('') // 浏览器来源的 Key；HTML 文件导入为空
 const previewSourceName = ref('')
@@ -120,6 +128,9 @@ const sceneName = ref('')
 
 // 死链检查
 const checking = ref<CheckStatus | null>(null)
+// 轮询失败态：catch 里只 stopPoll 会把 running 永久留在 true（按钮灰、进度条转不完），
+// 所以显式记一个可见错误态，并给出重试入口。
+const checkFailed = ref(false)
 let pollTimer: number | null = null
 
 // 查重
@@ -151,9 +162,17 @@ function changedCount() {
 }
 
 const filtered = computed(() => {
-  const kw = keyword.value.trim().toLowerCase()
+  // 按空格拆词、逐词 AND：以前整串当一个子串，搜「vue 组件」这种两个词的组合
+  // 恒 0 结果（标题里不会有完整的那一串）。逐词 AND 与命令面板 / 笔记页一致。
+  const words = keyword.value.trim().toLowerCase().split(/\s+/).filter(Boolean)
   return rows.value.filter((r) => {
-    if (kw && !r.name.toLowerCase().includes(kw) && !r.value.toLowerCase().includes(kw)) return false
+    if (words.length) {
+      // remark（导入时的 <DD> 描述、用户手写的备注）也要能搜到；
+      // 走 matchesTextOrPinyin 顺带支持拼音。缓存键带上标题：改名后键跟着变，
+      // 不会命中改名前的旧拼音（拼音缓存只在命令面板重建时才整体清空）。
+      const fields = [r.name, r.value, r.remark, r.collection_name, r.group_name]
+      if (!words.every((w) => matchesTextOrPinyin(fields, w, `bm:${r.id}:${r.name}`))) return false
+    }
     switch (tab.value) {
       case 'all':
         return true
@@ -321,8 +340,23 @@ const domainCards = computed<Card[]>(() => {
 type ViewMode = 'folder' | 'domain'
 type SortMode = 'default' | 'issues' | 'count'
 
-const viewMode = ref<ViewMode>('folder')
-const sortMode = ref<SortMode>('default')
+// 视图/排序偏好落 localStorage：与 Git、监控、笔记的持久化口径一致，
+// 不该只有部分页面的选择在重启后保留。
+const BM_VIEW_KEY = 'qd.bookmarks.viewMode'
+const BM_SORT_KEY = 'qd.bookmarks.sortMode'
+function readStoredChoice<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
+  try {
+    const v = localStorage.getItem(key)
+    if (v && (allowed as readonly string[]).includes(v)) return v as T
+  } catch {
+    /* 存储被禁用时回落默认 */
+  }
+  return fallback
+}
+const viewMode = ref<ViewMode>(readStoredChoice(BM_VIEW_KEY, ['folder', 'domain'] as const, 'folder'))
+const sortMode = ref<SortMode>(readStoredChoice(BM_SORT_KEY, ['default', 'issues', 'count'] as const, 'default'))
+watch(viewMode, (v) => writeStored(BM_VIEW_KEY, v))
+watch(sortMode, (v) => writeStored(BM_SORT_KEY, v))
 const sortOpen = ref(false)
 const selectMode = ref(false)
 
@@ -598,7 +632,11 @@ async function load(silent = false) {
     const map: Record<string, HealthRow> = {}
     for (const h of hs) map[h.itemId] = h
     health.value = map
+    loadFailed.value = false
   } catch (e) {
+    // 静默刷新（补图标 / 死链检查收尾）失败时保留现有列表，不把整页切到错误态；
+    // 已有列表时手动刷新失败也只提示，不遮住用户正在看的内容。
+    if (!silent && !rows.value.length) loadFailed.value = true
     reportError(e, 'bookmark')
   } finally {
     loading.value = false
@@ -660,7 +698,10 @@ async function loadSources() {
   sourcesLoading.value = true
   try {
     sources.value = unwrap<SourceInfo[]>(await ListBrowserSources()) ?? []
+    sourcesFailed.value = false
   } catch (e) {
+    sourcesFailed.value = true
+    sources.value = [] // 失败时清掉旧来源，避免错误态被旧列表分支遮住
     reportError(e, 'bookmark')
   } finally {
     sourcesLoading.value = false
@@ -716,14 +757,47 @@ async function confirmImport() {
   }
 }
 
+// ── 导出 ─────────────────────────────────────────────
+// 页头「更多」菜单里的一项：只有导入没有导出，等于把收藏锁在应用里，
+// 换浏览器 / 换机器时只能一条条手抄。导出的是 Netscape HTML，
+// 文件夹层级、ADD_DATE、ICON 都在，浏览器能直接导入回来。
+const moreOpen = ref(false)
+const exporting = ref(false)
+async function exportBookmarks() {
+  moreOpen.value = false
+  if (!rows.value.length || exporting.value) return
+  exporting.value = true
+  try {
+    const res = unwrap<{ html: string; name: string; count: number }>(await ExportBookmarks())
+    if (!res?.html) {
+      toast.error(t('bmExportEmpty'))
+      return
+    }
+    const name = res.name || `quickdock-bookmarks-${dateStamp()}.html`
+    downloadBlob(name, new Blob([res.html], { type: 'text/html;charset=utf-8' }))
+    toast.success(t('bmExportDone', { count: res.count ?? rows.value.length }))
+  } catch (e) {
+    reportError(e, 'bookmark')
+  } finally {
+    exporting.value = false
+  }
+}
+function dateStamp(): string {
+  const d = new Date()
+  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
+}
+
 // ── 死链检查 ──────────────────────────────────────────
 async function startCheck() {
+  checkFailed.value = false
   try {
     const st = unwrap<CheckStatus>(await StartLinkCheck([], false))
     checking.value = st ?? null
     poll()
   } catch (e) {
-    reportError(e, 'bookmark')
+    checking.value = checking.value ? { ...checking.value, running: false } : null
+    checkFailed.value = true
+    reportError(e, 'bookmark.startCheck')
   }
 }
 
@@ -741,7 +815,11 @@ function poll() {
       }
     } catch (e) {
       stopPoll()
-      logErr('bookmark', e)
+      logErr('bookmark.linkCheckStatus', e)
+      // 关键：running 不复位，checkInfo 会一直转、按钮会一直灰。
+      // 这里显式落地失败态，让用户看到原因并能一键重试。
+      checking.value = checking.value ? { ...checking.value, running: false } : null
+      checkFailed.value = true
     }
   }, 1000)
 }
@@ -785,6 +863,9 @@ async function mergeGroup(i: number) {
   if (!g || !keep) return
   const drops = g.items.filter((it) => it.id !== keep).map((it) => it.id)
   if (!drops.length) return
+  // 合并会直接删掉其余书签：先明确告知数量与「可在回收站恢复」，再动手。
+  const ok = await toast.confirm(t('bmDupMergeConfirm', { n: drops.length }))
+  if (!ok) return
   try {
     unwrap(await MergeDuplicates(keep, drops))
     dupGroups.value.splice(i, 1)
@@ -844,6 +925,30 @@ onMounted(() => {
           </button>
         </div>
         <span class="qd-action-sep"></span>
+        <!-- 更多：导入是主操作，导出/其它低频动作收在这里，避免页头再多一个常驻按钮 -->
+        <div class="bm-more">
+          <button
+            class="qd-icon-btn"
+            :title="t('bmMore')"
+            :aria-expanded="moreOpen"
+            @click="moreOpen = !moreOpen"
+          >
+            <MoreHorizontal :size="14" />
+          </button>
+          <template v-if="moreOpen">
+            <div class="bm-menu-backdrop" @click="moreOpen = false"></div>
+            <div class="bm-menu" role="menu">
+              <button
+                class="bm-menu-item"
+                role="menuitem"
+                :disabled="!rows.length || exporting"
+                @click="exportBookmarks"
+              >
+                <span class="bm-menu-tick"><Download :size="12" /></span>{{ t('bmExport') }}
+              </button>
+            </div>
+          </template>
+        </div>
         <button class="qd-btn qd-btn-primary" @click="openImport">
           <Plus :size="14" />{{ t('bmImport') }}
         </button>
@@ -927,6 +1032,14 @@ onMounted(() => {
         <span v-if="iconsFilled" class="bm-banner-num">{{ iconsFilled }}</span>
       </template>
     </div>
+    <!-- 轮询失败：running 已复位，这里给出可见原因和重试/关闭入口，别让用户对着灰按钮猜 -->
+    <div v-else-if="checkFailed" class="bm-banner is-error">
+      <AlertCircle :size="13" />
+      <span class="bm-banner-text">{{ t('bmCheckFailed') }}</span>
+      <span class="qd-page-fill" />
+      <button class="qd-btn qd-btn-sm" @click="startCheck">{{ t('retry') }}</button>
+      <button class="qd-icon-btn" :title="t('bmClose')" @click="checkFailed = false"><X :size="13" /></button>
+    </div>
 
     <!-- 批量条：勾选文件夹后从工具栏下方浮出 -->
     <div v-if="selectMode" class="bm-batch">
@@ -939,7 +1052,16 @@ onMounted(() => {
     </div>
 
     <div class="qd-page-body bm-body">
-      <div v-if="!loading && !rows.length" class="qd-empty">
+      <!-- 列表接口失败：常驻错误态 + 重试，不能与「还没有书签」共用空态 -->
+      <div v-if="loadFailed" class="qd-empty">
+        <div class="qd-empty-icon"><AlertCircle :size="20" /></div>
+        <p class="qd-empty-title">{{ t('bmLoadFailed') }}</p>
+        <button class="qd-empty-cta" :disabled="loading" @click="load()">
+          <RefreshCw :size="14" />{{ t('retry') }}
+        </button>
+      </div>
+
+      <div v-else-if="!loading && !rows.length" class="qd-empty">
         <div class="qd-empty-icon"><Bookmark :size="20" /></div>
         <p class="qd-empty-title">{{ t('bmEmpty') }}</p>
         <p class="qd-empty-hint">{{ t('bmEmptyHint') }}</p>
@@ -1170,6 +1292,14 @@ onMounted(() => {
             <button class="qd-btn qd-btn-sm" @click.stop="previewSource(s)">{{ t('bmSrcImport') }}</button>
           </div>
         </div>
+        <p v-else-if="sourcesFailed" class="bm-src-empty bm-src-error">
+          {{ t('bmSrcFailed') }}<br />
+          <button class="qd-btn qd-btn-sm" :disabled="sourcesLoading" @click="loadSources">
+            <Loader2 v-if="sourcesLoading" :size="12" class="spin" />
+            <RefreshCw v-else :size="12" />
+            {{ t('retry') }}
+          </button>
+        </p>
         <p v-else-if="!sourcesLoading" class="bm-src-empty">
           {{ t('bmSrcEmpty') }}<br />
           <span class="bm-src-hint">{{ t('bmSrcEmptyHint') }}</span>
@@ -1339,6 +1469,10 @@ onMounted(() => {
 
 /* ---- 排序菜单 ---- */
 .bm-sort { position: relative; flex-shrink: 0; }
+/* 页头「更多」菜单的定位上下文（与 .bm-sort 同一套浮层写法） */
+.bm-more { position: relative; flex-shrink: 0; }
+.bm-more .bm-menu-item:disabled { opacity: 0.5; cursor: default; }
+.bm-more .bm-menu-item:disabled:hover { background: transparent; color: var(--color-text-secondary); }
 .bm-sort-label { max-width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 铺满整屏的透明背板：点空白处收起，比 document 级监听更好清理 */
 .bm-menu-backdrop { position: fixed; inset: 0; z-index: var(--z-dropdown); }
@@ -1391,6 +1525,11 @@ onMounted(() => {
   100% { margin-left: 100%; }
 }
 .bm-banner-num { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.bm-banner.is-error {
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-bg);
+  color: var(--color-danger-ink);
+}
 
 /* ---- 批量条 ---- */
 .bm-batch {
@@ -1576,6 +1715,9 @@ onMounted(() => {
   font-size: var(--text-2xs); color: var(--color-text-muted);
 }
 .bm-src-empty { margin: var(--space-3) 0; font-size: var(--text-sm); color: var(--color-text-muted); }
+/* 来源读取失败：与「本机没有可读来源」分开，用危险色 + 重试按钮 */
+.bm-src-error { color: var(--color-danger-ink); }
+.bm-src-error .qd-btn { margin-top: var(--space-3); }
 /* 来源右侧的条数：点进去之前就能确认「这台机器上到底读到了多少条」 */
 .bm-src-count {
   flex-shrink: 0; font-size: var(--text-xs); color: var(--color-text-muted);
