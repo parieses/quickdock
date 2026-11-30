@@ -367,9 +367,23 @@ defineExpose({
   align-items: center;
   gap: var(--space-4);
   margin-top: var(--space-1);
+  /* 窄窗口放不下时右侧组整组落到第二行：外层 .ai-main 是 overflow:hidden，
+     不折行的结果是权限/图片/发送被裁在视口外（left 有 min-width:0 能缩，
+     right 是 flex-shrink:0 不肯缩，两个默认值正好把溢出顶到右边）。 */
+  flex-wrap: wrap;
+  row-gap: var(--space-2);
 }
 
-.ai-input-bar-left { display: flex; align-items: center; gap: var(--space-4); min-width: 0; }
+/* 左组内部同样允许折行：模型胶囊 + 分支 chip + hooks 按钮 + worktree 全出现时，
+   压缩只会把 nowrap 的按钮文字挤出盒子，折行才是可见的降级。 */
+.ai-input-bar-left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  flex-wrap: wrap;
+  row-gap: var(--space-2);
+}
 
 /* 左下角的 +：与右侧图片/链接同尺寸的图标按钮，只多一个「打开中」的底色。
    它承载「技能和连接器」——不写成文字按钮是因为这里已经有 git 分支 chip，

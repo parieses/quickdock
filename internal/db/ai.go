@@ -759,6 +759,89 @@ func (d *Database) CreateAIConversation(in NewAIConversation) (*AIConversation, 
 	return c, nil
 }
 
+// ForkAIConversation 从一条会话的指定消息处分叉出新会话。
+//
+// 语义：把源会话从开头到 upToMessageID（含）的消息复制进一条新会话，
+// 新会话继承源会话的目录/模式/技能/权限/档案/计划/目标，但用量统计清零
+// （消息上各轮的用量原样保留，「回答下面那行小字」不丢）。
+// 典型用途：AI 跑偏了，从某个还健康的回答分一条支线重问，而不必重发
+// 前面的全部上下文，也不污染原会话。
+//
+// 返回新会话与复制的消息条数；upToMessageID 不在该会话里时报错。
+// 新消息 ID 全部重新分配：两条会话各自演进，消息 id 语义上是「这条会话里的
+// 消息」，共享 id 会让按 id 的操作（wire 定位、审批记录）串台。
+func (d *Database) ForkAIConversation(srcConvID, upToMessageID string) (*AIConversation, int, error) {
+	src, err := d.GetAIConversation(srcConvID)
+	if err != nil {
+		return nil, 0, err
+	}
+	msgs, err := d.ListAIMessages(srcConvID)
+	if err != nil {
+		return nil, 0, err
+	}
+	cut := -1
+	for i, m := range msgs {
+		if m.ID == upToMessageID {
+			cut = i
+			break
+		}
+	}
+	if cut < 0 {
+		return nil, 0, fmt.Errorf("分叉点消息不在该会话中")
+	}
+	keep := msgs[:cut+1]
+
+	title := strings.TrimSpace(src.Title)
+	if title == "" {
+		title = "分叉会话"
+	} else {
+		title = "分叉·" + title
+		// 标题列宽有限，加上前缀后按原会话标题口径截断（与定时任务同一上限）。
+		if r := []rune(title); len(r) > 60 {
+			title = string(r[:60]) + "…"
+		}
+	}
+	nc, err := d.CreateAIConversation(NewAIConversation{
+		Title:      title,
+		Mode:       src.Mode,
+		Scene:      src.Scene,
+		SpaceID:    src.SpaceID,
+		Cwd:        src.Cwd,
+		Skills:     src.Skills,
+		Permission: src.Permission,
+		ProfileID:  src.ProfileID,
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	// 计划与目标不在 NewAIConversation 里（创建入口收不到），分叉后单独回填：
+	// 它们描述的是「这条分支此刻的状态」，带上它们分支才能无缝续聊。
+	if src.Goal != "" || src.Plan != "" || src.PlanStatus != "" {
+		if err := d.ExecuteParams(
+			`UPDATE ai_conversations SET goal = ?, plan = ?, plan_status = ? WHERE id = ?`,
+			[]interface{}{src.Goal, src.Plan, src.PlanStatus, nc.ID},
+		); err != nil {
+			return nil, 0, err
+		}
+	}
+
+	rows := make([]map[string]interface{}, 0, len(keep))
+	for i := range keep {
+		m := keep[i]
+		cp := m
+		cp.ID = newID()
+		cp.ConvID = nc.ID
+		// 用量统计清零是会话层面的（prompt_tokens 等），消息上的原样保留。
+		rows = append(rows, structToMap(&cp))
+	}
+	if len(rows) > 0 {
+		if err := d.BulkInsert("ai_messages", rows); err != nil {
+			return nil, 0, err
+		}
+	}
+	return nc, len(rows), nil
+}
+
 // TouchAIConversation 推进会话的更新时间。
 //
 // 给「外部写入方」用：SSH 助手这类能力自己往 ai_messages 里写问答，

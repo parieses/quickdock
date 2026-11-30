@@ -362,8 +362,36 @@ func loadAIImageDataURL(relPath string) (string, error) {
 	return "data:image/" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), nil
 }
 
-// AILoadImage 读取 AI 会话图片的 data URL，供前端展示历史消息里的图片。
+// loadAbsImageDataURL 从用户的任意路径读图片并组装 data URL。
 //
+// 只服务一个来源：file_read 的多模态分支（图片文件读入）。那里的路径已经过了
+// fsguard 的读范围闸门（工作目录内 / 用户当场确认），这里信任的是「file_read
+// 已经放行过」这一事实，因此不做第二道目录校验——但大小、格式校验照做：
+// 图片格式按 magic bytes 判定，不是图片或超 10MB 一律拒绝。
+func loadAbsImageDataURL(absPath string) (string, error) {
+	absPath = filepath.Clean(strings.TrimSpace(absPath))
+	if absPath == "" || !filepath.IsAbs(absPath) {
+		return "", fmt.Errorf("非法图片路径")
+	}
+	f, err := os.Open(absPath)
+	if err != nil {
+		return "", fmt.Errorf("读取图片失败: %w", err)
+	}
+	defer f.Close()
+	buf := make([]byte, aiMaxImageBytes+1)
+	n, _ := io.ReadFull(f, buf)
+	if n > aiMaxImageBytes {
+		return "", fmt.Errorf("图片超过 %d MiB", aiMaxImageBytes>>20)
+	}
+	data := buf[:n]
+	mime := detectImageMIME(data)
+	if mime == "" {
+		return "", fmt.Errorf("不是受支持的图片格式")
+	}
+	return "data:image/" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), nil
+}
+
+// AILoadImage 读取 AI 会话图片的 data URL，供前端展示历史消息里的图片。
 // 为什么单独开接口而不是让 AIGetMessages 直接下发 base64：一条历史消息的图片
 // 动辄几百 KB，会话消息全量下发时会被图片字节淹没；改为按 path 懒加载，
 // 与剪贴板历史的 GetClipboardImageBase64 同一模式（前端 IntersectionObserver 按需拉）。

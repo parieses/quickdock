@@ -391,6 +391,18 @@
         </ul>
       </div>
       <div class="card">
+        <h3>AI that gets work done</h3>
+        <p class="card-sub">It asks first, then edits files and calls tools only where you allow it.</p>
+        <ul>
+          <li>At a fork it shows a clarify card first: pick an option, add a line of context, and carry on</li>
+          <li>A temporarily unavailable model falls back inside the same profile; auth errors and answers already streaming never switch</li>
+          <li>Fork a reply in place; checkpoints show diff / before / after per file, and a rollback can itself be undone</li>
+          <li>File edits are approved per hunk — unticked hunks are skipped; project hooks now cover six events around sessions and tools</li>
+          <li><code>code_symbols</code> finds definitions and references; <code>html</code> / <code>svg</code> blocks render inline</li>
+          <li>With the browser extension connected it drives your browser, otherwise a headless one; computer-use tools add screenshot and keyboard/mouse control (Windows)</li>
+        </ul>
+      </div>
+      <div class="card">
         <h3>AI in the terminal</h3>
         <p class="card-sub">The SSH sidebar turns what you're looking at into commands you can run.</p>
         <ul>
@@ -444,6 +456,22 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">AI asks before it guesses, and can drive a browser or the desktop</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>At a fork in the road the assistant now asks first: two to four mutually exclusive options, with your answer typed below. A temporary upstream failure switches to the next model in the same profile, but failures after output has started and auth errors do not switch.</li>
+          <li>Fork any assistant reply into a new conversation and continue from there — the original stays untouched. The checkpoint timeline gained "view changes": diff, before and after for each file. File-edit approval now works per hunk: untick the ones to skip, the rest are applied.</li>
+          <li>Project hooks grew from after-edit and before-command to six events: session start, before and after each tool, edit and stop. A directory must be explicitly approved before any hook runs. `code_symbols` finds definitions and references by identifier; built-in skills ship with the binary, survive upgrades and cannot be deleted.</li>
+          <li>Browser tools pick between two backends: with the extension connected they drive your real browser with your login state; otherwise they run headless in system Edge or Chrome. The vault page shows which route is live. Six computer-use tools add screenshot, clicking, typing, key combos and scrolling — Windows only, with writes behind a separate approval.</li>
+          <li>The delegation drawer now has a board view with in-progress / done / failed-or-cancelled columns and a stop button per subtask. `web_search` searches the web, `web_fetch` resumes with `offset`, and `html` / `svg` code blocks can render inline.</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.60</span>
+          <span class="log-date">2026-11-30</span>
           <span class="log-title">A walkthrough from a user's seat: confirm before risky actions, retry in place when things fail, no more silently dropped data</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -485,23 +513,6 @@
           <li>There is now a single default workspace: no new-workspace or switcher controls in the sidebar, and data from older workspaces is merged in on upgrade (same-named scenes merge, no items lost). Workspaces, scenes, collections and items can each be marked "exclude from Ctrl+K search" — hidden from the resource tree, command palette, AI tools and MCP results alike. Settings → Search scope has a "show hidden items" toggle to reveal them for editing.</li>
           <li>Machine migration can be scoped by feature: export everything, or tick only the navigation entries you need so just their tables and data directories go into the zip. The import preview shows the scope before merging, and the password vault is only sealed into an encrypted portable file when selected and a passphrase is provided.</li>
           <li>Fixed a palette crash: a NULL working_directory made the whole item search fail; all nullable columns are now handled. The README is available in Chinese (default) and English.</li>
-        </ul>
-      </details>
-
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.57</span>
-          <span class="log-date">2026-11-24</span>
-          <span class="log-title">Safer downloads, long-running fixes, and smoother AI chat switching</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>Downloads now verify integrity: official hashes are checked when available, executables are checked by file signature, and HTTPS-to-HTTP downgrades or suspicious redirects are blocked — a mirror can no longer quietly install a replaced binary as the official build. Ollama upgrades stop the service and wait for the port to free before an atomic directory swap, with rollback on failure. The same runtime can no longer be installed from two pages at once, installs can be cancelled, extraction limits count real bytes written, and incomplete installs are no longer treated as installed. Stopping a service now re-checks the port instead of always reporting success.</li>
-          <li>Script tasks fix several ways a run could hang: a single huge output line no longer blocks forever, cancellations and timeouts have a bounded fallback, dependency-install logs are kept separately instead of being cleared when the run starts, and import paths plus archive entry/size limits are validated. AI self-healing after failed scheduled runs is now throttled to once per 30 minutes per script. When a trigger port is taken, the toast shows the port actually used.</li>
-          <li>Long AI tasks no longer end early just because cached tokens were counted as spend — the budget now counts only genuinely new input and output. The task list settles and persists as soon as an answer finishes, so refreshing no longer brings back a spinning step. Switching chats while a task is running no longer freezes or ignores clicks, and a chat-shaped skeleton placeholder keeps the transition consistent with page navigation. Stop now always returns instead of killing the process and hanging.</li>
-          <li>AI safety boundaries are tighter: approvals use a host-generated key so duplicate call IDs cannot cross wires, secret-file detection uses the real path instead of a user-editable name, and a broken profile or knowledge-base config can no longer overwrite existing API keys with empty values. Injecting a message while running goes through an interface that reports failures properly.</li>
-          <li>Notes and knowledge base: renaming a folder no longer rewrites wiki links pointing to a document with the same name; note saving updates the search index incrementally so typing stays fast as a library grows; partial vector failures now show "partially indexed" with all actions still available instead of being stuck on "indexing"; full-width queries match, moving a file to another library actually switches it, and stopping an index takes effect immediately.</li>
-          <li>The new and refresh icons on the dashboard's script card sit on the right again instead of in the middle.</li>
         </ul>
       </details>
 

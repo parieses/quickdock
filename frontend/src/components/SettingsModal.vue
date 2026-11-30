@@ -1755,7 +1755,7 @@ async function toggleAutoStart() {
 
           <!-- AI 助手 -->
           <div v-else-if="activePage === 'ai'" class="content-page content-left">
-            <SettingsAI :visible="activePage === 'ai'" :initial-tab="activeTab" />
+            <SettingsAI :visible="activePage === 'ai'" :initial-tab="activeTab" @close="close" />
           </div>
 
           <!-- 导航项显隐 / 排序：被隐藏的导航项在这里总能找回来 -->

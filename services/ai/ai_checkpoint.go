@@ -197,6 +197,148 @@ type AICheckpointView struct {
 	CreatedAt  string                `json:"created_at"`
 }
 
+// AICheckpointDiffFile 一个文件在某个回滚点上的前后对比。
+type AICheckpointDiffFile struct {
+	Path string `json:"path"`
+	// Existed 改动前文件是否存在（false 表示这一步是新建）。
+	Existed bool `json:"existed"`
+	// Diff unified diff（行级）， AiDiffView 直接渲染。
+	Diff string `json:"diff"`
+	// Before / After 改动前后的原文（各自截断，给「看原文」用）。
+	Before string `json:"before"`
+	After  string `json:"after"`
+	// Truncated 前后原文是否因过长被截断。
+	Truncated bool `json:"truncated"`
+	// Note 无法生成逐行 diff 时的说明（如超大文件）。
+	Note string `json:"note,omitempty"`
+}
+
+// AICheckpointDiffView 某个回滚点的前后对比（按需读取，不随列表加载）。
+type AICheckpointDiffView struct {
+	Seq   int                    `json:"seq"`
+	Tool  string                 `json:"tool"`
+	Files []AICheckpointDiffFile `json:"files"`
+}
+
+// aiCheckpointDiffMaxRune 前后原文各自展示上限。
+//
+// 检查点快照最大 5MB，整份塞进一条 Wails 结果会让前端卡一下；而用户要看的是
+// 「这一步改的那几行」，diff 已由 unifiedDiff 限制在 6 个 hunk。原文只作补充，
+// 取开头和结尾各一段（改动通常在其中），够看清上下文即可。
+const aiCheckpointDiffMaxRune = 4000
+
+// AIReadCheckpointDiff 读某个回滚点每一步「改动前 → 改动后」的对比。
+//
+// 数据来源（都在本地，不发网络请求）：
+//   - 改动前：该回滚点自己的快照文件（SnapshotMany 在编辑前复制的原文）。
+//   - 改动后：下一个回滚点的快照（它记录的正是「这一步改完之后」的状态），
+//     若这一步是最后一个则读当前磁盘文件——那正是最新状态。
+//
+// 为什么「改动后」不直接读当前磁盘：一次提问往往连着改好几步，第 2 步的
+// 改动早被第 3/4 步覆盖，读磁盘只能看到「最终态」，而用户想看的是每一步
+// 自己改了什么。用下一个快照做「后」才能把每一步还原成独立的一笔。
+func (a *AIService) AIReadCheckpointDiff(convID string, seq int) *services.ApiResult {
+	if r := a.dbOK(); r != nil {
+		return r
+	}
+	convID = strings.TrimSpace(convID)
+	if convID == "" {
+		return services.FailMsg("缺少会话 id")
+	}
+
+	// ListAICheckpoints 是 seq 倒序（最新在前）。倒着扫描：
+	// idx 是目标，idx-1 就是它的「下一步」（seq 更大的那个）。
+	list, err := a.App.DB.ListAICheckpoints(convID)
+	if err != nil {
+		return services.Fail(err)
+	}
+	idx := -1
+	for i, c := range list {
+		if c.Seq == seq {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return services.FailMsg("回滚点不存在（可能已被清理），请刷新列表")
+	}
+	cur := list[idx]
+	curFiles := checkpointFilesOf(cur.Files)
+
+	out := AICheckpointDiffView{Seq: cur.Seq, Tool: cur.Tool, Files: []AICheckpointDiffFile{}}
+	for _, f := range curFiles {
+		before := readCheckpointSnapshot(convID, cur.ID, f)
+		after := checkpointAfterState(convID, list, idx, f)
+
+		diff := aitools.UnifiedDiffText(before, after)
+		bf, af, truncated := clipCheckpointText(before), clipCheckpointText(after),
+			len([]rune(before)) > aiCheckpointDiffMaxRune || len([]rune(after)) > aiCheckpointDiffMaxRune
+		note := ""
+		if diff == "" && before != after {
+			note = "改动过大（超过逐行 diff 上限），只看前后原文"
+		}
+		out.Files = append(out.Files, AICheckpointDiffFile{
+			Path: f.Path, Existed: f.Existed, Diff: diff,
+			Before: bf, After: af, Truncated: truncated, Note: note,
+		})
+	}
+	return services.Ok(out)
+}
+
+// checkpointFilesOf 解析 Files JSON；坏数据退化为空切片而不是让整条对比失败。
+func checkpointFilesOf(raw string) []db.AICheckpointFile {
+	out := []db.AICheckpointFile{}
+	if raw == "" {
+		return out
+	}
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out
+}
+
+// readCheckpointSnapshot 读某个回滚点里一个文件的快照原文。
+// 新建文件（Existed=false）没有快照，改动前就是空。
+func readCheckpointSnapshot(convID, cpID string, f db.AICheckpointFile) string {
+	if !f.Existed || f.Backup == "" {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(checkpointRoot(), convID, cpID, f.Backup))
+	if err != nil {
+		return "" // 快照被清理：按「改动前为空」处理，diff 仍可读
+	}
+	return string(data)
+}
+
+// checkpointAfterState 求一个文件在「这一步改完之后」的状态。
+//
+// 先看下一个回滚点是否也涉及同一路径：它记的正是本步改完后的内容（只要中间
+// 没被别的步骤再改——下一处涉及该文件时才会更新快照，所以这个「下一个」要
+// 一路往后找，不能只看紧邻的那一条）。都找不到就说明这是最后一次改它，
+// 此时当前磁盘文件就是改后状态。
+func checkpointAfterState(convID string, list []db.AICheckpoint, idx int, f db.AICheckpointFile) string {
+	for j := idx - 1; j >= 0; j-- {
+		for _, nf := range checkpointFilesOf(list[j].Files) {
+			if nf.Path == f.Path {
+				return readCheckpointSnapshot(convID, list[j].ID, nf)
+			}
+		}
+	}
+	// 没有后续快照：读当前磁盘。文件可能已被用户删掉——那也是「改后」的一种。
+	data, err := os.ReadFile(f.Path)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+// clipCheckpointText 取原文的前 aiCheckpointDiffMaxRune 个字，超长加省略标记。
+func clipCheckpointText(s string) string {
+	r := []rune(s)
+	if len(r) <= aiCheckpointDiffMaxRune {
+		return s
+	}
+	return string(r[:aiCheckpointDiffMaxRune]) + "\n…（原文已截断，仅展示前 " + fmt.Sprint(aiCheckpointDiffMaxRune) + " 字）"
+}
+
 // AIListCheckpoints 列出会话的回滚点（最近的在前）。
 func (a *AIService) AIListCheckpoints(convID string) *services.ApiResult {
 	if r := a.dbOK(); r != nil {

@@ -22,6 +22,7 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -187,6 +188,12 @@ func aiApprovalGrantScope(grantKey string) string {
 type approvalDecision struct {
 	Allow    bool
 	Remember bool
+	// SkipEdits 多 hunk 编辑（file_patch）被用户勾掉的块序号（0 起）。
+	//
+	// 只有 Allow=true 时有意义：allow 但排除一部分 = 「这些改动可以，那些不要」。
+	// await 收到后在 args 里就地剔除被排除的 edits——审批发生在工具执行之前，
+	// 此时 handler 还没读 args，就地修改是安全的。
+	SkipEdits []int
 }
 
 // pendingApproval 一条正在等确认的调用。
@@ -392,6 +399,7 @@ func (g *approvalGate) await(ctx context.Context, callID, name string, level int
 		"levelName":    aiApprovalLevelName(level),
 		"args":         aiApprovalArgsBrief(name, args),
 		"riskNote":     riskNote,
+		"hunks":        aiApprovalHunks(args),
 		"rememberable": rememberable,
 		"grantScope":   aiApprovalGrantScope(grantKey),
 		"timeout":      int(aiApprovalTimeout.Seconds()),
@@ -426,6 +434,16 @@ func (g *approvalGate) await(ctx context.Context, callID, name string, level int
 				}
 				return false, "用户拒绝了这次操作"
 			}
+			// 逐 hunk 排除（file_patch 审批卡的勾选）：只放行用户留下的那些。
+			// 修改必须发生在 handler 执行之前——此刻正处在审批返回点，Resolve
+			// 拿同一个 args 引用调工具，剔除后的列表就是工具实际执行的编辑。
+			// 全部被剔除时没有可执行的内容，按拒绝处理。
+			if len(d.SkipEdits) > 0 {
+				if _, ok := applySkipEdits(args, d.SkipEdits); !ok {
+					g.record(callID, name, db.AIDecisionDeny, false)
+					return false, "用户拒绝了这次操作的全部编辑，没有可执行的内容"
+				}
+			}
 			remember := d.Remember && rememberable
 			if remember {
 				g.pMu.Lock()
@@ -446,10 +464,13 @@ func (g *approvalGate) await(ctx context.Context, callID, name string, level int
 // 升级前就开着的窗口只会回传模型的 callID。两种都要认——先按审批键查，查不到
 // 再按模型 callID 兜底扫一遍（重复 id 时取第一条，尽力而为；新前端不会走这条）。
 //
+// skipEdits 是逐 hunk 审批勾掉的编辑序号（file_patch），只有 allow=true 时有意义；
+// 旧前端不传这个参数，行为与原先完全一致。
+//
 // 返回「这个 id 是否真的有人在等」：前端卡片可能比 gate 晚一步消失
 // （会话已结束、用户已点停止），此时静默丢弃比报错好——报错只会让前端弹一个
 // 用户无从解释的红框。
-func (g *approvalGate) decide(id string, allow, remember bool) bool {
+func (g *approvalGate) decide(id string, allow, remember bool, skipEdits []int) bool {
 	if id == "" {
 		return false
 	}
@@ -469,7 +490,7 @@ func (g *approvalGate) decide(id string, allow, remember bool) bool {
 		return false
 	}
 	select {
-	case pa.ch <- approvalDecision{Allow: allow, Remember: remember}:
+	case pa.ch <- approvalDecision{Allow: allow, Remember: remember, SkipEdits: skipEdits}:
 		return true
 	default:
 		// 缓冲已满 = 已经有人点过（连点两下），后一次丢掉。
@@ -523,9 +544,14 @@ func (a *AIService) gateFor(convID string) *approvalGate {
 // decision 只认 "allow" / "deny"，不把前端字符串直接转 bool：拼错一个字母会被
 // 当成 false（拒绝），而那种 bug 表现为「点了允许但什么也没发生」，极难查。
 //
+// skipEdits 是逐 hunk 审批（file_patch 审批卡勾选区）勾掉的编辑序号 JSON 数组，
+// 如 "[0,2]"。空串 / 非法 JSON 一律按「没有排除」处理——安全开关解析失败时往
+// 「无排除」倒等于整卡放行，方向是对的：勾选区是用户主动展开的附加粒度，
+// 不是默认防线。
+//
 // 与其它 bound 方法一样返回 *services.ApiResult：全包唯一一个返回裸 error 的
 // 方法不该破坏契约——bindings 会据此生成统一的解包签名，前端调用方式才一致。
-func (a *AIService) AIApproveToolCall(convID, callID, decision string, remember bool) *services.ApiResult {
+func (a *AIService) AIApproveToolCall(convID, callID, decision string, remember bool, skipEdits string) *services.ApiResult {
 	callID = strings.TrimSpace(callID)
 	if callID == "" {
 		return services.FailMsg("缺少 callId")
@@ -539,6 +565,14 @@ func (a *AIService) AIApproveToolCall(convID, callID, decision string, remember 
 	default:
 		return services.FailMsg(fmt.Sprintf("未知决定 %q（只接受 allow / deny）", decision))
 	}
+	var skip []int
+	if s := strings.TrimSpace(skipEdits); s != "" && s != "[]" {
+		if err := json.Unmarshal([]byte(s), &skip); err != nil {
+			// 解析失败按「没有排除」处理（见上方注释），但要留日志——
+			// 前后端的序号口径对不上时，这里通常是唯一的线索。
+			logger.W("[ai-approval] skipEdits 解析失败（按无排除处理）: %v", err)
+		}
+	}
 
 	g := a.gateFor(strings.TrimSpace(convID))
 	if g == nil {
@@ -547,7 +581,7 @@ func (a *AIService) AIApproveToolCall(convID, callID, decision string, remember 
 		logger.W("[ai-approval] 会话没有待审批的调用 conv=%s call=%s", convID, callID)
 		return services.Ok(nil)
 	}
-	if !g.decide(callID, allow, remember) {
+	if !g.decide(callID, allow, remember, skip) {
 		logger.W("[ai-approval] 没有在等这个调用 conv=%s call=%s（可能已超时或已停止）", convID, callID)
 	}
 	return services.Ok(nil)
@@ -611,4 +645,61 @@ func aiApprovalRiskNote(name string, level int, args map[string]any) string {
 // 反应是「换个说法再调一次同一个工具」，而用户看到的是同一个弹窗又来一遍。
 func aiApprovalRejectText(name, note string) string {
 	return fmt.Sprintf("未执行 %s：%s。不要重复调用同一工具——请改用不需要该权限的做法，或直接告诉用户需要他手动完成这一步。", name, note)
+}
+
+// ---- 多 hunk 编辑的逐块审批（file_patch）----
+//
+// file_patch 一次调用最多带 10 处编辑；整卡「允许/拒绝」的粒度太粗——用户只想
+// 落其中 3 处时，要么全部执行、要么全部重来。审批事件的 hunks 字段把每处编辑
+// 摘出来给审批卡分块勾选，放行时被勾掉的序号经 SkipEdits 传回，await 在 args
+// 里就地剔除（Resolve 拿同一个 map 调 handler，工具只执行剩下的编辑）。
+
+// aiApprovalHunks 逐块展示用的编辑摘要。单处编辑不值得分块（整卡就是那一处），
+// 返回 nil 时前端不渲染勾选区，行为退化为普通的整卡审批。
+func aiApprovalHunks(args map[string]any) []map[string]any {
+	raw, ok := args["edits"].([]any)
+	if !ok || len(raw) < 2 {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(raw))
+	for i, e := range raw {
+		m, ok := e.(map[string]any)
+		if !ok {
+			continue
+		}
+		// old_string 是用户判断「这是改哪一处」的主要依据；替换文本在这里反而
+		// 噪音更大，勾选区只给目标文件 + 被替换内容的开头。
+		out = append(out, map[string]any{
+			"index": i,
+			"path":  mcpsrv.Arg(m, "path"),
+			"brief": mcpsrv.TruncateRunes(strings.TrimSpace(mcpsrv.Arg(m, "old_string")), 80),
+		})
+	}
+	return out
+}
+
+// applySkipEdits 从 args["edits"] 里剔除 skip 集合中的序号（就地生效）。
+// 返回剩余条数与「是否还有剩余」：全部被剔除时审批按拒绝处理。
+func applySkipEdits(args map[string]any, skip []int) (int, bool) {
+	raw, ok := args["edits"].([]any)
+	if !ok || len(raw) == 0 {
+		return 0, false
+	}
+	drop := make(map[int]bool, len(skip))
+	for _, i := range skip {
+		if i >= 0 && i < len(raw) {
+			drop[i] = true
+		}
+	}
+	kept := make([]any, 0, len(raw))
+	for i, e := range raw {
+		if !drop[i] {
+			kept = append(kept, e)
+		}
+	}
+	if len(kept) == 0 {
+		return 0, false
+	}
+	args["edits"] = kept
+	return len(kept), true
 }

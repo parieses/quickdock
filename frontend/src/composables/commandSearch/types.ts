@@ -15,6 +15,8 @@ export type ResultType =
   | 'repo'
   // SSH 主机：回车打开（或唤回）SSH 独立终端并直接连上这台
   | 'ssh'
+  // AI 兜底：任何输入都能交给 AI 处理（面板检索的保底项，恒在列表最后）
+  | 'ai-ask'
 
 export interface SearchResult {
   type: ResultType
@@ -73,6 +75,9 @@ export interface SearchResult {
   repoPath?: string
   // SSH 主机命中：hostId 交给后端 OpenSshHost 打开终端并连接
   sshHostId?: string
+  // AI 兜底命中：真正要交给 AI 的原文（与 label 一致，单独存是为了 label
+  // 被「命令标题: 输入」这类截断逻辑改写时原文不受影响）
+  aiAskText?: string
 }
 
 // 场景 / 集合的检索项：只留匹配与定位需要的字段。matcher 是纯函数，不该拖进

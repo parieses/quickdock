@@ -6,8 +6,8 @@
 // 页面状态无关，留在 5000 行文件里既难找也难测。
 import type { Component } from 'vue'
 import {
-  Bell, Bot, Bug, Clock, FilePlus, FileSearch, FileText, FolderTree, GitBranch, Globe,
-  LayoutList, Link as LinkIcon, ListChecks, Network, PackagePlus, PenLine, Play, Plus, Search, Square,
+  Bell, Bot, Braces, Bug, Camera, Clock, FilePlus, FileSearch, FileText, FolderTree, GitBranch, Globe, HelpCircle,
+  LayoutList, Link as LinkIcon, ListChecks, MousePointerClick, Network, PackagePlus, PenLine, Play, Plus, Search, Square,
   Terminal, Wrench,
 } from '@lucide/vue'
 import type { AIArtifact, AIMessage, AIRuleFile, AISource, AIToolCall } from '../types/ai'
@@ -203,9 +203,9 @@ export function hostOf(url: string): string {
 }
 
 const TOOL_ICON: Record<string, Component> = {
-  file_edit: PenLine, file_write: FilePlus, file_read: FileText, file_search: FileSearch, file_find: FileSearch, file_grep: FileSearch,
+  file_edit: PenLine, file_write: FilePlus, file_read: FileText, file_search: FileSearch, file_find: FileSearch, file_grep: FileSearch, code_symbols: Braces,
   dir_list: FolderTree, git_status: GitBranch, git_diff: GitBranch,
-  web_fetch: Globe, web_links: LinkIcon, web_head: Globe,
+  web_fetch: Globe, web_links: LinkIcon, web_head: Globe, web_search: Search,
   run_command: Terminal, check_workdir: FolderTree,
   // 派活：树状分叉的图示比扳手更能说明「这里分出去了几路子任务」。
   spawn_agent: Network,
@@ -223,6 +223,15 @@ const TOOL_ICON: Record<string, Component> = {
   note_search: FileText, note_create: FileText,
   clipboard_list: LayoutList, clipboard_search: Search,
   robot_notify: Bell, app_info: Bot, diag_run: Bug,
+  // 屏幕操作：截图用相机、窗口列表用布局、点击/输入/按键/滚动用鼠标，
+  // 一眼能看出这一步在动用户的屏幕。
+  screen_capture: Camera, window_list: LayoutList,
+  computer_click: MousePointerClick, computer_type: PenLine, computer_key: Terminal, computer_scroll: MousePointerClick,
+  // 浏览器自动化：打开/读内容用地球，截图用相机，执行 JS 用终端，关闭用方块。
+  browser_open: Globe, browser_content: FileText, browser_screenshot: Camera,
+  browser_eval: Terminal, browser_close: Square,
+  // 澄清卡：有自己的专属卡片，图标/动词只在摘要等场景兜底用。
+  clarify: HelpCircle,
 }
 
 // toolIcon 按工具名挑图标；未登记的新工具按名字前缀兜底，
@@ -244,9 +253,9 @@ export function toolIcon(name: string): Component {
 
 const TOOL_VERB: Record<string, string> = {
   file_edit: 'aiToolVerbEdit', file_write: 'aiToolVerbWrite', file_read: 'aiToolVerbRead', file_search: 'aiToolVerbSearch',
-  file_grep: 'aiToolVerbSearch', file_find: 'aiToolVerbSearch', dir_list: 'aiToolVerbList',
+  file_grep: 'aiToolVerbSearch', file_find: 'aiToolVerbSearch', dir_list: 'aiToolVerbList', code_symbols: 'aiToolVerbSymbols',
   git_status: 'aiToolVerbGitStatus', git_diff: 'aiToolVerbGitDiff',
-  web_fetch: 'aiToolVerbFetch', web_links: 'aiToolVerbLinks', web_head: 'aiToolVerbHead',
+  web_fetch: 'aiToolVerbFetch', web_links: 'aiToolVerbLinks', web_head: 'aiToolVerbHead', web_search: 'aiToolVerbSearch',
   run_command: 'aiToolVerbRun', check_workdir: 'aiToolVerbProbe',
   spawn_agent: 'aiToolVerbSpawn',
   plugin_execute: 'aiToolVerbPlugin', plugin_open: 'aiToolVerbOpen', plugin_list: 'aiToolVerbList',
@@ -263,9 +272,16 @@ const TOOL_VERB: Record<string, string> = {
   note_search: 'aiToolVerbSearch', note_create: 'aiToolVerbAdd',
   clipboard_list: 'aiToolVerbQuery', clipboard_search: 'aiToolVerbSearch',
   robot_notify: 'aiToolVerbNotify', app_info: 'aiToolVerbQuery', diag_run: 'aiToolVerbCheck',
+  // 屏幕操作
+  screen_capture: 'aiToolVerbCapture', window_list: 'aiToolVerbList',
+  computer_click: 'aiToolVerbClick', computer_type: 'aiToolVerbInputText', computer_key: 'aiToolVerbKeyPress', computer_scroll: 'aiToolVerbScroll',
+  // 浏览器自动化
+  browser_open: 'aiToolVerbFetch', browser_content: 'aiToolVerbRead', browser_screenshot: 'aiToolVerbCapture',
+  browser_eval: 'aiToolVerbRun', browser_close: 'aiToolVerbStop',
   // 编排清单是运行轨迹里最常见的一步：没映射的话二十多个步骤全写「调用」，
   // 等于什么都没说。plan（事件）与 plan_update（工具）在下面各自有中文名。
   plan_update: 'aiToolVerbPlan',
+  clarify: 'aiToolVerbClarify',
 }
 
 // toolVerb 按工具名前缀兜底：新工具没登记时至少能看出它是读、改、跑还是查。

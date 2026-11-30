@@ -2084,7 +2084,8 @@ onUnmounted(() => {
 .focus-dur-wrap { position: relative; }
 .focus-dur-trigger {
   display: inline-flex; align-items: center; gap: var(--space-2);
-  height: 26px; padding: 0 var(--space-3);
+  /* 28px：与同排 .qd-btn（回到今天 / 新建）一致，26px 是页头里的孤例 */
+  height: 28px; padding: 0 var(--space-3);
   border: 1px solid var(--color-border); background: var(--color-bg-tertiary);
   color: var(--color-text-secondary); border-radius: var(--radius-sm);
   font-size: var(--text-xs); font-family: inherit; cursor: pointer;

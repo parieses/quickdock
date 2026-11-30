@@ -11,6 +11,7 @@ package aitools
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -25,7 +26,17 @@ import (
 	"golang.org/x/net/html/charset"
 
 	mcpsrv "quickdock/internal/mcp"
+	"quickdock/internal/websearch"
 )
+
+// webTargetlessQuery 取 query 参数（web_search 用，与 webTarget 的 url 参数区分）。
+func webTargetlessQuery(args map[string]any) (string, error) {
+	q := strings.TrimSpace(mcpsrv.Arg(args, "query"))
+	if q == "" {
+		return "", errors.New("缺少参数 query（搜索关键词）")
+	}
+	return q, nil
+}
 
 const (
 	// webFetchTimeout 单次抓取的总超时。
@@ -77,7 +88,40 @@ func registerWeb(_ Deps) {
 		return normalizeWebURL(raw)
 	}
 
-	r.add(func(_ Deps, args map[string]any) (any, error) {
+	r.addCtx(func(ctx context.Context, _ Deps, args map[string]any) (any, error) {
+		query, err := webTargetlessQuery(args)
+		if err != nil {
+			return nil, err
+		}
+		count := mcpsrv.ArgInt(args, "count", 10)
+		if count <= 0 {
+			count = 10
+		}
+		if count > 20 {
+			count = 20
+		}
+		results, err := websearch.Search(ctx, query, count)
+		if err != nil {
+			// 断网与反爬两种失败对模型的指引完全不同，这里拼业务文案。
+			return nil, fmt.Errorf("搜索失败：%v", err)
+		}
+		return map[string]any{
+			"query":   query,
+			"count":   len(results),
+			"results": results,
+			"tip":     "用 web_fetch 读感兴趣的来源正文；引用时给出处链接，不要凭摘要下结论",
+		}, nil
+	}, mcpsrv.LevelRead, "web_search",
+		"网页搜索：按关键词搜，返回标题、链接与摘要列表（默认 10 条，上限 20）。"+
+			"找资料的第一步——先搜出来源，再用 web_fetch 读正文；两者配合，不要凭印象编造来源。"+
+			"引用搜索结果时给出处链接；摘要只是预览，结论以正文为准",
+		[]string{"query"},
+		map[string]any{
+			"query": str("搜索关键词。要找特定站点的内容可以加 site: 前缀（如 site:golang.org io.Reader）"),
+			"count": intp("返回条数，默认 10，上限 20"),
+		})
+
+	r.addCtx(func(ctx context.Context, _ Deps, args map[string]any) (any, error) {
 		target, err := webTarget(args)
 		if err != nil {
 			return nil, err
@@ -89,7 +133,7 @@ func registerWeb(_ Deps) {
 		if maxChars > webFetchMaxChars {
 			maxChars = webFetchMaxChars
 		}
-		return fetchWebPage(target, mcpsrv.ArgInt(args, "offset", 0), maxChars)
+		return fetchWebPage(ctx, target, mcpsrv.ArgInt(args, "offset", 0), maxChars)
 	}, mcpsrv.LevelRead, "web_fetch",
 		"抓取一个网页并返回可读正文（标题 + 去掉脚本/导航后的文字）。可抓公网文档、报错页、博客，"+
 			"也可抓本机开发服务（http://127.0.0.1:端口）。只支持 http/https。"+
@@ -101,7 +145,7 @@ func registerWeb(_ Deps) {
 			"offset":   intp("从第几个字符开始返回，默认 0。续读时传上一次返回的 nextOffset"),
 		})
 
-	r.add(func(_ Deps, args map[string]any) (any, error) {
+	r.addCtx(func(ctx context.Context, _ Deps, args map[string]any) (any, error) {
 		target, err := webTarget(args)
 		if err != nil {
 			return nil, err
@@ -113,7 +157,7 @@ func registerWeb(_ Deps) {
 		if limit > webLinksMax {
 			limit = webLinksMax
 		}
-		return webLinks(target, limit, mcpsrv.ArgBool(args, "sameHost"))
+		return webLinks(ctx, target, limit, mcpsrv.ArgBool(args, "sameHost"))
 	}, mcpsrv.LevelRead, "web_links",
 		"抽出一个网页里的链接列表（锚文本 + 绝对 URL），用来找目录、翻页、看某页引用了哪些资源。"+
 			"web_fetch 返回的是纯文字正文，链接会被去掉，所以需要导航时必须用这个工具",
@@ -124,12 +168,12 @@ func registerWeb(_ Deps) {
 			"sameHost": boolp("可选。只保留与页面同域名的链接（找站内目录时有用），默认 false"),
 		})
 
-	r.add(func(_ Deps, args map[string]any) (any, error) {
+	r.addCtx(func(ctx context.Context, _ Deps, args map[string]any) (any, error) {
 		target, err := webTarget(args)
 		if err != nil {
 			return nil, err
 		}
-		return webHead(target)
+		return webHead(ctx, target)
 	}, mcpsrv.LevelRead, "web_head",
 		"只取一个网址的响应头，不下载正文：状态码、全部响应头（跳过 Set-Cookie）、重定向后的最终地址，"+
 			"HTTPS 站点还会返回证书的颁发者、到期时间与剩余天数。用来判断链接是否失效、看服务返回什么头、查证书快过期了没",
@@ -233,7 +277,10 @@ func newWebClient() *http.Client {
 
 // fetchWebDoc 发一次请求并把响应读进内存（有上限）。
 // method 传 HEAD 时不会读 body，只为了拿头与证书。
-func fetchWebDoc(target, method string) (*webDoc, error) {
+//
+// 带 ctx：用户点停止 / 工具超时时请求跟着断——web_* 是仅有的几个长活只读工具
+// （15s 客户端超时 + 慢站），不接 ctx 就意味着「停了还在后台下载」。
+func fetchWebDoc(ctx context.Context, target, method string) (*webDoc, error) {
 	parsed, err := url.Parse(target)
 	if err != nil {
 		return nil, err
@@ -241,7 +288,7 @@ func fetchWebDoc(target, method string) (*webDoc, error) {
 	if err := checkFetchHost(parsed.Hostname()); err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequest(method, target, nil)
+	req, err := http.NewRequestWithContext(ctx, method, target, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -301,8 +348,8 @@ func docHTML(d *webDoc) (*html.Node, error) {
 //
 // offset 是字符偏移（不是行、不是字节）：截断后要续读，模型只能拿到上一次
 // 返回的字数，按字符续最直观。传 0 就是从开头。
-func fetchWebPage(target string, offset, maxChars int) (any, error) {
-	d, err := fetchWebDoc(target, http.MethodGet)
+func fetchWebPage(ctx context.Context, target string, offset, maxChars int) (any, error) {
+	d, err := fetchWebDoc(ctx, target, http.MethodGet)
 	if err != nil {
 		return nil, err
 	}
@@ -353,8 +400,8 @@ func fetchWebPage(target string, offset, maxChars int) (any, error) {
 //
 // 存在的理由：正文字段把 <a> 压成了纯文字，模型拿到的段落里没有任何 URL——
 // 于是「顺着目录找子页面」「翻页」这类操作在 web_fetch 上根本无法完成。
-func webLinks(target string, maxLinks int, sameHost bool) (any, error) {
-	d, err := fetchWebDoc(target, http.MethodGet)
+func webLinks(ctx context.Context, target string, maxLinks int, sameHost bool) (any, error) {
+	d, err := fetchWebDoc(ctx, target, http.MethodGet)
 	if err != nil {
 		return nil, err
 	}
@@ -415,8 +462,8 @@ func webLinks(target string, maxLinks int, sameHost bool) (any, error) {
 //
 // 用途：判断一个链接是不是死了（状态码/重定向链）、看服务返回了什么头、
 // 查 HTTPS 证书还剩几天。这些信息 web_fetch 拿不到——它返回的是抽过的正文。
-func webHead(target string) (any, error) {
-	d, err := fetchWebDoc(target, http.MethodHead)
+func webHead(ctx context.Context, target string) (any, error) {
+	d, err := fetchWebDoc(ctx, target, http.MethodHead)
 	if err != nil {
 		return nil, err
 	}

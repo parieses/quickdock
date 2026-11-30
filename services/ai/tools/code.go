@@ -147,6 +147,45 @@ func registerCode(d Deps) {
 		// 命令族是同一层的抽象。
 		withGrantKey(fileDirGrantKey))
 
+	// file_patch：多 hunk / 多文件一次改完（对标 Claude Code 的 Edit 批量）。
+	// 解决的是往返成本：跨 3 个文件改 5 处，file_edit 要 5 次调用 + 5 张审批卡；
+	// 这里一次调用、一张卡，且**原子性**——任何一处 old_string 校验失败，
+	// 一个字节都不落盘（先全部在校验阶段算好新内容，最后统一写）。
+	r.addCtx(filePatch, mcpsrv.LevelWrite, "file_patch",
+		"在多个文件里做多处精确替换（每次调用最多 10 处）。"+
+			"每条 edit 的 old_string 必须在目标文件里唯一出现（多处传 replace_all=true），校验规则与 file_edit 相同。"+
+			"**原子性**：任何一条替换校验失败，全部不落盘；返回逐条的行号与增删行数。"+
+			"单处简单替换用 file_edit 更直接，多处联动改动（改接口签名、批量换配置键）用这个",
+		[]string{"edits"},
+		map[string]any{
+			"edits": map[string]any{
+				"type":        "array",
+				"items":       map[string]any{"type": "object"},
+				"description": "编辑列表，每项 {path, old_string, new_string, replace_all?}。语义与 file_edit 的同名参数完全一致",
+			},
+		},
+		withGrantKey(filePatchGrantKey),
+		withRiskNote(func(args map[string]any) string {
+			return "会一次改动多个文件。任何一处替换校验失败都会整体放弃（不落盘）；写入按文件逐个进行，中途失败时已写入的文件不自动回滚（有快照可恢复）。"
+		}),
+		withArgBrief(func(args map[string]any) string {
+			edits := patchEditList(args)
+			if len(edits) == 0 {
+				return ""
+			}
+			paths := make([]string, 0, len(edits))
+			seen := map[string]bool{}
+			for _, e := range edits {
+				p := filepath.Base(filepath.Clean(mcpsrv.Arg(e, "path")))
+				if !seen[p] {
+					seen[p] = true
+					paths = append(paths, p)
+				}
+			}
+			brief := fmt.Sprintf("%d 处编辑，涉及 %s", len(edits), strings.Join(paths, "、"))
+			return mcpsrv.TruncateRunes(brief, 120)
+		}))
+
 	r.addCtx(fileWrite, mcpsrv.LevelWrite, "file_write",
 		"创建新文件并写入完整内容——**新建文件一律用它**。"+
 			"不要在 run_command 里用 echo / Set-Content / node -e 造文件：引号、换行、编码都容易出错，"+
@@ -329,6 +368,230 @@ func fileEdit(ctx context.Context, d Deps, args map[string]any) (any, error) {
 		"tip":          "改动已落盘。要继续改同一文件请重新 file_read（行号可能已变）；确认整体改动用 git_diff",
 	}
 	attachHooks(res, d, mcpsrv.Cwd(args), "afterEdit", map[string]string{"file": path})
+	return res, nil
+}
+
+// -------- file_patch --------
+
+// filePatchMaxEdits 单次 file_patch 的编辑条数上限。
+// 校验是纯内存操作，10 条更多是防模型一次甩几十处改动让人没法审。
+const filePatchMaxEdits = 10
+
+// patchEditList 取 edits 数组（每个元素是对象）。
+func patchEditList(args map[string]any) []map[string]any {
+	raw, ok := args["edits"].([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(raw))
+	for _, item := range raw {
+		if m, ok := item.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// filePatchGrantKey file_patch 的审批记忆粒度：所有编辑落在同一个目录时记住
+// 那个目录；跨目录不给「以后都允许」——「以后都允许动 5 个不相干目录」的
+// 授权面太大，不值得为省一次点击开放。
+func filePatchGrantKey(args map[string]any) (string, bool) {
+	edits := patchEditList(args)
+	if len(edits) == 0 {
+		return "", false
+	}
+	dirs := map[string]bool{}
+	var first string
+	for _, e := range edits {
+		p := strings.TrimSpace(mcpsrv.Arg(e, "path"))
+		if p == "" {
+			return "", false
+		}
+		if abs, err := filepath.Abs(p); err == nil {
+			p = abs
+		}
+		dir := filepath.Dir(filepath.Clean(p))
+		dirs[dir] = true
+		if first == "" {
+			first = dir
+		}
+	}
+	if len(dirs) != 1 {
+		return "", false
+	}
+	return "path:" + first, true
+}
+
+// filePatch 多 hunk / 多文件原子替换。
+//
+// 两个阶段：
+//  1. 校验阶段：逐条读文件、查 old_string 唯一命中、在内存里算好新内容——
+//     任何一条失败立刻整体返回错误，此时一个字节都没落盘；
+//  2. 写入阶段：mtime 二次校验 + 快照 + 原子写，按文件逐个落盘。
+//     写入阶段中途失败（磁盘满等）已写入的文件不会自动回滚——有快照兜底，
+//     且错误信息里写明哪些文件已经写进去了，模型与用户都不用猜。
+func filePatch(ctx context.Context, d Deps, args map[string]any) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	edits := patchEditList(args)
+	if len(edits) == 0 {
+		return nil, errors.New("缺少必填参数 edits（{path, old_string, new_string} 对象的数组）")
+	}
+	if len(edits) > filePatchMaxEdits {
+		return nil, fmt.Errorf("一次最多 %d 处编辑（收到 %d）；更多请拆成多次 file_patch", filePatchMaxEdits, len(edits))
+	}
+
+	type pendingFile struct {
+		abs     string
+		mode    os.FileMode
+		mtime   time.Time
+		orig    string
+		content string
+	}
+	pending := map[string]*pendingFile{}
+	var order []string
+	results := make([]map[string]any, 0, len(edits))
+
+	for i, e := range edits {
+		label := fmt.Sprintf("edits[%d]", i)
+		abs, err := fsguard.ResolveWrite(d.db(), mcpsrv.PathArg(e, "path"), mcpsrv.Cwd(args))
+		if err != nil {
+			return nil, fmt.Errorf("%s：%v（未写入任何文件）", label, err)
+		}
+		oldStr := mcpsrv.Arg(e, "old_string")
+		if oldStr == "" {
+			return nil, fmt.Errorf("%s %s：old_string 为空（要删除内容请给它非空原文，new_string 传空串）", label, abs)
+		}
+		rawNew, hasNew := e["new_string"]
+		if !hasNew {
+			return nil, fmt.Errorf("%s %s：缺少 new_string；删除内容请显式传空字符串", label, abs)
+		}
+		newStr, _ := rawNew.(string)
+		if oldStr == newStr {
+			return nil, fmt.Errorf("%s %s：old_string 与 new_string 相同，没有改动", label, abs)
+		}
+		if len([]rune(oldStr)) > fileEditMaxRunes || len([]rune(newStr)) > fileEditMaxRunes {
+			return nil, fmt.Errorf("%s %s：单处替换的新旧文本超过 %d 字符，请拆成多次", label, abs, fileEditMaxRunes)
+		}
+
+		pf, loaded := pending[abs]
+		if !loaded {
+			info, serr := os.Stat(abs)
+			if serr != nil {
+				return nil, fmt.Errorf("%s：无法访问 %s：%v（未写入任何文件）", label, abs, serr)
+			}
+			if info.IsDir() {
+				return nil, fmt.Errorf("%s：%s 是目录，不是文件", label, abs)
+			}
+			if info.Size() > fileEditMaxBytes {
+				return nil, fmt.Errorf("%s：%s 有 %d 字节，超过上限；请用 file_edit 单独处理", label, abs, info.Size())
+			}
+			if err := guardWritableFile(abs); err != nil {
+				return nil, fmt.Errorf("%s：%v（未写入任何文件）", label, err)
+			}
+			data, rerr := os.ReadFile(abs)
+			if rerr != nil {
+				return nil, fmt.Errorf("%s：读取 %s 失败：%v（未写入任何文件）", label, abs, rerr)
+			}
+			pf = &pendingFile{abs: abs, mode: info.Mode(), mtime: info.ModTime(), orig: string(data), content: string(data)}
+			pending[abs] = pf
+			order = append(order, abs)
+		}
+
+		count := strings.Count(pf.content, oldStr)
+		if count == 0 {
+			return nil, fmt.Errorf("%s %s：没找到要替换的内容。%s（未写入任何文件）",
+				label, abs, suggestSimilarBlock(pf.content, oldStr))
+		}
+		replaceAll := mcpsrv.ArgBool(e, "replace_all")
+		if count > 1 && !replaceAll {
+			return nil, fmt.Errorf("%s %s：old_string 出现 %d 次（%s）。请扩大上下文保证唯一，或传 replace_all=true；未写入任何文件",
+				label, abs, count, locateOccurrences(pf.content, oldStr, 5))
+		}
+		idx := strings.Index(pf.content, oldStr)
+		startLine := 1 + strings.Count(pf.content[:idx], "\n")
+		if replaceAll {
+			pf.content = strings.ReplaceAll(pf.content, oldStr, newStr)
+		} else {
+			pf.content = pf.content[:idx] + newStr + pf.content[idx+len(oldStr):]
+		}
+		removed := strings.Count(oldStr, "\n") + 1
+		added := strings.Count(newStr, "\n") + 1
+		if newStr == "" {
+			added = 0
+		}
+		results = append(results, map[string]any{
+			"edit":         i + 1,
+			"path":         abs,
+			"startLine":    startLine,
+			"removedLines": removed,
+			"addedLines":   added,
+			"occurrences":  count,
+			"replacedAll":  replaceAll,
+		})
+	}
+
+	// 校验全部通过。写盘前二次校验 mtime：从读到写之间用户可能在编辑器里保存过。
+	for _, abs := range order {
+		pf := pending[abs]
+		if cur, err := os.Stat(abs); err == nil && !cur.ModTime().Equal(pf.mtime) {
+			return nil, fmt.Errorf("%s 在读取后被外部修改过（可能用户正在编辑器里改），为避免覆盖别人的改动，本次未写入任何文件；请重新 file_read 后再改", abs)
+		}
+	}
+
+	// 逐文件：快照 → 原子写。中途失败的代价（部分文件已写入）在 RiskNote 里写明，
+	// 错误信息里也要列出已写入的文件。
+	var written []string
+	var diffs []string
+	totalAdded, totalRemoved := 0, 0
+	for _, abs := range order {
+		pf := pending[abs]
+		if err := snapshotBeforeWrite(ctx, "file_patch", abs); err != nil {
+			return nil, err
+		}
+		if err := writeFileAtomic(abs, []byte(pf.content), pf.mode); err != nil {
+			if len(written) > 0 {
+				return nil, fmt.Errorf("写入 %s 失败：%v。已写入的文件（有快照可恢复）：%s",
+					abs, err, strings.Join(written, "、"))
+			}
+			return nil, fmt.Errorf("写入 %s 失败：%v", abs, err)
+		}
+		written = append(written, abs)
+		logger.I("[mcp] file_patch %s", abs)
+		// 每个文件的 unified diff 带文件头后聚合：审批卡上「改了什么」的完整依据，
+		// 与 file_edit 的单文件 diff 同一消费路径（takeToolDiff 摘走，不回给模型）。
+		if diffText, added, removed := unifiedDiff(pf.orig, pf.content); diffText != "" {
+			diffs = append(diffs, "--- "+abs+"\n"+diffText)
+			totalAdded += added
+			totalRemoved += removed
+		}
+	}
+
+	// afterEdit 钩子按文件逐个触发：一次批量改动在用户眼里就是 N 次「编辑完成」。
+	// 多个文件的钩子输出合并进同一个 hooks 字段（先后用换行分隔）。
+	var hookNotes []string
+	for _, abs := range order {
+		if note := runAIHooks(d, mcpsrv.Cwd(args), "afterEdit", map[string]string{"file": abs}); note != "" {
+			hookNotes = append(hookNotes, note)
+		}
+	}
+
+	res := map[string]any{
+		"ok":           true,
+		"files":        len(order),
+		"edits":        results,
+		"paths":        written,
+		"addedLines":   totalAdded,
+		"removedLines": totalRemoved,
+		"tip":          "改动已落盘。确认整体改动用 git_diff；继续改同一文件请先重新 file_read（行号可能已变）",
+	}
+	if len(diffs) > 0 {
+		res["diff"] = strings.Join(diffs, "\n")
+	}
+	if len(hookNotes) > 0 {
+		res["hooks"] = strings.Join(hookNotes, "\n")
+	}
 	return res, nil
 }
 

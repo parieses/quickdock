@@ -43,6 +43,7 @@ manifest 里的 `key` 字段把扩展 ID 固定为 `gcpejbdijdnnhpfahfaejkhikojh
 |---|---|
 | 点进任意登录框 | 输入框下方弹出该网站的密码条目，点一下即可填入（用户名 + 密码一起填） |
 | 点扩展图标 | 默认**只列当前网站关联的条目**；在搜索框里打字才跨站搜全库 |
+| QuickDock AI 浏览器工具 | **协作模式通道**：密码库开关开启时，扩展与 QuickDock 保持一条 WebSocket 长连接（`/ext/ws`），AI 的 browser_* 工具会优先驱动你正开着的浏览器（带登录态）；没连上时 QuickDock 自动落到独立无头浏览器。AI 的操作走和密码填充同一套审批流，详见 QuickDock 内的 AI 设置 |
 | 首次在某网站登录 | **默认直接存入密码库**，右下角闪一条「已存入」（设置里可关成先询问） |
 | 同一网站换账号登录 | **新建一条，不覆盖原来的** —— 账号按「域名 + 用户名」认，用户名不同就是两个账号。此时一定要你点一下确认才会存（避免用户名打错留下垃圾记录） |
 | 登录成功后页面跳走 | 新页面加载 1 秒后补弹保存提示 —— 提示不会跟着旧页面一起消失 |
@@ -62,9 +63,9 @@ manifest 里的 `key` 字段把扩展 ID 固定为 `gcpejbdijdnnhpfahfaejkhikojh
 ## 文件说明
 
 ```
-manifest.json       MV3 清单（key 固定扩展 ID、host_permissions 限 127.0.0.1）
-src/background.js   service worker：唯一持有 token、唯一发网络请求的地方
-src/content.js      表单识别 / 填充 / 页面内建议条 / 保存提示
+manifest.json       MV3 清单（key 固定扩展 ID；host_permissions：<all_urls> + 127.0.0.1）
+src/background.js   service worker：唯一持有 token、唯一发网络请求的地方；也是协作模式命令的分发器
+src/content.js      表单识别 / 填充 / 页面内建议条 / 保存提示；协作模式的页面执行器（读正文 / 执行 DOM 表达式）
 src/popup.*         点图标时的搜索与填充面板
 src/options.*       端口探测 + 密钥校验
 icons/              16/32/48/128 图标（由 build/appicon.png 缩放生成）
@@ -97,4 +98,5 @@ python browser-ext/pack.py --force   # 无条件重打
 - 与 QuickDock 的通信只走 `127.0.0.1`，且 QuickDock 侧会校验 `Origin: chrome-extension://...`
 - 待确认的登录密码会暂存在 `chrome.storage.session`（**仅内存、不落盘、浏览器关闭即失效**，3 分钟过期，只有 background 能读）。
   这不是缓存优化，是必须的：登录成功会让整页卸载，只在那一瞬发消息十有八九丢掉，用户会觉得「登录完了密码没进库」
-- 本扩展不申请 `cookies`、`webRequest`、`<all_urls>` 的读写权限，也不能读其他标签页内容
+- 本扩展不申请 `cookies`、`webRequest` 权限。
+- **协作模式的权限说明**：`tabs` + `<all_urls>` 是 AI 驱动浏览器所必需的（枚举/开关标签页、截可见区、往任意页面注入命令）。content script 的执行器只暴露「读正文」和「执行一段 DOM 表达式」，且跑在隔离世界——页面的 JS 运行时碰不到 AI 的代码，反之亦然；AI 侧每个写操作都要过审批卡。QuickDock 锁定时通道直接拒绝连接

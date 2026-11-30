@@ -58,7 +58,8 @@ export const pendingOpenScriptId = ref<string>('')
 // AI 页监听后开一条空白任务、把文本填进输入框等用户确认发送。
 // 与 pendingCreateTodo 同一套「写标志 → 目标页消费即清」口径：seq 让连续两次
 // 注入（哪怕文本相同）也生成新对象，消费方取走即清空，不会因保活重复注入。
-export const pendingAskText = ref<{ text: string; seq: number } | null>(null)
+// autoSend=true（命令面板兜底）时填完直接发送；缺省只预填。
+export const pendingAskText = ref<{ text: string; seq: number; autoSend?: boolean } | null>(null)
 
 // 页面内定位目标：总览卡片点的是「某个仓库 / 端口区块 / 某个常驻运行时」，
 // 落到目标页后还要停在那一条上，而不是回到该页默认的第一个。

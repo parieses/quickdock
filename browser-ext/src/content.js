@@ -968,6 +968,46 @@
       })
       return true
     }
+    // ---- 协作模式：QuickDock AI 经 WebSocket → service worker 转来的页面命令 ----
+    //
+    // 只做「页面这一层」的两件事：读正文、执行 DOM 表达式。开标签页/截图/
+    // 关标签页这些浏览器级操作在 service worker 里做（content script 没有
+    // chrome.tabs 权限）。刻意不给 eval 开页面主世界（main world）：隔离世界
+    // 里 DOM 照样摸得到，但页面的全局变量、事件钩子碰不到 AI 的代码，
+    // AI 的代码也污染不到页面的运行时——双向都少一条攻击面。
+
+    // QD_READ：取页面标题 / 地址 / 正文文本（给 AI 读内容用）。
+    if (msg?.type === 'QD_READ') {
+      const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim()
+      sendResponse({
+        ok: true,
+        title: document.title || '',
+        url: location.href || '',
+        text: norm(document.body?.innerText).slice(0, 40000),
+      })
+      return true
+    }
+    // QD_EVAL：在隔离世界执行一段 JS，返回 JSON 序列化结果。
+    // 用 Function 而不是 eval：表达式必须是「一个表达式」的语义更清晰，
+    // 也避免语句形式写出 while(true) 之类的常驻循环卡死消息通道。
+    if (msg?.type === 'QD_EVAL') {
+      try {
+        const fn = new Function(`return (${msg.expression})`)
+        const value = fn()
+        // 结构化克隆兜底：DOM 节点等不可序列化对象转成字符串描述，
+        // 而不是让消息通道的直接抛错。
+        let out
+        try {
+          out = JSON.parse(JSON.stringify(value ?? null))
+        } catch {
+          out = String(value)
+        }
+        sendResponse({ ok: true, type: typeof value, value: out })
+      } catch (e) {
+        sendResponse({ ok: false, error: e?.message || String(e) })
+      }
+      return true
+    }
     if (msg?.type !== 'FILL') return
     const fields = findPasswordFields()
     const pw = fields[0]

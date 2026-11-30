@@ -493,3 +493,30 @@ describe('Git 仓库检索', () => {
     expect(groupOf(runMatchOnly(ctx), 'repo')?.results.length).toBe(2)
   })
 })
+
+// AI 兜底：任何非空输入都有一条「交给 AI」的保底项，且恒排在所有分组之后；
+// calculator 的 stop 语义同样把兜底挡在门外（算出结果就不必再问 AI）。
+describe('AI 兜底', () => {
+  it('任何输入都产出 ai-ask 分组，label 就是原文，带 aiAskText', () => {
+    const ctx = makeCtx({ q: '随便一段话', qLC: '随便一段话' })
+    const g = groupOf(runMatchOnly(ctx), 'ai-ask')
+    expect(g?.results.length).toBe(1)
+    expect(g?.results[0].label).toBe('随便一段话')
+    expect(g?.results[0].aiAskText).toBe('随便一段话')
+    expect(g?.results[0].score).toBeLessThan(70) // 进不了「最佳匹配」
+  })
+
+  it('排序后 ai-ask 恒在最后（兜底不抢其它类别的位置）', () => {
+    const ctx = makeCtx({
+      q: 'note', qLC: 'note',
+      lc: { items: [{ item: { id: 'i1', name: 'Notepad', value: 'C:\\a.txt', type: '文件' } as any, nameLC: 'notepad', valueLC: 'c:\\a.txt' }], notes: [], apps: [], sys: [] },
+    })
+    const groups = runMatchOnly(ctx)
+    expect(groups[groups.length - 1].type).toBe('ai-ask')
+  })
+
+  it('calculator 命中即 stop，不再产生兜底分组', () => {
+    const ctx = makeCtx({ q: '=1+1', qLC: '=1+1' })
+    expect(groupOf(runMatchOnly(ctx), 'ai-ask')).toBeUndefined()
+  })
+})

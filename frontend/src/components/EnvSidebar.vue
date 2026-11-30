@@ -170,7 +170,14 @@ watch(() => props.selectedId, () => { void nextTick(revealActive) }, { immediate
 
 .cat-meta { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
 
-.cat-name { font-weight: 600; font-size: var(--text-md); }
+.cat-name {
+  font-weight: 600;
+  font-size: var(--text-md);
+  /* 长运行时名不折行：flex 里没有 min-width:0 会把行高顶成两行，图标跟着错位 */
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 
 .cat-id { font-size: var(--text-2xs); color: var(--color-text-muted); }
 

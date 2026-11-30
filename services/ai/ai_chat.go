@@ -101,18 +101,62 @@ type chatTurn struct {
 	FinishReason string
 }
 
-// streamAIChat 流式调用模型。
+// streamAIChat 流式调用模型（对外总入口，带档案内模型 fallback 链）。
 //
 // tools 为 nil 时不带工具（一次性问答、摘要、标题生成都走这条路）；
 // 非 nil 时模型可能返回 tool_calls，此时 Content 可能为空——这不代表失败，
 // 调用方必须看 ToolCalls 是否为空，否则会把「模型决定先查一下」误判成空回复。
+//
+// fallback：档案挂了多个模型时，主模型在**响应头阶段**失败（限流/网关抖动/
+// 连接失败/空闲超时）且一个字都还没输出，就自动切到下一个模型重发——用户只
+// 看到一条「已切换模型」的提示，不用自己改配置重试。正文已开始流出后绝不切换
+// （用户会看到同一段话两遍），判定细节见 ai_fallback.go。
 func (a *AIService) streamAIChat(ctx context.Context, cfg AIProfile, messages []map[string]interface{}, convID string, tools []map[string]any, onToken func(text string), onReasoning func(text string)) (chatTurn, error) {
+	candidates := fallbackModelsOf(cfg)
+	if len(candidates) == 0 {
+		return a.streamAIChatOnce(ctx, cfg, messages, convID, tools, onToken, onReasoning)
+	}
+	// 首选 + 备选排队；一旦有 token 输出就冻结队列（半截回答不能重发）。
+	emitted := 0
+	wrapToken := func(text string) {
+		if text != "" {
+			emitted += len([]rune(text))
+		}
+		onToken(text)
+	}
+	queue := make([]AIModelEntry, 0, len(candidates)+1)
+	queue = append(queue, AIModelEntry{ID: cfg.Model})
+	queue = append(queue, candidates...)
+	var lastErr error
+	for i, m := range queue {
+		tryCfg := cfg
+		if i > 0 {
+			tryCfg = withModelEntry(cfg, m)
+			notifyFallback(ctx, queue[i-1].ID, m.ID)
+		}
+		turn, err := a.streamAIChatOnce(ctx, tryCfg, messages, convID, tools, wrapToken, onReasoning)
+		if err == nil {
+			return turn, nil
+		}
+		lastErr = err
+		if emitted > 0 || !aiFallbackEligible(err) {
+			return chatTurn{}, lastErr
+		}
+	}
+	return chatTurn{}, lastErr
+}
+
+// streamAIChatOnce 对一个确定模型的一次完整流式调用（fallback 链的最内层）。
+func (a *AIService) streamAIChatOnce(ctx context.Context, cfg AIProfile, messages []map[string]interface{}, convID string, tools []map[string]any, onToken func(text string), onReasoning func(text string)) (chatTurn, error) {
 	// WP4a：剥掉循环内部的轮次标记再发。
 	//
 	// 标记是给我们自己看的（决定折叠哪几轮），但 messages 里的 map 就是请求体——
 	// 多一个未知字段，严格的网关会直接 400，而这种错只在某些 provider 上出现。
 	// 放在这一个总入口而不是各个调用方：只有一处需要记得。
 	messages = stripInternalMessageKeys(messages)
+	// 截图回灌的最后一站：image_ref 在这里展开成 base64 image_url（见 ai_imageref.go）。
+	// 放在总入口，本轮注入与 wire 历史重放两条路径共用同一份实现。
+	messages = a.expandImageRefs(messages, cfg)
 	// 链路日志只记「元数据」（模型/条数/耗时/用量），绝不记消息正文——
 	// AI 对话可能含用户隐私，日志要能排障但不能泄密。
 	startedAt := time.Now()
@@ -280,14 +324,14 @@ func (a *AIService) streamAIChat(ctx context.Context, cfg AIProfile, messages []
 		// 走到这里只有三种：不可重试的错误、重试用尽、被取消。
 		if idleFired() {
 			logger.E("[ai] 上游 %v 未返回响应头，判定空闲超时 model=%s conv=%s", aiStreamIdleFirst, cfg.Model, convID)
-			return chatTurn{}, fmt.Errorf("上游超过 %v 没有返回响应（模型 %s），连接可能已断", aiStreamIdleFirst, cfg.Model)
+			return chatTurn{}, &aiUpstreamError{Status: 0, Err: fmt.Errorf("上游超过 %v 没有返回响应（模型 %s），连接可能已断", aiStreamIdleFirst, cfg.Model)}
 		}
 		if resp != nil {
 			eb, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 			_ = resp.Body.Close()
 			logger.E("[ai] 上游返回异常 model=%s conv=%s status=%d body=%s",
 				cfg.Model, convID, resp.StatusCode, logger.Trunc(string(eb), 300))
-			return chatTurn{}, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(eb)))
+			return chatTurn{}, &aiUpstreamError{Status: resp.StatusCode, Err: fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(eb)))}
 		}
 		if cErr := ctx.Err(); cErr != nil {
 			return chatTurn{}, cErr
@@ -296,7 +340,7 @@ func (a *AIService) streamAIChat(ctx context.Context, cfg AIProfile, messages []
 			return chatTurn{}, cErr
 		}
 		logger.E("[ai] 请求失败 model=%s conv=%s 耗时=%v", cfg.Model, convID, time.Since(startedAt).Round(time.Millisecond))
-		return chatTurn{}, fmt.Errorf("请求上游失败（模型 %s），已重试 %d 次", cfg.Model, aiRetryMax)
+		return chatTurn{}, &aiUpstreamError{Status: 0, Err: fmt.Errorf("请求上游失败（模型 %s），已重试 %d 次", cfg.Model, aiRetryMax)}
 	}
 	defer resp.Body.Close()
 
@@ -651,6 +695,11 @@ func (a *AIService) buildAIMessagesWithin(ctx context.Context, cfg AIProfile, co
 	system := aiPromptFor(mode)
 	if cfg.SystemPrompt != "" {
 		system = cfg.SystemPrompt + "\n\n" + system
+	}
+	// 全局设定（人物设定/常驻要求/回复风格）放最前：它是用户对所有任务的默认要求，
+	// 与档案提示无关。场景提示（模式/SSH 命令格式）在后面，冲突时场景优先。
+	if g := a.globalInstructionBlock(); g != "" {
+		system = g + "\n\n" + system
 	}
 	if conv.Summary != "" {
 		system += "\n\n[历史对话摘要]\n" + conv.Summary

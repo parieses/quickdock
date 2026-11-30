@@ -137,6 +137,11 @@ func (a *AIService) AIAsk(req AIAskRequest) *services.ApiResult {
 	if system == "" {
 		system = cfg.SystemPrompt
 	}
+	// 全局设定对所有一次性问答入口（SSH/剪贴板/笔记/插件/知识库）同样生效。
+	// 先拼再截断：设定在最前，超长时砍的是尾部场景提示，不会把用户要求截掉。
+	if g := a.globalInstructionBlock(); g != "" {
+		system = g + "\n\n" + system
+	}
 	if n := len([]rune(system)); n > askMaxSystemRune {
 		system = string([]rune(system)[:askMaxSystemRune])
 	}
@@ -238,6 +243,11 @@ func (a *AIService) AIAskStreamReason(req AIAskRequest, onToken, onReason func(t
 	system := strings.TrimSpace(req.System)
 	if system == "" {
 		system = cfg.SystemPrompt
+	}
+	// 全局设定对所有一次性问答入口（SSH/剪贴板/笔记/插件/知识库）同样生效。
+	// 先拼再截断：设定在最前，超长时砍的是尾部场景提示，不会把用户要求截掉。
+	if g := a.globalInstructionBlock(); g != "" {
+		system = g + "\n\n" + system
 	}
 	if n := len([]rune(system)); n > askMaxSystemRune {
 		system = string([]rune(system)[:askMaxSystemRune])

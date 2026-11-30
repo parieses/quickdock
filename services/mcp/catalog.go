@@ -23,6 +23,7 @@ import (
 const (
 	orderWeb       = 10
 	orderCode      = 20
+	orderComputer  = 25
 	orderApp       = 30
 	orderEnv       = 40
 	orderFile      = 50
@@ -74,9 +75,11 @@ func domainCatalog() []mcpsrv.Domain {
 	return []mcpsrv.Domain{
 		{
 			ID: "web", LabelKey: "mcpCatWeb", Order: orderWeb, External: false,
-			Summary: "抓网页、取链接、看响应头（仅内置 AI）",
-			Hint: "**网页**：web_fetch 打开网址读正文，web_links 取页面里的链接，web_head 只看状态码与响应头。" +
-				"查文档、看报错页、确认链接里写了什么时用它们，不要凭印象编造网页内容。" +
+			Summary: "搜网页、抓网页、取链接、看响应头（仅内置 AI）",
+			Hint: "**网页**：web_search 按关键词搜（找资料的第一步），web_fetch 打开网址读正文，" +
+				"web_links 取页面里的链接，web_head 只看状态码与响应头。" +
+				"找资料的流程是「先 web_search 搜出来源，再 web_fetch 读正文」——两者配合，" +
+				"不要凭印象编造来源。查文档、看报错页、确认链接里写了什么时用 web_fetch；" +
 				"打不开（403 / 超时 / 需要登录 / 只返回脚本）时如实说明并给用户链接，不要假装读到，也不要反复重试同一地址。\n",
 			Scenes: readScenes(),
 		},
@@ -92,6 +95,18 @@ func domainCatalog() []mcpsrv.Domain {
 				"**没有工作目录时写操作会被拒绝**：这时不要换个路径重试，让用户把任务建在一个有效的空间里。" +
 				"run_command 只做必须走命令行的事（装依赖、跑测试、构建）；高危命令会被拒绝，那就把命令写给用户自己执行。" +
 				"要产出文件就用 file_write，不要用 echo / Set-Content 在命令里造文件。\n",
+			Scenes: readScenes(),
+		},
+		{
+			ID: mcpsrv.CategoryComputer, LabelKey: "mcpCatComputer", Order: orderComputer, External: false,
+			Summary: "屏幕截图与鼠标键盘控制（仅内置 AI）",
+			Hint: "**屏幕**：window_list 列出当前可见的窗口（标题/进程/大小），screen_capture 抓屏或抓某个窗口，" +
+				"返回截图与坐标基准（缩放后的图片尺寸）。凡是「看看屏幕上有什么 / 帮我操作一下界面」类请求，" +
+				"先 window_list / screen_capture 再行动；截窗口用 window 参数（\"foreground\" 或标题子串，" +
+				"标题拿不准先 window_list）。坐标一律以截图返回的缩放尺寸（imageWidth/imageHeight）为基准给，不要凭空估坐标。\n",
+			WriteHint: "computer_click / computer_type / computer_key / computer_scroll 会**真实操作用户的屏幕**：" +
+				"移动鼠标、点击、打字、滚动。每次操作前必须先 screen_capture 确认目标位置；" +
+				"操作完成后再截一张图确认结果。用户没让你操作屏幕就不要动。\n",
 			Scenes: readScenes(),
 		},
 		{
@@ -115,7 +130,8 @@ func domainCatalog() []mcpsrv.Domain {
 		{
 			ID: mcpsrv.CategoryFile, LabelKey: "mcpCatFile", Order: orderFile, External: true,
 			Summary: "文件检索、读取、按内容搜索",
-			Hint: "**文件**：file_read 读文件内容（带行号），file_grep 按内容搜（正则），file_find 在目录树里按文件名找" +
+			Hint: "**文件**：file_read 读内容（文本带行号；图片/PDF/Office 也能读——图片直接看画面，PDF/Office 抽文字层），" +
+				"file_grep 按内容搜（正则），file_find 在目录树里按文件名找" +
 				"（*.go 这类通配符或普通子串都行，不依赖任何外部程序）。" +
 				"只能读当前工作目录内的文件；越界读取需要用户当场同意。\n",
 			Scenes: onlyRead(),

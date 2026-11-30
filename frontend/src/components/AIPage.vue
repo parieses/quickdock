@@ -16,6 +16,7 @@ import AiTraceDrawer from './AiTraceDrawer.vue'
 import AiContextDialog from './AiContextDialog.vue'
 import AiSessionStatsDialog from './AiSessionStatsDialog.vue'
 import AiDigestPanel from './AiDigestPanel.vue'
+import AiCheckpointTimeline from './AiCheckpointTimeline.vue'
 import AiJobsPanel from './AiJobsPanel.vue'
 import AiHero from './AiHero.vue'
 import AiComposer from './AiComposer.vue'
@@ -56,6 +57,7 @@ import { copyElementAsImage, downloadBlob, serializeMermaidSvg, svgToPngBlob, re
 import hljs from 'highlight.js/lib/common'
 import '../styles/hljs-theme.css'
 import { logErr } from '../utils/logger'
+import { writeStored } from '../utils/storage'
 import { useFloatMenu } from '../composables/useFloatMenu'
 import { useSaveAs } from '../composables/useSaveAs'
 import { aiGenerating, aiFinishedUnread, pendingTarget, pendingAskText, pendingNewAiTask } from '../composables/bridge'
@@ -67,7 +69,7 @@ import type { PendingImage, ToastAPI } from '../types'
 import type { AIProfile } from '../../bindings/quickdock/services/ai/models'
 import type { AIConvHit, AIHooksInfo, AIProfilesResult } from '../types/ai'
 import type {
-  AIArtifact, AICheckpointView, AIConnector, AIConversation, AIJobRow, AIMessage, AIMsgImage,
+  AIArtifact, AICheckpointDiffView, AICheckpointView, AIConnector, AIConversation, AIJobRow, AIMessage, AIMsgImage,
   AIRuleFile, AISkill, AISpace, AIToolCall, OutlineItem, AIPrompt, AIMentionItem,
 } from '../types/ai'
 import { artifactsFromCalls, artifactsOf, shortPath, toolList } from '../utils/aiTools'
@@ -85,6 +87,7 @@ import {
   AIRenameConversation,
   AIListConversationsPage,
   AIDeleteConversation,
+  AIForkConversation,
   AIGetMessages,
   AIGetMessagesPage,
   AILoadImage,
@@ -97,6 +100,7 @@ import {
   AIAddApprovalGrant,
   AICleanScratch,
   AIListCheckpoints,
+  AIReadCheckpointDiff,
   AIRestoreCheckpoint,
   AISearchMessages,
   AISetConversationMode,
@@ -441,9 +445,23 @@ function openArtifactInPanel(a: AIArtifact) {
 
 // 编辑回滚点（A3）：这条会话改过哪些文件、能退到哪一步。
 const checkpoints = ref<AICheckpointView[]>([])
+// 检查点时间线浮层的开关：入口在 AiToolbar（有目录绑定才显示）。
+const cpTimelineOpen = ref(false)
+// 按需拉取的「改前 → 改后」对比（按 seq 索引）与在途标记。收起时间线不清空：
+// 用户展开→收起→再展开同一步时不必重新读几 MB 的快照。
+const cpDiffs = ref<Record<number, AICheckpointDiffView | undefined>>({})
+const cpDiffLoading = ref<Record<number, boolean | undefined>>({})
+let cpDiffConvId = ''
 
 async function loadCheckpoints(convID: string) {
-  if (!convID) { checkpoints.value = []; return }
+  if (!convID) { checkpoints.value = []; cpDiffs.value = {}; cpDiffConvId = ''; return }
+  // seq 只在会话内唯一：切到别的会话必须清掉上一会话按 seq 索引的缓存，
+  // 否则展开第 3 步会看到另一个会话第 3 步的内容。
+  if (cpDiffConvId !== convID) {
+    cpDiffs.value = {}
+    cpDiffLoading.value = {}
+    cpDiffConvId = convID
+  }
   try {
     const list = unwrap<AICheckpointView[]>(await AIListCheckpoints(convID))
     // 只在还停在同一个会话时写入：请求在途时用户可能已经切走，
@@ -454,6 +472,24 @@ async function loadCheckpoints(convID: string) {
     // 拿它打扰正常对话不值得，卡片上少一个按钮即可。
     // 但同样要校验会话：切到 B 之后 A 的请求失败，不能把 B 已拿到的回滚点清掉。
     if (activeId.value === convID) checkpoints.value = []
+  }
+}
+
+// inspectCheckpoint 展开某一步时按需拉取它的前后对比。
+//
+// 不随列表一起拉：一次会话可能有几十个快照、每个几 MB，全读进来会让时间线
+// 打开的瞬间卡住，而用户多半只想看最近改的那一步。失败只在该条内联提示，
+// 不弹 toast——这是附加的查看能力，不该打断正常对话。
+async function inspectCheckpoint(cp: AICheckpointView) {
+  if (cpDiffs.value[cp.seq] || cpDiffLoading.value[cp.seq] || !activeId.value) return
+  cpDiffLoading.value[cp.seq] = true
+  try {
+    const data = unwrap<AICheckpointDiffView>(await AIReadCheckpointDiff(activeId.value, cp.seq))
+    if (activeId.value) cpDiffs.value[cp.seq] = data ?? undefined
+  } catch {
+    // 组件内已有「读取失败」占位；这里不弹 toast，避免查看动作干扰对话。
+  } finally {
+    cpDiffLoading.value[cp.seq] = false
   }
 }
 
@@ -502,14 +538,21 @@ async function restoreCheckpoint(cp: AICheckpointView) {
 // 中间没有任何进度可显示；按钮不变灰的话用户会连点，而第二次在后端只会被
 // 丢掉（缓冲区已满），表现出来就是「点了没反应」。
 // 出错要把状态退回去——否则这一次点完就再也没有机会同意了。
-async function approveTool(tc: AIToolCall, decision: 'allow' | 'deny', remember = false) {
+async function approveTool(tc: AIToolCall, decision: 'allow' | 'deny', remember = false, skipEdits: number[] = []) {
   if (tc.approval !== 'pending') return
   tc.approval = decision === 'allow' ? 'allowed' : 'denied'
   // 拒绝要留痕：随后的 tool_result 事件会把它写进卡片与库里，刷新后还能看到
   // 「已拒绝」而不是一条普通的红色报错。
   if (decision === 'deny') tc.denied = true
   try {
-    unwrap(await AIApproveToolCall(tc.approvalConvId || activeId.value, tc.approvalKey || tc.id, decision, remember))
+    // skipEdits：逐 hunk 审批勾掉的编辑序号（file_patch）。空数组传空串，
+    // 后端按「没有排除」处理——旧前端与新调用点都不必关心这个参数。
+    unwrap(await AIApproveToolCall(
+      tc.approvalConvId || activeId.value,
+      tc.approvalKey || tc.id,
+      decision, remember,
+      skipEdits.length ? JSON.stringify(skipEdits) : '',
+    ))
   } catch (e) {
     tc.approval = 'pending'
     tc.denied = false
@@ -573,6 +616,21 @@ async function runPlan(m: AIMessage) {
   // 前缀与计划之间空两行：模型对「指令」和「材料」的边界靠空行判断，
   // 挤在一起容易把计划里的第一句当成指令的一部分。
   input.value = `${t('aiPlanRunPrefix')}\n\n${m.content}`
+  await send()
+}
+
+// 澄清卡的「回答并发送」：把卡上选中的答案拼成一条 user 消息发回去。
+// 与被中断回复的 continueGeneration 同一道闸——那条会话还在生成时不插话；
+// send() 沿用既有路径（草稿快照、建会话、流式），答案文本走正文通道，
+// 模型拿到的是自然语言，与用户手打没有区别。
+async function answerClarify(text: string) {
+  const t2 = text.trim()
+  if (!t2) return
+  if (runOf(activeId.value)) {
+    toast.error(t('aiSameConvRunning'))
+    return
+  }
+  input.value = t2
   await send()
 }
 
@@ -941,9 +999,16 @@ md.use({
       } catch {
         body = escapeHtml(codeText)
       }
-      // html 代码块给一个「预览」按钮：模型给的示例页只有真的跑起来才知道对不对，
-      // 存成文件再双击打开太绕。实际执行放在沙箱 iframe 里，见 openHtmlPreview。
-      const runnable = /^(html|htm)$/i.test(lang)
+      // html / svg 代码块给两个动作：「内嵌渲染」把组件直接画在消息里（画中画
+      // iframe，点再收起），「预览」弹全屏沙箱（模型给的示例页只有真的跑起来
+      // 才知道对不对，存成文件再双击打开太绕）。执行都在 opaque origin 的
+      // 沙箱 iframe 里，见 toggleHtmlEmbed / openHtmlPreview。
+      const runnable = /^(html?|svg)$/i.test(lang)
+      const embedBtn = runnable
+        ? `<button type="button" class="md-code-run" data-md-embed="1" title="${escapeHtml(t('aiEmbedRender'))}" aria-label="${escapeHtml(t('aiEmbedRender'))}">` +
+            `<svg viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"></rect><rect x="12" y="11" width="7" height="6" rx="1"></rect></svg>` +
+          `</button>`
+        : ''
       const runBtn = runnable
         ? `<button type="button" class="md-code-run" data-md-run="1" title="${escapeHtml(t('aiPreviewHtml'))}" aria-label="${escapeHtml(t('aiPreviewHtml'))}">` +
             `<svg viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"></polygon></svg>` +
@@ -953,6 +1018,7 @@ md.use({
         `<div class="md-code-bar">` +
           `<span class="md-code-lang">${escapeHtml(label)}</span>` +
           `<span class="md-code-actions">` +
+            embedBtn +
             runBtn +
             `<button type="button" class="md-code-copy" data-md-copy="1" title="${escapeHtml(t('copyCode'))}" aria-label="${escapeHtml(t('copyCode'))}">` +
               `<svg viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>` +
@@ -2684,6 +2750,23 @@ async function delConv(id: string) {
   }
 }
 
+// 会话分叉：从某条历史回答处复制上下文开新会话，原会话不动。
+// 用途是「AI 跑偏了」的回溯：分一条支线从还健康的回答处重问，不必重发
+// 前面的全部上下文。分完直接切进新会话，用户立刻能接着问。
+async function forkConv(m: AIMessage) {
+  const convId = activeId.value
+  if (!convId) return
+  try {
+    const r = unwrap<{ convId: string; title: string; copied: number }>(await AIForkConversation(convId, m.id))
+    if (!r) return
+    toast.success(t('aiForkDone', { title: r.title, n: r.copied }))
+    await loadConversations()
+    await focusConv(r.convId)
+  } catch (e) {
+    reportError(e, 'AIPage.forkConv')
+  }
+}
+
 // 全局「最后选过的模型」：落地页的默认值，也是切模型失败时的还原基准。
 // 不还原的话，界面显示的是新模型、后端实际请求还是旧模型——
 // 这种「看起来切了其实没切」的不一致是最难排查的一类问题。
@@ -2909,6 +2992,15 @@ watch(digestOpen, (v) => {
 })
 watch(jobsOpen, (v) => {
   if (v) digestOpen.value = false
+})
+// 检查点时间线与上面两个浮层同位置互斥；打开时顺手重拉一次——
+// 流式期间新产生的快照要到 done 之后才统一刷新，早一秒打开就早一秒看到。
+watch(cpTimelineOpen, (v) => {
+  if (v) {
+    digestOpen.value = false
+    jobsOpen.value = false
+    if (activeId.value) void loadCheckpoints(activeId.value)
+  }
 })
 
 const outlineItems = computed<OutlineItem[]>(() =>
@@ -3284,8 +3376,19 @@ function onMsgClick(e: MouseEvent) {
     const code = runBtn.closest('.md-code')?.querySelector('code')?.textContent ?? ''
     if (code.trim()) {
       // 没有 <!doctype> / <html> 的片段也当成整页渲染：浏览器本来就会补全
-      htmlPreview.value = code
+      openHtmlPreview(code)
     }
+    return
+  }
+  // 「内嵌渲染」：把 html / svg 组件直接画在消息里（可再点收起）。
+  // 历史消息走 toggle；流式期间的块每帧都在重建，插进去的 iframe 下一帧就被
+  // v-html 抹掉——那种情况直接给全屏预览，看到的总是同一个东西。
+  const embedBtn = target.closest?.('[data-md-embed]') as HTMLElement | null
+  if (embedBtn) {
+    const src = embedBtn.closest('.md-code')?.querySelector('code')?.textContent ?? ''
+    if (!src.trim()) return
+    if (embedBtn.closest('.ai-msg')) toggleHtmlEmbed(embedBtn, src)
+    else openHtmlPreview(src)
     return
   }
 
@@ -3310,8 +3413,38 @@ function onMsgClick(e: MouseEvent) {
 // modals（示例页常用 alert）/ forms 就够了，opaque origin 下它连相对路径都取不到。
 const htmlPreview = ref('')
 
+function openHtmlPreview(src: string) {
+  // 没有 <!doctype> / <html> 的片段也当成整页渲染：浏览器本来就会补全
+  htmlPreview.value = src
+}
+
 function closeHtmlPreview() {
   htmlPreview.value = ''
+}
+
+// —— 内嵌渲染（画中画 iframe）——
+//
+// 直接 DOM 插入而不是响应式状态：内嵌框挂在 v-html 块的后面，走响应式就得让
+// 「哪个块展开了」进入渲染依赖，长会话每开一个内嵌框都会把 v-memo 打穿。
+// 与 flashMsg 同一取舍——展开状态是临时的，重渲染（切语言、统计到账）丢了
+// 就收起，按钮还在，再点一次就好。srcdoc 走 attribute 赋值，浏览器自己转义。
+function toggleHtmlEmbed(btn: HTMLElement, src: string) {
+  const code = btn.closest('.md-code') as HTMLElement | null
+  if (!code) return
+  const existing = code.nextElementSibling
+  if (existing && existing.classList.contains('md-embed-frame')) {
+    existing.remove()
+    btn.classList.remove('is-open')
+    return
+  }
+  const frame = document.createElement('iframe')
+  frame.className = 'md-embed-frame'
+  // 与全屏预览同一套 sandbox：绝不能给 allow-same-origin
+  frame.setAttribute('sandbox', 'allow-scripts allow-modals allow-forms')
+  frame.setAttribute('srcdoc', src)
+  frame.setAttribute('title', t('aiEmbedRender'))
+  code.after(frame)
+  btn.classList.add('is-open')
 }
 
 // —— 右键：把流程图 / 公式复制成图片 ——
@@ -3560,12 +3693,18 @@ async function focusTaskSpace(taskId: string) {
   revealSpace(sp.id, { flash: true })
 }
 
+// 挂载恢复的让路标志：深链 / 注入文本 / 新建任务这些「显式指令」一旦认领了页面
+// （都有明确目的地），挂载时的「恢复上次会话」就不该再抢。三个 consume 函数在
+// setup 阶段的 immediate watch 就可能执行，所以声明必须在它们之前。
+let mountClaimed = false
+
 function consumePendingTarget() {
   const p = pendingTarget.value
   if (!p || p.page !== 'ai' || !p.target) return
   const raw = p.target
   // 取走即清空：AI 页被 KeepAlive 保活，留着会在切走再回来时重复切到旧会话
   pendingTarget.value = null
+  mountClaimed = true
   // `task:<id>` = 打开某个定时任务的空间（见 App.vue 的 ai:open-space）；
   // `new:...` = 命令面板「AI 新会话」，清出空白任务等用户发第一条消息时才建会话；
   // 其余都是会话 id。前缀由 App.vue / 命令面板拼，这里只负责拆。
@@ -3583,19 +3722,55 @@ watch(pendingTarget, consumePendingTarget, { immediate: true })
 // 双重兜底：immediate 那次若撞上会话列表未就绪，挂载后再补一次（已消费则是 no-op）
 onMounted(consumePendingTarget)
 
-// 外部页面（日志查看器等）送来的文本：开一条空白任务，把文本填进主输入框等用户发送。
+// 外部页面（日志查看器、技能页等）送来的文本：开一条空白任务，把文本填进主输入框等用户发送。
 // 不直接 send——文本只是起点，用户往往要先补一句上下文或确认内容。
+//
+// 文本里的 `@skill:名字` 要转成行内胶囊：技能页「创建技能」跳过来时带的是
+// `@skill:skill-creator`，如果只写进纯文本，看到的就是一串字，跟用户自己从
+// + 面板选出来的胶囊长得不一样（而且发送时也不会进 pickedSkills）。
+function parseAskSkillTokens(text: string): { text: string; names: string[] } {
+  const names: string[] = []
+  const cleaned = text.replace(/(^|\s)@skill:([^\s@]+)/g, (_all, lead: string, raw: string) => {
+    names.push(raw)
+    return lead
+  })
+  return { text: cleaned.replace(/[ \t]{2,}/g, ' ').trim(), names }
+}
+
+// 文案里写的是别名 skill-creator，磁盘上的技能目录叫 skill_creator：
+// 允许下划线/连字符互认，但胶囊必须用真名，否则后端按名字找不到技能。
+function resolveSkillName(raw: string): string | null {
+  const q = raw.toLowerCase()
+  return skills.value.find((s) =>
+    s.name.toLowerCase() === q || s.name.replace(/_/g, '-').toLowerCase() === q,
+  )?.name || null
+}
+
 function consumePendingAskText() {
   const p = pendingAskText.value
   if (!p) return
   // 取走即清：AI 页被 KeepAlive 保活，留着会在切走再回来时重复注入。
   pendingAskText.value = null
+  mountClaimed = true
   beginBlankTask()
-  // 等落地页的 hero 输入框挂载好再写入并聚焦（与 openNewTask / fillHeroTip 同口径）。
-  void nextTick(() => {
-    input.value = p.text
-    nextTick(() => heroRef.value?.focus())
-  })
+  const autoSend = !!p.autoSend
+  const { text, names } = parseAskSkillTokens(p.text)
+  void (async () => {
+    // 技能清单是首次打 / 时才懒加载的；注入带技能名的文本时先补拉，否则别名认不出来。
+    if (names.length && !skills.value.length) await loadSkills()
+    // 等落地页的 hero 输入框挂载好再写入并聚焦（与 openNewTask / fillHeroTip 同口径）。
+    await nextTick()
+    input.value = text
+    await nextTick()
+    heroRef.value?.focus()
+    for (const raw of names) {
+      const name = resolveSkillName(raw)
+      if (name) heroRef.value?.insertSkill(name)
+    }
+    // 命令面板兜底：用户回车的意图就是「发出去」，填完直接发送，不再等一次确认。
+    // send() 组装消息时会自己取走 input.value；保持焦点在会话区即可。
+    if (autoSend) await send()
+  })()
 }
 watch(pendingAskText, consumePendingAskText, { immediate: true })
 // immediate 那次若发生在挂载前（heroRef 还没就位），挂载后再补一次消费；
@@ -3607,11 +3782,33 @@ onMounted(consumePendingAskText)
 function consumeNewAiTask() {
   if (!pendingNewAiTask.value) return
   pendingNewAiTask.value = false
+  mountClaimed = true
   beginBlankTask()
   void nextTick(() => heroRef.value?.focus())
 }
 watch(pendingNewAiTask, consumeNewAiTask, { immediate: true })
 onMounted(consumeNewAiTask)
+
+// —— 恢复上次打开的会话 ——
+//
+// AI 页重启后总是落在落地页（activeId 是内存状态，重启即空），用户得自己去侧栏
+// 把刚才那条对话翻出来。这里把「最后在看的会话 id」存进 localStorage：
+//   - 写侧：watch(activeId)，进入任何会话就更新。点「新建任务」清空 activeId
+//     **不算**——那只是暂时离开，下次打开仍应回到最后在看的对话。
+//   - 读侧：主 onMounted 里会话/空间列表就绪后恢复。深链（通知/定时任务页）、
+//     面板兜底注入、总览「新建 AI 任务」这类显式指令已认领页面时让路；
+//     会话已被删除时 focusConv 静默忽略，自然落到空态落地页。
+const LAST_CONV_KEY = 'quickdock.ai.lastConv'
+watch(activeId, (v) => {
+  if (v) writeStored(LAST_CONV_KEY, v)
+})
+function restoreLastConv() {
+  if (mountClaimed || activeId.value) return
+  // 读侧按约定留在调用点：默认值与校验口径由这里决定（存的是会话 id 原文）
+  let saved = ''
+  try { saved = (localStorage.getItem(LAST_CONV_KEY) || '').trim() } catch { /* 存储被禁就当没有 */ }
+  if (saved) void focusConv(saved)
+}
 
 onMounted(async () => {
   // KeepAlive 首次挂载也会走 onActivated，但那条路依赖 App.vue 的包裹结构；
@@ -3631,6 +3828,8 @@ onMounted(async () => {
   // 会话/空间目录此时已就绪：首次探测 git 分支（effectiveDir 的 watch 已在其定义处
   // 建立，见「新建空间」声明之后的注释）。这里只跑一次首探，后续变化由那条 watch 接管。
   loadGitBranch()
+  // 恢复上次打开的会话（无显式指令认领页面时）：列表已就绪，focusConv 不会再补拉
+  restoreLastConv()
 
   // 仅保留标题同步：这条事件只由「手动改名 / 重生成标题」触发（新会话的创建走 SSE 的
   // conv 事件）。以前这里还有一句 `activeId.value = data.id`，于是重命名侧栏里
@@ -3819,6 +4018,7 @@ onUnmounted(() => {
       <AiToolbar
         v-if="!isNewTask"
         v-model:digest-open="digestOpen"
+        v-model:cp-open="cpTimelineOpen"
         :conv-cwd="convCwd"
         :cwd-label="cwdLabel"
         :active-id="activeId"
@@ -3865,6 +4065,19 @@ onUnmounted(() => {
         @close="digestOpen = false"
         @run="runDigest"
         @jump="jumpToMsg"
+      />
+
+      <!-- 检查点时间线：本会话的编辑回滚点按步排列，点一条回滚到它之前。
+           与大纲面板同一形态（.ai-main 上的绝对定位浮层），不是模态框。 -->
+      <AiCheckpointTimeline
+        v-if="cpTimelineOpen && activeId"
+        :checkpoints="checkpoints"
+        :has-cwd="!!convCwd"
+        :diffs="cpDiffs"
+        :diff-loading="cpDiffLoading"
+        @close="cpTimelineOpen = false"
+        @restore="restoreCheckpoint"
+        @inspect="inspectCheckpoint"
       />
 
       <!-- 落地页错误横条：pageError 此前只传给「已进入会话」才渲染的 AiMessageList，
@@ -4016,7 +4229,9 @@ onUnmounted(() => {
         @restore-checkpoint="restoreCheckpoint"
         @open-jobs="openJobsAt"
         @run-plan="runPlan"
+        @clarify-answer="answerClarify"
         @open-usage="openMessageUsage"
+        @fork="forkConv"
         @retry="retryFromError"
         @msg-click="onMsgClick"
         @msg-mouseup="onMsgMouseUp"
@@ -4118,8 +4333,8 @@ onUnmounted(() => {
           class="ai-dock-approve"
           :call="pendingApproval"
           :count="pendingApprovalCount"
-          @allow="approveTool(pendingApproval, 'allow')"
-          @remember="approveTool(pendingApproval, 'allow', true)"
+          @allow="(skip: number[]) => pendingApproval && approveTool(pendingApproval, 'allow', false, skip)"
+          @remember="(skip: number[]) => pendingApproval && approveTool(pendingApproval, 'allow', true, skip)"
           @remember-always="rememberGrantAndAllow(pendingApproval)"
           @deny="approveTool(pendingApproval, 'deny')"
           @open-rules="emit('open-settings', 'ai:permission')"

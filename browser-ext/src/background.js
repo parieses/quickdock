@@ -607,6 +607,234 @@ async function handleMessage(msg, sender) {
   }
 }
 
+// ---- 协作模式：QuickDock AI 的实时控制通道 ----
+//
+// QuickDock 侧的 AI 浏览器工具优先打这条通道：它开着，AI 就直接驱动
+// 用户正开着的浏览器（带登录态）；没连上就自动落到 QuickDock 自己的
+// 无头浏览器。连接语义见 QuickDock 侧 internal/extbridge 的协议注释：
+//
+//   宿主 → 扩展  {"type":"cmd","id":1,"name":"navigate","args":{...}} / {"type":"ping"}
+//   扩展 → 宿主  {"type":"result","id":1,"ok":true,"data":{...}} / {"type":"pong"} / {"type":"hello",...}
+//
+// 为什么用 WebSocket 而不是轮询：宿主 20s 一拍 ping 既是存活探测，
+// 也是 MV3 service worker 的续命流量（Chrome 116+ 活跃 WS 会重置
+// 休眠计时器）——没有它，SW 睡 30 秒掉一次线，AI 每次都要等重连。
+
+let ws = null
+let wsRetry = 0
+let wsTimer = null
+
+async function connectWS() {
+  if (ws) return
+  const { baseUrl, token } = await getConfig()
+  if (!token) return // 浏览器集成没开（没有密钥），这条通道就不该存在
+  try {
+    ws = new WebSocket(`${baseUrl.replace(/^http/, 'ws')}/ext/ws?token=${encodeURIComponent(token)}`)
+  } catch {
+    ws = null
+    scheduleReconnect()
+    return
+  }
+  ws.onopen = () => {
+    wsRetry = 0
+    wsSend({ type: 'hello', version: 2, ua: navigator.userAgent })
+  }
+  ws.onmessage = (ev) => void handleWSMessage(ev.data)
+  ws.onclose = () => {
+    ws = null
+    scheduleReconnect()
+  }
+  ws.onerror = () => {} // onclose 一定会跟着来，错误处理归它
+}
+
+function scheduleReconnect() {
+  if (wsTimer) return
+  // 指数退避封顶 30s：QuickDock 没开时不要烧电；它一开，最多半分钟内接上。
+  const delay = Math.min(30000, 1000 * Math.pow(2, wsRetry++))
+  wsTimer = setTimeout(() => {
+    wsTimer = null
+    void connectWS()
+  }, delay)
+}
+
+function wsSend(obj) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    try {
+      ws.send(JSON.stringify(obj))
+    } catch {
+      // 连接正在死：下一条 ping/命令会触发 onclose → 重连。
+    }
+  }
+}
+
+async function handleWSMessage(raw) {
+  let msg
+  try {
+    msg = JSON.parse(raw)
+  } catch {
+    return
+  }
+  if (msg.type === 'ping') {
+    wsSend({ type: 'pong' })
+    return
+  }
+  if (msg.type !== 'cmd' || !msg.id) return
+  try {
+    const data = await runCommand(msg.name, msg.args || {})
+    wsSend({ type: 'result', id: msg.id, ok: true, data })
+  } catch (e) {
+    wsSend({ type: 'result', id: msg.id, ok: false, error: e?.message || String(e) })
+  }
+}
+
+/** 命令分发：名字与 QuickDock 侧 extbridge.Command 的调用点一一对应。 */
+async function runCommand(name, args) {
+  switch (name) {
+    case 'navigate':
+      return cmdNavigate(args)
+    case 'read':
+      return cmdRead(args)
+    case 'eval':
+      return cmdEval(args)
+    case 'screenshot':
+      return cmdScreenshot(args)
+    case 'close_tab': {
+      const id = Number(args.tabId)
+      if (!id) throw new Error('缺少 tabId')
+      await chrome.tabs.remove(id)
+      return { ok: true }
+    }
+    case 'tabs': {
+      const list = await chrome.tabs.query({})
+      return {
+        items: list
+          .filter((t) => !isNoInjectUrl(t.url))
+          .map((t) => ({ id: t.id, title: t.title || '', url: t.url || '', active: !!t.active })),
+      }
+    }
+    default:
+      throw new Error('未知命令: ' + name)
+  }
+}
+
+/** 命令目标标签页：指定 tabId 优先，否则用户当前激活的标签页。 */
+async function targetTab(args) {
+  if (args?.tabId) {
+    try {
+      return await chrome.tabs.get(Number(args.tabId))
+    } catch {
+      // 记录的标签页已经被用户关了：落到当前激活页。
+    }
+  }
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+  if (!tab?.id) throw new Error('找不到目标标签页')
+  return tab
+}
+
+/**
+ * 等标签页加载完成。
+ *
+ * resolved 防双发：onUpdated 和先查一次 status 都可能命中 complete，
+ * 不挡的话 resolve 两次，Promise 虽然只认第一个，监听器却可能多活一轮。
+ */
+function waitTabComplete(tabId, timeoutMs = 25000) {
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const done = (tab) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resolve({ tabId: tab.id, url: tab.url || '', title: tab.title || '' })
+    }
+    const fail = (msg) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      reject(new Error(msg))
+    }
+    const timer = setTimeout(() => {
+      // 超时不判死：慢站点加载完之前 AI 也能开始读，把当前状态交回去。
+      chrome.tabs
+        .get(tabId)
+        .then((t) => done(t))
+        .catch(() => fail('页面加载超时'))
+    }, timeoutMs)
+    const onUpdated = (id, info, tab) => {
+      if (id === tabId && info.status === 'complete' && tab) done(tab)
+    }
+    const onRemoved = (id) => {
+      if (id === tabId) fail('标签页已被关闭')
+    }
+    function cleanup() {
+      clearTimeout(timer)
+      chrome.tabs.onUpdated.removeListener(onUpdated)
+      chrome.tabs.onRemoved.removeListener(onRemoved)
+    }
+    chrome.tabs.onUpdated.addListener(onUpdated)
+    chrome.tabs.onRemoved.addListener(onRemoved)
+    chrome.tabs.get(tabId).then((t) => {
+      if (t.status === 'complete') done(t)
+    }).catch(() => fail('标签页不存在'))
+  })
+}
+
+async function cmdNavigate(args) {
+  let url = String(args.url || '').trim()
+  if (!url) throw new Error('缺少 url')
+  if (!/^https?:\/\//i.test(url)) url = 'https://' + url
+  if (args.newTab) {
+    const tab = await chrome.tabs.create({ url, active: true })
+    return await waitTabComplete(tab.id)
+  }
+  const t = await targetTab(args)
+  await chrome.tabs.update(t.id, { url, active: true })
+  return await waitTabComplete(t.id)
+}
+
+/** 页面级命令的公共路径：找到目标 tab → 确认可注入 → 发给 content script。 */
+async function pageCommand(args, payload, what) {
+  const t = await targetTab(args)
+  if (isNoInjectUrl(t.url || '')) throw new Error(noInjectReason(t.url))
+  const res = await chrome.tabs.sendMessage(t.id, payload).catch(() => null)
+  if (!res?.ok) throw new Error(res?.error || `页面未响应（${what}），尝试刷新页面后重试`)
+  return { tabId: t.id, ...res }
+}
+
+async function cmdRead(args) {
+  const r = await pageCommand(args, { type: 'QD_READ' }, '读取页面')
+  return { tabId: r.tabId, title: r.title || '', url: r.url || '', text: r.text || '' }
+}
+
+async function cmdEval(args) {
+  const expr = String(args.expression || '')
+  if (!expr) throw new Error('缺少 expression')
+  const r = await pageCommand(args, { type: 'QD_EVAL', expression: expr }, '执行脚本')
+  // 与无头模式（CDP returnByValue）对齐：字符串结果也带引号的 JSON 文本。
+  return { tabId: r.tabId, type: r.type || 'object', value: JSON.stringify(r.value ?? null) }
+}
+
+async function cmdScreenshot(args) {
+  const t = await targetTab(args)
+  if (!t?.id) throw new Error('找不到目标标签页')
+  // captureVisibleTab 只能截「激活中的标签页」：目标是后台页时先激活——
+  // AI 让截的就是这一页，短暂抢一下焦点是可以预期的副作用。
+  if (!t.active) {
+    await chrome.tabs.update(t.id, { active: true })
+    await new Promise((r) => setTimeout(r, 150)) // 等一次渲染
+  }
+  const dataUrl = await chrome.tabs.captureVisibleTab(t.windowId, { format: 'png' })
+  return {
+    tabId: t.id,
+    data: String(dataUrl).split(',')[1] || '',
+    url: t.url || '',
+    title: t.title || '',
+  }
+}
+
+// SW 每次被唤醒（冷启动）都尝试接通道：已连着就直接返回。
+// QuickDock 没开时第一次连接会失败进退避，不阻塞其它消息处理。
+void connectWS()
+
 // ---- 首次安装：直接打开设置页，否则用户不知道要去哪配对 ----
 
 chrome.runtime.onInstalled.addListener(async (details) => {

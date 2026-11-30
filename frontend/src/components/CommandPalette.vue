@@ -860,6 +860,13 @@ const { actionMenuOpen, actionMenuIndex, contextActions, openActionMenu, closeAc
     detachPluginFor,
     recordUsage,
     focusInput,
+    currentQuery: () => query.value,
+    askAi: async (text) => {
+      // 与 ai-new 同一条链路：先发事件再切页，避免 HidePaletteWindow 之后
+      // WebView 被节流丢事件。autoSend 缺省 —— 只预填，等用户确认发送。
+      emitToMain('ai:ask', { text, autoSend: false })
+      await gotoMainPage('ai')
+    },
   })
 
 // ---- 剪贴板预填：刚复制完直接按 Ctrl+K，内容已经在输入框里 ----

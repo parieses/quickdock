@@ -869,8 +869,9 @@ function onKeydown(e: KeyboardEvent) {
   padding-right: calc(var(--space-9) + 22px);
 }
 
-/* 第二个图标按钮：往左让开一个位，避免与眼睛按钮重叠 */
-.fd-vault {
+/* 第二个图标按钮：往左让开一个位，避免与眼睛按钮重叠。
+   必须与 .fd-eye 同时命中以提高优先级，否则会被后面同特异性的 right 覆盖 */
+.fd-eye.fd-vault {
   right: calc(var(--space-3) + 22px);
 }
 

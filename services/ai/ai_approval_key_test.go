@@ -20,7 +20,7 @@ func TestDecideByApprovalKey(t *testing.T) {
 	ch := make(chan approvalDecision, 1)
 	g.pending["ap-1"] = &pendingApproval{ch: ch, callID: "call-x"}
 
-	if !g.decide("ap-1", true, false) {
+	if !g.decide("ap-1", true, false, nil) {
 		t.Fatal("按 approvalKey 应命中")
 	}
 	select {
@@ -41,7 +41,7 @@ func TestDecideDuplicateCallIDNotCrossed(t *testing.T) {
 	g.pending["ap-a"] = &pendingApproval{ch: chA, callID: "same"}
 	g.pending["ap-b"] = &pendingApproval{ch: chB, callID: "same"}
 
-	if !g.decide("ap-b", true, false) {
+	if !g.decide("ap-b", true, false, nil) {
 		t.Fatal("按 approvalKey 应命中第二条")
 	}
 	select {
@@ -62,7 +62,7 @@ func TestDecideLegacyCallIDFallback(t *testing.T) {
 	g.pending["ap-1"] = &pendingApproval{ch: ch, callID: "call-old"}
 
 	// 升级前就开着的窗口只会回传模型的 callID，必须仍然能点。
-	if !g.decide("call-old", false, false) {
+	if !g.decide("call-old", false, false, nil) {
 		t.Fatal("旧前端回传 callID 时应兜底命中")
 	}
 	select {
@@ -77,10 +77,10 @@ func TestDecideLegacyCallIDFallback(t *testing.T) {
 
 func TestDecideUnknown(t *testing.T) {
 	g := newTestGate()
-	if g.decide("", true, false) {
+	if g.decide("", true, false, nil) {
 		t.Error("空 id 不该命中也别 panic")
 	}
-	if g.decide("ap-none", true, false) {
+	if g.decide("ap-none", true, false, nil) {
 		t.Error("不存在的键应返回 false")
 	}
 }

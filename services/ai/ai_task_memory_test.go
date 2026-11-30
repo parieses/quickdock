@@ -254,3 +254,37 @@ func TestReadDailyMemoryStillCapped(t *testing.T) {
 		t.Errorf("超上限: %d", len([]rune(got)))
 	}
 }
+
+// 项目任务的 <全局> 块被独立解析：项目细节不进全局层，且条数受限。
+func TestParseGlobalMemoryEntries(t *testing.T) {
+	raw := "<长期>\n- [事实] 项目入口在 main.go\n</长期>\n" +
+		"<全局>\n" +
+		"- [规则] 改文件前先备份 ｜ 为什么：误删不可恢复\n" +
+		"- [事实] 用户偏好中文回复\n" +
+		"- [规则] A ｜ 为什么：a\n" +
+		"- [规则] B ｜ 为什么：b\n" +
+		"- [规则] C ｜ 为什么：c\n" +
+		"</全局>"
+
+	got := parseGlobalMemoryEntries(raw)
+	if len(got) != globalMemoryEntryMax {
+		t.Fatalf("全局条目应限到 %d 条，实际 %d: %+v", globalMemoryEntryMax, len(got), got)
+	}
+	if !strings.Contains(got[0].Text, "改文件前先备份") {
+		t.Errorf("首条应是全局规则，实际 %+v", got[0])
+	}
+	for _, e := range got {
+		if strings.Contains(e.Text, "main.go") {
+			t.Errorf("项目细节不应进全局层: %+v", e)
+		}
+	}
+}
+
+func TestParseGlobalMemoryEntriesMissing(t *testing.T) {
+	if got := parseGlobalMemoryEntries("<笔记>\n- 需求：看看\n</笔记>"); len(got) != 0 {
+		t.Errorf("没有 <全局> 块时应为空: %+v", got)
+	}
+	if got := parseGlobalMemoryEntries("<全局>\nNONE\n</全局>"); len(got) != 0 {
+		t.Errorf("NONE 应为空: %+v", got)
+	}
+}

@@ -16,7 +16,7 @@ import { unwrap } from './utils/api';
 import { logErr } from './utils/logger';
 import { getErrorMessage } from './utils/error';
 import { installExternalLinkGuard } from './utils/externalLinks';
-import { navigate, navigateTo, pendingOpenNoteId, pendingOpenTodoId, setNavigator } from './composables/bridge';
+import { navigate, navigateTo, pendingAskText, pendingOpenNoteId, pendingOpenTodoId, setNavigator } from './composables/bridge';
 import Sidebar from './components/Sidebar.vue';
 import Toast from './components/Toast.vue';
 import QdSaveAsMenu from './components/QdSaveAsMenu.vue';
@@ -439,6 +439,19 @@ onMounted(async () => {
       : (raw && typeof raw === 'object' ? String(raw.id || '') : '')
     if (!id.trim()) return
     navigateTo('ai', 'task:' + id.trim())
+  })
+  // 命令面板「AI 兜底」：把面板当前输入交给 AI 页。autoSend=true（回车执行
+  // 兜底项）时 AI 页填完文本直接发送；false 只预填等用户确认（二级动作菜单）。
+  // seq 与 LogViewer/SettingsSkills 的 ++askSeq 同口径：连续注入同文本也能再触发。
+  let paletteAskSeq = 0
+  Events.On('ai:ask', (ev: any) => {
+    if (window.location.hash) return
+    const raw = ev?.data ?? ev
+    if (!raw || typeof raw !== 'object') return
+    const text = String(raw.text || '').trim()
+    if (!text) return
+    pendingAskText.value = { text, seq: ++paletteAskSeq, autoSend: !!raw.autoSend }
+    navigate('ai')
   })
   // 命令面板「快速导航」：面板浮窗经后端广播页面 id，主窗口直接切页。
   // 走 setPage 而不是 navigate setNavigator 那条：这里就在主窗口内，没有

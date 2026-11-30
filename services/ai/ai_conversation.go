@@ -200,6 +200,22 @@ func (a *AIService) AIDeleteConversation(id string) *services.ApiResult {
 	return services.Ok(nil)
 }
 
+// AIForkConversation 从一条会话的指定消息处分叉出新会话（bound）。
+//
+// 前端入口在历史消息的气泡菜单上：从某个回答分一条支线，沿用到此为止的
+// 全部上下文继续问，原会话不动。标题自动带「分叉·」前缀，方便在侧栏认出
+// 这两条是同源分支。
+func (a *AIService) AIForkConversation(convID, messageID string) *services.ApiResult {
+	if r := a.dbOK(); r != nil {
+		return r
+	}
+	nc, n, err := a.App.DB.ForkAIConversation(convID, messageID)
+	if err != nil {
+		return services.Fail(err)
+	}
+	return services.Ok(map[string]any{"convId": nc.ID, "title": nc.Title, "copied": n})
+}
+
 // AIMessageView 一条消息 + 它的费用估算。
 //
 // 为什么不把 Cost 加到 db.AIMessage 上：那个结构是表列映射，

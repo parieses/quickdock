@@ -79,6 +79,8 @@
         <a href="#s24">24 Git</a>
         <a href="#s25">25 Plugins</a>
         <a href="#s26">26 DeepSeek Harness</a>
+        <a href="#s27">27 How an AI answer flows</a>
+        <a href="#s28">28 Browser &amp; computer control</a>
       </aside>
 
       <div class="doc-main">
@@ -443,6 +445,32 @@
             <li>Launching starts a process and waits for the port, so there is a visible delay: the sidebar entry spins and reads "starting…" during it. That is expected.</li>
             <li>Settings → DeepSeek Harness shows status, start / stop, update checks, DSH plugin install and removal, batch plugin updates with a rollback to the previous set, and log export.</li>
             <li>It is separate from the built-in AI assistant: that one is the in-app chat and delegation surface, DSH is the full external agent UI. It looks for Node already on the machine (including anything installed under Runtimes) and only downloads its own copy when none is found.</li>
+          </ul>
+        </section>
+
+        <section class="doc-sec" id="s27">
+          <h2><span>27</span>How an AI answer flows</h2>
+          <p>Section 13 covers the entry points; this one covers the steps where you can step in.</p>
+          <ul>
+            <li><b>Clarify card</b>: when the direction is ambiguous, the assistant offers two to four mutually exclusive options. Add a line below and send; up to four questions at once, and a finished card cannot be changed.</li>
+            <li><b>Model fallback</b>: candidates inside the same profile are tried in order, only on zero output or a temporary upstream error. Auth failures, your stop, and failures after output has begun never switch; the UI says which model took over.</li>
+            <li><b>Fork</b>: use "Fork" on a past reply to copy messages up to that point into a new conversation, keeping the directory, mode, skills and permissions. The original is untouched.</li>
+            <li><b>Checkpoints</b>: every step in the timeline offers "view changes" with diff / before / after. "After" is the next snapshot touching the same file, or the current disk if there is none; a rollback restores files only and can itself be undone.</li>
+            <li><b>Per-hunk approval</b>: when one edit touches several places, the approval card lists each hunk. Tick the ones to skip; the rest are applied. Skipping all of them rejects the edit.</li>
+            <li><b>Hooks and skills</b>: <code>.quickdock/hooks.json</code> supports six events including <code>sessionStart</code> / <code>beforeTool</code> / <code>afterTool</code> / <code>stop</code>, and a directory must be approved before they run. Type <code>/</code> to pick a skill; built-in skills ship with the app, and <code>html</code> / <code>svg</code> blocks render inline.</li>
+          </ul>
+        </section>
+
+        <section class="doc-sec" id="s28">
+          <h2><span>28</span>Browser &amp; computer control</h2>
+          <p>These are write-class AI tools, approved one by one by default; Windows only for now.</p>
+          <ul>
+            <li><b>Browser tools</b>: <code>browser_open</code> / <code>screenshot</code> / <code>eval</code> / <code>content</code> / <code>close</code>. Turn on "browser integration" in the vault page and install the extension: the status reads "extension connected — AI can drive your browser", using your real browser and login state.</li>
+            <li>Without the extension, a headless Edge or Chrome from the system is used; the status reads "extension not connected — AI uses a separate headless browser". Idle headless instances are reclaimed after 10 minutes.</li>
+            <li>Live mode only opens a new tab in your browser; <code>browser_close</code> closes only tabs the AI opened, never the pages you were using.</li>
+            <li><b>Computer use</b>: <code>screen_capture</code> / <code>window_list</code> / <code>computer_click</code> / <code>computer_type</code> / <code>computer_key</code> / <code>computer_scroll</code>. Coordinates must come from the width and height of the latest screenshot.</li>
+            <li><code>web_search</code> searches the web and <code>web_fetch</code> resumes long pages with <code>offset</code>; <code>html</code> / <code>svg</code> blocks offer inline rendering and a full-screen preview, in a sandbox without <code>allow-same-origin</code>.</li>
+            <li>The delegation drawer has a board view with in-progress / done / failed-or-cancelled columns and a stop button per subtask. Browser and computer tools are available only to the main agent, not sub-agents.</li>
           </ul>
         </section>
 

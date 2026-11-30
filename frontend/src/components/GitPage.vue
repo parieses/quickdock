@@ -3447,7 +3447,7 @@ const dialogCtx = reactive({
 .bar-sync-fail:hover:not(:disabled) { border-color: var(--color-warning-ink); }
 .bar-sync-fail:disabled { opacity: 0.5; cursor: default; }
 .bar-actions { display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; }
-.bar-actions .qd-btn { height: 26px; }
+/* 按钮高度走 .qd-btn 基准 28px：原来压到 26px，与页头其他 28px 控件不齐 */
 .qd-btn-ghost.on { background: var(--color-bg-hover); color: var(--color-text-primary); }
 
 /* ⋯ 菜单：远端 / 子模块 / SSH。浮层贴在按钮右下，和右键菜单同一套材质与行高。 */

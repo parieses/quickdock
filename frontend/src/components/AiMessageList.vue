@@ -9,15 +9,19 @@
  * 根元素 display:contents：它不生成盒子，`.ai-messages` 与「回到底部」按钮
  * 仍然直接参与 .ai-main 的 flex 布局 / 绝对定位，与拆分前的排版一致。
  */
-import { computed, nextTick, ref, watch, onUnmounted } from 'vue'
+import { computed, nextTick, reactive, ref, watch, onUnmounted } from 'vue'
+import { FetchSiteFavicons } from '../../bindings/quickdock/services/system/systemservice'
+import { unwrap } from '../utils/api'
+import { reportError } from '../utils/reportError'
 import { useI18n } from 'vue-i18n'
 import { useAiCostPreference } from '../composables/useAiCostPreference'
 import { useSaveAs } from '../composables/useSaveAs'
 import {
-  ArrowDown, Bot, Check, ChevronDown, ChevronRight, Copy, ExternalLink, FileText, Globe, Loader2, Play, Sparkles, StickyNote, Undo2, Wrench, Save,
+  ArrowDown, Bot, Check, ChevronDown, ChevronRight, Copy, ExternalLink, FileText, GitFork, Globe, Loader2, Play, Sparkles, StickyNote, Undo2, Wrench, Save,
 } from '@lucide/vue'
 import AgentRunTree from './AgentRunTree.vue'
 import AgentTeamCard from './AgentTeamCard.vue'
+import AiClarifyCard from './AiClarifyCard.vue'
 import AiDiffView from './AiDiffView.vue'
 import AiPastedContent from './AiPastedContent.vue'
 import AiPlanCard from './AiPlanCard.vue'
@@ -120,8 +124,8 @@ const reasoningText = computed(() => activeRun.value?.reasoning ?? '')
 // 已归档的各轮思考（后端在轮次边界发 reasoning_round）。
 const streamReasonRounds = computed(() => activeRun.value?.reasonRounds ?? NO_REASON_ROUNDS)
 const streamTools = computed<AIToolCall[]>(() => activeRun.value?.tools ?? NO_TOOLS)
-/** 流式普通工具：派活交给 AgentTeamCard 单独成卡，不混进工具列表。 */
-const plainStreamTools = computed(() => streamTools.value.filter((tc) => tc.name !== 'spawn_agent'))
+/** 流式普通工具：派活交给 AgentTeamCard、澄清交给 AiClarifyCard，不混进工具列表。 */
+const plainStreamTools = computed(() => streamTools.value.filter((tc) => tc.name !== 'spawn_agent' && tc.name !== 'clarify'))
 const streamBlocks = computed<LiveBlock[]>(() => activeRun.value?.blocks ?? NO_BLOCKS)
 const runRules = computed<AIRuleFile[]>(() => activeRun.value?.rules ?? NO_RULES)
 // 这一轮的上下文压缩记录：通常一行都没有，长会话里才会有 1～2 行。
@@ -175,8 +179,12 @@ const emit = defineEmits<{
   /** 点「查看」：打开后台任务面板并定位到这条任务 */
   (e: 'open-jobs', id: string): void
   (e: 'run-plan', m: AIMessage): void
+  /** 澄清卡上点「回答并发送」：文本作为新的 user 消息发出 */
+  (e: 'clarify-answer', text: string): void
   /** 点某条回复末尾的「本轮用量」：打开这条消息自己的 token 明细弹框 */
   (e: 'open-usage', m: AIMessage): void
+  /** 点「分叉」：从这条回答处复制上下文开新会话，原会话不动 */
+  (e: 'fork', m: AIMessage): void
   (e: 'retry'): void
   /** 被中断/停止的回复旁「继续生成」：让父组件把「继续」作为新 user 消息发出 */
   (e: 'continue'): void
@@ -410,6 +418,43 @@ function sourcesOfMsg(m: AIMessage): AISource[] {
   return list
 }
 
+// 来源站点图标：URL → base64 data URL。抓不到的不进表，模板回退默认地球图标。
+// 后端按 host 去重并落盘缓存，这里按 URL 去重、只请求一次（包括失败，避免反复打外网）。
+const siteIcons = reactive<Record<string, string>>({})
+const requestedIcons = new Set<string>()
+
+/**
+ * 这条消息里已经拿到图标的来源数，进 v-memo 依赖。
+ * 只在含来源的回复上取值，其余恒 0 —— 图标异步到达时只重画那几条。
+ */
+function faviconSeqOf(m: AIMessage): number {
+  let n = 0
+  for (const s of sourcesOfMsg(m)) if (siteIcons[s.url]) n++
+  return n
+}
+
+async function loadSiteIcons() {
+  const pending: string[] = []
+  const seen = new Set<string>()
+  const collect = (url: string) => {
+    if (!url || seen.has(url) || requestedIcons.has(url)) return
+    seen.add(url)
+    pending.push(url)
+  }
+  for (const m of shownMessages.value) for (const s of sourcesOfMsg(m)) collect(s.url)
+  for (const s of streamSources.value) collect(s.url)
+  const batch = pending.slice(0, 60)
+  if (!batch.length) return
+  for (const u of batch) requestedIcons.add(u)
+  try {
+    const data = unwrap<Record<string, string>>(await FetchSiteFavicons(batch)) || {}
+    Object.assign(siteIcons, data)
+  } catch (e) {
+    // 图标只是锦上添花：抓不到就留地球图标，不弹 toast 打扰用户。
+    reportError(e, 'AiMessageList.loadSiteIcons', { silent: true })
+  }
+}
+
 
 /** i18n 的 t 由本组件提供，工具动词的翻译在这里接上 */
 function toolVerb(name: string): string {
@@ -426,9 +471,29 @@ function spawnsOf(list: AIToolCall[]): AIToolCall[] {
   return list.filter((tc) => tc.name === 'spawn_agent')
 }
 
-/** 普通工具子集：工具列表只显示这些，派活不混在里面。 */
+/** 澄清调用子集：交给 AiClarifyCard 渲染成带选项的确认卡。 */
+function clarifiesOf(list: AIToolCall[]): AIToolCall[] {
+  return list.filter((tc) => tc.name === 'clarify')
+}
+
+/** 普通工具子集：工具列表只显示这些，派活与澄清卡不混在里面。 */
 function plainToolsOf(m: AIMessage): AIToolCall[] {
-  return toolsOf(m).filter((tc) => tc.name !== 'spawn_agent')
+  return toolsOf(m).filter((tc) => tc.name !== 'spawn_agent' && tc.name !== 'clarify')
+}
+
+/**
+ * 这条 assistant 消息之后的澄清卡是否已经回答过：只要后面出现过 user 消息就算。
+ * 澄清卡的生命周期就是「问出问题 → 用户回答」，答案一定是一条新的 user 消息；
+ * 用消息顺序判定而非额外状态，刷新/重启后不用恢复任何东西。
+ * 常见的「澄清消息正好是最后一条」场景由 v-memo 的 is-last 依赖兜住重渲染。
+ */
+function clarifyAnswered(m: AIMessage): boolean {
+  const idx = props.messages.indexOf(m)
+  if (idx < 0) return false
+  for (let i = idx + 1; i < props.messages.length; i++) {
+    if (props.messages[i].role === 'user') return true
+  }
+  return false
 }
 
 // —— 工具输出的折叠 ——
@@ -509,6 +574,13 @@ const renderLimit = ref(aiMsgRenderTail)
 const olderHidden = computed(() => Math.max(0, props.messages.length - renderLimit.value))
 const shownMessages = computed(() =>
   olderHidden.value > 0 ? props.messages.slice(olderHidden.value) : props.messages,
+)
+
+// 来源变化（新消息 / 流式工具返回）就补拉图标；按 URL 串去重，避免工具每次刷新重复触发。
+watch(
+  () => [...shownMessages.value.flatMap((m) => sourcesOfMsg(m).map((s) => s.url)), ...streamSources.value.map((s) => s.url)].join('|'),
+  () => { void loadSiteIcons() },
+  { immediate: true },
 )
 
 async function showOlder() {
@@ -796,7 +868,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
           v-for="m in shownMessages"
           :key="m.id"
           :data-msg-id="m.id"
-          v-memo="[m.content, m.reasoning_content, statMap.get(m.id), costLines.get(m.id), locale, (m.imgList?.length ?? 0), m.attached_files, m.attachedList?.length, m.tool_calls, m.skills, m.plan, m.id !== latestPlanMsgId, mode, jobSeqOf(m), m.id === messages[messages.length - 1]?.id, expandedInMessage(m), schedTimes, m.created_at, cpVersion]"
+          v-memo="[m.content, m.reasoning_content, statMap.get(m.id), costLines.get(m.id), locale, (m.imgList?.length ?? 0), m.attached_files, m.attachedList?.length, m.tool_calls, m.skills, m.plan, m.id !== latestPlanMsgId, mode, jobSeqOf(m), m.id === messages[messages.length - 1]?.id, expandedInMessage(m), schedTimes, m.created_at, cpVersion, faviconSeqOf(m)]"
           :class="['ai-msg', m.role]"
         >
           <div class="ai-msg-role">
@@ -859,7 +931,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
                 </summary>
                 <div class="ai-reasoning-content">{{ reasoningBefore(m, ti) }}</div>
               </details>
-              <details v-if="tc.name !== 'spawn_agent'" class="ai-tool" :class="{ 'is-err': !!tc.error }">
+              <details v-if="tc.name !== 'spawn_agent' && tc.name !== 'clarify'" class="ai-tool" :class="{ 'is-err': !!tc.error }">
                 <summary class="ai-tool-line">
                   <component :is="toolIcon(tc.name)" :size="12" class="ai-tool-icon" />
                   <span class="ai-tool-verb">{{ toolVerb(tc.name) }}</span>
@@ -904,6 +976,14 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
           <!-- 团队卡独立于工具列表：普通工具（如「列出」）留在上面的工具列表里，
                派活单独成卡放下面，不把普通工具卷进团队分组。 -->
           <AgentTeamCard v-if="spawnsOf(toolsOf(m)).length" :calls="spawnsOf(toolsOf(m))" />
+          <!-- 澄清卡独立于工具列表：方向分叉要「一眼可见、可点选」，塞进默认折叠
+               的工具列表里等于没有。已答状态看这条消息后面有没有 user 消息。 -->
+          <AiClarifyCard
+            v-if="clarifiesOf(toolsOf(m)).length"
+            :calls="clarifiesOf(toolsOf(m))"
+            :answered="clarifyAnswered(m)"
+            @answer="(text) => emit('clarify-answer', text)"
+          />
           <!-- 没被任何工具卡片消费掉的思考：通常是最后一轮（作答轮）的推理，
                它没有对应的工具调用，挂在工具列表之后、正文之前。 -->
           <details v-if="trailingReasoning(m)" class="ai-reasoning">
@@ -961,7 +1041,8 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
                 rel="noopener noreferrer"
                 :title="s.url"
               >
-                <Globe :size="13" />
+                <img v-if="siteIcons[s.url]" class="ai-source-icon" :src="siteIcons[s.url]" alt="" />
+                <Globe v-else :size="13" />
                 <span class="ai-source-title">{{ s.title || hostOf(s.url) }}</span>
                 <ExternalLink :size="11" class="ai-source-ext" />
               </a>
@@ -1003,6 +1084,11 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
             </button>
             <button v-if="m.role === 'assistant' && m.content" class="ai-copy" @click="saveAsMsg($event, m)" :title="t('saveAsTitle')">
               <Save :size="12" /> {{ t('saveAsTitle') }}
+            </button>
+            <!-- 分叉：从这里往前的上下文复制进一条新会话继续问。跑偏回溯用，
+                 与「重试」（最后一条上的整轮重跑）互补：历史回答只能分叉，不能重试。 -->
+            <button v-if="m.role === 'assistant' && m.content" class="ai-copy" @click="emit('fork', m)" :title="t('aiForkTip')">
+              <GitFork :size="12" /> {{ t('aiFork') }}
             </button>
             <!-- 单条回复统计：耗时 / 首字延迟 / token 用量。末尾补完成时刻：
                  同屏里日期都一样，只给 HH:mm，回答「这条几点跑完的」。 -->
@@ -1153,6 +1239,13 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
           </details>
           <!-- 团队卡独立于工具列表：派活一人一卡，普通工具留在上面的工具列表里。 -->
           <AgentTeamCard v-if="spawnsOf(streamTools).length" :calls="spawnsOf(streamTools)" />
+          <!-- 流式期的澄清卡：tool 事件带 args，调用一开始就能点选，不等结果回执 -->
+          <AiClarifyCard
+            v-if="clarifiesOf(streamTools).length"
+            :calls="clarifiesOf(streamTools)"
+            :answered="false"
+            @answer="(text) => emit('clarify-answer', text)"
+          />
           <div v-if="hasStreamText" class="ai-msg-content ai-md">
             <!-- key 只用序号：内容变了由 v-html 的字符串比较兜住（Vue 会就地更新）。
                  早先把「长度 + 前缀」拼进 key，末尾那块每来一个字就换一次 key，
@@ -1191,7 +1284,8 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
                 rel="noopener noreferrer"
                 :title="s.url"
               >
-                <Globe :size="13" />
+                <img v-if="siteIcons[s.url]" class="ai-source-icon" :src="siteIcons[s.url]" alt="" />
+                <Globe v-else :size="13" />
                 <span class="ai-source-title">{{ s.title || hostOf(s.url) }}</span>
                 <ExternalLink :size="11" class="ai-source-ext" />
               </a>
@@ -1928,6 +2022,21 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
 
 .ai-md :deep(.md-code-run:hover) { background: var(--color-bg-hover); color: var(--color-accent-ink); }
 
+/* 内嵌渲染展开中的按钮：高亮示意「这块正画在下面」 */
+.ai-md :deep(.md-code-run.is-open) { background: var(--color-bg-hover); color: var(--color-accent-ink); }
+
+/* 画中画 iframe：直接 DOM 插在 .md-code 后面（AIPage.toggleHtmlEmbed），
+   样式放这里才能命中 v-html 里动态创建的节点。 */
+.ai-md :deep(.md-embed-frame) {
+  display: block;
+  width: 100%;
+  height: 320px;
+  margin-top: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: #fff;
+}
+
 .ai-md :deep(.md-code-run svg) { width: 13px; height: 13px; }
 
 .ai-md :deep(.md-code-copy:hover) { background: var(--color-bg-hover); color: var(--color-accent-ink); }
@@ -2145,4 +2254,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
   word-break: break-word;
   cursor: default;
 }
+
+/* 来源站点的 favicon：与默认地球图标同尺寸，保持行高不变 */
+.ai-source-icon { width: 13px; height: 13px; flex: none; object-fit: contain; }
 </style>

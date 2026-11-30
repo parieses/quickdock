@@ -14,10 +14,13 @@ import (
 
 	"quickdock/internal/credentials"
 	"quickdock/internal/db"
+	"quickdock/internal/extbridge"
 	"quickdock/internal/lock"
 	"quickdock/internal/logger"
 	"quickdock/internal/platform"
 	"quickdock/services"
+
+	"github.com/coder/websocket"
 )
 
 // 本地 HTTP API：浏览器扩展的唯一通信通道。
@@ -300,6 +303,14 @@ func (s *CredentialsService) readToken() string {
 // （status/match/reveal/save/touch/list/clip-note），且路径前缀统一，
 // 多一个依赖换不来任何东西。
 func (s *CredentialsService) handleAPI(w http.ResponseWriter, r *http.Request) {
+	// /ext/ws（协作模式 WebSocket）最先分发：必须在 recorder 包装之前——
+	// statusRecorder 只实现了 ResponseWriter，websocket 升级要 Hijacker，
+	// 包一层就把类型断言断掉了。
+	if r.URL.Path == "/ext/ws" {
+		s.extWS(w, r)
+		return
+	}
+
 	// 记一行请求日志：扩展侧出问题（密钥不对、应用没开）时，用户往往
 	// 只看到「登录完了密码没进库」，日志是唯一能分清「没请求」和「请求被拒」的地方。
 	// 只记方法、路径、状态码 —— 这里流过的可能是明文密码，绝不落 body。
@@ -643,4 +654,58 @@ func (r *statusRecorder) code() int {
 func writeAPI(w http.ResponseWriter, status int, payload map[string]any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
+}
+
+// ---- 协作模式 WebSocket（/ext/ws）----
+
+// extWS 浏览器扩展的实时控制通道（AI browser_* 工具的「协作模式」后端）。
+//
+// 鉴权与 /vault/* 同一标准：Origin 白名单 + 长期密钥。token 放 query
+// 是浏览器 WebSocket API 的限制（无法自定义请求头），风险面由
+// 「仅回环监听 + chrome-extension:// Origin 白名单」兜住：本地恶意进程
+// 本就能读 DPAPI 加密的同一份密钥，并不因这一条 query 变差。
+//
+// 锁定状态直接拒绝：锁定时 lock bridge 本就会 StopAPI，这里再挡一层
+// 防御纵深——密码锁着的时候不该有一条能驱动浏览器的活连接。
+func (s *CredentialsService) extWS(w http.ResponseWriter, r *http.Request) {
+	// Origin 白名单。刻意放宽的两类：
+	//   - 无 Origin：Chromium 的 service worker 发 WebSocket 有版本不带 Origin
+	//     头——拒绝它会让协作模式对一部分用户永远 403，且无从排查；
+	//   - Origin: null：SW 视环境可能上报 null（opaque origin）。
+	// 安全性不降：网页 JS 发起的 WS **一定**带页面自己的 https Origin（浏览器
+	// 强制、不可伪造），那两类放宽它拿不到——真正的门是下面必须持有的 token。
+	origin := r.Header.Get("Origin")
+	if origin != "" && origin != "null" &&
+		!strings.HasPrefix(origin, "chrome-extension://") &&
+		!strings.HasPrefix(origin, "moz-extension://") {
+		logger.W("[credentials] 协作通道拒绝连接：Origin=%q（非扩展来源，多半是网页在探测）", origin)
+		http.Error(w, "origin not allowed", http.StatusForbidden)
+		return
+	}
+	if lock.IsLocked() {
+		logger.W("[credentials] 协作通道拒绝连接：应用处于锁定状态")
+		http.Error(w, "quickdock locked", http.StatusLocked)
+		return
+	}
+	// query 里的 token 与库里的比对（常量时间）。区分两种失败原因，
+	// 否则用户分不清「没开开关」和「密钥粘错了」。
+	want := s.readToken()
+	got := strings.TrimSpace(r.URL.Query().Get("token"))
+	if want == "" {
+		logger.W("[credentials] 协作通道拒绝连接：浏览器集成未开启（无密钥）")
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+		logger.W("[credentials] 协作通道拒绝连接：连接密钥不匹配（扩展里存的密钥过期或粘错）")
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	logger.I("[credentials] 扩展协作通道已连接")
+	extbridge.Global.HandleWS(r.Context(), conn)
+	logger.I("[credentials] 扩展协作通道已断开")
 }

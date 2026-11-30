@@ -163,6 +163,16 @@ func unifiedDiff(oldText, newText string) (string, int, int) {
 	return sb.String(), added, removed
 }
 
+// UnifiedDiffText 生成 old → new 的 unified diff 文本（检查点时间线复用）。
+//
+// 包内的 unifiedDiff 同时返回增删计数，检查点只需要文本；导出一个薄包装，
+// 避免把整个 LCS 实现挪到 services/ai 包去。输入过大时返回空串——调用方
+// 据此给出「改动过大，逐行 diff 已省略」的提示，而不是把空串当成「没改动」。
+func UnifiedDiffText(oldText, newText string) string {
+	d, _, _ := unifiedDiff(oldText, newText)
+	return d
+}
+
 // splitDiffLines 按行切分。
 //
 // 不用 strings.Split：它会把末尾换行变成最后多一个空元素，于是「文件末尾加了一行」

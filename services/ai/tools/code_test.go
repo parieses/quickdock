@@ -368,3 +368,93 @@ func TestRunCommandStreamsOutput(t *testing.T) {
 		t.Errorf("实时输出里缺命令内容：%q", text)
 	}
 }
+
+// file_patch 跨文件批量替换：全部成功落盘，返回逐条明细与聚合 diff。
+func TestFilePatchAppliesMultiFileEdits(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.txt")
+	b := filepath.Join(dir, "b.txt")
+	os.WriteFile(a, []byte("one\nTWO\nthree\n"), 0o644)
+	os.WriteFile(b, []byte("alpha = 1\nbeta = 2\n"), 0o644)
+
+	res, err := filePatch(context.Background(), Deps{}, map[string]any{
+		"edits": []any{
+			map[string]any{"path": a, "old_string": "TWO", "new_string": "two"},
+			map[string]any{"path": b, "old_string": "alpha = 1", "new_string": "alpha = 10"},
+			map[string]any{"path": b, "old_string": "beta = 2", "new_string": "beta = 20"},
+		},
+		"_cwd": dir,
+	})
+	if err != nil {
+		t.Fatalf("patch 失败: %v", err)
+	}
+	m := res.(map[string]any)
+	if m["files"] != 2 {
+		t.Fatalf("files 应为 2: %v", m["files"])
+	}
+	gotA, _ := os.ReadFile(a)
+	gotB, _ := os.ReadFile(b)
+	if string(gotA) != "one\ntwo\nthree\n" {
+		t.Fatalf("a.txt 内容错误: %q", gotA)
+	}
+	if string(gotB) != "alpha = 10\nbeta = 20\n" {
+		t.Fatalf("b.txt 内容错误: %q", gotB)
+	}
+	if _, ok := m["diff"]; !ok {
+		t.Fatal("应返回聚合 diff")
+	}
+}
+
+// 原子性：任一处校验失败，所有文件都保持原样。
+func TestFilePatchAtomicOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.txt")
+	b := filepath.Join(dir, "b.txt")
+	origA, origB := "old-a\n", "old-b\n"
+	os.WriteFile(a, []byte(origA), 0o644)
+	os.WriteFile(b, []byte(origB), 0o644)
+
+	_, err := filePatch(context.Background(), Deps{}, map[string]any{
+		"edits": []any{
+			map[string]any{"path": a, "old_string": "old-a", "new_string": "new-a"},
+			map[string]any{"path": b, "old_string": "不存在的原文", "new_string": "x"},
+		},
+		"_cwd": dir,
+	})
+	if err == nil {
+		t.Fatal("第二处不命中时应报错")
+	}
+	gotA, _ := os.ReadFile(a)
+	gotB, _ := os.ReadFile(b)
+	if string(gotA) != origA || string(gotB) != origB {
+		t.Fatalf("原子性被破坏：a=%q b=%q（应保持原样）", gotA, gotB)
+	}
+	if !strings.Contains(err.Error(), "未写入任何文件") {
+		t.Errorf("错误信息应说明未写入: %v", err)
+	}
+}
+
+// 同一文件多处编辑按顺序应用；多处命中不唯一时报错且不落盘。
+func TestFilePatchSameFileMultipleEdits(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.txt")
+	os.WriteFile(a, []byte("x=1\ny=2\n"), 0o644)
+
+	res, err := filePatch(context.Background(), Deps{}, map[string]any{
+		"edits": []any{
+			map[string]any{"path": a, "old_string": "x=1", "new_string": "x=10"},
+			map[string]any{"path": a, "old_string": "y=2", "new_string": "y=20"},
+		},
+		"_cwd": dir,
+	})
+	if err != nil {
+		t.Fatalf("同文件多处应成功: %v", err)
+	}
+	if m := res.(map[string]any); m["files"] != 1 {
+		t.Fatalf("files 应为 1: %v", m["files"])
+	}
+	got, _ := os.ReadFile(a)
+	if string(got) != "x=10\ny=20\n" {
+		t.Fatalf("内容错误: %q", got)
+	}
+}

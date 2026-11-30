@@ -23,6 +23,7 @@ import (
 
 	"quickdock/internal/credentials"
 	"quickdock/internal/db"
+	"quickdock/internal/extbridge"
 	"quickdock/internal/logger"
 	"quickdock/internal/platform"
 	"quickdock/services"
@@ -76,6 +77,12 @@ type VaultStatus struct {
 	ExtensionPaired bool `json:"extensionPaired"`
 	// ExtensionPort 本地 API 端口（0 表示没起来，前端据此隐藏「连接密钥」）。
 	ExtensionPort int `json:"extensionPort"`
+	// ExtensionConnected 扩展的 WebSocket 协作通道是否真的连着。
+	//
+	// 与 ExtensionEnabled 不同：后者只说明「开关开了、API 在听」，扩展可能没装、
+	// 密钥没填、SW 没起来——那些情况下 API 照听，但没有连接。AI 的 browser_*
+	// 工具按这个位分流：true 驱动用户真实浏览器，false 回落无头浏览器。
+	ExtensionConnected bool `json:"extensionConnected"`
 }
 
 // CredentialsService 密码库绑定服务。
@@ -140,6 +147,7 @@ func (s *CredentialsService) Status() *services.ApiResult {
 	}
 	st.ExtensionPaired = s.extensionPaired()
 	st.ExtensionEnabled = st.ExtensionPaired
+	st.ExtensionConnected = extbridge.Global.Connected()
 	return services.Ok(st)
 }
 

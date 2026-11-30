@@ -737,6 +737,15 @@ export function useAiRuns(deps: AiRunsDeps) {
               // 待批表的键用后端给的 approvalKey，不是这张卡自己的 id：
               // 模型的 fn_call_id 可能重复，两张卡会串台（见 ai_approval.go）。
               at.approvalKey = String(data.approvalKey || '')
+              // 逐 hunk 摘要（file_patch，≥2 处编辑才有）：审批卡按它渲染勾选区
+              const hunks = Array.isArray(data.hunks) ? data.hunks : []
+              if (hunks.length) {
+                at.hunks = hunks.map((h: any) => ({
+                  index: Number(h?.index) || 0,
+                  path: String(h?.path || ''),
+                  brief: String(h?.brief || ''),
+                }))
+              }
               // 会话由后端下发：用户可能在这张卡等着的时候切走再切回，
               // 那时 activeId 已经不是发起审批的那个会话了。
               at.approvalConvId = String(data.convId || '')

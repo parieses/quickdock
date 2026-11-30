@@ -132,29 +132,32 @@ const (
 	memoryCapDailyShared = 5600
 )
 
-// readProjectMemory 读取整体记忆 + 今日与昨日每日记忆，拼成一个紧凑的上下文块。
-// 没有任何记忆时返回空串，调用方据此决定是否注入（避免无谓地污染系统提示）。
-func readProjectMemory(cwd string) string {
-	sc := resolveMemoryScope(cwd)
-	if sc.root == "" || !dirExists(sc.root) {
+// globalMemoryCapOverall / globalMemoryCapDaily 全局层（ai_memory）的注入上限。
+// 全局层对**每个**任务都生效，比项目层小一档：它是跨项目的偏好与长期规则，
+// 不该靠体积把项目自己的上下文挤出去。
+const (
+	globalMemoryCapOverall = 4000
+	globalMemoryCapDaily   = 1500
+)
+
+// readMemoryAt 读取指定记忆根目录的整体记忆 + 今日与昨日每日记忆。
+// 拆出 root/cap 参数是为了让「全局层 + 项目层」共用同一套读取与裁剪口径。
+func readMemoryAt(root string, overallCap, dailyCap int) string {
+	if root == "" || !dirExists(root) {
 		return ""
 	}
 	var b strings.Builder
-	if data, err := os.ReadFile(overallMemoryPath(sc.root)); err == nil {
+	if data, err := os.ReadFile(overallMemoryPath(root)); err == nil {
 		if s := strings.TrimSpace(string(data)); s != "" && !isPlaceholderProfile(s) {
 			b.WriteString("【整体记忆】\n")
-			b.WriteString(clipRunes(s, memoryCapOverall))
+			b.WriteString(clipRunes(s, overallCap))
 			b.WriteString("\n\n")
 		}
-	}
-	dailyCap := memoryCapDaily
-	if !sc.project {
-		dailyCap = memoryCapDailyShared
 	}
 	now := time.Now()
 	// 今日 + 昨日：够覆盖「这次会话之前做到哪了」，又不把一整周的日志都塞进来。
 	for _, d := range []time.Time{now, now.AddDate(0, 0, -1)} {
-		s := readDailyMemory(dailyMemoryPath(sc.root, d), dailyCap)
+		s := readDailyMemory(dailyMemoryPath(root, d), dailyCap)
 		if s != "" {
 			b.WriteString(fmt.Sprintf("【%s 每日记忆】\n", d.Format("2006-01-02")))
 			b.WriteString(s)
@@ -162,6 +165,20 @@ func readProjectMemory(cwd string) string {
 		}
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// readProjectMemory 读取某个 cwd 对应的那一份记忆（项目任务读项目层，无空间任务读共享层）。
+// 两层叠加由 memoryBlock 负责，这里保持单份语义，便于测试与复用。
+func readProjectMemory(cwd string) string {
+	sc := resolveMemoryScope(cwd)
+	if sc.root == "" {
+		return ""
+	}
+	dailyCap := memoryCapDaily
+	if !sc.project {
+		dailyCap = memoryCapDailyShared
+	}
+	return readMemoryAt(sc.root, memoryCapOverall, dailyCap)
 }
 
 // readDailyMemory 读一天的活动日志并压进 cap：**工作重点块始终保留**，活动记录只留最近的。
@@ -207,17 +224,34 @@ func memoryBlock(cwd string) string {
 	if sc.root == "" {
 		return ""
 	}
-	if mem := readProjectMemory(cwd); mem != "" {
-		label := "项目记忆"
-		if !sc.project {
-			label = "助手记忆"
-		}
-		return "[" + label + "]\n" + mem + memoryGuidance(sc)
-	}
+	globalRoot := assistantMemoryRoot()
+	// 全局层对所有任务生效；项目任务再叠加自己那份。无空间任务的 sc.root 就是
+	// 全局层，不能读两遍（否则同一份内容在 system 里出现两次，白烧 token）。
+	globalMem := readMemoryAt(globalRoot, globalMemoryCapOverall, globalMemoryCapDaily)
+	projectMem := ""
 	if sc.project {
-		return ""
+		projectMem = readMemoryAt(sc.root, memoryCapOverall, memoryCapDaily)
 	}
-	return "[助手记忆]\n（还没有长期记忆）" + memoryGuidance(sc)
+
+	if globalMem == "" && projectMem == "" {
+		if sc.project {
+			return ""
+		}
+		return "[助手记忆]\n（还没有长期记忆）" + memoryGuidance(sc)
+	}
+	var b strings.Builder
+	b.WriteString("[助手记忆]\n")
+	if globalMem != "" {
+		b.WriteString("【全局记忆 · 跨项目】\n")
+		b.WriteString(globalMem)
+		b.WriteString("\n\n")
+	}
+	if projectMem != "" {
+		b.WriteString("【项目记忆 · 仅本项目】\n")
+		b.WriteString(projectMem)
+		b.WriteString("\n\n")
+	}
+	return strings.TrimSpace(b.String()) + memoryGuidance(sc)
 }
 
 // ---- 会话内的记忆快照（为了前缀缓存） ----
@@ -812,7 +846,9 @@ func memoryGuidance(sc memoryScope) string {
 			"问过哪些问题且结论是什么、明确拒绝过的做法。一次性的闲聊、临时路径、随手查的资料不要写。" +
 			"用户说「记住」时，就把它写进去。" + read
 	}
-	return "\n\n[记忆与读文件指引]\n当前工作目录下有 .quickdock/ 项目记忆：" + sc.root + "。\n" + layout +
+	return "\n\n[记忆与读文件指引]\n当前工作目录下有 .quickdock/ 项目记忆：" + sc.root + "。\n" +
+		"另有「全局记忆」目录 " + assistantMemoryRoot() + "，跨所有项目共享：那里只放用户偏好与通用规则，" +
+		"由任务收尾时系统自动汇总，**不要用 project_memory 工具写它**（那个工具只写本项目那份）。\n" + layout +
 		"\n**记忆只存在 .quickdock/ 里**：用 project_memory 工具读写 MEMORY.md；" +
 		"绝不要在项目根目录创建或修改 AGENTS.md / README.md / memory.md——AGENTS.md 是「项目规则文件」，" +
 		"由用户在设置里维护、每轮自动注入系统提示，不是你的记忆，你去改它会污染用户的规则。" +

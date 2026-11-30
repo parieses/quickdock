@@ -559,6 +559,11 @@ func (a *AIService) subAgentMessages(cfg AIProfile, mode, task string) []map[str
 	if cfg.SystemPrompt != "" {
 		system = cfg.SystemPrompt + "\n\n" + system
 	}
+	// 子 agent 是 Fresh 上下文，不走 buildAIMessages，这里补上全局设定，
+	// 否则「每次对话和任务都生效」会漏掉派活出去的那批。
+	if g := a.globalInstructionBlock(); g != "" {
+		system = g + "\n\n" + system
+	}
 	return []map[string]interface{}{
 		{"role": "system", "content": system},
 		{"role": "user", "content": task},

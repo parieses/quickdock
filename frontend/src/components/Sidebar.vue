@@ -263,7 +263,7 @@ const hiddenHasActivity = computed(() => hiddenItems.value.some((it) => !!it.dot
       >
         <span v-if="it.busy" class="nav-spinner"></span>
         <component v-else :is="it.icon" :size="14" />
-        <span>{{ it.label }}</span>
+        <span class="nav-label">{{ it.label }}</span>
         <span v-if="it.dot" class="nav-dot" :class="it.dot" :title="it.dotTitle"></span>
         <NavBadge :id="it.id" />
       </button>
@@ -439,6 +439,15 @@ const hiddenHasActivity = computed(() => hiddenItems.value.some((it) => !!it.dot
   text-align: left;
 }
 .nav-item:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+/* 长页名（如「环境服务」「知识库」之外的扩展项）不折行：flex 子项默认
+   min-width:auto，没有这条会顶成两行、图标错位；折叠态由
+   .sidebar.collapsed .nav-item span 继续隐藏（.nav-label 也是 span）。 */
+.nav-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 /* 选中态与工作空间三栏的 .qd-row.active 同一套语言：底色 + 左缘竖条。 */
 .nav-item.active { background: var(--color-select-bg); color: var(--color-text-primary); font-weight: 500; }
 .nav-item.active::before {

@@ -709,6 +709,10 @@ func (a *AIService) runToolCalls(ctx context.Context, calls []aiToolCall, round 
 	for i := range calls {
 		out = append(out, toolMessage(calls[i].ID, contents[i]))
 	}
+	// 截图回灌：工具结果里带 _image_ref 时，追加一条带图 user 消息（见 ai_imageref.go）。
+	// 必须放在全部 tool 消息之后：插中间会打断 assistant.tool_calls 与 tool 结果
+	// 的配对，部分网关直接 400。
+	out = append(out, imageRefFollowUps(contents)...)
 	return out, records
 }
 
@@ -969,6 +973,15 @@ func (a *AIService) execOneToolCall(ctx context.Context, c aiToolCall, round int
 		}
 	}
 
+	// 工具前置钩子（beforeTool）：项目自配的执行前检查。放在去重之后——
+	// 去重命中的调用根本没跑，为它跑钩子等于同一件事做两遍。输出随工具
+	// 结果一起回给模型（见函数末尾的拼接），不做阻断：钩子失败只是「检查
+	// 有话要说」，不该替用户决定这次调用不许执行。
+	hookBeforeNote := ""
+	if cwd != "" {
+		hookBeforeNote = aitools.RunPhaseHooks(a.aiHookDeps(), cwd, "beforeTool", map[string]string{"tool": c.Name})
+	}
+
 	// 越界读取：只读工具平时不弹卡（读个文件都要确认，三分钟内就会被关掉），
 	// 但目标在当前对话目录之外时必须由用户点名同意——这就是「默认只能操作当前目录」
 	// 的落地点。判定只对带 path 的读类工具做：没有 path 时默认用工作目录，不可能越界。
@@ -1038,6 +1051,17 @@ func (a *AIService) execOneToolCall(ctx context.Context, c aiToolCall, round int
 
 	// 阶段 6：结果整形。
 	text := shapeToolResult(ctx, &rec, val, cerr)
+	// 工具后置钩子（afterTool）：执行后的检查/汇报，输出与前置钩子一起
+	// 追加到回给模型的文本尾部。审批拒绝/参数坏掉等提前返回的路径不跑——
+	// 工具都没执行，谈不上「执行后」。
+	if cwd != "" {
+		if note := aitools.RunPhaseHooks(a.aiHookDeps(), cwd, "afterTool", map[string]string{"tool": c.Name}); note != "" {
+			text += "\n\n" + note
+		}
+	}
+	if hookBeforeNote != "" {
+		text += "\n\n" + hookBeforeNote
+	}
 	if seen != nil && cerr == nil {
 		seenMu.Lock()
 		seen[key] = rec
@@ -1128,9 +1152,10 @@ func toolTimeoutFor(name string) time.Duration {
 // 会停掉自己的循环。后者只是「不等了」，那条 `go vet ./...` 或全盘检索还在后台
 // 跑着占 CPU，用户看到的是「对话停了但电脑一直响」。
 //
-// 仍有一批工具只有 Handler、没有 ctx（见 mcp.Tool 的两个字段）：那类工具在超时
-// 后确实会跑完，只是结果被丢弃。这是工具层的现状，不是这里能解决的——所以
-// 文案里不再笼统地写「可能还在后台跑」，只在真正超时的时候这么说。
+// 仍有少量只有 Handler、没有 ctx 的工具——都是快进快出的本地读（列目录、看 git
+// 状态之类，毫秒级返回），超时后跑完也无害。长活工具（run_command / file_write /
+// file_edit / web_* / computer_* / spawn_agent）全部实现了 HandlerCtx：超时或
+// 用户停止时会真的停下，而不是「结果被丢弃、进程还在后台跑」。
 func callToolWithTimeout(ctx context.Context, sf mcpsrv.Surface, name string, args map[string]any, ap mcpsrv.Approver, timeout time.Duration) (any, error) {
 	type outcome struct {
 		val any
@@ -1489,7 +1514,8 @@ func estimateLoopTokens(messages []map[string]interface{}) int {
 			// 结果是每轮都判定「超预算」，把本该留下的结果全折叠掉。
 			// 图片按张数计（与 buildAIMessages 的估法一致），文本块才按字符。
 			for _, blk := range c {
-				if blk["type"] == "image_url" {
+				if blk["type"] == "image_url" || blk["type"] == "image_ref" {
+					// image_ref 是发送前的占位块，token 代价与 image_url 相同。
 					n += aiImageTokenEstimate
 					continue
 				}

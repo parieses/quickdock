@@ -5,7 +5,7 @@
 `Resource tree` · `Global hotkeys` · `Runtimes` · `AI agent` · `Plugin ecosystem`
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-4a9eff?style=flat-square)
-![Version](https://img.shields.io/badge/Version-v0.0.60-4a9eff?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v0.0.61-4a9eff?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-4a9eff?style=flat-square)
 ![Built with](https://img.shields.io/badge/Built%20with-Go%20%2B%20Vue-4a9eff?style=flat-square)
 ![Framework](https://img.shields.io/badge/Framework-Wails%20v3-4a9eff?style=flat-square)
@@ -248,6 +248,15 @@ All of these can be changed under Settings → Hotkeys and Settings → Window M
 - Scheduled tasks share the MCP tool surface with the AI assistant; tasks without tools get a corrective retry
 - Scripts store their body under `dataDir/scripts/<id>/` (disk is the source of truth); `script_envs` hold variables, secret ones marked
 - Manual scheduler runs are asynchronous, with progress events and cancellation from the task list
+- **Clarify before guessing**: at a fork the assistant shows up to four questions, each with two to four mutually exclusive options plus a free-text line; a finished card is locked
+- **Model fallback**: candidates in one profile are tried on zero output or temporary upstream errors only; auth failures, a user stop and errors after output has begun never switch. The reply notes which model took over
+- **Fork a reply**: "Fork" on a past answer copies messages up to that point into a new conversation, keeping directory, mode, skills and permissions; the original is untouched
+- **Checkpoints with before / after**: every timeline step offers diff, before and after; "after" is the next snapshot touching the same file, or the current disk. A rollback restores files only and can itself be undone
+- **Per-hunk approval**: edits touching several places list each hunk in the approval card; unticked hunks are skipped, skipping all rejects the edit, and a 90-second timeout rejects too
+- **Browser control**: `browser_open` / `screenshot` / `eval` / `content` / `close`. With browser integration enabled and the extension installed, the vault reads "extension connected — AI can drive your browser" and uses your real browser with its login state; otherwise a headless Edge or Chrome is used and reclaimed after 10 minutes idle. Live mode opens only a new tab; `browser_close` closes only tabs the AI opened
+- **Computer use**: `screen_capture` / `window_list` / `computer_click` / `computer_type` / `computer_key` / `computer_scroll` add screenshots, clicking, typing, key combos and scrolling. Coordinates come from the latest screenshot's width and height. Windows only, writes approved separately, unavailable to sub-agents
+- **Code symbols and the web**: `code_symbols` finds definitions and references by exact identifier; `web_search` searches DuckDuckGo and `web_fetch` resumes long pages with `offset`. `html` / `svg` blocks render inline in a sandbox without `allow-same-origin`; project hooks now cover six events, and built-in skills ship with the app
+- **Delegation board**: the trace drawer switches between list and board views; the board has in-progress / done / failed-or-cancelled columns, and any single subtask can be stopped
 
 </details>
 

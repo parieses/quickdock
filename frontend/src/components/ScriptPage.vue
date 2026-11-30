@@ -1946,7 +1946,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .scr-page { display: flex; flex-direction: column; height: 100%; overflow: hidden; background: var(--color-bg-primary); }
 .scr-count { font-size: var(--text-sm); font-weight: 500; color: var(--color-text-muted); }
-.scr-head-actions { display: flex; align-items: center; gap: var(--space-3); }
+/* 推到页头右侧：默认插槽紧跟标题，空列表只剩刷新按钮时它会浮在页头中间 */
+.scr-head-actions { display: flex; align-items: center; gap: var(--space-3); margin-left: auto; }
 /* 动作组之间的细竖线：导入/刷新/新建挤在一起时，靠它分组而不是靠距离 */
 .scr-sep { width: 1px; height: 16px; flex-shrink: 0; background: var(--color-border-light); }
 
@@ -1989,7 +1990,7 @@ onBeforeUnmount(() => {
    原来宽度是靠内部 input 的 width 撑开的，改组件后 input 是 flex:1，
    所以宽度必须落在盒子上，否则会在 flex 行里塌成 0。 */
 .scr-search { width: 150px; }
-.scr-btn { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: var(--text-sm); font-family: inherit; cursor: pointer; }
+.scr-btn { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: var(--text-sm); font-family: inherit; cursor: pointer; }
 .scr-btn:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .scr-btn.primary { background: var(--color-accent-bg); border-color: var(--color-accent-border); color: var(--color-accent-ink); }
 .scr-btn.danger { color: var(--color-danger-ink); }
@@ -1997,10 +1998,11 @@ onBeforeUnmount(() => {
 .scr-btn.ghost { background: transparent; border-color: transparent; }
 .scr-btn:disabled { color: var(--color-text-disabled); background: var(--color-bg-tertiary); border-color: var(--color-border); cursor: default; }
 .scr-btn.ghost.active { background: var(--color-accent-bg); color: var(--color-accent-ink); }
-/* 筛选胶囊：语言下拉与「只看失败」共用一套外观，替代原来的裸 select + 复选框 */
+/* 筛选胶囊：语言下拉与「只看失败」共用一套外观，替代原来的裸 select + 复选框。
+   高度跟页头搜索框（QdSearchBox 28px）齐平 —— 注释里写「齐平」但原值是 30px，是历史漂移。 */
 .scr-pill {
   position: relative; display: inline-flex; align-items: center; gap: 5px;
-  height: 30px; padding: 0 var(--space-4);
+  height: 28px; padding: 0 var(--space-4);
   border: 1px solid var(--color-border); border-radius: var(--radius-full);
   background: var(--color-bg-tertiary); color: var(--color-text-secondary);
   font-size: var(--text-xs); font-family: inherit; white-space: nowrap; cursor: pointer;

@@ -12,7 +12,7 @@
 // 先被哪个 matcher 认领，就只出现在那个分组里。MATCHERS 的数组顺序即执行顺序，
 // 与原先的内联顺序逐条对齐，不要随意重排。
 
-import { Puzzle, Play, Power, Gauge, ListChecks, FolderKanban, FolderOpen, FileText, GitBranch, SquareTerminal } from '@lucide/vue'
+import { Puzzle, Play, Power, Gauge, ListChecks, FolderKanban, FolderOpen, FileText, GitBranch, SquareTerminal, Sparkles } from '@lucide/vue'
 import { commandTitle, pluginName } from '../../utils/localize'
 import { evaluate, format, convertExpression } from '../../utils/calc'
 import type { CollectionItem, EnvRuntimeInfo, EnvServiceStatus } from '../../types'
@@ -775,6 +775,28 @@ export function matchClipboard(ctx: MatchCtx): ResultGroup[] {
   return [{ type: 'clipboard-action', label: ctx.t('cmdGroupClipboard'), results: suggest }]
 }
 
+// AI 兜底：任何非空输入都给一条「交给 AI 处理」的保底项。
+//
+// 恒在 MATCHERS 末尾、分数压到 1（进不了「最佳匹配」）：它是「搜不到想要的
+// 也能问 AI」的出路，不是要抢其它类别的位置 —— 有精准命中时用户根本不用看它。
+// 不写 seen：它与任何检索结果都不构成重复（别的 matcher 认领的是实体，这是动作）。
+export function matchAiFallback(ctx: MatchCtx): MatchOutcome | null {
+  return {
+    groups: [{
+      type: 'ai-ask',
+      label: ctx.t('cmdAiAsk'),
+      results: [{
+        type: 'ai-ask',
+        label: ctx.q,
+        desc: ctx.t('cmdAiAskDesc'),
+        icon: Sparkles,
+        aiAskText: ctx.q,
+        score: 1,
+      }],
+    }],
+  }
+}
+
 // 执行顺序 = 原 groupedResults 内联顺序。**共享 seen 使其有语义**，勿随意重排。
 export const MATCHERS: Matcher[] = [
   matchConvert,
@@ -795,4 +817,5 @@ export const MATCHERS: Matcher[] = [
   matchPlugins,
   matchEnv,
   matchFiles,
+  matchAiFallback,
 ]

@@ -24,8 +24,8 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'allow'): void
-  (e: 'remember'): void
+  (e: 'allow', skipEdits: number[]): void
+  (e: 'remember', skipEdits: number[]): void
   (e: 'remember-always'): void
   (e: 'deny'): void
   (e: 'open-rules'): void
@@ -58,29 +58,54 @@ const command = computed(() => {
 /** 目标：path / url / pattern / query…（toolTarget 已按优先级挑好并缩短路径） */
 const target = computed(() => (command.value ? '' : toolTarget(props.call)))
 
+// ---- 逐 hunk 勾选（file_patch）----
+//
+// ≥2 处编辑时审批卡按编辑分块：每处一个勾选框，默认全包含。
+// 勾掉的序号随 allow 传回后端，从 args.edits 里剔除——工具只执行留下的那些。
+// 「记住」两个选项与排除互斥：沉淀的是整族放行，把「这次只放一半」记成
+// 「以后都全放」会放大授权范围，语义上不能共存。
+const hunks = computed(() => props.call.hunks || [])
+/** 勾选状态：true = 这处编辑要执行（默认），false = 用户勾掉了 */
+const includeHunk = ref<Record<number, boolean>>({})
+watch(() => props.call.id, () => { includeHunk.value = {} })
+
+const skippedEdits = computed<number[]>(() =>
+  hunks.value.filter((h) => includeHunk.value[h.index] === false).map((h) => h.index),
+)
+const hasSkips = computed(() => skippedEdits.value.length > 0)
+/** 全部勾掉 = 没有可执行的内容，允许按钮置灰 */
+const allSkipped = computed(() => hunks.value.length > 0 && skippedEdits.value.length === hunks.value.length)
+
+function toggleHunk(index: number) {
+  includeHunk.value = { ...includeHunk.value, [index]: includeHunk.value[index] === false }
+}
+
 interface Opt {
   id: 'allow' | 'remember' | 'rememberAlways' | 'deny'
   label: string
   danger?: boolean
+  disabled?: boolean
   run: () => void
 }
 
-/** 编号按实际渲染顺序生成：高危工具没有「本次会话都允许」，硬留空号会让人以为少了一项 */
+/** 编号按实际渲染顺序生成：高危工具没有「本次会话都允许」，硬留空号会让人以为少了一项。
+ *  勾掉了部分 hunk 时同样不给「记住」两项——理由见上面的勾选区注释。 */
 const opts = computed<Opt[]>(() => {
   const list: Opt[] = [
     {
       id: 'allow',
       label: t('aiApprovalAllowVerb', { verb: toolVerb(props.call.name) }),
-      run: () => emit('allow'),
+      run: () => emit('allow', skippedEdits.value),
+      disabled: allSkipped.value,
     },
   ]
-  if (props.call.rememberable) {
+  if (props.call.rememberable && !hasSkips.value) {
     list.push({
       id: 'remember',
       label: props.call.grantScope
         ? t('aiApprovalRememberScope', { scope: props.call.grantScope })
         : t('aiApprovalRemember'),
-      run: () => emit('remember'),
+      run: () => emit('remember', skippedEdits.value),
     })
     // 沉淀（WP6）：跨会话记住这一族 / 这个目录。
     //
@@ -123,7 +148,7 @@ watch(
 
 function runAt(i: number) {
   const o = opts.value[i]
-  if (o) o.run()
+  if (o && !o.disabled) o.run()
 }
 
 /** 焦点落在文本输入处（input/textarea/contenteditable）时绝不接管按键：
@@ -212,6 +237,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     <!-- 风险说明排在选项之前：先让人看见「为什么问你」，再决定点哪个。反过来等于让人盲点。 -->
     <div v-if="call.riskNote" class="ai-approve-risk">{{ call.riskNote }}</div>
 
+    <!-- 逐 hunk 勾选（file_patch）：默认全部包含，勾掉的那处不会落盘。
+         勾掉后「记住」两项自动收起（见脚本注释），allow 在全勾掉时置灰。 -->
+    <div v-if="hunks.length" class="ai-approve-hunks">
+      <div class="ai-approve-hunks-hint">{{ t('aiApprovalHunksHint') }}</div>
+      <label v-for="h in hunks" :key="h.index" class="ai-approve-hunk" :title="h.path">
+        <input
+          type="checkbox"
+          :checked="includeHunk[h.index] !== false"
+          @change="toggleHunk(h.index)"
+        />
+        <span class="ai-approve-hunk-path">{{ h.path.split(/[\\/]/).pop() }}</span>
+        <span class="ai-approve-hunk-brief">{{ h.brief }}</span>
+      </label>
+    </div>
+
     <div class="ai-approve-opts">
       <button
         v-for="(o, i) in opts"
@@ -219,6 +259,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         type="button"
         class="ai-approve-opt"
         :class="{ 'is-active': i === active, 'is-danger': o.danger }"
+        :disabled="o.disabled"
         @mouseenter="active = i"
         @click="o.run()"
       >
@@ -314,6 +355,41 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   line-height: 1.55;
   color: var(--color-warning-ink);
   word-break: break-word;
+}
+
+/* 逐 hunk 勾选区：一处编辑一行，文件名加粗、被替换内容作说明 */
+.ai-approve-hunks {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ai-approve-hunks-hint {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  margin-bottom: 3px;
+}
+.ai-approve-hunk {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-secondary);
+  font-size: var(--text-sm);
+  cursor: pointer;
+  user-select: none;
+}
+.ai-approve-hunk input { flex: none; }
+.ai-approve-hunk-path { flex: none; font-weight: 600; color: var(--color-text-primary); }
+.ai-approve-hunk-brief {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  color: var(--color-text-muted);
 }
 
 /* 选项：编号 + 文案 + 当前项右侧箭头。整行可点，行内不留按钮框——

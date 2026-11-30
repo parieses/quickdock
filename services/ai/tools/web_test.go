@@ -1,6 +1,7 @@
 package aitools
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,7 +24,7 @@ func TestFetchWebPageExtractsText(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	got, err := fetchWebPage(srv.URL, 0, 8000)
+	got, err := fetchWebPage(context.Background(), srv.URL, 0, 8000)
 	if err != nil {
 		t.Fatalf("抓取失败: %v", err)
 	}
@@ -53,7 +54,7 @@ func TestFetchWebPageRejectsBinary(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, err := fetchWebPage(srv.URL, 0, 8000); err == nil {
+	if _, err := fetchWebPage(context.Background(), srv.URL, 0, 8000); err == nil {
 		t.Fatal("二进制内容应返回错误")
 	} else if !strings.Contains(err.Error(), "image/png") {
 		t.Fatalf("错误信息应说明实际类型: %v", err)
@@ -127,7 +128,7 @@ func TestWebLinksExtractsAbsoluteURLs(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res, err := webLinks(srv.URL+"/", 50, false)
+	res, err := webLinks(context.Background(), srv.URL+"/", 50, false)
 	if err != nil {
 		t.Fatalf("抽取失败: %v", err)
 	}
@@ -180,7 +181,7 @@ func TestWebHeadSkipsCookie(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res, err := webHead(srv.URL)
+	res, err := webHead(context.Background(), srv.URL)
 	if err != nil {
 		t.Fatalf("取头失败: %v", err)
 	}

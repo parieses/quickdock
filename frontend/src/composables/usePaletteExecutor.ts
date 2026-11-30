@@ -329,6 +329,24 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
     } else if (result.type === 'create' && result.createKind) {
       // 新建动作不关面板：进内联标题输入态，提交后才落库并跳到新条目
       deps.beginCreate(result.createKind)
+    } else if (result.type === 'ai-ask') {
+      // AI 兜底：把当前输入交给主窗口 AI 页并自动发送。与场景/集合同一条
+      // 「先发事件、再交后端切页」的顺序——隐藏面板后 WebView 可能被节流，
+      // 那时再 Emit 有丢事件的风险。'ai' 已在 services/palette.go 白名单里。
+      const text = (result.aiAskText || result.label).trim()
+      if (text) {
+        try {
+          Events.Emit('ai:ask', { text, autoSend: true })
+        } catch (e) {
+          console.error('[CmdPalette] ai:ask:', e)
+        }
+        try {
+          await NavigateMainWindow('ai')
+        } catch (e) {
+          console.error('[CmdPalette] NavigateMainWindow:', e)
+        }
+      }
+      void deps.closePalette()
     } else if (result.type === 'plugin' && result.pluginId && result.pluginCommandId) {
       deps.markPluginSeen(result.pluginId)
       // 插件未运行时先自动拉起（EnablePlugin = Reload 加载 + DB 置启用）：

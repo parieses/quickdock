@@ -34,7 +34,9 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 18px var(--space-7) var(--space-8);
+  /* 左右 padding 必须与 .qd-page-header 的 var(--space-6) 同档：
+     标题和正文第一张卡片的左边缘差 4px，切页时最明显。 */
+  padding: 18px var(--space-6) var(--space-8);
 }
 
 /* ---- 一级页头 ---- */

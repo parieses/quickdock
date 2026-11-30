@@ -113,6 +113,10 @@ export interface AIHooksInfo {
   path: string
   afterEdit: string[]
   beforeCommand: string[]
+  sessionStart: string[]
+  beforeTool: string[]
+  afterTool: string[]
+  stop: string[]
   approved: boolean
   error: string
 }
@@ -207,6 +211,10 @@ export interface AISkill {
   // enabled 是 skills.json 里的「默认启用」，不是「此刻生效」。
   // 生效范围是会话：勾选存在 ai_conversations.skills，见 AIConversation.skills。
   enabled: boolean
+  // icon 可选：skill.json 的 icon 字段或目录里的 icon.*，本地图片为 data URL
+  icon?: string
+  // builtin 随二进制分发的内置技能：删了下次扫描会补回，后端拒绝删除
+  builtin?: boolean
   // error 非空 = 目录认得出来但读不出内容（例如缺 SKILL.md）
   error?: string
 }
@@ -308,6 +316,9 @@ export interface AIToolCall {
   // id 是模型给的 fn_call_id，不保证唯一（重试、并行编排会重复），早先直接拿
   // 它当待批表的键，重复时两张卡会串台——点「允许」放行的是另一条命令。
   approvalKey?: string
+  // 多 hunk 编辑的逐块摘要（file_patch 审批事件下发，≥2 处才有）。
+  // 审批卡按它渲染勾选区，勾掉的序号随 allow 传回后端剔除。
+  hunks?: Array<{ index: number; path: string; brief: string }>
   // 改动行数（file_edit 有值）：卡片摘要行右侧显示 +N / -M。
   added?: number; removed?: number
   // 行级 diff（file_edit / file_write）：数字说明「改了多少」，它说明「改成了什么」。
@@ -350,6 +361,22 @@ export interface AICheckpointView {
   id: string; seq: number; tool: string; tool_call_id: string
   created_at: string
   files: { path: string; existed: boolean; mode: number; backup: string; bytes: number }[]
+}
+
+// 检查点时间线的「改动前 → 改动后」对比（AIReadCheckpointDiff，按需拉取）。
+export interface AICheckpointDiffFile {
+  path: string
+  existed: boolean
+  diff: string
+  before: string
+  after: string
+  truncated: boolean
+  note?: string
+}
+export interface AICheckpointDiffView {
+  seq: number
+  tool: string
+  files: AICheckpointDiffFile[]
 }
 
 // 一个生效的规则文件（后端 ai_rules.go 的 aiRuleFile）。

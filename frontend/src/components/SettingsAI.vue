@@ -24,6 +24,8 @@ import {
   AIApprovalStats,
   AIFetchModels,
   AIGetMemoryAuto,
+  AIGetGlobalMemory,
+  AISetGlobalMemory,
   AIListApprovalRules,
   AIListApprovalGrants,
   AIDeleteApprovalGrant,
@@ -36,6 +38,7 @@ import {
   AIUsageStats,
 } from '../../bindings/quickdock/services/ai/aiservice'
 import { EnvOllamaModels } from '../../bindings/quickdock/services/env/environmentservice'
+import { GetValue, SetValue } from '../../bindings/quickdock/services/appservice'
 import type { AIProfile } from '../../bindings/quickdock/services/ai/models'
 import type {
   AIApprovalRuleView,
@@ -48,7 +51,7 @@ import type {
 import type { ToastAPI } from '../types'
 
 import { reportError } from '../utils/reportError'
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const toast = inject<ToastAPI>('toast')!
 // 单条费用显示开关：与消息列表共享同一份偏好（见 useAiCostPreference），
 // 关掉只收起气泡尾部那一行，设置页的用量总量照常显示。
@@ -64,8 +67,8 @@ const props = defineProps<{ visible: boolean; initialTab?: string }>()
 // 分段按钮沿用「历史」页的 qd-btn / is-on 范式（SettingsHistory.vue），不另造样式。
 // 面板用 v-show 而不是 v-if：所有数据 ref 都在本组件，SettingsPrompts 的编辑草稿
 // 还在子组件里，切走再切回来不该被销毁重建，也不该每次重发一遍加载请求。
-type AiSettingsTab = 'model' | 'usage' | 'permission' | 'mcp' | 'skills' | 'prompts'
-const AI_TABS: AiSettingsTab[] = ['model', 'usage', 'permission', 'mcp', 'skills', 'prompts']
+type AiSettingsTab = 'model' | 'usage' | 'permission' | 'mcp' | 'skills' | 'prompts' | 'assistant'
+const AI_TABS: AiSettingsTab[] = ['model', 'usage', 'permission', 'mcp', 'skills', 'prompts', 'assistant']
 
 /**
  * 初始分段：从总览的「AI 用量」卡、「+ 菜单 → 提示词/MCP」这类深链进来时，
@@ -84,6 +87,7 @@ const aiTabs = computed<{ id: AiSettingsTab; label: string }[]>(() => [
   { id: 'mcp', label: t('aiTabMcp') },
   { id: 'skills', label: t('aiTabSkills') },
   { id: 'prompts', label: t('aiTabPrompts') },
+  { id: 'assistant', label: t('aiTabAssistant') },
 ])
 
 const aiPresets: Record<string, string> = {
@@ -717,6 +721,96 @@ async function saveAIModal() {
   }
 }
 
+// ---- 助手全局设定（人物设定 / 常驻要求 / 回复风格）----
+// 三项存 DB 键值，跟模型档案无关：换档案、新建任务都照旧生效。
+// 后端在每次 AI 调用的 system 最前面读出来拼进去（见 ai_global_settings.go）。
+const globalPersona = ref('')
+const globalRules = ref('')
+const globalStyle = ref('')
+const globalSaving = ref(false)
+
+// 回复风格预设：选择后把对应指令填进「回复风格」，仍可手动改写。
+// 中英各存一份指令，切换界面语言后预设文字跟界面一致；system 里只读最终文本。
+const stylePresets = [
+  { id: 'default', nameKey: 'aiStyleDefault', descKey: 'aiStyleDefaultDesc', zh: '', en: '' },
+  { id: 'professional', nameKey: 'aiStyleProfessional', descKey: 'aiStyleProfessionalDesc', zh: '清晰、准确、值得信赖。', en: 'Clear, accurate and trustworthy.' },
+  { id: 'friendly', nameKey: 'aiStyleFriendly', descKey: 'aiStyleFriendlyDesc', zh: '温暖、平易近人、鼓励支持。', en: 'Warm, approachable and encouraging.' },
+  { id: 'blunt', nameKey: 'aiStyleBlunt', descKey: 'aiStyleBluntDesc', zh: '简明扼要、不废话、直击要点。', en: 'Blunt and to the point, no filler.' },
+  { id: 'creative', nameKey: 'aiStyleCreative', descKey: 'aiStyleCreativeDesc', zh: '富有想象力、善用比喻类比。', en: 'Imaginative, with vivid metaphors and analogies.' },
+  { id: 'efficient', nameKey: 'aiStyleEfficient', descKey: 'aiStyleEfficientDesc', zh: '最少文字、最大信息量。', en: 'Fewest words, most information.' },
+  { id: 'snarky', nameKey: 'aiStyleSnarky', descKey: 'aiStyleSnarkyDesc', zh: '犀利吐槽、绝不伤人。', en: 'Sharp and witty, never cruel.' },
+  { id: 'socratic', nameKey: 'aiStyleSocratic', descKey: 'aiStyleSocraticDesc', zh: '用提问引导思考、授人以渔。', en: 'Guide with questions, teach how to fish.' },
+] as const
+
+const stylePresetId = computed<string>({
+  get() {
+    const text = globalStyle.value.trim()
+    if (!text) return 'default'
+    return stylePresets.find(p => p[locale.value === 'en-US' ? 'en' : 'zh'] === text)?.id ?? 'custom'
+  },
+  set(id) {
+    if (id === 'custom') return
+    const preset = stylePresets.find(p => p.id === id)
+    if (preset) globalStyle.value = preset[locale.value === 'en-US' ? 'en' : 'zh']
+  },
+})
+
+async function loadGlobalSettings() {
+  try {
+    const [persona, rules, style] = await Promise.all([
+      unwrap<string>(await GetValue('qd_ai_persona')),
+      unwrap<string>(await GetValue('qd_ai_rules')),
+      unwrap<string>(await GetValue('qd_ai_style')),
+    ])
+    globalPersona.value = persona || ''
+    globalRules.value = rules || ''
+    globalStyle.value = style || ''
+  } catch (e) {
+    reportError(e, 'SettingsAI.loadGlobalSettings', { silent: true })
+  }
+}
+
+async function saveGlobalSettings() {
+  globalSaving.value = true
+  try {
+    await Promise.all([
+      SetValue('qd_ai_persona', globalPersona.value.trim()),
+      SetValue('qd_ai_rules', globalRules.value.trim()),
+      SetValue('qd_ai_style', globalStyle.value.trim()),
+    ])
+    toast.success(t('aiGlobalSaved'))
+  } catch (e) {
+    reportError(e, 'SettingsAI.saveGlobalSettings', { fallback: t('aiGlobalSaveFailed') })
+  } finally {
+    globalSaving.value = false
+  }
+}
+
+// 全局长期记忆：ai_memory/MEMORY.md 原文。会话收尾会自动往里汇总，
+// 这里只做查看与手工修订，不碰按天笔记和分册。
+const globalMemory = ref('')
+const globalMemorySaving = ref(false)
+
+async function loadGlobalMemory() {
+  try {
+    globalMemory.value = unwrap<string>(await AIGetGlobalMemory()) ?? ''
+  } catch (e) {
+    reportError(e, 'SettingsAI.loadGlobalMemory', { silent: true })
+  }
+}
+
+async function saveGlobalMemory() {
+  globalMemorySaving.value = true
+  try {
+    await AISetGlobalMemory(globalMemory.value)
+    toast.success(t('aiGlobalMemorySaved'))
+  } catch (e) {
+    reportError(e, 'SettingsAI.saveGlobalMemory', { fallback: t('aiGlobalMemorySaveFailed') })
+  } finally {
+    globalMemorySaving.value = false
+  }
+}
+
 // 必须放在所有 ref / 函数声明之后：immediate watch 在 setup 期同步执行，
 // 提前声明会先于 memoryAuto 等 const 初始化触发暂时性死区（浮窗问 AI 未配 Key 时自动弹本页必崩）。
 watch(() => props.visible, (v) => {
@@ -725,6 +819,8 @@ watch(() => props.visible, (v) => {
   loadUsage()
   loadApprovalRules()
   loadMemoryAuto()
+  loadGlobalSettings()
+  loadGlobalMemory()
   // 外部 MCP server 的加载搬到 SettingsMCP 内部：它的失败数要显示在分段红点上，
   // 所以由自己接 visible 触发，这里不再代劳。
 }, { immediate: true })
@@ -1336,7 +1432,7 @@ watch(() => props.visible, (v) => {
          visible 同 SettingsPrompts，只在切到本分段时触发加载；切走再切回要重拉，
          因为技能目录可能刚被用户在资源管理器里改过。 -->
     <div v-show="activeTab === 'skills'" class="ai-tab-panel" role="tabpanel">
-      <SettingsSkills :visible="visible && activeTab === 'skills'" />
+      <SettingsSkills :visible="visible && activeTab === 'skills'" @close="emit('close')" />
     </div>
 
     <!-- 提示词库：与技能（skills/ 目录）不是一套，见 SettingsPrompts 文件头。
@@ -1344,6 +1440,53 @@ watch(() => props.visible, (v) => {
          常驻为 true 会在打开设置时白白拉一次、切走时也不会停。 -->
     <div v-show="activeTab === 'prompts'" class="ai-tab-panel" role="tabpanel">
       <SettingsPrompts :visible="visible && activeTab === 'prompts'" />
+    </div>
+
+    <!-- 助手全局设定：对每次对话、每个任务、所有一次性问答入口生效 -->
+    <div v-show="activeTab === 'assistant'" class="ai-tab-panel" role="tabpanel">
+      <section class="section">
+        <h4 class="section-title">{{ t('aiGlobalTitle') }}</h4>
+        <p class="section-desc">{{ t('aiGlobalDesc') }}</p>
+
+        <label class="field">
+          <span class="field-label">{{ t('aiGlobalPersona') }}</span>
+          <textarea v-model="globalPersona" class="field-input" rows="3" :placeholder="t('aiGlobalPersonaPh')" />
+          <em class="field-hint">{{ t('aiGlobalPersonaHint') }}</em>
+        </label>
+
+        <label class="field">
+          <span class="field-label">{{ t('aiGlobalRules') }}</span>
+          <textarea v-model="globalRules" class="field-input" rows="5" :placeholder="t('aiGlobalRulesPh')" />
+          <em class="field-hint">{{ t('aiGlobalRulesHint') }}</em>
+        </label>
+
+        <label class="field">
+          <span class="field-label">{{ t('aiGlobalStyle') }}</span>
+          <select v-model="stylePresetId" class="field-input">
+            <option v-if="stylePresetId === 'custom'" value="custom">{{ t('aiStylePresetCustom') }}</option>
+            <option v-for="p in stylePresets" :key="p.id" :value="p.id">{{ t(p.nameKey) }}：{{ t(p.descKey) }}</option>
+          </select>
+          <textarea v-model="globalStyle" class="field-input" rows="3" :placeholder="t('aiGlobalStylePh')" />
+          <em class="field-hint">{{ t('aiGlobalStyleHint') }}</em>
+        </label>
+
+        <div class="action-row">
+          <button class="btn btn-primary" :disabled="globalSaving" @click="saveGlobalSettings">{{ t('save') }}</button>
+        </div>
+      </section>
+
+      <section class="section">
+        <h4 class="section-title">{{ t('aiGlobalMemoryTitle') }}</h4>
+        <p class="section-desc">{{ t('aiGlobalMemoryDesc') }}</p>
+        <label class="field">
+          <textarea v-model="globalMemory" class="field-input" rows="14" :placeholder="t('aiGlobalMemoryPh')" />
+          <em class="field-hint">{{ t('aiGlobalMemoryHint') }}</em>
+        </label>
+        <div class="action-row">
+          <button class="btn btn-secondary" :disabled="globalMemorySaving" @click="loadGlobalMemory">{{ t('aiGlobalMemoryReload') }}</button>
+          <button class="btn btn-primary" :disabled="globalMemorySaving" @click="saveGlobalMemory">{{ t('save') }}</button>
+        </div>
+      </section>
     </div>
   </div>
 </template>

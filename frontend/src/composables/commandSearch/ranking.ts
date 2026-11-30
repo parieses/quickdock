@@ -8,6 +8,9 @@ import type { ResultGroup, SearchResult } from './types'
 // 同一实体的稳定标识：最佳匹配置顶后，要把这些条目从原分组里摘掉，
 // 否则同一条目会同时出现在「最佳匹配」和它自己的分组里。
 function dedupKey(r: SearchResult): string {
+  // AI 兜底项的 label 就是用户输入本身，可能与其它结果的 label 撞车；
+  // 固定键保证它不会被「最佳匹配去重」从自己的分组里误删。
+  if (r.type === 'ai-ask') return 'ai-ask'
   if (r.pluginId && r.pluginCommandId) return 'plugin:' + r.pluginId + '.' + r.pluginCommandId
   if (r.item?.id) return 'item:' + r.item.id
   if (r.note?.id) return 'note:' + r.note.id

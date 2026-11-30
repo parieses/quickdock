@@ -828,7 +828,19 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	// 压缩后重建复用的是同一份，不重新读盘——那次重建此刻正被超窗逼着做，
 	// 多加一次 IO 没有收益，还可能读到用户正在编辑的半截文件。
 	rules := a.loadAIRules(cwd, aiMentionPaths(req.Mentions))
+	// 会话开始钩子（sessionStart）：项目自配的开场检查/上下文注入（比如
+	// 「今天先跑一遍 go test 把失败项贴进上下文」）。输出拼进 system——
+	// 它是本轮的稳定上下文，压缩后重建 baseSystem 时随同一份变量复用，
+	// 不会每轮重跑钩子。子 agent 跳过：它的上下文是自包含 task，注入项目
+	// 钩子的产出只会稀释角色指令。
+	hookStartNote := ""
+	if !req.Fresh && cwd != "" {
+		hookStartNote = aitools.RunPhaseHooks(a.aiHookDeps(), cwd, "sessionStart", nil)
+	}
 	baseSystem := composeBaseSystem(firstSystem(messages), rules, tools, cwd, extTrimmed)
+	if hookStartNote != "" {
+		baseSystem += "\n\n" + hookStartNote
+	}
 	// 子 agent 的角色提示拼在所有稳定段之后（见 subAgentMessages 的说明）：
 	// 同一次编排里各角色共享 [档案+模式+workdir+scale+rules] 前缀，差异只在尾部。
 	if req.Fresh && strings.TrimSpace(req.Role) != "" {
@@ -1249,6 +1261,14 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 			"level": "warn",
 			"message": fmt.Sprintf("上游暂时不可用（%s），%.0f 秒后重试（第 %d/%d 次）。这是可恢复的，不用点停止。",
 				reason, wait.Seconds(), attempt, aiRetryMax),
+		})
+	})
+	// 模型 fallback（见 ai_fallback.go）：主模型不可用时自动切下一个继续，
+	// 界面必须交代「换了谁」，否则回答风格突然变了用户会以为出了 bug。
+	ctx = withFallbackNotice(ctx, func(from, to string) {
+		sink.Event("notice", map[string]any{
+			"level":   "warn",
+			"message": fmt.Sprintf("模型 %s 暂时不可用，已切换到 %s 继续本次回答。", from, to),
 		})
 	})
 
@@ -2021,6 +2041,17 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 				Tools:      len(records),
 				ToolLines:  summarizeToolActivity(records, memoryNoteToolMaxLines),
 			})
+		}
+	}
+
+	// 回答结束钩子（stop）：项目自配的收尾动作（比如通知机器人、归档日志）。
+	// 只在正常结束时跑（点停止/上游报错等提前返回的路径不触发）——「收尾」
+	// 的语义是「这轮答完了」，不是「这轮退出了」。输出走 notice 通知 UI，
+	// 模型此时已经收尾，再喂它只会引发新一轮工具调用。
+	if !req.Fresh && cwd != "" {
+		if note := aitools.RunPhaseHooks(a.aiHookDeps(), cwd, "stop", nil); note != "" {
+			sink.Event("notice", map[string]any{"message": note})
+			logger.I("[ai-hook] stop 钩子完成 conv=%s", res.ConvID)
 		}
 	}
 

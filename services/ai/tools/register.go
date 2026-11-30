@@ -96,7 +96,10 @@ func Register(d Deps) {
 	registerJob(d)
 	registerMemory(d)
 	registerPlan(d)
+	registerClarify(d)
 	registerToolResult(d)
+	registerComputer(d)
+	registerBrowser(d)
 }
 
 // registrar 单个域的注册入口：把域写进每个 Tool.Domain，并统一补 InputSchema。
@@ -159,4 +162,14 @@ func withRiskNote(fn func(args map[string]any) string) toolOption {
 
 func withArgBrief(fn func(args map[string]any) string) toolOption {
 	return func(t *mcpsrv.Tool) { t.ArgBrief = fn }
+}
+
+// withReady / withNotReadyNote 运行环境就绪门（与 MCP 侧 Tool.Ready 同一机制，
+// agent 注册器此前没有）：Ready=false 时工具不进装配，模型与面板都看不到。
+func withReady(fn func() bool) toolOption {
+	return func(t *mcpsrv.Tool) { t.Ready = fn }
+}
+
+func withNotReadyNote(fn func() string) toolOption {
+	return func(t *mcpsrv.Tool) { t.NotReadyNote = fn }
 }

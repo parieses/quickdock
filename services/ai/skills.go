@@ -53,6 +53,12 @@ type aiSkill struct {
 	// 注意它不是「这个技能此刻生效」：生效范围是会话（见文件头），
 	// 这个字段只决定「没选过技能的对话默认带哪些」。
 	Enabled bool `json:"enabled"`
+	// Icon 可选图标：skill.json 里的 icon 字段，或目录里的 icon.* / logo.*。
+	// 本地图片读成 data URL 回传，前端卡片直接渲染；没有则前端用名字首字占位。
+	Icon string `json:"icon,omitempty"`
+	// Builtin 随二进制分发的内置技能：删掉后下次扫描会自动补回，
+	// 所以界面不给删除入口，后端也拒绝删除。
+	Builtin bool `json:"builtin,omitempty"`
 	// Error 非空表示这个目录认得出来但读不出内容（缺 front-matter 之类）。
 	Error string `json:"error,omitempty"`
 	// AllowedTools `allowed-tools` 声明（WP10）：这个技能只该用哪些工具。
@@ -78,11 +84,20 @@ func skillsRoot() string {
 	return root
 }
 
+// skillManifestPath 启用清单的绝对路径。
+func skillManifestPath() string {
+	return filepath.Join(skillsDataDir(), skillManifestName)
+}
+
 // readSkillManifest 读启用清单。文件不存在/损坏一律当「全关」，
 // 不报错也不覆盖——配置读坏了还能修，被程序清空就找不回来了。
 func readSkillManifest() map[string]bool {
+	return readSkillManifestAt(skillManifestPath())
+}
+
+func readSkillManifestAt(path string) map[string]bool {
 	out := map[string]bool{}
-	data, err := os.ReadFile(filepath.Join(skillsDataDir(), skillManifestName))
+	data, err := os.ReadFile(path)
 	if err != nil {
 		if !os.IsNotExist(err) {
 			logger.W("[skills] 读启用清单失败: %v", err)
@@ -105,6 +120,10 @@ func readSkillManifest() map[string]bool {
 }
 
 func writeSkillManifest(enabled map[string]bool) error {
+	return writeSkillManifestAt(skillManifestPath(), enabled)
+}
+
+func writeSkillManifestAt(path string, enabled map[string]bool) error {
 	names := make([]string, 0, len(enabled))
 	for n, on := range enabled {
 		if on {
@@ -119,7 +138,6 @@ func writeSkillManifest(enabled map[string]bool) error {
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(skillsDataDir(), skillManifestName)
 	if err := os.WriteFile(path, append(data, '\n'), 0o600); err != nil {
 		return fmt.Errorf("写入 %s 失败: %w", path, err)
 	}
@@ -263,7 +281,14 @@ func skillAllowNames(raw string) (map[string]bool, string) {
 // 不影响其它技能——一个写错的 SKILL.md 不该让整个技能列表消失。
 func scanSkills() []aiSkill {
 	root := skillsRoot()
+	// 内置技能与导入/新建共用一把锁：扫描时不会读到写了一半的目录。
+	skillInstallMu.Lock()
+	defer skillInstallMu.Unlock()
+	if err := ensureBuiltinSkills(root); err != nil {
+		logger.W("[skills] 补内置技能失败: %v", err)
+	}
 	enabled := readSkillManifest()
+	builtin := builtinSkillNames()
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return []aiSkill{}
@@ -275,7 +300,7 @@ func scanSkills() []aiSkill {
 		}
 		dir := filepath.Join(root, e.Name())
 		path := filepath.Join(dir, skillFileName)
-		sk := aiSkill{Name: e.Name(), Dir: dir, Path: path}
+		sk := aiSkill{Name: e.Name(), Dir: dir, Path: path, Builtin: builtin[e.Name()]}
 		data, rerr := os.ReadFile(path)
 		if rerr != nil {
 			sk.Error = "缺少 SKILL.md"
@@ -283,6 +308,7 @@ func scanSkills() []aiSkill {
 			continue
 		}
 		sk.Name, sk.Description, sk.AllowedTools = parseSkillMeta(string(data), e.Name())
+		sk.Icon = skillIconOf(dir)
 		sk.Enabled = enabled[sk.Name] || enabled[e.Name()]
 		out = append(out, sk)
 	}

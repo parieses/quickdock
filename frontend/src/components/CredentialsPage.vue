@@ -40,6 +40,7 @@ interface VaultStatusView {
   extensionEnabled: boolean
   extensionPaired: boolean
   extensionPort: number
+  extensionConnected: boolean
 }
 
 const list = ref<CredentialSummary[]>([])
@@ -399,6 +400,11 @@ async function loadStatus() {
   }
 }
 
+/** 刷新按钮：扩展连接是动态的（用户可能在别处重连），列表与状态一起拉。 */
+async function refreshAll() {
+  await Promise.all([load(), loadStatus()])
+}
+
 async function selectItem(item: CredentialSummary) {
   if (item.id === selectedId.value) return
   // 切条目 = 放弃当前编辑，但填一半的内容得先让用户点头（确认后才真正丢弃）
@@ -680,7 +686,7 @@ onUnmounted(() => {
             {{ t('credExtTitle') }}
             <span class="cred-switch-dot"></span>
           </button>
-          <button class="qd-icon-btn" type="button" :title="t('refresh')" @click="load()">
+          <button class="qd-icon-btn" type="button" :title="t('refresh')" @click="refreshAll()">
             <RefreshCw :size="15" />
           </button>
           <div class="cred-more-wrap">
@@ -735,6 +741,10 @@ onUnmounted(() => {
         <span class="cred-live">
           <i class="cred-live-dot"></i>
           {{ t('credExtListening', { port: status.extensionPort }) }}
+        </span>
+        <span class="cred-conn" :class="status?.extensionConnected ? 'is-on' : 'is-off'">
+          <i class="cred-conn-dot"></i>
+          {{ status?.extensionConnected ? t('credExtAiLive') : t('credExtAiHeadless') }}
         </span>
         <button class="qd-btn qd-btn-sm" @click="copyExtKey">
           <Copy :size="13" /> {{ t('credExtCopyKey') }}
@@ -1031,7 +1041,7 @@ onUnmounted(() => {
 }
 
 .cred-new-btn {
-  height: 30px;
+  /* 高度回 .qd-btn 基准 28px：页头主按钮比旁边控件高 2px，看着像另一套 */
   padding: 0 var(--space-6);
   font-weight: 500;
 }
@@ -1118,6 +1128,29 @@ onUnmounted(() => {
 @keyframes cred-breathe {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.45; }
+}
+
+/* 扩展协作通道状态：连上是 AI 能驱动真实浏览器的唯一依据，
+   与「服务在监听」分开显示——API 在听但没扩展连入时不能让人误以为 AI 能用。 */
+.cred-conn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 1px var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+
+.cred-conn.is-on { color: var(--color-success); border-color: var(--color-success); }
+.cred-conn.is-off { color: var(--color-text-muted); }
+
+.cred-conn-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 .cred-ext-label {

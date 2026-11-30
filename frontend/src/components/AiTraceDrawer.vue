@@ -253,6 +253,28 @@ function toggleStep(key: string) {
 // 「整条对话停掉」——后者会把已经跑了大半的其它子任务一起杀掉，白花钱。
 const stopping = ref<Record<string, boolean>>({})
 
+// —— 派活看板（children 视图的第二种形态）——
+//
+// 列表按时间排，派活多时要靠汇总条数出「还剩几个在跑」；看板按状态分三栏，
+// 一眼看出「谁还在跑、谁完成了、谁挂了」。卡片点一下回到列表并展开详情——
+// 详情（步骤时间线/产出）仍只在列表那一侧渲染，不复制两份。
+const childrenMode = ref<'list' | 'board'>('list')
+
+const boardColumns = computed(() => {
+  const tasks = topChildModel.value?.tasks ?? []
+  return {
+    running: tasks.filter((c) => childRunning(c.status)),
+    done: tasks.filter((c) => c.status === 'done'),
+    failed: tasks.filter((c) => c.status === 'failed' || c.status === 'canceled'),
+  }
+})
+
+/** 看板卡片点一下：回到列表视图并展开该子任务的详情。 */
+function boardFocus(id: string) {
+  childrenMode.value = 'list'
+  childOpen.value = { ...childOpen.value, [id]: true }
+}
+
 /** 还在跑（缺省也算 running：刚建出来的节点还没写状态）。 */
 function childRunning(status?: string): boolean {
   return !status || status === 'running'
@@ -479,6 +501,15 @@ onBeforeUnmount(() => {
         <header class="trace-head">
           <Activity :size="14" class="trace-head-ico" />
           <span class="trace-title">{{ t(props.view === 'children' ? 'aiSubtasksTitle' : 'aiTraceTitle') }}</span>
+          <!-- 视图形态切换：仅子任务入口有。列表=按时间排 + 可展开详情；看板=按状态分栏。 -->
+          <div v-if="props.view === 'children'" class="trace-modes">
+            <button class="trace-mode" :class="{ 'is-on': childrenMode === 'list' }" @click="childrenMode = 'list'">
+              {{ t('aiBoardListView') }}
+            </button>
+            <button class="trace-mode" :class="{ 'is-on': childrenMode === 'board' }" @click="childrenMode = 'board'">
+              {{ t('aiBoardView') }}
+            </button>
+          </div>
           <!-- 范围切换（WP12）：一次运行 vs 整段会话。子任务入口只看整段会话，不需要切。 -->
           <div v-if="props.view !== 'children'" class="trace-modes">
             <button
@@ -504,7 +535,7 @@ onBeforeUnmount(() => {
         <!-- 顶部子任务（对标 DSH）：两种模式共用一块，列的是「当前这次执行」
              派出去的子 agent。点开看完整任务、目录/模型、产出和它自己的步骤。
              「子任务」入口下列的是整段会话的全部子 agent。 -->
-        <section v-if="topChildModel && topChildModel.tasks.length" class="trace-top-children" :class="{ 'is-children-view': props.view === 'children' }">
+        <section v-if="(props.view !== 'children' || childrenMode === 'list') && topChildModel && topChildModel.tasks.length" class="trace-top-children" :class="{ 'is-children-view': props.view === 'children' }">
           <!-- 汇总条：一眼看清成/败/跑，不逐条数徽标；进度条按状态分段。 -->
           <div class="trace-summary">
             <div class="trace-summary-top">
@@ -599,6 +630,54 @@ onBeforeUnmount(() => {
               </div>
             </li>
           </ul>
+        </section>
+
+        <!-- 派活看板：按状态分三栏（进行中/已完成/失败·取消），每栏卡片网格。
+             详情不在卡片里展开（点击回列表并展开），避免同一份步骤时间线渲染两份。 -->
+        <section v-if="props.view === 'children' && childrenMode === 'board' && topChildModel && topChildModel.tasks.length" class="trace-board">
+          <div
+            v-for="col in [
+              { key: 'running', cls: 'is-running', label: t('aiRunStatusRunning'), tasks: boardColumns.running },
+              { key: 'done', cls: 'is-done', label: t('aiRunStatusDone'), tasks: boardColumns.done },
+              { key: 'failed', cls: 'is-failed', label: t('aiBoardFailedCol'), tasks: boardColumns.failed },
+            ]"
+            :key="col.key"
+            class="trace-board-col"
+          >
+            <div class="trace-board-col-head">
+              <span class="trace-board-dot" :class="col.cls" />
+              <span class="trace-board-col-title">{{ col.label }}</span>
+              <span class="trace-board-count">{{ col.tasks.length }}</span>
+            </div>
+            <div v-if="!col.tasks.length" class="trace-board-empty">—</div>
+            <div v-else class="trace-board-grid">
+              <div
+                v-for="c in col.tasks"
+                :key="c.id"
+                v-key-click
+                class="trace-board-card"
+                :title="t('aiBoardOpenDetail')"
+                @click="boardFocus(c.id)"
+              >
+                <span class="trace-board-task" :title="traceText(c.task)">{{ traceText(c.task) }}</span>
+                <span class="trace-board-meta">
+                  <span>{{ agentRoleLabel(c.role, t) || c.role }}</span>
+                  <span v-if="c.tokens">{{ fmtTokens(c.tokens) }} tok</span>
+                  <span v-if="c.elapsedMs">{{ fmtElapsed(c.elapsedMs) }}</span>
+                </span>
+                <!-- 看板上只保留「停止」这一个动作型按钮，其余操作回列表做。 -->
+                <button
+                  v-if="childRunning(c.status)"
+                  class="trace-board-stop"
+                  :title="t('aiTraceChildStop')"
+                  :disabled="!!stopping[c.id]"
+                  @click.stop.prevent="stopChild(c.id)"
+                >
+                  <CircleStop :size="11" />
+                </button>
+              </div>
+            </div>
+          </div>
         </section>
 
         <!-- 子任务入口：没有派过活 / 还在拉数据时给个明确说法，别只剩空白抽屉。 -->
@@ -1345,4 +1424,26 @@ onBeforeUnmount(() => {
   .trace-child-task-arrow.is-open { transform: none; }
   .trace-child-dot.is-running { animation: none; }
 }
+
+/* —— 派活看板（children 视图的看板形态）——
+   抽屉只有 480px，三栏并排塞不下：三栏纵向堆叠，栏内卡片两列网格。
+   栏头色点复用列表那一套状态色（is-running / is-done / is-failed）。 */
+.trace-board { padding: var(--space-3) var(--space-4) var(--space-4); overflow: auto; }
+.trace-board-col { margin-bottom: var(--space-4); }
+.trace-board-col:last-child { margin-bottom: 0; }
+.trace-board-col-head { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); }
+.trace-board-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--color-text-muted); flex: 0 0 auto; }
+.trace-board-dot.is-running { background: var(--color-accent); }
+.trace-board-dot.is-done { background: var(--color-success); }
+.trace-board-dot.is-failed { background: var(--color-danger); }
+.trace-board-col-title { font-size: var(--text-xs); font-weight: 600; color: var(--color-text-secondary); }
+.trace-board-count { margin-left: auto; min-width: 18px; text-align: center; padding: 0 var(--space-2); border-radius: var(--radius-xs); background: var(--color-bg-tertiary); font-size: var(--text-xs); color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
+.trace-board-empty { padding: var(--space-2) 0; color: var(--color-text-muted); font-size: var(--text-xs); }
+.trace-board-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
+.trace-board-card { position: relative; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-secondary); cursor: pointer; text-align: left; }
+.trace-board-card:hover { border-color: var(--color-accent); }
+.trace-board-task { font-size: var(--text-xs); line-height: 1.5; color: var(--color-text-primary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+.trace-board-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); font-size: var(--text-xs); color: var(--color-text-muted); }
+.trace-board-stop { position: absolute; top: var(--space-2); right: var(--space-2); background: none; border: none; color: var(--color-text-muted); cursor: pointer; display: flex; padding: 2px; border-radius: var(--radius-xs); }
+.trace-board-stop:hover { color: var(--color-danger-ink); background: var(--color-danger-bg); }
 </style>

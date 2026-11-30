@@ -4,9 +4,11 @@ package system
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"quickdock/internal/platform"
@@ -97,4 +99,61 @@ func (s *SystemService) OpenLogsDir() *services.ApiResult {
 		return services.Fail(fmt.Errorf("OpenLogsDir: %v", err))
 	}
 	return services.Ok(nil)
+}
+
+// maxFaviconsPerBatch 一次回答的来源数没有上限，但图标抓取要走外网：按 host 去重后
+// 再限额，避免模型给出几十个来源时同时发出几十个请求。
+const maxFaviconsPerBatch = 24
+
+// FetchSiteFavicons 批量抓 AI 回答里引用的站点图标，返回「原始 URL → base64 data URL」。
+// 抓不到的站点不进结果，前端回退默认地球图标。
+// 同一 host 只抓一次（FetchFavicon 本身按 host 落盘缓存），并限制并发，防止一次请求
+// 占满连接；URL 来自模型输出，非 http(s)  scheme 直接跳过。
+func (s *SystemService) FetchSiteFavicons(urls []string) *services.ApiResult {
+	iconOf := make(map[string]string, len(urls))
+	seen := make(map[string]bool, len(urls))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4) // 并发上限：与 FetchFavicon 的 2.5s 超时配套
+	var mu sync.Mutex
+	for _, raw := range urls {
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			continue
+		}
+		host := u.Host
+		if seen[host] {
+			continue
+		}
+		seen[host] = true
+		if len(seen) > maxFaviconsPerBatch {
+			break
+		}
+		wg.Add(1)
+		go func(url, host string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			icon := platform.FetchFavicon(url)
+			if icon == "" {
+				return
+			}
+			mu.Lock()
+			iconOf[host] = icon
+			mu.Unlock()
+		}(raw, host)
+	}
+	wg.Wait()
+
+	// 按 host 回写：同一站点的不同页面共用一份图标
+	out := make(map[string]string, len(urls))
+	for _, raw := range urls {
+		u, err := url.Parse(raw)
+		if err != nil {
+			continue
+		}
+		if icon := iconOf[u.Host]; icon != "" {
+			out[raw] = icon
+		}
+	}
+	return services.Ok(out)
 }

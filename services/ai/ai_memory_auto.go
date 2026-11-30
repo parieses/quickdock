@@ -42,9 +42,12 @@ const (
 	// memoryNoteTimeout 单次整理调用的超时。编码任务的最终回答可能很长，
 	// 输入裁剪之后仍然要给它几十秒——但不能无限等：goroutine 会一直挂着。
 	memoryNoteTimeout = 60 * time.Second
-	// memoryNoteMaxTokens 输出上限。两块内容加起来大约 12 行，900 够用，
-	// 也给不出「写成一篇总结」的空间。
-	memoryNoteMaxTokens = 900
+	// memoryNoteMaxTokens 输出上限。三块内容（笔记/长期/全局）加起来约 15 行，
+	// 1200 够用，也给不出「写成一篇总结」的空间。
+	memoryNoteMaxTokens = 1200
+	// globalMemoryEntryMax 单次写进全局层的条目上限。全局层对每次对话都生效，
+	// 只留真正跨项目的偏好与规则，量必须比项目层小。
+	globalMemoryEntryMax = 3
 
 	// memoryNoteUserRune 用户诉求上限（太长的提问人自己都记不住）。
 	memoryNoteUserRune = 900
@@ -284,13 +287,25 @@ func (a *AIService) writeTaskMemory(cfg AIProfile, sc memoryScope, in taskMemory
 	memCfg.MaxTokens = memoryNoteMaxTokens
 	memCfg.Temperature = 0.2
 
+	// 项目任务还要看一眼全局层现有条目：全局去重靠模型判断「这条全项目已经有了」，
+	// 不喂进去它就只会重复追加。无空间任务的 sc.root 就是全局层，已有内容上面读过。
+	globalExisting := ""
+	if sc.project {
+		if data, err := os.ReadFile(overallMemoryPath(assistantMemoryRoot())); err == nil {
+			globalExisting = strings.TrimSpace(string(data))
+			if isPlaceholderProfile(globalExisting) {
+				globalExisting = ""
+			}
+		}
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), memoryNoteTimeout)
 	defer cancel()
 	// 把提问的会话标识带进去：这次整理属于哪一次提问，网关上要能看出来。
 	ctx = withSessionInfo(ctx, in.SessionTag)
 	out, usage, err := a.callAIOnce(ctx, memCfg, []map[string]string{
 		{"role": "system", "content": taskMemorySystemPrompt(sc)},
-		{"role": "user", "content": taskMemoryUserPrompt(in, existing)},
+		{"role": "user", "content": taskMemoryUserPrompt(in, existing, globalExisting)},
 	})
 	if err != nil {
 		logger.W("[ai] 工程笔记调用失败 conv=%s: %v", in.ConvID, err)
@@ -307,6 +322,15 @@ func (a *AIService) writeTaskMemory(cfg AIProfile, sc memoryScope, in taskMemory
 	if len(entries) > 0 {
 		if werr := updateOverallMemory(sc.root, entries); werr != nil {
 			logger.W("[ai] 写入记忆失败 root=%s: %v", sc.root, werr)
+		}
+	}
+	// 双向汇总：项目任务的 <全局> 条目写进共享层，下次别的项目也能用。
+	// 无空间任务的 <长期> 本来就写进全局层（sc.root == 全局根），不再重复解析。
+	if sc.project {
+		if globalEntries := parseGlobalMemoryEntries(out); len(globalEntries) > 0 {
+			if werr := updateOverallMemory(assistantMemoryRoot(), globalEntries); werr != nil {
+				logger.W("[ai] 写入全局记忆失败: %v", werr)
+			}
 		}
 	}
 }
@@ -351,7 +375,17 @@ func taskMemorySystemPrompt(sc memoryScope) string {
 	if sc.project {
 		what = "这个项目的事实：技术栈、关键文件路径、约定、踩过的坑、已经做过的决策"
 	}
-	return "你是工程记忆整理器。根据「本次任务」输出两块内容，用固定标记包裹。\n\n" +
+	// 项目任务多输出一块「全局」：只放跨项目也成立的用户偏好与通用规则。
+	// 无空间任务的「长期」本身就是写进全局层的，不再多要一块，免得同一件事写两遍。
+	globalBlock := ""
+	if sc.project {
+		globalBlock = "<全局>\n" +
+			"- [规则] 跨项目通用的做法 ｜ 为什么：…\n" +
+			"- [事实] 跨项目通用的用户偏好或工具用法\n" +
+			"- [作废] 全局记忆里旧条目的开头几个字（已过时的）\n" +
+			"</全局>\n"
+	}
+	return "你是工程记忆整理器。根据「本次任务」输出" + map[bool]string{true: "三块", false: "两块"}[sc.project] + "内容，用固定标记包裹。\n\n" +
 		"输出格式（严格遵守，不要写任何别的东西）：\n" +
 		"<笔记>\n" +
 		"- 需求：用户要解决什么（一句话）\n" +
@@ -367,7 +401,8 @@ func taskMemorySystemPrompt(sc memoryScope) string {
 		"- [决策] 已拍板的取舍 ｜ 理由：…\n" +
 		"- [取代] 旧条目的开头几个字 → 改后的完整内容\n" +
 		"- [作废] 旧条目的开头几个字\n" +
-		"</长期>\n\n" +
+		"</长期>\n" +
+		globalBlock + "\n" +
 		"约束：\n" +
 		"- 笔记写 3-" + fmt.Sprint(memoryNoteLineMax) + " 行，每行不超过 80 字，只写这次任务的真实产出；" +
 		"不要复述寒暄与过程流水账，不要贴代码，不要写 Markdown 标题或代码块。\n" +
@@ -380,11 +415,22 @@ func taskMemorySystemPrompt(sc memoryScope) string {
 		"- 只写结论，不要「我检查了/我尝试了」这类叙述。\n" +
 		"- 「已有长期记忆」里已经有的不要重复，也不要换个说法再写一遍。\n" +
 		"- 该记的是：" + what + "。\n" +
-		"- 不该记的是：一次性的问题与寒暄、临时路径、代码内容、这次跑了哪几条命令的细节。"
+		"- 不该记的是：一次性的问题与寒暄、临时路径、代码内容、这次跑了哪几条命令的细节。" +
+		globalConstraint(sc)
+}
+
+// globalConstraint 全局块的额外约束：它会被注入到每个项目、每次对话，
+// 判据必须比项目层严格得多，否则一次项目任务就会把项目细节污染进所有任务。
+func globalConstraint(sc memoryScope) string {
+	if !sc.project {
+		return ""
+	}
+	return "\n- <全局> 最多 " + fmt.Sprint(globalMemoryEntryMax) + " 条，只放**换个项目也成立**的用户偏好、" +
+		"通用工具用法、通用规则；项目路径/技术栈/某个文件的事一律留在 <长期>。没有就写一行 NONE。"
 }
 
 // taskMemoryUserPrompt 拼「本次任务」素材。
-func taskMemoryUserPrompt(in taskMemoryInput, existing string) string {
+func taskMemoryUserPrompt(in taskMemoryInput, existing, globalExisting string) string {
 	var b strings.Builder
 	b.WriteString("【任务】")
 	b.WriteString(clipRunes(collapseSpaces(in.Title), 80))
@@ -414,6 +460,11 @@ func taskMemoryUserPrompt(in taskMemoryInput, existing string) string {
 		b.WriteString("（空）\n")
 	} else {
 		b.WriteString(clipRunes(existing, memoryNoteExistingRune))
+		b.WriteString("\n")
+	}
+	if globalExisting != "" {
+		b.WriteString("\n【已有全局记忆（跨项目）】\n")
+		b.WriteString(clipRunes(globalExisting, memoryNoteExistingRune))
 		b.WriteString("\n")
 	}
 	return b.String()
@@ -447,6 +498,21 @@ func parseTaskMemoryOutput(raw string) (note []string, entries []memoryEntry) {
 		entries = parseMemoryEntryLines(longBlock)
 	}
 	return note, entries
+}
+
+// parseGlobalMemoryEntries 解析 <全局> 块，只给项目任务用（无空间任务的输出里没有这个块）。
+// 复用与 <长期> 相同的条目解析与限长，但上限更小：全局层对每次对话都生效，
+// 一条项目细节混进来就会污染所有任务。块缺失、未闭合、NONE 都返回空。
+func parseGlobalMemoryEntries(raw string) []memoryEntry {
+	block, ok := extractMarkedBlock(raw, "全局")
+	if !ok {
+		return nil
+	}
+	entries := parseMemoryEntryLines(block)
+	if len(entries) > globalMemoryEntryMax {
+		entries = entries[:globalMemoryEntryMax]
+	}
+	return entries
 }
 
 // extractMarkedBlock 取 `<标签>…</标签>` 之间的内容。

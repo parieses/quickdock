@@ -79,6 +79,8 @@
         <a href="#s24">24 Git</a>
         <a href="#s25">25 插件</a>
         <a href="#s26">26 DeepSeek Harness</a>
+        <a href="#s27">27 AI 回答怎么走</a>
+        <a href="#s28">28 浏览器与电脑操作</a>
       </aside>
 
       <div class="doc-main">
@@ -442,6 +444,32 @@
             <li>唤起要起进程并等端口就绪，所以有可见延迟：这段时间侧栏那一项转圈并显示「正在启动…」，属正常现象。</li>
             <li>「环境管理 → harness（DeepSeek Harness）」里能看运行状态、启停、检查更新、给 DSH 装 / 卸插件、批量更新插件并回滚到上一版、导出运行日志。</li>
             <li>和「AI 助手」是两套东西：AI 助手是应用内建的对话与派活，DSH 是外部 Agent 框架的完整界面。它先找本机的 Node（含环境管理里装的那些），找不到才自己下一份。</li>
+          </ul>
+        </section>
+
+        <section class="doc-sec" id="s27">
+          <h2><span>27</span>AI 回答怎么走</h2>
+          <p>第 13 节讲入口，这一节讲一次回答里你能插手的那几步。</p>
+          <ul>
+            <li><b>澄清卡</b>：方向有歧义时先列 2–4 个互斥选项，你在下面补一句再发送；一次最多 4 题，答完这张卡就不能再改。</li>
+            <li><b>模型 fallback</b>：同一档案内按候选顺位切换，仅在零输出或上游临时错误时发生；鉴权失败、你主动停止、已经开始输出都不切，界面会说明换了模型。</li>
+            <li><b>分叉</b>：历史回答气泡上点「分叉」，复制从首条到那一条的消息进新会话，目录、模式、技能、权限沿用；原会话不动。</li>
+            <li><b>检查点</b>：时间线每一步都能「看改动」，差异 / 改前 / 改后三视图。「后」取下一份涉及同一文件的快照，没有才读当前磁盘；回滚只还原文件，本身也能再撤销。</li>
+            <li><b>逐 hunk 审批</b>：一次改多处文件时，审批卡列出每个段落，勾选要跳过的序号，剩余段落照常写入；全跳过按拒绝处理。</li>
+            <li><b>钩子与技能</b>：<code>.quickdock/hooks.json</code> 支持 <code>sessionStart</code> / <code>beforeTool</code> / <code>afterTool</code> / <code>stop</code> 等六个事件，按目录批准才生效；输入 <code>/</code> 选技能，内置技能随程序分发，<code>html</code> / <code>svg</code> 代码块可内嵌渲染。</li>
+          </ul>
+        </section>
+
+        <section class="doc-sec" id="s28">
+          <h2><span>28</span>浏览器与电脑操作</h2>
+          <p>这些是 AI 的写类工具，默认逐次批准；当前仅 Windows。</p>
+          <ul>
+            <li><b>浏览器工具</b>：<code>browser_open</code> / <code>screenshot</code> / <code>eval</code> / <code>content</code> / <code>close</code>。密码库页打开「浏览器集成」并装扩展后，状态显示「扩展已连接 · AI 可操作你的浏览器」，走你的真实浏览器和登录态。</li>
+            <li>扩展没连时用系统 Edge / Chrome 的无头实例，状态显示「扩展未连接 · AI 用独立无头浏览器」；无头实例 10 分钟空闲回收，不会一直占进程。</li>
+            <li>协作模式只在你的浏览器里开新标签，<code>browser_close</code> 只关 AI 自己开的，不会动你手上的页面。</li>
+            <li><b>电脑操作</b>：<code>screen_capture</code> / <code>window_list</code> / <code>computer_click</code> / <code>computer_type</code> / <code>computer_key</code> / <code>computer_scroll</code>。坐标按最近一次截图的宽高算。</li>
+            <li><code>web_search</code> 搜网页，<code>web_fetch</code> 用 <code>offset</code> 续读长页面；<code>html</code> / <code>svg</code> 代码块有「内嵌渲染」与全屏「预览」，沙箱不含 <code>allow-same-origin</code>。</li>
+            <li>派活抽屉切「看板」按进行中 / 已完成 / 失败取消三栏看子任务，点卡片回列表；单个子任务可「停止」。浏览器与电脑操作只给主 agent，子 agent 拿不到。</li>
           </ul>
         </section>
 

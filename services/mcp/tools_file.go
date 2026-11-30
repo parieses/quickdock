@@ -69,6 +69,9 @@ func registerFileTools(s *MCPService, r *toolRegistrar) {
 	str := mcpsrv.Str
 	intp := mcpsrv.Int
 
+	// 符号理解（code_symbols）：标识符的定义与引用，见 tools_symbols.go。
+	registerSymbolTool(s, r)
+
 	// ---- Everything 检索（只读）----
 	// 两道闸：
 	//   - 装配期：withReady 不满足时这条工具**不进工具面**（模型看不见，也就不会调）；
@@ -153,11 +156,13 @@ func registerFileTools(s *MCPService, r *toolRegistrar) {
 
 	r.add(func(args map[string]any) (any, error) {
 		return readFileText(s, args)
-	}, mcpsrv.LevelRead, "file_read", "读取一个文本文件的内容。**返回的 content 每行前面是行号**（形如 `  42→代码`），行号不是文件内容，"+
-		"引用/修改时用这个行号才和后续工具对得上。path 可以传绝对路径，也可以传相对当前工作目录的路径。"+
+	}, mcpsrv.LevelRead, "file_read", "读取一个文件的内容：文本、图片、PDF 与 Office 文档都能读。"+
+		"文本返回 content（**每行前面是行号**，形如 `  42→代码`，行号不是文件内容，引用/修改时用这个行号才和后续工具对得上）；"+
+		"图片返回元数据并把画面注入下一轮请求（模型直接看图）；PDF 抽文字层返回 content（扫描件无法 OCR，会明确报错）；"+
+		"docx/pptx/xlsx 抽正文文本（不还原样式）。path 可以传绝对路径，也可以传相对当前工作目录的路径。"+
 		"可读范围：**默认只能读当前对话的工作目录及其子目录**。工作目录之外的路径会先请用户点确认，"+
 		"同意只对这一次生效；被拒绝时不要换个写法重试——需要长期读它，就让用户把那个目录设为工作目录。"+
-		"私钥类文件、二进制文件（含 NUL 字节）与 UTF-16 编码文件会被拒绝。大文件请配合 offset/limit 分段读"+
+		"私钥类文件与 UTF-16 编码文件会被拒绝。大文本请配合 offset/limit 分段读"+
 		"（默认一次 400 行，最大 2000；不要用 10、20 行这种很小的 limit 一段段啃整份文件——同样的内容要多跑好几轮）", []string{"path"},
 		map[string]any{
 			"path":   str("文件路径：绝对路径，或相对当前工作目录的路径（也支持 ~/ 开头）"),
@@ -239,6 +244,18 @@ func readFileText(s *MCPService, args map[string]any) (any, error) {
 	}
 	if info.IsDir() {
 		return nil, fmt.Errorf("%s 是目录：按名字找里面的文件用 file_find，按内容找用 file_grep", path)
+	}
+
+	// 多模态分支（图片 / PDF / docx/pptx/xlsx）：必须放在文本嗅探**之前**——
+	// 这些类型本来就会被「含 NUL 字节 = 二进制」挡掉，而它们恰恰是
+	// 「帮我看看这个文件」类请求的主角。不负责的类型 handled=false，
+	// 继续走文本路径。
+	if res, handled, err := readStructuredFile(path, info.Size()); handled {
+		if err != nil {
+			return nil, err
+		}
+		logger.I("[mcp] file_read %s（结构化读入）", path)
+		return res, nil
 	}
 
 	// 嗅探编码/二进制：这两类读出来是一屏乱码，既浪费上下文又会让模型据此瞎猜。

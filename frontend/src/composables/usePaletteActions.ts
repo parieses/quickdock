@@ -10,7 +10,7 @@
 import { computed, nextTick, ref } from 'vue'
 import type { ComputedRef, Ref } from 'vue'
 import {
-  Power, Gauge, Play, FileText, ListChecks, FolderSearch, Copy, ExternalLink, Check, Save, Trash2, BookMarked,
+  Power, Gauge, Play, FileText, ListChecks, FolderSearch, Copy, ExternalLink, Check, Save, Trash2, BookMarked, Sparkles,
 } from '@lucide/vue'
 import { useSaveAs } from './useSaveAs'
 import { unwrap } from '../utils/api'
@@ -47,6 +47,10 @@ export interface PaletteActionsDeps {
   detachPluginFor: (r: SearchResult) => Promise<void> | void
   recordUsage: (key: string, type: string, label: string, description: string) => void
   focusInput: () => void
+  /** 面板输入框的当前文本：非空时动作菜单才提供「用 AI 处理」 */
+  currentQuery: () => string
+  /** 把文本交给主窗口 AI 页（只预填不发送，用户确认后才发） */
+  askAi: (text: string) => Promise<void> | void
 }
 
 // 命令面板「新建笔记 / 新建待办」的写侧：直接复用笔记 / 待办 service 已有的创建方法，
@@ -156,6 +160,13 @@ export function usePaletteActions(deps: PaletteActionsDeps) {
     acts.push({ id: 'primary', label: primaryLabel, icon: primaryIcon, run: () => deps.executeSelected() })
 
     if (r.label) acts.push({ id: 'copy-name', label: t('actCopyName'), icon: Copy, run: () => copyAndClose(r.label) })
+
+    // 「用 AI 处理当前输入」：任何结果都能旁路给 AI（只预填，等用户确认发送）。
+    // 兜底项本身就是这条动作，不重复提供。
+    const curQuery = deps.currentQuery().trim()
+    if (curQuery && r.type !== 'ai-ask') {
+      acts.push({ id: 'ask-ai', label: t('actAskAi'), icon: Sparkles, run: () => deps.askAi(curQuery) })
+    }
 
     if (value && value !== r.label) {
       const label = isLocalPath(value) ? t('actCopyPath') : /^https?:/i.test(value) ? t('actCopyLink') : t('actCopyValue')

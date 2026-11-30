@@ -13,7 +13,7 @@
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Activity, Download, Eraser, FolderOpen, ListTree, PanelRight, RefreshCw, Star, Terminal, Users } from '@lucide/vue'
+import { Activity, Download, Eraser, FolderOpen, History, ListTree, PanelRight, RefreshCw, Star, Terminal, Users } from '@lucide/vue'
 import type { AIConversation } from '../types/ai'
 
 const props = defineProps<{
@@ -26,6 +26,8 @@ const props = defineProps<{
   /** 正在切换星标的会话 id，用来禁用按钮防连点 */
   starBusy: string
   digestOpen: boolean
+  /** 检查点时间线浮层是否打开（按钮高亮用） */
+  cpOpen: boolean
   sideOpen: boolean
   /** 后台任务面板是否打开（按钮高亮用） */
   jobsOpen: boolean
@@ -47,6 +49,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'update:digestOpen', v: boolean): void
+  (e: 'update:cpOpen', v: boolean): void
   (e: 'open-cwd'): void
   (e: 'regen-title'): void
   (e: 'toggle-star', c: AIConversation): void
@@ -93,6 +96,18 @@ const startedClock = computed(() => {
       >
         <Activity :size="12" />
         <span class="ai-trace-name">{{ props.traceLabel }}</span>
+      </button>
+      <!-- 检查点时间线：本会话改过的文件快照按步排列，随时退一步。
+           没有目录绑定的会话不会有快照，入口隐藏（点了只会看到空态）。 -->
+      <button
+        v-if="props.convCwd"
+        class="ai-trace-tag"
+        :class="{ 'is-active': props.cpOpen }"
+        :title="t('aiCptlTitle')"
+        @click="emit('update:cpOpen', !props.cpOpen)"
+      >
+        <History :size="12" />
+        <span class="ai-trace-name">{{ t('aiCptlTitle') }}</span>
       </button>
       <!-- 子任务入口：和轨迹共用抽屉，但只看整段会话派出去的子 agent。
            派活多时不必在轨迹里翻 run，直接点这里。 -->
@@ -238,6 +253,8 @@ const startedClock = computed(() => {
 
 .ai-trace-tag:hover { color: var(--color-text-primary); border-color: var(--color-border); }
 .ai-trace-tag.is-running { color: var(--color-accent-ink); }
+/* 浮层开着时按钮亮起：与右侧图标按钮的 is-active 同一口径 */
+.ai-trace-tag.is-active { color: var(--color-accent-ink); border-color: var(--color-accent); background: var(--color-accent-bg); }
 
 .ai-trace-name {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

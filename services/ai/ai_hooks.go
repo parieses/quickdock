@@ -9,6 +9,8 @@ package ai
 // struct，字段对得上即可，两边各自演进时不互相牵连。
 
 import (
+	"encoding/json"
+
 	"quickdock/internal/env"
 	"quickdock/services"
 	aitools "quickdock/services/ai/tools"
@@ -35,13 +37,21 @@ func (a *AIService) AIGetHooks(cwd string) *services.ApiResult {
 
 // AISaveHooks 保存一个目录的钩子配置（bound）。
 //
+// config 是完整 HooksConfig 的 JSON（六个阶段键，值都是字符串数组）：
+// 阶段从最早的 2 个涨到 6 个后，逐个收参的签名已经没法稳定扩展，整份配置
+// 一个参数传输，前端与后端结构一一对应。
+//
 // 保存不碰批准状态：改完命令后用户仍需重新确认批准，避免「编辑命令」被当成
 // 「顺便获得执行授权」——那会让恶意 hooks.json 通过一次编辑绕过安全闸门。
-func (a *AIService) AISaveHooks(cwd string, afterEdit, beforeCommand []string) *services.ApiResult {
+func (a *AIService) AISaveHooks(cwd string, config string) *services.ApiResult {
 	if r := a.dbOK(); r != nil {
 		return r
 	}
-	if err := aitools.SaveHooks(cwd, afterEdit, beforeCommand); err != nil {
+	var cfg aitools.HooksConfig
+	if err := json.Unmarshal([]byte(config), &cfg); err != nil {
+		return services.FailMsg("钩子配置解析失败：" + err.Error())
+	}
+	if err := aitools.SaveHooks(cwd, cfg); err != nil {
 		return services.Fail(err)
 	}
 	return services.Ok(nil)
@@ -59,6 +69,16 @@ func (a *AIService) AISetHooksApproved(cwd string, on bool) *services.ApiResult 
 		return services.Fail(err)
 	}
 	return services.Ok(nil)
+}
+
+// aiHookDeps 构造钩子执行需要的依赖（DB 读配置与批准状态，Env 补命令 PATH）。
+func (a *AIService) aiHookDeps() aitools.Deps {
+	d := aitools.Deps{}
+	if a.App != nil {
+		d.DB = a.App.DB
+		d.Env = a.App.Env
+	}
+	return d
 }
 
 // AIGetGitBranch 返回某个工作目录所在的 git 分支（bound）。

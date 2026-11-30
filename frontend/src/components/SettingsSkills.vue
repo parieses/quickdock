@@ -11,22 +11,34 @@
  *   - 本次对话要换技能 → 在输入框打 /名字 单独挑，记在 ai_conversations.skills。
  * 口径来自 services/ai/skills.go 文件头与 AISetSkillEnabled 的注释，文案不能写反。
  *
- * 技能本体一律以磁盘为准：增删改都交给资源管理器，界面不写 SKILL.md，
- * 免得「列表里改了描述、磁盘上还是旧的」两份状态打架。
+ * 技能本体一律以磁盘为准：界面不写 SKILL.md，避免「列表里改了描述、磁盘上还是旧的」
+ * 两份状态打架。新增走三条路：跳到对话让 AI 找/建，或在这里上传 zip（本地/网址）。
  */
-import { computed, inject, ref, watch } from 'vue'
+import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { FolderOpen, RefreshCw } from '@lucide/vue'
+import { FolderOpen, Plus, RefreshCw, Search, Sparkles, Trash2, Upload } from '@lucide/vue'
+import QdModal from './QdModal.vue'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
 import { logErr } from '../utils/logger'
+import { reportError } from '../utils/reportError'
+import { navigate, pendingAskText } from '../composables/bridge'
+import type { ApiResult } from '../../bindings/quickdock/services/models'
 import type { AISkill } from '../types/ai'
 import type { ToastAPI } from '../types'
-import { AIGetSkills, AISetSkillEnabled } from '../../bindings/quickdock/services/ai/aiservice'
+import {
+  AIDeleteSkill,
+  AIGetSkills,
+  AIImportSkillFromURL,
+  AIImportSkillZip,
+  AISetSkillEnabled,
+} from '../../bindings/quickdock/services/ai/aiservice'
+import { SelectLocalFile } from '../../bindings/quickdock/services/appservice'
 import { RevealInExplorer } from '../../bindings/quickdock/services/system/systemservice'
 
 const { t } = useI18n()
 const toast = inject<ToastAPI>('toast')
+const emit = defineEmits<{ close: [] }>()
 
 // SettingsModal 常驻挂载、只切 visible；父组件还要叠加「切到本分段」，
 // 所以这里不能在 onMounted 就拉（那一刻数据库可能还没开）。
@@ -83,8 +95,94 @@ async function toggle(s: AISkill) {
   }
 }
 
-// 安装技能 = 打开目录让用户拷进去。技能是纯文本说明，先看清楚再装；
-// 做成一个「一键导入 zip」反而让人不知道刚往数据目录里放了什么（与 AIPage.installSkill 同口径）。
+// 删除技能：目录整份移进回收站（能恢复），再清掉默认启用清单。
+// 内置技能后端会拒绝，这里也不给入口，免得点了只得到一句报错。
+async function remove(s: AISkill) {
+  if (busy.value || s.builtin) return
+  if (!(await toast?.confirm(t('aiSkillsDeleteConfirm', { name: s.name })))) return
+  const n = ++seq
+  busy.value = s.name
+  try {
+    apply(unwrap(await AIDeleteSkill(s.name)) as SkillsResult | null, n)
+    toast?.success(t('aiSkillsDeleted'))
+  } catch (e) {
+    reportError(e, 'SettingsSkills.remove', { fallback: t('aiSkillsDeleteFailed') })
+    void load()
+  } finally {
+    busy.value = ''
+  }
+}
+
+// ---- 添加技能：查找 / 上传 / 创建 ----
+const addWrap = ref<HTMLElement | null>(null)
+const addOpen = ref(false)
+const uploadOpen = ref(false)
+const skillUrl = ref('')
+const uploading = ref(false)
+let askSeq = 0
+
+function onDocClick(e: MouseEvent) {
+  if (addWrap.value && e.target instanceof Node && !addWrap.value.contains(e.target)) addOpen.value = false
+}
+onMounted(() => document.addEventListener('click', onDocClick))
+onUnmounted(() => document.removeEventListener('click', onDocClick))
+
+// 查找/创建都交给对话：AI 有工具能搜、能写文件，这里只负责把话术送过去。
+function jumpToAsk(text: string) {
+  addOpen.value = false
+  pendingAskText.value = { text, seq: ++askSeq }
+  navigate('ai')
+  emit('close')
+}
+function findSkill() {
+  jumpToAsk(t('aiSkillsFindPrompt'))
+}
+function createWithAI() {
+  jumpToAsk(t('aiSkillsCreatePrompt'))
+}
+
+async function importResult(p: Promise<ApiResult | null>) {
+  uploading.value = true
+  try {
+    apply(unwrap(await p) as SkillsResult | null, ++seq)
+    toast?.success(t('aiSkillsImported'))
+    uploadOpen.value = false
+    skillUrl.value = ''
+  } catch (e) {
+    reportError(e, 'SettingsSkills.importResult', { fallback: t('aiSkillsUploadFailed') })
+  } finally {
+    uploading.value = false
+  }
+}
+
+async function pickZip() {
+  try {
+    const path = unwrap<string>(await SelectLocalFile(t('aiSkillsPickZip')))
+    if (!path) return
+    await importResult(AIImportSkillZip(path))
+  } catch (e) {
+    reportError(e, 'SettingsSkills.pickZip', { fallback: t('aiSkillsUploadFailed') })
+  }
+}
+
+async function importFromUrl() {
+  const url = skillUrl.value.trim()
+  if (!url) {
+    toast?.error(t('aiSkillsUrlRequired'))
+    return
+  }
+  await importResult(AIImportSkillFromURL(url))
+}
+
+function tileColor(name: string) {
+  let h = 0
+  for (const ch of name) h = (h * 31 + (ch.codePointAt(0) || 0)) % 360
+  return `hsl(${h} 42% 42%)`
+}
+function tileInitial(name: string) {
+  return [...name][0]?.toUpperCase() || '?'
+}
+
 async function openDir() {
   try {
     if (!dir.value) await load()
@@ -120,6 +218,16 @@ watch(() => props.visible, (v) => {
     <p class="section-desc">{{ t('aiSkillsDesc') }}</p>
 
     <div class="action-row skill-actions">
+      <div ref="addWrap" class="skill-add-wrap">
+        <button class="btn btn-primary" @click="addOpen = !addOpen">
+          <Plus :size="13" /> {{ t('aiSkillsAdd') }}
+        </button>
+        <div v-if="addOpen" class="skill-add-menu">
+          <button @click="findSkill"><Search :size="14" /> {{ t('aiSkillsFind') }}</button>
+          <button @click="addOpen = false; uploadOpen = true"><Upload :size="14" /> {{ t('aiSkillsUpload') }}</button>
+          <button @click="createWithAI"><Sparkles :size="14" /> {{ t('aiSkillsCreate') }}</button>
+        </div>
+      </div>
       <button class="btn btn-secondary" :disabled="loading" @click="load()">
         <RefreshCw :size="13" /> {{ t('refresh') }}
       </button>
@@ -135,31 +243,61 @@ watch(() => props.visible, (v) => {
     <div v-if="loading" class="result-hint">{{ t('loading') }}</div>
     <div v-else-if="!list.length" class="result-hint">{{ t('aiSkillsEmpty') }}</div>
 
-    <div v-for="s in list" :key="s.path || s.name" class="skill-row" :class="{ 'is-broken': !!s.error }">
-      <div class="skill-main">
-        <div class="skill-name">
-          {{ s.name }}
-          <span v-if="s.error" class="skill-error">{{ s.error }}</span>
+    <div v-else class="skill-grid">
+      <div v-for="s in list" :key="s.path || s.name" class="skill-card" :class="{ 'is-broken': !!s.error }">
+        <div class="skill-card-top">
+          <img v-if="s.icon" :src="s.icon" class="skill-card-icon" :alt="s.name" @error="s.icon = ''" />
+          <div v-else class="skill-card-icon is-placeholder" :style="{ background: tileColor(s.name) }">
+            {{ tileInitial(s.name) }}
+          </div>
+          <label class="skill-toggle" :title="t('aiSkillsSetDefaultTip')">
+            <input
+              type="checkbox"
+              class="skill-check"
+              :checked="s.enabled"
+              :disabled="!!busy || !!s.error"
+              @change="toggle(s)"
+            />
+            <span>{{ t('aiSkillsSetDefault') }}</span>
+          </label>
         </div>
+        <div class="skill-name">{{ s.name }}</div>
         <div class="skill-desc">{{ s.description || '—' }}</div>
+        <div v-if="s.error" class="skill-error">{{ s.error }}</div>
         <div class="skill-path" :title="s.path">{{ s.path }}</div>
-      </div>
-      <div class="skill-ops">
-        <label class="skill-toggle" :title="t('aiSkillsSetDefaultTip')">
-          <input
-            type="checkbox"
-            class="skill-check"
-            :checked="s.enabled"
-            :disabled="!!busy || !!s.error"
-            @change="toggle(s)"
-          />
-          <span>{{ t('aiSkillsSetDefault') }}</span>
-        </label>
-        <button class="skill-act" :title="t('aiSkillsSetOpenFile')" @click="openFile(s)">
-          <FolderOpen :size="13" />
-        </button>
+        <div class="skill-card-actions">
+          <button class="skill-card-file" :title="t('aiSkillsSetOpenFile')" @click="openFile(s)">
+            <FolderOpen :size="13" /> {{ t('aiSkillsSetOpenFile') }}
+          </button>
+          <button
+            v-if="!s.builtin"
+            class="skill-card-delete"
+            :disabled="!!busy"
+            :title="t('aiSkillsDelete')"
+            @click="remove(s)"
+          >
+            <Trash2 :size="13" /> {{ t('aiSkillsDelete') }}
+          </button>
+          <span v-else class="skill-builtin" :title="t('aiSkillsBuiltinTip')">{{ t('aiSkillsBuiltin') }}</span>
+        </div>
       </div>
     </div>
+
+    <QdModal v-model="uploadOpen" :title="t('aiSkillsUpload')" width="480px">
+      <button class="btn btn-secondary" :disabled="uploading" @click="pickZip">
+        <Upload :size="13" /> {{ t('aiSkillsPickZip') }}
+      </button>
+      <div class="skill-or">{{ t('or') }}</div>
+      <label class="field">
+        <span class="field-label">{{ t('aiSkillsUrlLabel') }}</span>
+        <input v-model="skillUrl" class="field-input" :placeholder="t('aiSkillsUrlPh')" @keyup.enter="importFromUrl" />
+      </label>
+      <p class="skill-hint">{{ t('aiSkillsUploadHint') }}</p>
+      <template #footer>
+        <button class="btn btn-secondary" :disabled="uploading" @click="uploadOpen = false">{{ t('cancel') }}</button>
+        <button class="btn btn-primary" :disabled="uploading" @click="importFromUrl">{{ t('aiSkillsUrlImport') }}</button>
+      </template>
+    </QdModal>
   </div>
 </template>
 
@@ -171,6 +309,35 @@ watch(() => props.visible, (v) => {
   flex-wrap: wrap;
   gap: var(--space-3);
 }
+.skill-add-wrap { position: relative; }
+.skill-add-menu {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  left: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-card-bg);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+}
+.skill-add-menu button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.skill-add-menu button:hover { background: var(--color-bg-hover); }
 .skill-count {
   margin-left: auto;
   font-size: var(--text-sm);
@@ -182,22 +349,37 @@ watch(() => props.visible, (v) => {
   line-height: 1.6;
   color: var(--color-text-muted);
 }
-.skill-row {
-  display: flex;
-  align-items: flex-start;
+.skill-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: var(--space-4);
-  margin-top: var(--space-3);
-  padding: var(--space-4) var(--space-5);
+  margin-top: var(--space-5);
+}
+.skill-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-5);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--color-bg-tertiary);
 }
-.skill-row.is-broken {
-  border-color: var(--color-warning);
+.skill-card.is-broken { border-color: var(--color-warning); }
+.skill-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+.skill-card-icon {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
 }
-.skill-main {
-  flex: 1;
-  min-width: 0;
+.skill-card-icon.is-placeholder {
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: var(--text-md);
+  font-weight: 600;
 }
 .skill-name {
   font-size: var(--text-md);
@@ -206,25 +388,23 @@ watch(() => props.visible, (v) => {
   word-break: break-all;
 }
 .skill-error {
-  margin-left: var(--space-3);
+  align-self: flex-start;
   padding: 1px var(--space-2);
   border-radius: var(--radius-xs);
   background: var(--color-danger-bg);
   font-size: var(--text-2xs);
-  font-weight: 500;
   color: var(--color-danger-ink);
 }
 .skill-desc {
-  margin-top: var(--space-1);
+  display: -webkit-box;
   overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   font-size: var(--text-sm);
   line-height: 1.5;
   color: var(--color-text-secondary);
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 .skill-path {
-  margin-top: var(--space-1);
   overflow: hidden;
   font-size: var(--text-xs);
   line-height: 1.4;
@@ -232,43 +412,47 @@ watch(() => props.visible, (v) => {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.skill-ops {
+.skill-card-actions {
   display: flex;
   align-items: center;
-  gap: var(--space-4);
-  flex: none;
-  padding-top: var(--space-1);
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: auto;
+}
+.skill-card-file,
+.skill-card-delete {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.skill-card-file:hover { color: var(--color-text-primary); }
+.skill-card-delete:hover { color: var(--color-danger-ink); }
+.skill-card-delete:disabled { opacity: var(--opacity-disabled); cursor: not-allowed; }
+.skill-builtin {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
 }
 .skill-toggle {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   white-space: nowrap;
   color: var(--color-text-secondary);
   cursor: pointer;
 }
-.skill-check {
-  margin: 0;
-  cursor: pointer;
-}
-.skill-check:disabled {
-  cursor: not-allowed;
-  color: var(--color-text-disabled);
-}
-.skill-act {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border: none;
-  border-radius: var(--radius-xs);
-  background: transparent;
+.skill-check { margin: 0; cursor: pointer; }
+.skill-check:disabled { cursor: not-allowed; color: var(--color-text-disabled); }
+.skill-or {
+  margin: var(--space-4) 0;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
-  cursor: pointer;
-}
-.skill-act:hover {
-  background: var(--color-bg-hover);
-  color: var(--color-text-primary);
+  text-align: center;
 }
 </style>

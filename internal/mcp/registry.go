@@ -47,6 +47,10 @@ const (
 	// 这里统一维护——前端的分组顺序只认一个来源，否则面板会漏掉整组。
 	CategoryWeb  = "web"
 	CategoryCode = "code"
+	// CategoryComputer 屏幕截图与鼠标键盘控制（仅内置 AI）：
+	// 「操作用户的桌面」和「AI 在目录里干活」是不同的信任级别——外部 MCP 客户端
+	// 不该能点用户的屏幕，无人值守的子 agent 也拿不到这个域，故单独成类。
+	CategoryComputer = "computer"
 	// CategoryExternal 外部 MCP server 转发进来的工具。单独一类：
 	// 「别人写的 server」与宿主自带工具的信任级别不同，面板上要能一眼分开。
 	CategoryExternal = "external"
