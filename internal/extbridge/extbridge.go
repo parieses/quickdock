@@ -191,7 +191,8 @@ func (b *Bridge) readLoop(ctx context.Context) {
 // Command 下发一条命令并等结果。
 //
 // name 与扩展端 background.js 的 runCommand 分支同名约定：
-// navigate / read / eval / screenshot / close_tab / tabs。
+// navigate / read / dom / screenshot / close_tab / tabs。
+// eval 不再使用：扩展 MV3 的 CSP 禁止 eval/Function，见 browser_dom。
 func (b *Bridge) Command(ctx context.Context, name string, args map[string]any) (json.RawMessage, error) {
 	timeout := cmdTimeoutDefault
 	if name == "navigate" {

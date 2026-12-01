@@ -10,7 +10,7 @@ package aitools
 //
 //  1. 协作模式（扩展已连接）：通过 internal/extbridge 的 WebSocket 通道驱动
 //     用户**真实浏览器**里的 QuickDock 扩展——带登录态、看得见过程。命令
-//     （navigate/read/eval/screenshot/close_tab）由扩展的 service worker 分发、
+//     （navigate/read/dom/screenshot/close_tab/tabs）由扩展的 service worker 分发、
 //     content script 执行。结果统一带 mode:"live"。
 //  2. 无头模式（扩展不在线）：起一个系统 Edge/Chrome 的无头子进程
 //     （独立临时 user-data-dir，绝不碰用户自己的浏览器会话），走 CDP
@@ -22,7 +22,7 @@ package aitools
 //
 // 安全模型：
 //   - browser_screenshot / browser_content / browser_close 只读（LevelRead）；
-//   - browser_open（导航）/ browser_eval（执行 JS）是 LevelWrite + 审批卡 +
+//   - browser_open（导航）/ browser_dom（DOM 操作）/ browser_eval（无头执行 JS）是 LevelWrite + 审批卡 +
 //     固定 GrantKey "browser:control"：点一次「本次会话允许」后不再逐次弹卡；
 //   - Ready 判 Windows：非 Windows 下工具不进装配。
 
@@ -376,19 +376,11 @@ func browserEval(ctx context.Context, _ Deps, args map[string]any) (any, error) 
 		return nil, err
 	}
 	if liveOn() {
-		data, err := extbridge.Global.Command(ctx, "eval", map[string]any{"expression": expr})
-		if err != nil {
-			return nil, err
-		}
-		var r struct {
-			Type  string `json:"type"`
-			Value string `json:"value"`
-		}
-		_ = json.Unmarshal(data, &r)
-		return map[string]any{
-			"mode": "live", "type": r.Type,
-			"value": mcpsrv.TruncateRunes(r.Value, browserContentMaxRune),
-		}, nil
+		// 扩展的 content script 跑在 MV3 的 script-src 'self' 下，new Function
+		// 一律被拒——不是站点的 CSP，换站点照样失败。早拦早给指引，别让模型
+		// 在「截图 + 鼠标键盘」上绕一大圈。
+		return nil, fmt.Errorf("扩展协作模式不支持任意脚本（浏览器扩展 CSP 禁止 eval/Function）；" +
+			"请用 browser_dom 做 click/fill/read/scroll。只有无头模式才支持 browser_eval")
 	}
 	b, err := browserCtl.get(ctx)
 	if err != nil {
@@ -407,6 +399,121 @@ func browserEval(ctx context.Context, _ Deps, args map[string]any) (any, error) 
 	return map[string]any{
 		"mode": "headless", "type": r.Result.Type,
 		"value": mcpsrv.TruncateRunes(val, browserContentMaxRune),
+	}, nil
+}
+
+// domResult 两种后端对齐的 DOM 动作结果。
+type domResult struct {
+	OK      bool    `json:"ok"`
+	Error   string  `json:"error"`
+	Action  string  `json:"action"`
+	Element string  `json:"element"`
+	Text    string  `json:"text"`
+	Value   *string `json:"value"`
+	ScrollY *int    `json:"scrollY"`
+}
+
+// domExpr 把结构化动作拼成固定 JS。字符串参数一律 json.Marshal 后嵌入，
+// 选择器/输入值里的引号、反斜杠、换行都不会 escaping 出界。
+func domExpr(action, selector, value string, deltaY int) string {
+	sel, _ := json.Marshal(selector)
+	val, _ := json.Marshal(value)
+	act, _ := json.Marshal(action)
+	needEl := "true"
+	if action == "scroll" && selector == "" {
+		needEl = "false"
+	}
+	dy := fmt.Sprintf("%d", deltaY)
+	body := ""
+	switch action {
+	case "click":
+		body = `el.click();`
+	case "fill":
+		body = `setNative(el, ` + string(val) + `);`
+	case "read":
+		body = `return { ok: true, action: 'read', element: desc(el),` +
+			` text: String(el.innerText ?? el.textContent ?? '').slice(0, 20000),` +
+			` value: el.value === undefined ? null : String(el.value) };`
+	case "scroll":
+		body = `if (el) el.scrollIntoView({ block: 'center' });` +
+			` else if (` + dy + `) window.scrollBy(0, ` + dy + `);` +
+			` else window.scrollTo(0, 0);`
+	}
+	return `(() => {` +
+		` const sel = ` + string(sel) + `;` +
+		` const el = sel ? document.querySelector(sel) : null;` +
+		` if (` + needEl + ` && !el) return { ok: false, error: '未找到元素: ' + sel };` +
+		` const desc = (n) => n ? String(n.tagName || '').toLowerCase() + (n.id ? '#' + n.id : '') : '';` +
+		` const setNative = (el, v) => {` +
+		`   if (el.tagName === 'SELECT') { el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); return; }` +
+		`   if (el.isContentEditable) { el.textContent = v; }` +
+		`   else { const p = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;` +
+		`     const d = Object.getOwnPropertyDescriptor(p, 'value');` +
+		`     if (d && d.set) d.set.call(el, v); else el.value = v; }` +
+		`   el.dispatchEvent(new Event('input', { bubbles: true }));` +
+		`   el.dispatchEvent(new Event('change', { bubbles: true }));` +
+		` };` +
+		body +
+		` return { ok: true, action: ` + string(act) + `, element: desc(el),` +
+		` value: el && el.value !== undefined ? String(el.value) : null, scrollY: window.scrollY };` +
+		` })()`
+}
+
+// browserDom 用 CSS 选择器精确操作页面元素：点击、填表、读内容、滚动。
+//
+// 这是操作网页的首选路径：协作模式的 content script 受扩展 MV3 的 CSP 限制，
+// eval / new Function 根本执行不了（不是站点的 CSP，换站点也一样）。固定动作
+// 两边都能做——live 走扩展的 dom 命令，headless 走 CDP 执行等价 JS。
+func browserDom(ctx context.Context, _ Deps, args map[string]any) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	action := strings.TrimSpace(mcpsrv.Arg(args, "action"))
+	switch action {
+	case "click", "fill", "read", "scroll":
+	default:
+		return nil, fmt.Errorf("action 必须是 click / fill / read / scroll 之一，收到 %q", action)
+	}
+	selector := strings.TrimSpace(mcpsrv.Arg(args, "selector"))
+	if action != "scroll" && selector == "" {
+		return nil, fmt.Errorf("缺少必填参数 selector（%s 需要定位元素）", action)
+	}
+	if action == "fill" {
+		if _, ok := args["value"]; !ok {
+			return nil, fmt.Errorf("fill 缺少必填参数 value")
+		}
+	}
+
+	var res domResult
+	mode := "headless"
+	if liveOn() {
+		data, err := extbridge.Global.Command(ctx, "dom", args)
+		if err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(data, &res)
+		mode = "live"
+	} else {
+		b, err := browserCtl.get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		r, err := evalOnce(ctx, b, domExpr(action, selector, mcpsrv.Arg(args, "value"), mcpsrv.ArgInt(args, "deltaY", 0)))
+		if err != nil {
+			return nil, err
+		}
+		if len(r.Result.Value) > 0 {
+			_ = json.Unmarshal(r.Result.Value, &res)
+		}
+	}
+	if !res.OK && res.Error != "" {
+		return nil, fmt.Errorf("DOM 操作失败：%s", res.Error)
+	}
+	return map[string]any{
+		"mode": mode, "ok": true, "action": action,
+		"element": res.Element,
+		"text":    mcpsrv.TruncateRunes(res.Text, browserContentMaxRune),
+		"value":   res.Value, "scrollY": res.ScrollY,
 	}, nil
 }
 
@@ -525,7 +632,7 @@ func registerBrowser(_ Deps) {
 			"浏览器扩展已连接时直接在你自己的浏览器里开新标签页（带登录态，可操作已登录站点）；"+
 			"否则用宿主管理的无头浏览器。url 不带协议时自动补 https://。"+
 			"要看页面截图用 browser_screenshot，要取正文文本用 browser_content，"+
-			"要精确操作元素（点击/填表）用 browser_eval",
+			"要精确操作元素（点击/填表）用 browser_dom",
 		[]string{"url"}, map[string]any{
 			"url": str("要打开的地址，如 https://example.com 或 example.com（自动补 https://）"),
 		},
@@ -542,10 +649,10 @@ func registerBrowser(_ Deps) {
 		withReady(ready), withNotReadyNote(notReady))
 
 	r.addCtx(browserEval, mcpsrv.LevelWrite, "browser_eval",
-		"在当前页面执行 JavaScript（等同浏览器控制台），返回值的 JSON 序列化。"+
-			"awaitPromise 已开：返回 Promise 会等它 resolve。精确操作元素用它，"+
-			"如 document.querySelector('#submit').click() 或填表单后触发提交。"+
-			"执行完用 browser_screenshot 确认效果",
+		"在当前页面执行任意 JavaScript（等同浏览器控制台），返回值的 JSON 序列化。"+
+			"awaitPromise 已开：返回 Promise 会等它 resolve。"+
+			"【仅无头模式可用】扩展协作模式下浏览器扩展的 CSP 禁止 eval，调用会直接失败；"+
+			"点按钮、填表单、读元素一律改用 browser_dom，不要用截图坐标去点网页",
 		[]string{"expression"}, map[string]any{
 			"expression": str("要执行的 JS，如 document.querySelector('a').href"),
 		},
@@ -555,9 +662,27 @@ func registerBrowser(_ Deps) {
 			return mcpsrv.TruncateRunes(mcpsrv.Arg(args, "expression"), 60)
 		}))
 
+	r.addCtx(browserDom, mcpsrv.LevelWrite, "browser_dom",
+		"用 CSS 选择器精确操作当前页面元素：点击、填表、读元素内容、滚动。这是操作网页的首选，"+
+			"两种模式都能用（协作模式也不受扩展 CSP 限制）。"+
+			"典型流程：browser_tabs 定位标签 → browser_content 或 action=read 找选择器 → "+
+			"action=fill 填账号密码 → action=click 提交 → browser_screenshot 确认结果。"+
+			"fill 会自动派发 input/change 事件，兼容 React/Vue 受控输入；不要再用 screen_capture + computer_click 点网页",
+		[]string{"action"}, map[string]any{
+			"action":   str("必填。click=点击 / fill=填值 / read=读文本与值 / scroll=滚动"),
+			"selector": str("CSS 选择器，如 #username、input[name=email]、button[type=submit]。scroll 可省略（滚动整个页面）"),
+			"value":    str("fill 必填：要填入的值"),
+			"deltaY":   mcpsrv.Int("scroll 可选：滚动像素，正数向下、负数向上；给了 selector 则滚动到该元素"),
+		},
+		withReady(ready), withNotReadyNote(notReady),
+		withGrantKey(browserGrantKey), withRiskNote(riskEval),
+		withArgBrief(func(args map[string]any) string {
+			return mcpsrv.TruncateRunes(mcpsrv.Arg(args, "action")+" "+mcpsrv.Arg(args, "selector"), 60)
+		}))
+
 	r.addCtx(browserContent, mcpsrv.LevelRead, "browser_content",
 		"读取当前页面的正文文本（innerText，不含标签）。适合「打开这个页面并告诉我内容」类请求；"+
-			"超长会截断，需要更精确的提取用 browser_eval",
+			"超长会截断，要按元素精确提取用 browser_dom 的 action=read",
 		nil, map[string]any{},
 		withReady(ready), withNotReadyNote(notReady))
 

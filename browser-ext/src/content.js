@@ -970,11 +970,15 @@
     }
     // ---- 协作模式：QuickDock AI 经 WebSocket → service worker 转来的页面命令 ----
     //
-    // 只做「页面这一层」的两件事：读正文、执行 DOM 表达式。开标签页/截图/
+    // 只做「页面这一层」的事：读正文、结构化 DOM 操作。开标签页/截图/
     // 关标签页这些浏览器级操作在 service worker 里做（content script 没有
-    // chrome.tabs 权限）。刻意不给 eval 开页面主世界（main world）：隔离世界
-    // 里 DOM 照样摸得到，但页面的全局变量、事件钩子碰不到 AI 的代码，
+    // chrome.tabs 权限）。刻意不开页面主世界（main world）：隔离世界里 DOM
+    // 照样摸得到，但页面的全局变量、事件钩子碰不到 AI 的代码，
     // AI 的代码也污染不到页面的运行时——双向都少一条攻击面。
+    //
+    // 这里绝不接「执行任意字符串」：扩展 MV3 的 script-src 'self' 禁掉了
+    // eval / new Function，站点 CSP 反而管不到隔离世界。把模型要做的事收成
+    // 几个预编译动作，任何站点都跑得动，也不必给扩展开 unsafe-eval。
 
     // QD_READ：取页面标题 / 地址 / 正文文本（给 AI 读内容用）。
     if (msg?.type === 'QD_READ') {
@@ -987,22 +991,76 @@
       })
       return true
     }
-    // QD_EVAL：在隔离世界执行一段 JS，返回 JSON 序列化结果。
-    // 用 Function 而不是 eval：表达式必须是「一个表达式」的语义更清晰，
-    // 也避免语句形式写出 while(true) 之类的常驻循环卡死消息通道。
+    // QD_EVAL：保留消息类型只为了给出可操作的错误。任意 JS 在 MV3 的
+    // content script 里执行不了（new Function 被扩展自己的 CSP 拒），
+    // 让调用方早点看到明确指引，比抛一句 Refused to evaluate 强。
     if (msg?.type === 'QD_EVAL') {
+      sendResponse({
+        ok: false,
+        error: '扩展协作模式不支持任意脚本（浏览器扩展 CSP 禁止 eval/Function）；请用 QD_DOM 的 click/fill/read/scroll',
+      })
+      return true
+    }
+    // QD_DOM：结构化页面动作，全部是预编译的普通 DOM API。
+    // fill 必须走 setNativeValue：受控输入直接写 el.value 不会触发框架的
+    // state 更新，界面看着填上了、提交时却是空值。
+    if (msg?.type === 'QD_DOM') {
       try {
-        const fn = new Function(`return (${msg.expression})`)
-        const value = fn()
-        // 结构化克隆兜底：DOM 节点等不可序列化对象转成字符串描述，
-        // 而不是让消息通道的直接抛错。
-        let out
-        try {
-          out = JSON.parse(JSON.stringify(value ?? null))
-        } catch {
-          out = String(value)
+        const action = String(msg.action || '')
+        const selector = String(msg.selector || '')
+        const el = selector ? document.querySelector(selector) : null
+        if (action !== 'scroll' && !el) {
+          sendResponse({ ok: false, error: '未找到元素: ' + selector })
+          return true
         }
-        sendResponse({ ok: true, type: typeof value, value: out })
+        const desc = (n) => {
+          if (!n) return ''
+          return String(n.tagName || '').toLowerCase() + (n.id ? '#' + n.id : '')
+        }
+        switch (action) {
+          case 'click':
+            el.click()
+            break
+          case 'fill': {
+            const v = String(msg.value ?? '')
+            if (el.isContentEditable) {
+              el.textContent = v
+              el.dispatchEvent(new Event('input', { bubbles: true }))
+            } else if (typeof HTMLSelectElement !== 'undefined' && el instanceof HTMLSelectElement) {
+              el.value = v
+              el.dispatchEvent(new Event('change', { bubbles: true }))
+            } else {
+              setNativeValue(el, v)
+            }
+            break
+          }
+          case 'read':
+            sendResponse({
+              ok: true,
+              action,
+              element: desc(el),
+              text: String(el.innerText ?? el.textContent ?? '').slice(0, 20000),
+              value: el.value === undefined ? null : String(el.value),
+            })
+            return true
+          case 'scroll': {
+            const dy = Number(msg.deltaY || 0)
+            if (el) el.scrollIntoView({ block: 'center' })
+            else if (dy) window.scrollBy(0, dy)
+            else window.scrollTo(0, 0)
+            break
+          }
+          default:
+            sendResponse({ ok: false, error: '不支持的 DOM 动作: ' + action + '（可用 click/fill/read/scroll）' })
+            return true
+        }
+        sendResponse({
+          ok: true,
+          action,
+          element: desc(el),
+          value: el && el.value !== undefined ? String(el.value) : null,
+          scrollY: window.scrollY,
+        })
       } catch (e) {
         sendResponse({ ok: false, error: e?.message || String(e) })
       }

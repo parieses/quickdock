@@ -164,7 +164,7 @@ grep -rn "color: var(--color-text-disabled)" frontend/src --include=*.vue --incl
 | 阶梯 | 值 | 用途 |
 |---|---|---|
 | 间距 | `--space-1..11` = 2/4/6/8/12/16/20/24/32/40/48 | 组件内边距与块间距 |
-| 圆角 | `--radius-xs` 4 / `-sm` 6 / `-md` 8 / `-lg` 12 / `-full` | 控件 6、卡片 8、浮层 12；相邻两档只差 2px，别跨档用 |
+| 圆角 | `--radius-xs` 4 / `-sm` 6 / `-md` 8 / `-lg` 12 / `-full` | 控件 6、卡片 8、浮层 12；`-md` 与插件影子令牌同值，别跨档用 |
 | 阴影 | `--shadow-card`（静态，深色为 `none`）/ `-md`（中浮层）/ `-pop`=`-lg`（模态、命令面板）/ `-toast` | 只有这四层；`-sm` 是 `-md` 的别名、`-border-right` 已废弃为 `none`，新代码不许用 |
 | 动效 | `--transition-fast` 110ms / `-base` 160ms | 只给 color/background/border，不给尺寸 |
 

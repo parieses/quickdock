@@ -228,9 +228,9 @@ const TOOL_ICON: Record<string, Component> = {
   screen_capture: Camera, window_list: LayoutList,
   computer_click: MousePointerClick, computer_type: PenLine, computer_key: Terminal, computer_scroll: MousePointerClick,
   // 浏览器自动化：打开/读内容用地球，截图用相机，执行 JS 用终端，关闭用方块，
-  // 列出标签页用布局（和窗口列表同一眼的语义）。
+  // 列出标签页用布局（和窗口列表同一眼的语义）。DOM 操作用鼠标指针。
   browser_open: Globe, browser_content: FileText, browser_screenshot: Camera,
-  browser_eval: Terminal, browser_close: Square, browser_tabs: LayoutList,
+  browser_eval: Terminal, browser_dom: MousePointerClick, browser_close: Square, browser_tabs: LayoutList,
   // 澄清卡：有自己的专属卡片，图标/动词只在摘要等场景兜底用。
   clarify: HelpCircle,
 }
@@ -278,7 +278,7 @@ const TOOL_VERB: Record<string, string> = {
   computer_click: 'aiToolVerbClick', computer_type: 'aiToolVerbInputText', computer_key: 'aiToolVerbKeyPress', computer_scroll: 'aiToolVerbScroll',
   // 浏览器自动化
   browser_open: 'aiToolVerbFetch', browser_content: 'aiToolVerbRead', browser_screenshot: 'aiToolVerbCapture',
-  browser_eval: 'aiToolVerbRun', browser_close: 'aiToolVerbStop', browser_tabs: 'aiToolVerbList',
+  browser_eval: 'aiToolVerbRun', browser_dom: 'aiToolVerbRun', browser_close: 'aiToolVerbStop', browser_tabs: 'aiToolVerbList',
   // 编排清单是运行轨迹里最常见的一步：没映射的话二十多个步骤全写「调用」，
   // 等于什么都没说。plan（事件）与 plan_update（工具）在下面各自有中文名。
   plan_update: 'aiToolVerbPlan',

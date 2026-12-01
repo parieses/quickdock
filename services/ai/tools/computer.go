@@ -168,7 +168,9 @@ func registerComputer(_ Deps) {
 		"截取当前屏幕或某个窗口，返回截图与坐标基准。执行任何 computer_click / computer_type / "+
 			"computer_key / computer_scroll 之前必须先调它确认坐标。坐标按返回的 image_width / image_height 给"+
 			"（即你看到的截图的像素坐标），宿主负责换算回屏幕真实坐标。window 与 region 不能同时给；"+
-			"都不给时截整个虚拟桌面",
+			"都不给时截整个虚拟桌面。"+
+			"要操作网页里的按钮/输入框，优先用 browser_dom（按 CSS 选择器，不用截图坐标）；"+
+			"这组只用于原生对话框和非网页界面",
 		nil, map[string]any{
 			"window":    str(`可选。截某个窗口："foreground" = 当前前台窗口（不含 QuickDock 自身）；或窗口标题的子串（先 window_list 看有哪些窗口）。窗口被遮挡时也能截到完整内容`),
 			"region":    anyType("可选。只截一块区域 {x,y,width,height}（虚拟桌面物理像素）。与 window 互斥"),
@@ -195,7 +197,8 @@ func registerComputer(_ Deps) {
 
 	r.addCtx(computerClick, mcpsrv.LevelWrite, "computer_click",
 		"在屏幕上的指定位置点击鼠标。x/y 是截图坐标（以最近一次 screen_capture 的 image_width/image_height 为基准）。"+
-			"点击前必须先截图确认位置；如果点击后界面没反应，先重新截图看状态，不要盲目连点",
+			"点击前必须先截图确认位置；如果点击后界面没反应，先重新截图看状态，不要盲目连点。"+
+			"网页元素请用 browser_dom 的 action=click，不需要截图也不受页面 CSP 影响",
 		[]string{"x", "y"}, mergeProps(map[string]any{
 			"x":      intp("点击位置 x（截图坐标）"),
 			"y":      intp("点击位置 y（截图坐标）"),

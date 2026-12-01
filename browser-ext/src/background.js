@@ -713,6 +713,8 @@ async function runCommand(name, args) {
       return cmdNavigate(args)
     case 'read':
       return cmdRead(args)
+    case 'dom':
+      return cmdDom(args)
     case 'eval':
       return cmdEval(args)
     case 'screenshot':
@@ -825,11 +827,36 @@ async function cmdRead(args) {
 }
 
 async function cmdEval(args) {
-  const expr = String(args.expression || '')
-  if (!expr) throw new Error('缺少 expression')
-  const r = await pageCommand(args, { type: 'QD_EVAL', expression: expr }, '执行脚本')
-  // 与无头模式（CDP returnByValue）对齐：字符串结果也带引号的 JSON 文本。
-  return { tabId: r.tabId, type: r.type || 'object', value: JSON.stringify(r.value ?? null) }
+  // 扩展 MV3 的 CSP 禁止 eval / new Function，无论站点有没有 CSP 都执行不了。
+  // 宿主侧已先拦住不再下发这条命令；这里留着兜底，给后来人一个明确答案。
+  throw new Error('协作模式不支持任意脚本（浏览器扩展 CSP 禁止 eval）；请用 dom 命令做 click/fill/read/scroll')
+}
+
+/** 结构化 DOM 动作：点、填、读、滚。参数与宿主 browser_dom 一一对应。 */
+async function cmdDom(args) {
+  const action = String(args.action || '')
+  if (!['click', 'fill', 'read', 'scroll'].includes(action)) {
+    throw new Error('action 必须是 click/fill/read/scroll')
+  }
+  const selector = String(args.selector || '')
+  if (action !== 'scroll' && !selector) throw new Error('缺少 selector')
+  if (action === 'fill' && args.value === undefined) throw new Error('fill 缺少 value')
+  const r = await pageCommand(args, {
+    type: 'QD_DOM',
+    action,
+    selector,
+    value: args.value === undefined ? '' : String(args.value),
+    deltaY: Number(args.deltaY || 0),
+  }, '操作页面元素')
+  return {
+    ok: true,
+    tabId: r.tabId,
+    action,
+    element: r.element || '',
+    text: r.text || '',
+    value: r.value ?? null,
+    scrollY: r.scrollY ?? null,
+  }
 }
 
 async function cmdScreenshot(args) {

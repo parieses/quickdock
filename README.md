@@ -571,7 +571,7 @@ AI 完成通知有前置判断：主窗口可见且当前停在 AI 对话页时�
 - **回答可以分叉**：历史回答气泡上点「分叉」，复制从首条到那一条的消息进新会话，目录、模式、技能、权限沿用，原会话不动
 - **检查点能看前后**：时间线每一步「看改动」给差异 / 改前 / 改后三视图；「后」取下一份涉及同一文件的快照，没有才读当前磁盘。回滚只还原文件，本身也能再撤销
 - **改文件按 hunk 批**：一次改多处时审批卡列出每段，勾选要跳过的序号，剩下照常写；全跳过视为拒绝，90 秒不处理也按拒绝
-- **浏览器交给 AI 操作**：`browser_open` / `browser_tabs` / `screenshot` / `eval` / `content` / `close`；密码库页开「浏览器集成」并装扩展后状态显示「扩展已连接 · AI 可操作你的浏览器」，驱动你的真实浏览器与登录态，`browser_tabs` 能列出你已开的标签；在扩展选项页保存连接密钥会立即重连，不必重启浏览器。没连则用系统 Edge / Chrome 无头实例（10 分钟空闲回收）。协作模式只开新标签，`browser_close` 只关 AI 自己开的；截图时扩展恰好断连会自动落到无头浏览器当前页，结果里标明来源变了
+- **浏览器交给 AI 操作**：`browser_open` / `browser_tabs` / `screenshot` / `dom` / `eval` / `content` / `close`；密码库页开「浏览器集成」并装扩展后状态显示「扩展已连接 · AI 可操作你的浏览器」，驱动你的真实浏览器与登录态，`browser_tabs` 能列出你已开的标签；在扩展选项页保存连接密钥会立即重连，不必重启浏览器。没连则用系统 Edge / Chrome 无头实例（10 分钟空闲回收）。`dom` 按 CSS 选择器点击、填表、读元素，协作模式也能用；`eval` 只在无头模式可用（扩展 CSP 禁止任意脚本）。协作模式只开新标签，`browser_close` 只关 AI 自己开的；截图时扩展恰好断连会自动落到无头浏览器当前页，结果里标明来源变了
 - **电脑操作**：`screen_capture` / `window_list` / `computer_click` / `computer_type` / `computer_key` / `computer_scroll`，截图、点击、输入、组合键、滚轮都能做；坐标以最近一次截图的宽高为准。仅 Windows，写类需单独批准，子 agent 不可用
 - **看懂代码符号**：`code_symbols` 按精确标识符查定义与引用，返回 `path:line` 与命中行；Go 文件走真 AST，定义项带完整签名与文档注释，引用项标注 `call` / `assign` / `type` / `other` 用法，`kind=callers` 只看真正调用的位置。一次可传 `symbols[]` 批量查（共享一次遍历），`file` 指定单文件、`outline=true` 列全部顶层符号，`renameTo` 只产出 `{path,line,old,new}` 预览清单不落盘。命中项类型字段是 `symbolType`，顶层 `kind` 仍是查询范围（definitions / references / both）；其它语言用正则，上限 60 定义 / 150 引用 / 4000 文件 / 6 秒
 - **网页搜索与续读**：`web_search` 走 DuckDuckGo，默认 10 条、上限 20；`web_fetch` 用 `offset` 续读，`web_links` / `web_head` 配套

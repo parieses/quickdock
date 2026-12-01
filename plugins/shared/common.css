@@ -58,7 +58,7 @@
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius: 6px;        /* 历史别名，值等于 --radius-sm（宿主没有 8px 档） */
-  --radius-md: 10px;    /* 中间档：卡片内的小块容器 */
+  --radius-md: 8px;     /* 中间档：卡片内的小块容器，与宿主同值 */
   --radius-lg: 10px;
   --radius-xl: 14px;
   --radius-pill: 999px;

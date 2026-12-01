@@ -1,18 +1,20 @@
 package aitools
 
 import (
+	"context"
 	"errors"
 	"runtime"
+	"strings"
 	"testing"
 
 	mcpsrv "quickdock/internal/mcp"
 )
 
-// TestBrowserToolsRegistered 6 个浏览器工具都注册进了 agent 注册表，
+// TestBrowserToolsRegistered 7 个浏览器工具都注册进了 agent 注册表，
 // 域、等级与平台门正确（非 Windows 全部隐藏）。
 func TestBrowserToolsRegistered(t *testing.T) {
 	Register(Deps{}) // 空依赖注册：只验证清单与元数据，不执行 handler
-	names := []string{"browser_open", "browser_screenshot", "browser_eval", "browser_content", "browser_close", "browser_tabs"}
+	names := []string{"browser_open", "browser_screenshot", "browser_eval", "browser_dom", "browser_content", "browser_close", "browser_tabs"}
 	for _, n := range names {
 		tool, ok := mcpsrv.ToolByName(n)
 		if !ok {
@@ -28,8 +30,8 @@ func TestBrowserToolsRegistered(t *testing.T) {
 			t.Errorf("%s Ready=%v，期望 GOOS 判定（GOOS=%s）", n, got, runtime.GOOS)
 		}
 	}
-	// 等级：导航与执行 JS 是写类（会真实发起网络请求 / 改动页面），其余只读。
-	for _, n := range []string{"browser_open", "browser_eval"} {
+	// 等级：导航与 DOM/JS 操作是写类（会真实发起网络请求 / 改动页面），其余只读。
+	for _, n := range []string{"browser_open", "browser_eval", "browser_dom"} {
 		if lv := mcpsrv.ToolLevel(n); lv != mcpsrv.LevelWrite {
 			t.Errorf("%s 等级 = %d，期望 LevelWrite", n, lv)
 		}
@@ -75,5 +77,54 @@ func TestNormalizeURL(t *testing.T) {
 	}
 	if got := normalizeURL("FILE:///D:/x.html"); got != "FILE:///D:/x.html" {
 		t.Fatalf("file:// 大小写不敏感保留: %s", got)
+	}
+}
+
+// TestDomExpr 四种动作都生成对应 JS；选择器与输入值走 JSON 转义，
+// 带引号/反斜杠的值不能把脚本字符串撑破。
+func TestDomExpr(t *testing.T) {
+	cases := []struct {
+		action, selector, value, want string
+		dy                            int
+	}{
+		{"click", "#submit", "", "el.click();", 0},
+		{"fill", "input[name=email]", `a"b\c`, `setNative(el, "a\"b\\c");`, 0},
+		{"read", "#user", "", "action: 'read'", 0},
+		{"scroll", "", "", "window.scrollTo(0, 0);", 0},
+		{"scroll", "#target", "", "el.scrollIntoView({ block: 'center' });", 0},
+		{"scroll", "", "", "window.scrollBy(0, 300);", 300},
+	}
+	for _, c := range cases {
+		js := domExpr(c.action, c.selector, c.value, c.dy)
+		if !strings.Contains(js, c.want) {
+			t.Errorf("%s 生成的 JS 缺 %q:\n%s", c.action, c.want, js)
+		}
+	}
+	js := domExpr("fill", "#x", `"; alert(1); //`, 0)
+	if !strings.Contains(js, `setNative(el, "\"; alert(1); //");`) {
+		t.Fatalf("输入值的引号未转义，可能撑破脚本字符串:\n%s", js)
+	}
+	// 整页滚动没有选择器，不能套「未找到元素」的硬失败。
+	if strings.Contains(domExpr("scroll", "", "", 0), "if (true && !el)") {
+		t.Fatal("整页滚动不应要求选择器")
+	}
+}
+
+// TestBrowserDomArgs 参数校验在选通道之前完成，缺参直接报具体名字。
+func TestBrowserDomArgs(t *testing.T) {
+	cases := []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{}, "action"},
+		{map[string]any{"action": "bad"}, "action"},
+		{map[string]any{"action": "click"}, "selector"},
+		{map[string]any{"action": "fill", "selector": "#x"}, "value"},
+	}
+	for _, c := range cases {
+		_, err := browserDom(context.Background(), Deps{}, c.args)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("args=%v err=%v，期望包含 %q", c.args, err, c.want)
+		}
 	}
 }

@@ -468,7 +468,7 @@
           <h2><span>28</span>浏览器与电脑操作</h2>
           <p>这些是 AI 的写类工具，默认逐次批准；当前仅 Windows。</p>
           <ul>
-            <li><b>浏览器工具</b>：<code>browser_open</code> / <code>browser_tabs</code> / <code>screenshot</code> / <code>eval</code> / <code>content</code> / <code>close</code>。密码库页打开「浏览器集成」并装扩展后，状态显示「扩展已连接 · AI 可操作你的浏览器」，走你的真实浏览器和登录态；<code>browser_tabs</code> 能列出你已经开着的标签。</li>
+            <li><b>浏览器工具</b>：<code>browser_open</code> / <code>browser_tabs</code> / <code>screenshot</code> / <code>dom</code> / <code>eval</code> / <code>content</code> / <code>close</code>。密码库页打开「浏览器集成」并装扩展后，状态显示「扩展已连接 · AI 可操作你的浏览器」，走你的真实浏览器和登录态；<code>browser_tabs</code> 能列出你已经开着的标签。<code>dom</code> 按 CSS 选择器点击、填表、读元素，协作模式也能用；<code>eval</code> 只在无头模式可用（扩展 CSP 禁止任意脚本）。</li>
             <li>在扩展选项页保存连接密钥会立即重连，不用重启浏览器。截图时扩展恰好断连，会自动落到无头浏览器当前页，结果里标明来源变了。</li>
             <li>扩展没连时用系统 Edge / Chrome 的无头实例，状态显示「扩展未连接 · AI 用独立无头浏览器」；无头实例 10 分钟空闲回收，不会一直占进程。</li>
             <li>协作模式只在你的浏览器里开新标签，<code>browser_close</code> 只关 AI 自己开的，不会动你手上的页面。</li>
