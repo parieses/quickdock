@@ -10,6 +10,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlarmClock, ChevronDown, ChevronRight, Copy, Folder, FolderOpen, Loader2, Pencil, Play, Plus, Search, Star, Terminal, Trash2, Zap } from '@lucide/vue'
 import type { AIConvHit, AIConversation, AISpace } from '../types/ai'
+import { applyOverflowTitle } from '../utils/overflowTitle'
 import AiConvRunDot from './AiConvRunDot.vue'
 import QdSearchBox from './QdSearchBox.vue'
 
@@ -137,6 +138,30 @@ function isSchedSpace(s: AISpace): boolean {
 // 否则点下去会建出一条没有目录、也不知道属于哪台机器的空任务。
 function isSshSpace(s: AISpace): boolean {
   return s.kind === 'ssh'
+}
+
+/** 任务标题的显示文本：没生成标题的新任务回落到「新对话」。 */
+function convTitle(c: AIConversation): string {
+  return c.title || t('aiNewChat')
+}
+
+/**
+ * 任务标题的悬停提示。
+ *
+ * 侧栏窄，标题常被 ellipsis 截断成「修复配置更…」——这时用户要的是完整名字，
+ * 而不是原来那句「双击或按 F2 改名」。所以截断时给全名，没截断时退回手势提示，
+ * 改名的发现性一点没丢。
+ */
+function convTitleTip(e: MouseEvent, c: AIConversation) {
+  applyOverflowTitle(e, convTitle(c), t('aiRenameHint'))
+}
+
+/** 空间名悬停：先给完整名字，再补目录——名字被截断时先要确认「这是哪个空间」。 */
+function spaceTip(s: AISpace): string {
+  const parts = [s.name]
+  if (s.cwd && s.cwd !== s.name) parts.push(s.cwd)
+  if (s.task_gone) parts.push(t('aiSpaceTaskGone'))
+  return parts.join(' · ')
 }
 
 // 两个 v-model 走 input 事件而不是 defineModel：项目 Vue 是 ^3.2，
@@ -305,7 +330,7 @@ onBeforeUnmount(() => {
           >
             <component :is="modeIcon(c.mode)" :size="12" class="ai-conv-mode" />
             <AiConvRunDot :state="c.id === activeId ? undefined : runState[c.id]" />
-            <span class="ai-conv-title">{{ c.title || t('aiNewChat') }}</span>
+            <span class="ai-conv-title" @mouseenter="convTitleTip($event, c)">{{ convTitle(c) }}</span>
             <span v-if="c.unread" class="ai-conv-unread" :title="t('aiUnreadHint')" />
           </div>
         </template>
@@ -332,7 +357,7 @@ onBeforeUnmount(() => {
             <span v-if="convById(h.conv_id)?.unread" class="ai-conv-unread" :title="t('aiUnreadHint')" />
             <div class="ai-msg-hit-body">
               <div class="ai-msg-hit-head">
-                <span class="ai-conv-title">{{ h.conv_title || t('aiNewChat') }}</span>
+                <span class="ai-conv-title" @mouseenter="applyOverflowTitle($event, h.conv_title || t('aiNewChat'))">{{ h.conv_title || t('aiNewChat') }}</span>
                 <span v-if="h.count > 1" class="ai-msg-hit-count">+{{ h.count - 1 }}</span>
               </div>
               <div class="ai-msg-hit-snippet">{{ h.latest.snippet }}</div>
@@ -374,10 +399,10 @@ onBeforeUnmount(() => {
             v-else
             v-key-click
             class="ai-conv-title"
-            :title="t('aiRenameHint')"
+            @mouseenter="convTitleTip($event, c)"
             @dblclick.stop="startRename(c)"
             @keydown.f2.stop.prevent="startRename(c)"
-          >{{ c.title || t('aiNewChat') }}</span>
+          >{{ convTitle(c) }}</span>
           <!-- 任务累计用量：只统计「问答」，标题生成 / 摘要压缩不计入（见 ai_usage.go），
                所以这里的数字应该等于该任务各条回复下方统计之和。
                折算成 k/M 显示，精确值放 title。 -->
@@ -433,7 +458,7 @@ onBeforeUnmount(() => {
             @keydown.esc.prevent="cancelRenameSpace()"
             @blur="commitRenameSpace(g.space)"
           />
-          <span v-else v-key-click class="ai-space-name" :title="g.space.task_gone ? `${g.space.cwd || g.space.name} · ${t('aiSpaceTaskGone')}` : (g.space.cwd || g.space.name)" @dblclick.stop="startRenameSpace(g.space)" @keydown.f2.stop.prevent="startRenameSpace(g.space)">{{ g.space.name }}</span>
+          <span v-else v-key-click class="ai-space-name" :title="spaceTip(g.space)" @dblclick.stop="startRenameSpace(g.space)" @keydown.f2.stop.prevent="startRenameSpace(g.space)">{{ g.space.name }}</span>
           <AiConvRunDot :state="spaceRunState(g)" />
           <span v-if="spaceUnread(g)" class="ai-conv-unread" :title="t('aiUnreadHint')" />
           <span class="ai-space-count">{{ g.tasks.length }}</span>
@@ -486,7 +511,7 @@ onBeforeUnmount(() => {
               @keydown.esc.prevent="cancelRename()"
               @blur="commitRename(c)"
             />
-            <span v-else v-key-click class="ai-conv-title" :title="t('aiRenameHint')" @dblclick.stop="startRename(c)" @keydown.f2.stop.prevent="startRename(c)">{{ c.title || t('aiNewChat') }}</span>
+            <span v-else v-key-click class="ai-conv-title" @mouseenter="convTitleTip($event, c)" @dblclick.stop="startRename(c)" @keydown.f2.stop.prevent="startRename(c)">{{ convTitle(c) }}</span>
             <span v-if="c.unread" class="ai-conv-unread" :title="t('aiUnreadHint')" />
           </div>
           <button

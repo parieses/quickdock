@@ -168,6 +168,8 @@
             <li>Ask AI on an entry to translate, summarize or reformat — or ask your own question — answered in place, without leaving the page.</li>
             <li>Retention is set under Settings → Clipboard, and entries expire on schedule. Automatic rules can clean up what you copy, with a dry run first.</li>
             <li>History can be cleared in one go, file entries reveal in Explorer, and images save to disk. Rules can be ordered by priority, and you can simulate a source window to see whether they'd match.</li>
+            <li>The float window stays mounted, so every opening refreshes to the newest entries — what you just copied shows up immediately, without waiting for the 30-second poll.</li>
+            <li>Long text starts at three lines. Expanded text is height-capped and scrolls in its own area, with "Collapse" right above it — even a huge entry never sends you scrolling to the bottom.</li>
             <li>Every copy in the app goes through the backend system API, unaffected by which window has focus.</li>
           </ul>
         </section>
@@ -216,6 +218,7 @@
           <p>Create one under Site Monitor in the sidebar: pick a probe type, fill in the target and an interval.</p>
           <ul>
             <li>Six probe types: HTTP (status code / keyword / regex), TCP port (a connect means up — databases, Redis, MQ), DNS (<code>A:</code>/<code>AAAA:</code>/<code>MX:</code>/<code>CNAME:</code> prefixes), Ping (system ping, no raw sockets), local process (present means up), and custom command (exit code 0 means up).</li>
+            <li>Ping and command output is decoded from the system console encoding, so Chinese errors aren't garbled on Windows. HTTP probes retry once on a fresh connection when a server closes a keep-alive connection — idempotent methods only (GET / HEAD) — so a healthy site isn't reported down.</li>
             <li>HTTP monitors show status code, response time and days left on the SSL certificate. Latency jitter isn't an outage; adjust the threshold in settings so a network hiccup doesn't page you.</li>
             <li>A state flip pushes a desktop notification, or DingTalk, WeCom, Feishu, ServerChan, PushPlus or Telegram.</li>
             <li>Trend charts cover 24 hours, 7 days and all time; the monitor list exports to CSV. The 24h p95 / p99 response-time percentiles are shown per monitor. Current average latency is compared against the 24h average (slower is flagged), each response bar fills against the timeout threshold, and a failed probe raises a banner above the card. A second tab, <b>Status</b>, gives a read-only overview with an exportable single-file HTML snapshot; it refreshes every 60 seconds and never opens a server port.</li>
@@ -265,6 +268,7 @@
             <li>Files are snapshotted before they are edited, so any step can be reverted from the timeline, and the revert itself can be reverted. Works without git too.</li>
             <li>Plan mode is read-only: it surveys the project and hands you a step-by-step plan before touching anything.</li>
             <li>Project conventions go in <code>AGENTS.md</code> or <code>.quickdock/rules/*.md</code> instead of being repeated each time; type <code>@</code> in the composer to pull in a file, a folder or a past conversation.</li>
+            <li><code>code_symbols</code> looks up an identifier's definitions and references: Go files use a real AST, definitions carry a signature and doc comment, references are tagged as calls, assignments or type uses, and <code>kind=callers</code> returns only real calls. It can also scan several symbols at once, target one file, outline a file, or produce a rename preview with <code>renameTo</code> — a list only, never an edit.</li>
             <li>Keys are encrypted with Windows DPAPI; the front end never sees the ciphertext, and deleting a profile deletes it too.</li>
           </ul>
         </section>
@@ -465,7 +469,8 @@
           <h2><span>28</span>Browser &amp; computer control</h2>
           <p>These are write-class AI tools, approved one by one by default; Windows only for now.</p>
           <ul>
-            <li><b>Browser tools</b>: <code>browser_open</code> / <code>screenshot</code> / <code>eval</code> / <code>content</code> / <code>close</code>. Turn on "browser integration" in the vault page and install the extension: the status reads "extension connected — AI can drive your browser", using your real browser and login state.</li>
+            <li><b>Browser tools</b>: <code>browser_open</code> / <code>browser_tabs</code> / <code>screenshot</code> / <code>eval</code> / <code>content</code> / <code>close</code>. Turn on "browser integration" in the vault page and install the extension: the status reads "extension connected — AI can drive your browser", using your real browser and login state; <code>browser_tabs</code> lists the tabs you already have open.</li>
+            <li>Saving the connection key in the extension options reconnects immediately, without restarting the browser. If the extension drops while taking a screenshot, the shot falls back to the headless browser's current page and the result says so.</li>
             <li>Without the extension, a headless Edge or Chrome from the system is used; the status reads "extension not connected — AI uses a separate headless browser". Idle headless instances are reclaimed after 10 minutes.</li>
             <li>Live mode only opens a new tab in your browser; <code>browser_close</code> closes only tabs the AI opened, never the pages you were using.</li>
             <li><b>Computer use</b>: <code>screen_capture</code> / <code>window_list</code> / <code>computer_click</code> / <code>computer_type</code> / <code>computer_key</code> / <code>computer_scroll</code>. Coordinates must come from the width and height of the latest screenshot.</li>

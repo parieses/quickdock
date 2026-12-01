@@ -773,9 +773,9 @@ function finishRun() {
 
 // ---- 执行控制台 ----
 // 运行结果此前只活在「运行历史」弹窗里，得专门点进去看；而列表下面本来就有
-// 一大片空白。这里把最近 40 条真实运行记录铺成等宽时间线，点 ▶ 之后结果会
-// 自己滚进来，不用开弹窗确认「刚才到底跑成没有」。
-const consoleOpen = ref(true)
+// 一大片空白。这里把最近 40 条真实运行记录铺成等宽时间线；默认收起，点标题
+// 展开，不用开弹窗确认「刚才到底跑成没有」。
+const consoleOpen = ref(false)
 const consoleBody = ref<HTMLElement | null>(null)
 interface ConsoleLine { key: string; time: string; text: string; status: string }
 const consoleLines = computed<ConsoleLine[]>(() => {

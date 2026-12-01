@@ -701,11 +701,23 @@ func (s *CredentialsService) extWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	conn, err := websocket.Accept(w, r, nil)
+	conn, err := acceptExtWSConn(w, r)
 	if err != nil {
 		return
 	}
 	logger.I("[credentials] 扩展协作通道已连接")
 	extbridge.Global.HandleWS(r.Context(), conn)
 	logger.I("[credentials] 扩展协作通道已断开")
+}
+
+// acceptExtWSConn 接受扩展的 WebSocket 升级。
+//
+// 必须关掉 coder/websocket 自带的 Origin 校验（InsecureSkipVerify）：它默认
+// 要求 Origin 的 host 等于 Host 头（127.0.0.1:9240），而浏览器扩展的 Origin
+// 是 chrome-extension://<扩展ID>，host 永远对不上，握手会被库回 403
+// （body: request Origin "..." is not authorized for Host "..."）。
+// 安全性不降：上面的 extWS 已经按扩展来源做了 Origin 白名单 + 锁定状态 +
+// 长期密钥校验，库的二次校验在这里是重复且有害的。
+func acceptExtWSConn(w http.ResponseWriter, r *http.Request) (*websocket.Conn, error) {
+	return websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 }

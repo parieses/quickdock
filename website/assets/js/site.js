@@ -3,7 +3,7 @@
    处理更新日志的升降级（见 README「发版时要改的地方」）。 */
 window.QD_SITE = {
   version: 'v0.0.61',
-  released: '2026-11-30'
+  released: '2026-12-01'
 };
 
 (function () {

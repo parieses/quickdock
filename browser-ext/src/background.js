@@ -628,23 +628,28 @@ async function connectWS() {
   if (ws) return
   const { baseUrl, token } = await getConfig()
   if (!token) return // 浏览器集成没开（没有密钥），这条通道就不该存在
+  let socket
   try {
-    ws = new WebSocket(`${baseUrl.replace(/^http/, 'ws')}/ext/ws?token=${encodeURIComponent(token)}`)
+    socket = new WebSocket(`${baseUrl.replace(/^http/, 'ws')}/ext/ws?token=${encodeURIComponent(token)}`)
   } catch {
-    ws = null
     scheduleReconnect()
     return
   }
-  ws.onopen = () => {
+  // 用局部 socket + 身份判断：配置变更时主动换连接，旧 socket 迟到的
+  // close/onmessage 不能把新连接清掉或把命令灌进新状态。
+  ws = socket
+  socket.onopen = () => {
+    if (ws !== socket) return
     wsRetry = 0
     wsSend({ type: 'hello', version: 2, ua: navigator.userAgent })
   }
-  ws.onmessage = (ev) => void handleWSMessage(ev.data)
-  ws.onclose = () => {
+  socket.onmessage = (ev) => { if (ws === socket) void handleWSMessage(ev.data) }
+  socket.onclose = () => {
+    if (ws !== socket) return
     ws = null
     scheduleReconnect()
   }
-  ws.onerror = () => {} // onclose 一定会跟着来，错误处理归它
+  socket.onerror = () => {} // onclose 一定会跟着来，错误处理归它
 }
 
 function scheduleReconnect() {
@@ -656,6 +661,20 @@ function scheduleReconnect() {
     void connectWS()
   }, delay)
 }
+
+// 选项页保存密钥 / 改端口后立刻重连。
+// 冷启动时没密钥，connectWS 会直接 return；不监听 onChanged 的话，
+// 用户明明配好了，通道却要等 service worker 重启才建立——表现就是
+// 「集成开着、密钥也存了，browser_open 仍返回 headless」。
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || (!changes.qdToken && !changes.qdPort)) return
+  const old = ws
+  ws = null
+  if (old) { try { old.close() } catch { /* CONNECTING 状态 close 会抛，忽略 */ } }
+  if (wsTimer) { clearTimeout(wsTimer); wsTimer = null }
+  wsRetry = 0
+  void connectWS()
+})
 
 function wsSend(obj) {
   if (ws && ws.readyState === WebSocket.OPEN) {

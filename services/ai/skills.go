@@ -66,6 +66,10 @@ type aiSkill struct {
 	// 空表示不限制。**只收不放**：它只能在一轮对话里收窄工具面，永远
 	// 不能把用户已经关掉的工具重新打开（见 ToolFilter.AllowNames）。
 	AllowedTools []string `json:"allowedTools,omitempty"`
+	// Entry 技能脚本的相对路径（front-matter `entry:`，如 scripts/foo.py）。
+	// 只用于提示注入：AI 拿到绝对路径后用 run_command 执行，仍走原有审批。
+	// 空表示这个技能没有可执行脚本。
+	Entry string `json:"entry,omitempty"`
 }
 
 // skillsDataDir QuickDock 数据目录（skills/ 与 skills.json 都在它下面）。
@@ -198,6 +202,59 @@ func parseSkillMeta(content, dirName string) (name, desc string, allowed []strin
 	return name, desc, allowed
 }
 
+// parseSkillEntry 从 SKILL.md front-matter 抽 `entry:`（技能脚本相对路径）。
+//
+// 单独成一个函数而不是塞进 parseSkillMeta：后者被多处调用且签名固定，
+// 加一个返回值要改一圈测试；entry 只在扫描时用，独立解析更省事。
+// 只认单行的相对路径，绝对路径 / .. 逃逸一律当没有——提示注入路径必须是
+// 技能目录内的文件，不能让一份 SKILL.md 把 AI 指到用户目录外。
+func parseSkillEntry(content string) string {
+	s := strings.TrimLeft(content, " \t\r\n")
+	if !strings.HasPrefix(s, "---") {
+		return ""
+	}
+	s = s[3:]
+	i := strings.Index(s, "\n---")
+	if i < 0 {
+		return ""
+	}
+	for _, line := range strings.Split(s[:i], "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if !ok || strings.ToLower(strings.TrimSpace(k)) != "entry" {
+			continue
+		}
+		v = strings.Trim(strings.TrimSpace(v), `"'`)
+		// filepath.IsAbs 在 Windows 上不认 /etc/passwd（无盘符），所以要同时
+		// 按 slash 语义判一次，避免把 Unix 绝对路径当成技能内相对路径。
+		if v == "" || strings.HasPrefix(v, "/") || filepath.IsAbs(v) || strings.ContainsRune(v, 0) {
+			return ""
+		}
+		rel := filepath.FromSlash(v)
+		if rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) ||
+			strings.Contains(rel, ":"+string(os.PathSeparator)) {
+			return ""
+		}
+		return rel
+	}
+	return ""
+}
+
+// skillEntryPath 返回脚本的绝对路径；文件不存在或路径越界时返回空串。
+func skillEntryPath(sk aiSkill) string {
+	if sk.Entry == "" {
+		return ""
+	}
+	p := filepath.Join(sk.Dir, sk.Entry)
+	if rel, err := filepath.Rel(sk.Dir, p); err != nil ||
+		rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return ""
+	}
+	if st, err := os.Stat(p); err != nil || st.IsDir() {
+		return ""
+	}
+	return p
+}
+
 // parseAllowedTools 解析 `allowed-tools:` 的取值。
 //
 // 支持三种常见写法（都按「分隔符切成名字」处理）：
@@ -308,6 +365,7 @@ func scanSkills() []aiSkill {
 			continue
 		}
 		sk.Name, sk.Description, sk.AllowedTools = parseSkillMeta(string(data), e.Name())
+		sk.Entry = parseSkillEntry(string(data))
 		sk.Icon = skillIconOf(dir)
 		sk.Enabled = enabled[sk.Name] || enabled[e.Name()]
 		out = append(out, sk)
@@ -352,6 +410,11 @@ func renderSkillsPrompt(picked []aiSkill, global bool) string {
 		b.WriteString("（")
 		b.WriteString(sk.Path)
 		b.WriteString("）")
+		if entry := skillEntryPath(sk); entry != "" {
+			b.WriteString("；脚本入口 ")
+			b.WriteString(entry)
+			b.WriteString("（用 run_command 调解释器执行，cwd 保持在会话工作目录，命令里写这个绝对路径；执行需要用户审批）")
+		}
 	}
 	return b.String()
 }

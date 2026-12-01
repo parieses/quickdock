@@ -168,6 +168,8 @@
             <li>条目上可以「问 AI」：翻译、摘要、格式化，或者自己提问，回答就地弹出，不跳页。</li>
             <li>保留天数在「设置 → 剪贴板」里配，到期自动清理。可以设自动规则清洗复制进来的内容，改之前能先试运行。</li>
             <li>条目多了能一键清空，文件条目可以直接在资源管理器里定位，图片能另存。自动规则能排优先级，也能模拟来源窗口试一下会不会命中。</li>
+            <li>浮窗是常驻的，每次唤出都会重新对齐最新条目——刚复制的内容立刻就能看到，不用等 30 秒轮询。</li>
+            <li>长文本默认只露三行。展开后正文限高、在自己的小区域里滚动，「收起」按钮放在正文上方，几万字的记录也不会让你一路拉到底。</li>
             <li>全应用的复制都走后端系统 API，不受窗口焦点影响。</li>
           </ul>
         </section>
@@ -216,6 +218,7 @@
           <p>侧栏「网站监控」新建一条，选探测类型、填目标和探测间隔就行。</p>
           <ul>
             <li>六种探针：HTTP（状态码 / 关键字 / 正则）、TCP 端口（连上即正常，适合数据库、Redis、MQ）、DNS（<code>A:</code> / <code>AAAA:</code> / <code>MX:</code> / <code>CNAME:</code> 前缀）、Ping（走系统 ping，不用裸套接字）、本机进程（进程在即正常）、自定义命令（退出码 0 即正常）。</li>
+            <li>Ping 和命令探针的输出按系统控制台编码解码，Windows 上中文报错不再乱码；HTTP 探针遇到服务端主动关掉的 keep-alive 连接会换新连接重试一次，只有 GET / HEAD 这类幂等方法重试，正常站点不会因此误报宕机。</li>
             <li>HTTP 类型能看状态码、响应时间、SSL 证书剩余天数；延迟抖动和真正宕机是两回事，可以在设置里调判定阈值，避免网络抖一下就报警。</li>
             <li>状态翻转时推送到桌面通知，也能配钉钉、企业微信、飞书、Server酱、PushPlus 或 Telegram。</li>
             <li>趋势图有 24 小时、7 天、全部三个区间，监控列表能导出 CSV；每条监控还显示近 24 小时的 p95 / p99 响应时间分位数。当前平均延迟会和近 24 小时均值比，变慢标告警色；每根响应条按超时阈值填充，一眼看出离超时还有多远；最近一次探测失败会在卡片上方挂一条横幅。另一个 <b>状态页</b> 标签是只读汇总，能导出单文件 HTML 快照，每 60 秒刷新一次，不开端口。</li>
@@ -265,6 +268,7 @@
             <li>改文件前会自动存快照，时间轴上能按步回退，回退本身也能再撤一步。没有 git 的目录同样适用。</li>
             <li>计划模式只读不写：先看一遍项目、给你分步计划，再决定要不要它动手。</li>
             <li>项目约定写在 <code>AGENTS.md</code> 或 <code>.quickdock/rules/*.md</code> 里就不用每次重复；输入框打 <code>@</code> 可以引用文件、目录或历史对话。</li>
+            <li><code>code_symbols</code> 查一个标识符的定义与引用：Go 文件走真 AST，定义带签名和文档注释，引用区分调用、赋值、类型使用，<code>kind=callers</code> 只看真正调用的地方。还能一次查多个符号、只看某个文件、列文件大纲，或用 <code>renameTo</code> 拿一份改名预览——只列清单，不替你改文件。</li>
             <li>Key 用 Windows DPAPI 加密存储，前端拿不到密文。删掉档案时密文一并删除。</li>
           </ul>
         </section>
@@ -464,7 +468,8 @@
           <h2><span>28</span>浏览器与电脑操作</h2>
           <p>这些是 AI 的写类工具，默认逐次批准；当前仅 Windows。</p>
           <ul>
-            <li><b>浏览器工具</b>：<code>browser_open</code> / <code>screenshot</code> / <code>eval</code> / <code>content</code> / <code>close</code>。密码库页打开「浏览器集成」并装扩展后，状态显示「扩展已连接 · AI 可操作你的浏览器」，走你的真实浏览器和登录态。</li>
+            <li><b>浏览器工具</b>：<code>browser_open</code> / <code>browser_tabs</code> / <code>screenshot</code> / <code>eval</code> / <code>content</code> / <code>close</code>。密码库页打开「浏览器集成」并装扩展后，状态显示「扩展已连接 · AI 可操作你的浏览器」，走你的真实浏览器和登录态；<code>browser_tabs</code> 能列出你已经开着的标签。</li>
+            <li>在扩展选项页保存连接密钥会立即重连，不用重启浏览器。截图时扩展恰好断连，会自动落到无头浏览器当前页，结果里标明来源变了。</li>
             <li>扩展没连时用系统 Edge / Chrome 的无头实例，状态显示「扩展未连接 · AI 用独立无头浏览器」；无头实例 10 分钟空闲回收，不会一直占进程。</li>
             <li>协作模式只在你的浏览器里开新标签，<code>browser_close</code> 只关 AI 自己开的，不会动你手上的页面。</li>
             <li><b>电脑操作</b>：<code>screen_capture</code> / <code>window_list</code> / <code>computer_click</code> / <code>computer_type</code> / <code>computer_key</code> / <code>computer_scroll</code>。坐标按最近一次截图的宽高算。</li>

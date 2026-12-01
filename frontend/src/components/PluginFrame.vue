@@ -141,5 +141,11 @@ defineExpose({ reload })
   width: 100%;
   border: none;
   background: transparent;
+  /* 必须重置为 normal：iframe 文档的画布底色由「继承来的 color-scheme」决定，
+     宿主根节点是 color-scheme:dark 时，透明文档的插件页会被 Chromium 整帧刷成
+     白色（材质模式 html.qd-backdrop 下插件页 body 是透明的，表现为深色主题
+     插件大面积白底）。显式 normal 让画布保持透明、透出外壳的深色层；
+     插件页自身的原生控件配色由 qd-theme.css 里的显式 color-scheme 接管。 */
+  color-scheme: normal;
 }
 </style>

@@ -93,6 +93,8 @@ func Register(d Deps) {
 	registerDir(d)
 	registerGit(d)
 	registerCode(d)
+	registerDoc(d)
+	registerDocRead(d)
 	registerJob(d)
 	registerMemory(d)
 	registerPlan(d)

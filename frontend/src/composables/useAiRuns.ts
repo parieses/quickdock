@@ -33,7 +33,7 @@ import type { PendingImage, ToastAPI } from '../types'
 
 /** 任务清单卡片（plan_update 工具，见 services/ai/tools/plan.go） */
 export interface PlanCardState {
-  items: { text: string; status: string }[]
+  items: { text: string; status: string; id?: string; stage?: number; dependsOn?: string[] }[]
   note: string
 }
 
@@ -788,7 +788,7 @@ export function useAiRuns(deps: AiRunsDeps) {
               // 写类工具刚产生了一个回滚点：立刻拉一次，让这张卡片上出现
               // 「回滚到此处」。等到 done 再拉的话，「改错了想马上退回去」
               // 这个最需要它的时刻恰好没有按钮。
-              if ((tc.name === 'file_edit' || tc.name === 'file_write') && !data.error) {
+              if ((tc.name === 'file_edit' || tc.name === 'file_write' || tc.name === 'doc_write') && !data.error) {
                 void loadCheckpoints(run.convId)
               }
             }

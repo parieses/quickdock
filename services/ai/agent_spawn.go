@@ -289,8 +289,7 @@ func (a *AIService) handleSpawnAgent(ctx context.Context, args map[string]any) (
 	}
 
 	role := strings.ToLower(strings.TrimSpace(mcpsrv.Arg(args, "role")))
-	spec, ok := agentRoleSpecs[role]
-	if !ok {
+	if _, ok := agentRoleSpecs[role]; !ok {
 		return nil, fmt.Errorf("未知角色 %q。可用：%s", role, agentRoleNames())
 	}
 	task := strings.TrimSpace(mcpsrv.Arg(args, "task"))
@@ -323,103 +322,34 @@ func (a *AIService) handleSpawnAgent(ctx context.Context, args map[string]any) (
 		model = cfg.Model
 	}
 
-	node, err := sc.reserveNode(role, task, cwd, model)
+	// 执行核心抽到 executeAgentNode，dag_run 与 spawn_agent 共用。
+	// sink 的构造放在这里：只有这条路径需要把子 agent 的进度回传给父对话卡片。
+	out, err := a.executeAgentNode(ctx, sc, dagNodeMeta{}, role, task, cwd, model, sc.profileID,
+		func(nodeID, runID string) EventSink {
+			sink := EventSink(&dbSink{db: a.App.DB, runID: runID, nodeID: nodeID})
+			parent := eventSinkFrom(ctx)
+			if parent == nil {
+				return sink
+			}
+			callID := aitools.ToolCallIDFrom(ctx)
+			sink = &multiSink{sinks: []EventSink{
+				sink,
+				&childRelaySink{parent: parent, callID: callID, nodeID: nodeID, role: role},
+			}}
+			parent.Event("child", map[string]any{
+				"phase": "start", "callId": callID, "nodeId": nodeID, "role": role,
+			})
+			return sink
+		})
 	if err != nil {
 		if errors.Is(err, errAgentNodeLimit) {
 			return nil, fmt.Errorf("本次编排已派 %d 个子任务，达到上限：请直接汇总现有结果回答，不要再派活",
 				agentMaxNodes-1)
 		}
 		logger.W("[ai] 建编排节点失败 role=%s: %v", role, err)
-		return nil, fmt.Errorf("无法记录这次派活：%v", err)
+		return nil, err
 	}
-
-	// 单个子任务的取消入口（见 AICancelAgentNode）。
-	//
-	// 与「父级 ctx」是父子关系：用户点停止会连带取消它，而取消它不影响父级——
-	// 这正是「砍掉跑偏的那一个，其余继续跑」需要的语义。
-	//
-	// 注册在等目录闸**之前**：code 角色可能正排在同目录的队列里（另一个 code 在跑），
-	// 那段时间它还没有任何产出，正是最该能一键砍掉的时刻。
-	childCtx, cancelChild := context.WithCancel(ctx)
-	defer cancelChild() // 包里顺手收掉，避免 goroutine 泄漏
-	a.nodeCancels.Store(node.ID, cancelChild)
-	defer a.nodeCancels.Delete(node.ID)
-
-	// 同目录写操作串行：两个 code 子 agent 同时改一棵树，必然互相踩
-	// （一个把另一个刚写的文件覆盖回去，且两边都以为成功）。
-	// 只读 role 不受限——它们并发读同一个目录是安全的，也是并行的价值所在。
-	if spec.maxLevel >= mcpsrv.LevelWrite {
-		gate := sc.cwdGate(cwd)
-		select {
-		case gate <- struct{}{}:
-			defer func() { <-gate }()
-		case <-childCtx.Done():
-			// 轨迹关闭时 node 是内存态（ID 为空），没有记录可回填。
-			if node.ID != "" {
-				_ = a.App.DB.UpdateAgentNodeResult(node.ID, db.AgentStatusCanceled, "", db.TokenUsage{})
-			}
-			return nil, errors.New("用户已停止，子 agent 未执行")
-		}
-	}
-
-	logger.I("[ai] 派子 agent run=%s node=%s role=%s cwd=%s", node.RunID, node.ID, role, cwd)
-
-	sink := EventSink(&dbSink{db: a.App.DB, runID: node.RunID, nodeID: node.ID})
-	parent := eventSinkFrom(ctx)
-	if parent != nil {
-		// 子 agent 的进度只挑关键帧转给父级（见 childRelaySink）：主对话里那张
-		// 「派活」卡片因此能显示「第 N 轮 · 在调什么」，不用让用户去开子任务抽屉。
-		callID := aitools.ToolCallIDFrom(ctx)
-		sink = &multiSink{sinks: []EventSink{
-			sink,
-			&childRelaySink{parent: parent, callID: callID, nodeID: node.ID, role: role},
-		}}
-		// 起始帧：模型可能几十秒之后才调第一个工具，这段空白里卡片上得先有字。
-		parent.Event("child", map[string]any{
-			"phase": "start", "callId": callID, "nodeId": node.ID, "role": role,
-		})
-	}
-
-	res := a.runAgent(childCtx, AgentRunReq{
-		// 子 agent 挂在父会话上（成本归集与事件归属都靠它），但 Fresh：
-		// 不读父对话历史、不往 ai_messages 里写任何东西。
-		ConvID:  sc.convID,
-		Mode:    "chat",
-		Message: task,
-		Cwd:     cwd,
-		// 范围跟着编排的根走，不跟子目录走（理由见 AgentRunReq.ScopeCwd）。
-		ScopeCwd: sc.scope,
-		// 子 agent 跟父级用同一个档案：Fresh 的 runAgent 不读父会话的
-		// profile_id，不显式带就会回落到全局激活项。
-		ProfileID:  sc.profileID,
-		Fresh:      true,
-		Role:       role,
-		RunID:      node.RunID,
-		NodeID:     node.ID,
-		Depth:      sc.depth + 1,
-		ToolFilter: spec.filter(),
-	}, sink)
-
-	status := db.AgentStatusDone
-	if res.Stopped {
-		status = db.AgentStatusCanceled
-	} else if res.Err != nil {
-		status = db.AgentStatusFailed
-	}
-	tokens := res.Usage.Prompt + res.Usage.Completion
-	// 轨迹关闭时 node 是内存态（ID 为空）：没有节点/事件表记录要回填，
-	// 但用量与预算统计照常——关掉轨迹只是不落录像，不是不干活。
-	if node.ID != "" {
-		if err := a.App.DB.UpdateAgentNodeResult(node.ID, status, res.Text, res.Usage); err != nil {
-			logger.W("[ai] 回填子 agent 结果失败 node=%s: %v", node.ID, err)
-		}
-		if tokens > 0 {
-			if err := a.App.DB.AddAgentRunUsage(node.RunID, tokens); err != nil {
-				logger.W("[ai] 累加 run 用量失败 run=%s: %v", node.RunID, err)
-			}
-		}
-	}
-	sc.addUsage(res.Usage)
+	node, res, tokens := out.Node, out.Result, out.Tokens
 
 	text := strings.TrimSpace(res.Text)
 	// 半成品也要交回去。
@@ -586,4 +516,89 @@ func spawnFilterFor(base *ToolFilter, canSpawn bool) *ToolFilter {
 		f.NoSpawn = true
 	}
 	return &f
+}
+
+// nodeExecution 子 agent 执行完的汇总，供 spawn_agent 与 dag_run 共用。
+type nodeExecution struct {
+	Node   *db.AgentNode
+	Result AgentRunResult
+	Tokens int
+}
+
+// executeAgentNode 执行一次子 agent：建节点 → 取消登记 → 目录闸 → 跑 agent → 回填。
+//
+// 这是 spawn_agent 与 dag_run 共用的核心。两者的差别只在「谁决定何时调用」：
+// spawn_agent 由父 agent 临场调用，dag_run 由调度器按拓扑序调用。权限、审批、
+// 取消、预算归集全部在这里统一，避免出现「DAG 派活绕过审批」的后门。
+//
+// sinkFor 延迟到拿到 node.ID 之后才构造：dbSink 要按节点 ID 落事件，
+// 而 DAG 路径不需要把进度回传给父对话卡片。
+func (a *AIService) executeAgentNode(ctx context.Context, sc *agentScope, meta dagNodeMeta,
+	role, task, cwd, model, profileID string, sinkFor func(nodeID, runID string) EventSink) (*nodeExecution, error) {
+	spec, ok := agentRoleSpecs[role]
+	if !ok {
+		return nil, fmt.Errorf("未知角色 %q", role)
+	}
+	node, err := sc.reserveNodeWithMeta(role, task, cwd, model, meta.Stage, meta.DependsOn)
+	if err != nil {
+		return nil, err
+	}
+
+	// 单个子任务的取消入口。注册在目录闸之前：code 角色可能正排队等同目录，
+	// 那段时间没有任何产出，正是最该能一键砍掉的时刻。
+	childCtx, cancelChild := context.WithCancel(ctx)
+	defer cancelChild()
+	a.nodeCancels.Store(node.ID, cancelChild)
+	defer a.nodeCancels.Delete(node.ID)
+
+	// 同目录写操作串行；只读角色并发读同一个目录是安全的。
+	if spec.maxLevel >= mcpsrv.LevelWrite {
+		gate := sc.cwdGate(cwd)
+		select {
+		case gate <- struct{}{}:
+			defer func() { <-gate }()
+		case <-childCtx.Done():
+			if node.ID != "" {
+				_ = a.App.DB.UpdateAgentNodeResult(node.ID, db.AgentStatusCanceled, "", db.TokenUsage{})
+			}
+			return nil, errors.New("用户已停止，子 agent 未执行")
+		}
+	}
+
+	logger.I("[ai] 派子 agent run=%s node=%s role=%s cwd=%s stage=%d", node.RunID, node.ID, role, cwd, meta.Stage)
+
+	res := a.runAgent(childCtx, AgentRunReq{
+		ConvID:     sc.convID,
+		Mode:       "chat",
+		Message:    task,
+		Cwd:        cwd,
+		ScopeCwd:   sc.scope,
+		ProfileID:  profileID,
+		Fresh:      true,
+		Role:       role,
+		RunID:      node.RunID,
+		NodeID:     node.ID,
+		Depth:      sc.depth + 1,
+		ToolFilter: spec.filter(),
+	}, sinkFor(node.ID, node.RunID))
+
+	status := db.AgentStatusDone
+	if res.Stopped {
+		status = db.AgentStatusCanceled
+	} else if res.Err != nil {
+		status = db.AgentStatusFailed
+	}
+	tokens := res.Usage.Prompt + res.Usage.Completion
+	if node.ID != "" {
+		if err := a.App.DB.UpdateAgentNodeResult(node.ID, status, res.Text, res.Usage); err != nil {
+			logger.W("[ai] 回填子 agent 结果失败 node=%s: %v", node.ID, err)
+		}
+		if tokens > 0 {
+			if err := a.App.DB.AddAgentRunUsage(node.RunID, tokens); err != nil {
+				logger.W("[ai] 累加 run 用量失败 run=%s: %v", node.RunID, err)
+			}
+		}
+	}
+	sc.addUsage(res.Usage)
+	return &nodeExecution{Node: node, Result: res, Tokens: tokens}, nil
 }

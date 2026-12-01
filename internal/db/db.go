@@ -298,6 +298,9 @@ var validColumns = map[string]bool{
 	// 和「新加了个字段」完全联想不到一起。
 	"goal": true, "budget_tokens": true, "used_tokens": true,
 	"task": true, "seq": true, "started_at": true, "ended_at": true,
+	// agent_nodes 的 DAG 编排字段：stage 是拓扑层级，depends_on 是前驱节点 id
+	// 的 JSON 数组。漏了会在快照恢复整行插入时变成「非法列名」。
+	"stage": true, "depends_on": true,
 	// focus_sessions：白名单全局共用，started_at / ended_at / done / title /
 	// created_at 上面已有，这里只补本表独有的两列，漏了会在快照恢复时报错。
 	"todo_id": true, "minutes": true,

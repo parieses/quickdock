@@ -57,11 +57,23 @@ function onToggle(e: Event) {
 const rows = computed(() => {
   const nodes = tree.value?.nodes ?? []
   const byID = new Map(nodes.map((n) => [n.id, n]))
+  // DAG 节点的前驱用角色名呈现比裸 id 可读；解析失败时退回 id 列表，不吞掉信息。
+  const depRoles = (raw?: string): string[] => {
+    if (!raw) return []
+    try {
+      const ids = JSON.parse(raw)
+      if (!Array.isArray(ids)) return []
+      return ids.map((id: string) => byID.get(id)?.role || id)
+    } catch {
+      return []
+    }
+  }
   return nodes.map((n) => ({
     ...n,
     roleLabel: agentRoleLabel(n.role, t),
     tokens: n.prompt_tokens + n.completion_tokens,
     parentRole: n.parent_id ? (byID.get(n.parent_id)?.role ?? '') : '',
+    depRoles: depRoles(n.depends_on),
   }))
 })
 
@@ -207,6 +219,9 @@ function fmtTokens(n: number): string {
             <!-- 与团队卡同口径：名字后面直接挂中文职能，不展开也知道这位负责哪块。 -->
             <span v-if="n.roleLabel" class="qd-team-role-chip">{{ n.roleLabel }}</span>
             <span v-if="n.parentRole" class="qd-run-member-parent">← {{ n.parentRole }}</span>
+            <!-- DAG 编排：阶段与前驱。普通树形派活这两项为空，界面与之前一致。 -->
+            <span v-if="n.stage" class="qd-run-member-parent">S{{ n.stage }}</span>
+            <span v-if="n.depRoles.length" class="qd-run-member-parent">↳ {{ n.depRoles.join(',') }}</span>
             <span class="qd-run-member-status" :class="memberStatus(n.status).cls">
               <span class="qd-run-dot" :class="'is-' + memberStatus(n.status).cls"></span>
               {{ memberStatus(n.status).text }}

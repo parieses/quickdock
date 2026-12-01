@@ -1321,9 +1321,15 @@ function attachGlobal() {
       if (entries.value.length) void pollRefresh()
       else void loadEntries()
     }),
-    // 每次唤起再对齐一次：事件监听虽然常驻，但窗口隐藏期间的广播一旦漏掉，
-    // 浮窗就会一直挂着过期的队列，直到下次入队才自愈。
-    Events.On('clipboard:shown', () => { clearSearch(); void loadPasteQueue() }),
+    // 每次唤起都对齐一次：浮窗是 KeepAlive 的，隐藏期间的新复制要么广播没送到
+    // （窗口当时没在前端监听），要么被 30s 轮询间隔挡着，用户按 Ctrl+` 打开
+    // 历史看到的是上次的旧列表。clearSearch 先还原默认视图，再整表重载——
+    // 不能只 pollRefresh：它还受标签/时间过滤与搜索态影响，补头部会错位。
+    Events.On('clipboard:shown', () => {
+      clearSearch()
+      void loadEntries()
+      void loadPasteQueue()
+    }),
     Events.On('clipboard:before-hide', resetScrollOnHide),
     Events.On('clipboard:queue', (ev: any) => applyRemoteQueue(ev?.data ?? ev)),
   )
@@ -1649,6 +1655,12 @@ onUnmounted(() => {
 
         <!-- 文本条目：识别成 JSON / 代码的走高亮块，其余按可展开的段落 -->
         <template v-else>
+          <!-- 展开态把「收起」放在正文上方：长文本内部滚动时按钮始终就在眼前，
+               不用一路拉到底部才找得到收起入口。 -->
+          <button v-if="isExpandable(entry) && isExpanded(entry.id)" class="cb-expand" @click.stop="toggleExpand(entry.id)">
+            <ChevronDown :size="11" class="cb-expand-caret up" />
+            <span>{{ t('cbCollapse') }}</span>
+          </button>
           <pre
             v-if="codeViews[entry.id]"
             class="cb-code hljs"
@@ -1661,9 +1673,9 @@ onUnmounted(() => {
               <template v-else>{{ seg.text }}</template>
             </template>
           </div>
-          <button v-if="isExpandable(entry)" class="cb-expand" @click.stop="toggleExpand(entry.id)">
-            <span>{{ isExpanded(entry.id) ? t('cbCollapse') : t('cbExpand') }}</span>
-            <ChevronDown :size="11" :class="['cb-expand-caret', { up: isExpanded(entry.id) }]" />
+          <button v-if="isExpandable(entry) && !isExpanded(entry.id)" class="cb-expand" @click.stop="toggleExpand(entry.id)">
+            <span>{{ t('cbExpand') }}</span>
+            <ChevronDown :size="11" class="cb-expand-caret" />
           </button>
         </template>
 
@@ -2095,7 +2107,16 @@ onUnmounted(() => {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.cb-text.is-open { display: block; -webkit-line-clamp: unset; overflow: visible; }
+/* 展开后限高 + 内部滚动：以前直接 overflow:visible，几万字的长文本把卡片撑成
+   几屏，「收起」按钮被推到最底下，往下拉很久才能点到。现在跟代码块同一档，
+   整条卡片高度可控，列表节奏不会被单条记录毁掉。 */
+.cb-text.is-open {
+  display: block;
+  -webkit-line-clamp: unset;
+  max-height: 420px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 
 /* 代码 / JSON 预览：hljs 上色 + 固定高度，底部渐隐提示还有内容 */
 .cb-code {
@@ -2115,6 +2136,7 @@ onUnmounted(() => {
 .cb-code.is-open {
   max-height: 420px;
   overflow: auto;
+  overscroll-behavior: contain;
   -webkit-mask-image: none;
   mask-image: none;
 }

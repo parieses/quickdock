@@ -242,6 +242,11 @@ func (sc *agentScope) ensureRun() (runID, nodeID string, err error) {
 // 检查与写入必须在同一把锁里：两个子 agent 同时派活时，先查后写会让第 8、9 个
 // 都拿到「还没满」的答案，于是上限变成 9（或更多，取决于运气）。
 func (sc *agentScope) reserveNode(role, task, cwd, model string) (*db.AgentNode, error) {
+	return sc.reserveNodeWithMeta(role, task, cwd, model, 0, "")
+}
+
+// reserveNodeWithMeta 与 reserveNode 相同，但额外记录 DAG 的 stage / depends_on。
+func (sc *agentScope) reserveNodeWithMeta(role, task, cwd, model string, stage int, dependsOn string) (*db.AgentNode, error) {
 	runID, parentID, err := sc.ensureRun()
 	if err != nil {
 		return nil, err
@@ -257,15 +262,18 @@ func (sc *agentScope) reserveNode(role, task, cwd, model string) (*db.AgentNode,
 	// 返回一个内存态节点（ID 为空），spawn 侧据此跳过所有 DB 回填。
 	if runID == "" {
 		sc.nodes++
-		return &db.AgentNode{Role: role, Task: task, Cwd: cwd, Model: model}, nil
+		return &db.AgentNode{Role: role, Task: task, Cwd: cwd, Model: model,
+			Stage: stage, DependsOn: dependsOn}, nil
 	}
 	node, err := sc.svc.App.DB.CreateAgentNode(db.NewAgentNode{
-		RunID:    runID,
-		ParentID: parentID,
-		Role:     role,
-		Task:     task,
-		Cwd:      cwd,
-		Model:    model,
+		RunID:     runID,
+		ParentID:  parentID,
+		Stage:     stage,
+		DependsOn: dependsOn,
+		Role:      role,
+		Task:      task,
+		Cwd:       cwd,
+		Model:     model,
 	})
 	if err != nil {
 		return nil, err

@@ -29,7 +29,7 @@ const (
 	skillImportFilesMax      = 300
 	skillImportNameMax       = 64
 	skillImportTimeout       = 45 * time.Second
-	skillTemplateFrontmatter = "---\nname: %s\ndescription: 一句话说明什么时候用这个技能\nallowed-tools: \"\"\n---\n\n" +
+	skillTemplateFrontmatter = "---\nname: %s\ndescription: 一句话说明什么时候用这个技能\nallowed-tools: \"\"\nentry: \"\" # 可选：脚本相对路径，如 scripts/run.py\n---\n\n" +
 		"# %s\n\n" +
 		"## 适用场景\n\n" +
 		"什么情况下该挑这个技能。\n\n" +
@@ -234,6 +234,14 @@ func installSkillZipInto(root, zipPath string) (string, error) {
 	}
 	if err := os.WriteFile(skillPath, []byte(strings.ReplaceAll(string(data), "\r\n", "\n")), 0o644); err != nil {
 		return "", err
+	}
+	// 声明了 entry 就得真有这个文件，否则 AI 拿到路径也执行不了。
+	// 用与扫描时同一套校验，避免两处口径漂移。
+	if entry := parseSkillEntry(string(data)); entry != "" {
+		probe := aiSkill{Dir: tmp, Entry: entry}
+		if skillEntryPath(probe) == "" {
+			return "", fmt.Errorf("SKILL.md 声明的脚本入口 %q 不在压缩包里", entry)
+		}
 	}
 	if err := os.Rename(tmp, target); err != nil {
 		return "", fmt.Errorf("安装技能失败: %w", err)

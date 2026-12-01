@@ -349,7 +349,10 @@ const planHint = "\n\n[任务清单]\n" +
 	"确实没做/跳过/失败的条目留在 todo，并在正文里说一句为什么。清单会一直挂在答复下面，" +
 	"停在 doing 会让人以为任务还在跑（实测就这么停在 1/3 过）。\n" +
 	"- 更新清单后不要在正文里复述整份清单；哪些条目自己推进、哪些派出去，按下面的 [任务规模] 判断。" +
-	"两步以内的事不用清单。\n"
+	"两步以内的事不用清单。\n" +
+	"- 步骤之间有明确先后时给它加 id 与 dependsOn，能并行的标同一个 stage：" +
+	"先派没有依赖的阶段，等 spawn_agent 带回结果再派 dependsOn 指向它的下游；" +
+	"不要同时派有依赖关系的两条。\n"
 
 // hasToolPayload 判断本次挂给模型的工具里有没有某个名字。
 //
@@ -1232,7 +1235,7 @@ func takeToolDiff(val any) string {
 // 同样有 path 键，但那只是「看了哪里」，列进产物条是误导。其余工具一律空串——
 // 与 toolDiffLines 同一原则：宁可少给，不从任意 JSON 里猜。
 func toolResultPath(tool string, val any) string {
-	if tool != "file_write" && tool != "file_edit" {
+	if tool != "file_write" && tool != "file_edit" && tool != "doc_write" {
 		return ""
 	}
 	m, ok := val.(map[string]any)

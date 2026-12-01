@@ -1,17 +1,18 @@
 package aitools
 
 import (
+	"errors"
 	"runtime"
 	"testing"
 
 	mcpsrv "quickdock/internal/mcp"
 )
 
-// TestBrowserToolsRegistered 5 个浏览器工具都注册进了 agent 注册表，
+// TestBrowserToolsRegistered 6 个浏览器工具都注册进了 agent 注册表，
 // 域、等级与平台门正确（非 Windows 全部隐藏）。
 func TestBrowserToolsRegistered(t *testing.T) {
 	Register(Deps{}) // 空依赖注册：只验证清单与元数据，不执行 handler
-	names := []string{"browser_open", "browser_screenshot", "browser_eval", "browser_content", "browser_close"}
+	names := []string{"browser_open", "browser_screenshot", "browser_eval", "browser_content", "browser_close", "browser_tabs"}
 	for _, n := range names {
 		tool, ok := mcpsrv.ToolByName(n)
 		if !ok {
@@ -33,10 +34,34 @@ func TestBrowserToolsRegistered(t *testing.T) {
 			t.Errorf("%s 等级 = %d，期望 LevelWrite", n, lv)
 		}
 	}
-	for _, n := range []string{"browser_screenshot", "browser_content", "browser_close"} {
+	for _, n := range []string{"browser_screenshot", "browser_content", "browser_close", "browser_tabs"} {
 		if lv := mcpsrv.ToolLevel(n); lv != mcpsrv.LevelRead {
 			t.Errorf("%s 等级 = %d，期望 LevelRead", n, lv)
 		}
+	}
+}
+
+// TestIsExtDisconnected 只有通道断开才允许截图兜底到无头；扩展执行失败
+// （页面没加载完、权限被拒）兜底过去是答非所问，必须原样报错。
+func TestIsExtDisconnected(t *testing.T) {
+	cases := []struct {
+		msg  string
+		want bool
+	}{
+		{"浏览器扩展连接已断开", true},
+		{"浏览器扩展未连接：在 QuickDock 密码库页开启", true},
+		{"命令发送失败：closed", true},
+		{"扩展执行失败：找不到目标标签页", false},
+		{"截图数据解析失败：invalid character", false},
+		{"", false},
+	}
+	for _, c := range cases {
+		if got := isExtDisconnected(errors.New(c.msg)); got != c.want {
+			t.Errorf("isExtDisconnected(%q) = %v, want %v", c.msg, got, c.want)
+		}
+	}
+	if isExtDisconnected(nil) {
+		t.Error("nil 不应判为断连")
 	}
 }
 

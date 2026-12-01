@@ -70,7 +70,11 @@ type AgentNode struct {
 	ParentID string `json:"parent_id"`
 	// Seq 同一 run 内的派活顺序，由库分配（MAX(seq)+1），用于稳定排序：
 	// 时间戳精度到秒，同一秒内派出的两个节点靠 created_at 分不出先后。
-	Seq              int    `json:"seq"`
+	Seq int `json:"seq"`
+	// Stage / DependsOn 只在 DAG 显式编排里非空。Stage 是拓扑层级（同层可并行），
+	// DependsOn 是前驱节点 id 的 JSON 数组。普通树形派活两者为零值。
+	Stage            int    `json:"stage,omitempty"`
+	DependsOn        string `json:"depends_on,omitempty"`
 	Role             string `json:"role"`
 	Task             string `json:"task"`
 	Status           string `json:"status"`
@@ -85,13 +89,15 @@ type AgentNode struct {
 
 // NewAgentNode 建节点的入参。Seq 由库分配，不从入参取。
 type NewAgentNode struct {
-	ID       string
-	RunID    string
-	ParentID string
-	Role     string
-	Task     string
-	Cwd      string
-	Model    string
+	ID        string
+	RunID     string
+	ParentID  string
+	Stage     int
+	DependsOn string // JSON 数组字符串，如 ["n1","n2"]
+	Role      string
+	Task      string
+	Cwd       string
+	Model     string
 }
 
 // AgentEvent 一条执行事件。
@@ -173,6 +179,8 @@ func mapToAgentNode(m map[string]interface{}) AgentNode {
 		RunID:            str(m["run_id"]),
 		ParentID:         str(m["parent_id"]),
 		Seq:              integer(m["seq"]),
+		Stage:            integer(m["stage"]),
+		DependsOn:        str(m["depends_on"]),
 		Role:             str(m["role"]),
 		Task:             str(m["task"]),
 		Status:           str(m["status"]),
@@ -306,6 +314,15 @@ func (d *Database) UpdateAgentRunStatus(id, status, errMsg string) error {
 	)
 }
 
+// UpdateAgentRunGoal 更新 run 的目标。DAG 声明时用它把用户给的 goal 落到 run 上，
+// 这样事后从轨迹里能看出「这次编排是要干什么」，不必从节点任务倒推。
+func (d *Database) UpdateAgentRunGoal(id, goal string) error {
+	return d.ExecuteParams(
+		`UPDATE agent_runs SET goal = ?, updated_at = ? WHERE id = ?`,
+		[]interface{}{strings.TrimSpace(goal), now(), strings.TrimSpace(id)},
+	)
+}
+
 // FinishRootNode 把 run 的根节点（lead）收口到 run 的终态。
 //
 // 子 agent 节点各自在结束时由 UpdateAgentNodeResult 写终态，唯独顶层 lead 的
@@ -361,10 +378,11 @@ func (d *Database) CreateAgentNode(in NewAgentNode) (*AgentNode, error) {
 			return err
 		}
 		_, err := tx.Exec(
-			`INSERT INTO agent_nodes (id, run_id, parent_id, seq, role, task, status, cwd, model,
+			`INSERT INTO agent_nodes (id, run_id, parent_id, seq, stage, depends_on, role, task, status, cwd, model,
 			                          result, prompt_tokens, completion_tokens, started_at, ended_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, 0, ?, '')`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, 0, ?, '')`,
 			id, strings.TrimSpace(in.RunID), strings.TrimSpace(in.ParentID), seq,
+			in.Stage, strings.TrimSpace(in.DependsOn),
 			strings.TrimSpace(in.Role), strings.TrimSpace(in.Task), status,
 			strings.TrimSpace(in.Cwd), strings.TrimSpace(in.Model), startedAt,
 		)

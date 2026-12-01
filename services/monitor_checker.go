@@ -20,6 +20,7 @@ import (
 
 	"quickdock/internal/db"
 	"quickdock/internal/logger"
+	"quickdock/internal/platform"
 	"quickdock/internal/sysutil"
 
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
@@ -427,6 +428,8 @@ func probeCmd(m *db.Monitor) (up bool, code int, latencyMs int, errMsg string) {
 	}
 	start := time.Now()
 	out, err := cmd.CombinedOutput()
+	// 同一条管道里 cmd 的提示是 OEM 代码页、go/node 的输出是 UTF-8，按行逐段解码。
+	out = []byte(platform.DecodeConsoleText(string(out)))
 	latency := int(time.Since(start).Milliseconds())
 	if ctx.Err() == context.DeadlineExceeded {
 		return false, -1, latency, fmt.Sprintf("命令超时（%ds）", timeout)
@@ -615,7 +618,10 @@ func probePing(m *db.Monitor) (up bool, code int, latencyMs int, errMsg string) 
 	}
 
 	start := time.Now()
-	out, cmdErr := sysutil.CommandContext(ctx, "ping", args...).CombinedOutput()
+	rawOut, cmdErr := sysutil.CommandContext(ctx, "ping", args...).CombinedOutput()
+	// ping.exe 整段输出都是当前 OEM 代码页（中文 Windows 为 GBK），直接当 UTF-8
+	// 会在「ping 不通：...」里留一地 U+FFFD。整段来自同一个程序，用 Bytes 口径解码。
+	out := platform.DecodeConsoleBytes(rawOut)
 	latency := int(time.Since(start).Milliseconds())
 	if ctx.Err() == context.DeadlineExceeded {
 		return false, 0, latency, fmt.Sprintf("ping 超时（%ds）：%s", timeout, host)
@@ -708,7 +714,7 @@ func probeHTTP(m *db.Monitor) (up bool, code int, latencyMs int, errMsg string) 
 			return http.ErrUseLastResponse
 		},
 	}
-	resp, err := client.Do(req)
+	resp, err := doMonitorRequest(client, req)
 	latency := int(time.Since(start).Milliseconds())
 	if err != nil {
 		return false, 0, latency, "请求失败：" + err.Error()
@@ -730,6 +736,35 @@ func probeHTTP(m *db.Monitor) (up bool, code int, latencyMs int, errMsg string) 
 			fmt.Sprintf("内容不符：%s '%s'", m.ContentMatchType, m.ContentMatchPattern)
 	}
 	return true, resp.StatusCode, latency, ""
+}
+
+// doMonitorRequest 发一次探测请求。共享 Transport 会复用 keep-alive 连接，
+// 对端如果在两次探测之间把它关掉，下一次请求就会拿到 wsarecv / connection reset
+// 这类瞬时错误——正常站点因此被记成 down 并触发告警。幂等方法重试一次，
+// 第二次 Close=true 强制新连接；非幂等方法绝不重试，避免重复下单/写入。
+func doMonitorRequest(client *http.Client, req *http.Request) (*http.Response, error) {
+	resp, err := client.Do(req)
+	if err == nil || (req.Method != http.MethodGet && req.Method != http.MethodHead) || !isStaleConnError(err) {
+		return resp, err
+	}
+	retry := req.Clone(req.Context())
+	retry.Close = true
+	return client.Do(retry)
+}
+
+// isStaleConnError 识别「复用连接被对端关掉」这一类传输错误。
+// 只按错误文本判、不引 syscall：错误写法各平台不同（Windows wsarecv / Unix reset by peer），
+// 判错最多是少重试一次，不会把真故障吞掉。
+func isStaleConnError(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "wsarecv") ||
+		strings.Contains(s, "forcibly closed") ||
+		strings.Contains(s, "connection reset") ||
+		strings.Contains(s, "broken pipe") ||
+		strings.Contains(s, "eof")
 }
 
 // parseHeaderLines 把 "Name: Value" 多行文本解析成 header 表。

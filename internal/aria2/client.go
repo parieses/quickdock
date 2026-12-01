@@ -648,6 +648,46 @@ func (c *Client) RemoveMany(gids []string, force bool) ([]MultiCallResult, error
 	return out, nil
 }
 
+// StatusesOf 一次 multicall 拉回多个任务的 tellStatus（files + dir 两个字段就够）。
+// 给「删除任务时连文件一起删」用：remove 之后 gid 大概率查不到详情了，必须先摸清路径。
+// 已消失 / 查询失败的 gid 不进返回值，由调用方决定缺失时怎么办。
+func (c *Client) StatusesOf(gids []string) (map[string]Status, error) {
+	if len(gids) == 0 {
+		return map[string]Status{}, nil
+	}
+	calls := make([]MethodCall, 0, len(gids))
+	for _, gid := range gids {
+		calls = append(calls, MethodCall{
+			MethodName: "aria2.tellStatus", Params: []any{gid, []string{"files", "dir"}},
+		})
+	}
+	results, err := c.MultiCall(calls)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]Status, len(gids))
+	for i, r := range results {
+		if !r.OK || i >= len(gids) {
+			continue
+		}
+		// 与 RemoveMany 同样的形状坑：multicall 成功项是单元素数组包着状态对象，
+		// 先按首字节判形状再取第 0 项，直接解成 struct 必然失败。
+		raw := bytes.TrimSpace(r.Raw)
+		var st Status
+		if len(raw) > 0 && raw[0] == '[' {
+			var arr []Status
+			if err := json.Unmarshal(raw, &arr); err != nil || len(arr) == 0 {
+				continue
+			}
+			st = arr[0]
+		} else if err := json.Unmarshal(raw, &st); err != nil {
+			continue
+		}
+		out[gids[i]] = st
+	}
+	return out, nil
+}
+
 // ===== 选项 =====
 
 func (c *Client) ChangeGlobalOption(opts map[string]string) error {

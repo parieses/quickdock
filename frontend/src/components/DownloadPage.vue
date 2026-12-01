@@ -46,7 +46,7 @@ const sa = useSaveAs()
 const {
   status, statusReady, options, tasks, busy, error, speedHistory, uploadHistory, global,
   refreshStatus, refreshOptions, refreshTasks, refreshGlobal, enable, disable, add, addBatch, addTorrent, addMetalink, pickFile,
-  pause, forcePause, resume, remove, forgetHistory, pauseMany, resumeMany, removeMany,
+  pause, forcePause, resume, pauseMany, resumeMany, removeMany, fetchTrackers,
   pauseAll, resumeAll, purgeResults, changePosition, changeUri,
   detailOf, setTaskOption, setFileSelection, globalOptions, setGlobalOption,
   engineInfo, shutdown, reveal, saveOptions, checkDisk, probeUrls, pickDir, optsFor,
@@ -440,8 +440,8 @@ const newUri = ref('')
 let detailTimer: ReturnType<typeof setInterval> | null = null
 
 // ===== 分组 / 搜索 / 排序 / 选择 =====
-type FilterKey = 'all' | 'active' | 'waiting' | 'paused' | 'complete' | 'stopped'
-const filters: FilterKey[] = ['all', 'active', 'waiting', 'paused', 'complete', 'stopped']
+type FilterKey = 'all' | 'active' | 'waiting' | 'paused' | 'seeding' | 'complete' | 'stopped'
+const filters: FilterKey[] = ['all', 'active', 'waiting', 'paused', 'seeding', 'complete', 'stopped']
 // 筛选偏好落 localStorage：与 Git/监控/笔记的持久化口径一致，重启不该回到「全部」。
 const DL_FILTER_KEY = 'qd.download.filter'
 function readDlFilter(): FilterKey {
@@ -464,13 +464,24 @@ const selectAllEl = ref<HTMLInputElement | null>(null)
 const ctx = ref<{ gid: string; x: number; y: number; cx: number; cy: number } | null>(null)
 
 const counts = computed<Record<FilterKey, number>>(() => {
-  const c = { all: tasks.value.length, active: 0, waiting: 0, paused: 0, complete: 0, stopped: 0 }
+  const c = { all: tasks.value.length, active: 0, waiting: 0, paused: 0, seeding: 0, complete: 0, stopped: 0 }
   for (const x of tasks.value) {
     if (x.status === 'error' || x.status === 'removed') c.stopped++
-    else if (x.status === 'active' || x.status === 'waiting' || x.status === 'paused' || x.status === 'complete') c[x.status]++
+    else if (x.status === 'active' || x.status === 'waiting' || x.status === 'paused' || x.status === 'complete') {
+      // BT 下完还在做种的任务混在 active 里看不出来（Motrix 单独一个视图）；
+      // 独立成做种中分组后，active 只剩真的在下载数据的任务。
+      if (isSeeding(x)) c.seeding++
+      else c[x.status]++
+    }
   }
   return c
 })
+
+// 做种中 = BT 任务已下完但还在上传：aria2 里 status 仍是 active、
+// completedLength 已追平 totalLength。种子任务只有拿到元数据后 total 才非 0。
+function isSeeding(task: DlTask): boolean {
+  return !!task.isTorrent && task.status === 'active' && task.total > 0 && task.completed >= task.total
+}
 
 // 四组切换的标签与计数在这里算好，模板不再各写一套 v-for + is-on 判断。
 const filterTabs = computed(() =>
@@ -489,7 +500,7 @@ const settingsTabs = computed(() =>
 function filterLabel(k: FilterKey): string {
   const map: Record<FilterKey, string> = {
     all: 'dlFilterAll', active: 'dlStatusActive', waiting: 'dlStatusWaiting',
-    paused: 'dlStatusPaused', complete: 'dlStatusComplete', stopped: 'dlFilterStopped',
+    paused: 'dlStatusPaused', seeding: 'dlFilterSeeding', complete: 'dlStatusComplete', stopped: 'dlFilterStopped',
   }
   return t(map[k])
 }
@@ -497,6 +508,7 @@ function filterLabel(k: FilterKey): string {
 function inFilter(task: DlTask, k: FilterKey): boolean {
   if (k === 'all') return true
   if (k === 'stopped') return task.status === 'error' || task.status === 'removed'
+  if (k === 'seeding') return isSeeding(task)
   return task.status === k
 }
 
@@ -524,6 +536,19 @@ const visible = computed(() => {
     return sortDesc.value ? -cmp : cmp
   })
 })
+
+// ===== 列表渐进渲染 =====
+// 任务多时（几百条）一次 v-for 全量渲染，每次 1s 增量快照都要重建整棵列表，
+// 滚动会明显发涩。只渲染前一段，列表尾部哨兵进入视口再追加一批。
+// 用 IntersectionObserver 而不是监听滚动容器：滚动发生在哪层祖先由布局决定，
+// 哨兵能被看见就追加，与具体滚动容器解耦。
+const RENDER_CHUNK = 50
+const renderLimit = ref(RENDER_CHUNK)
+const rendered = computed(() => visible.value.slice(0, renderLimit.value))
+const hasMore = computed(() => visible.value.length > rendered.value.length)
+const listSentinel = ref<HTMLElement | null>(null)
+let sentinelObserver: IntersectionObserver | null = null
+watch([filter, query, sortKey, sortDesc], () => { renderLimit.value = RENDER_CHUNK })
 
 const stats = computed(() => {
   const list = tasks.value
@@ -609,6 +634,10 @@ async function focusDownload(gid: string) {
   if (!inFilter(task, filter.value)) filter.value = 'all'
   if (query.value) query.value = ''
   selectedId.value = gid
+  // 目标可能在渐进渲染窗口之外：先把渲染上限扩到它的位置，
+  // 否则 nextTick 后 DOM 里根本没有这个节点，scrollIntoView 落空。
+  const idx = visible.value.findIndex((x) => x.gid === gid)
+  if (idx >= renderLimit.value) renderLimit.value = idx + RENDER_CHUNK
   await nextTick()
   const el = document.querySelector<HTMLElement>(`[data-dl-gid="${gid.replace(/"/g, '\\"')}"]`)
   if (!el) return
@@ -700,13 +729,7 @@ async function bulkResume() {
 }
 
 async function bulkRemove() {
-  const items = selectedTasks().map((x) => ({ gid: x.gid, force: forceFor(x), stale: x.stale }))
-  if (!items.length) { toast.error(t('dlNoAction')); return }
-  if (!(await toast.confirm(t('dlBulkRemoveConfirm', { count: items.length })))) return
-  const ok = await removeMany(items)
-  if (ok < items.length) toast.error(t('dlBulkPartial', { ok, failed: items.length - ok }))
-  else toast.success(t('dlBulkRemoved', { count: ok }))
-  if (ok > 0) clearSelection()
+  askRemove(selectedTasks())
 }
 
 async function doPauseAll() {
@@ -1056,6 +1079,26 @@ async function doShutdown(force: boolean) {
   showSettings.value = false
 }
 
+// ===== tracker 一键更新 =====
+const fetchingTrackers = ref(false)
+async function doFetchTrackers() {
+  if (fetchingTrackers.value) return
+  fetchingTrackers.value = true
+  try {
+    const list = await fetchTrackers()
+    if (!list.length) { toast.error(t('dlFetchTrackersEmpty')); return }
+    const have = new Set(settingsForm.value.btTracker.split(',').map((x) => x.trim()).filter(Boolean))
+    const added = list.filter((x) => !have.has(x))
+    if (!added.length) { toast.success(t('dlFetchTrackersNone', { count: list.length })); return }
+    settingsForm.value.btTracker = [...have, ...added].join(',')
+    toast.success(t('dlFetchTrackersDone', { count: added.length }))
+  } catch (e) {
+    reportError(e, 'download/trackers')
+  } finally {
+    fetchingTrackers.value = false
+  }
+}
+
 // ===== 详情 =====
 watch(selectedId, async (gid) => {
   ctx.value = null
@@ -1199,20 +1242,56 @@ async function ctxRemove() {
   const task = ctxTask.value
   closeCtx()
   if (!task) return
-  await confirmRemove(task)
+  askRemove([task])
 }
 
-// 列表行内的单条移除：与批量 / 右键菜单走同一套确认文案，避免「有的删要确认、有的不要」。
-// 历史记录（stale）只能删本机那一行，文件与 aria2 都不受影响，所以文案要分开。
-async function confirmRemove(task: DlTask) {
-  if (task.stale) {
-    if (!(await toast.confirm(t('dlForgetConfirm')))) return
-    const ok = await forgetHistory([task.gid])
-    if (ok) toast.success(t('dlForgetDone'))
-    return
+// ===== 删除确认（带「同时删除文件」选项） =====
+// 原来 toast.confirm 只能问一句「删不删」：文件永远残留在磁盘上，
+// .aria2 控制文件还会在换电脑导入时变成幽灵任务。改成小弹框 + 勾选项，
+// 单条 / 右键菜单 / 详情 / 批量全部走同一套确认。
+const removeModal = ref(false)
+const removeItems = ref<DlTask[]>([])
+const removeWithFiles = ref(false)
+const removeLiveCount = computed(() => removeItems.value.filter((x) => !x.stale).length)
+const removeAllStale = computed(() => removeItems.value.length > 0 && removeLiveCount.value === 0)
+
+const removeQuestion = computed(() => {
+  if (removeAllStale.value) return t('dlForgetConfirmMulti', { count: removeItems.value.length })
+  if (removeItems.value.length === 1) return t('dlRemoveConfirm')
+  return t('dlBulkRemoveConfirm', { count: removeItems.value.length })
+})
+
+function askRemove(items: DlTask[]) {
+  const list = (items || []).filter(Boolean)
+  if (!list.length) return
+  removeItems.value = list
+  removeWithFiles.value = false
+  removeModal.value = true
+}
+
+async function confirmRemoveNow() {
+  const items = removeItems.value
+  const withFiles = removeWithFiles.value
+  removeModal.value = false
+  if (!items.length) return
+  const allStale = removeLiveCount.value === 0
+  const ok = await removeMany(items.map((x) => ({ gid: x.gid, force: forceFor(x), stale: x.stale })), withFiles)
+  if (allStale) {
+    if (ok > 0) toast.success(t('dlForgetDone'))
+  } else if (items.length === 1) {
+    // removeMany 内部对失败已弹过 toast，成功时补一条确认
+    if (ok > 0) toast.success(t('dlRemoved'))
+  } else if (ok < items.length) {
+    toast.error(t('dlBulkPartial', { ok, failed: items.length - ok }))
+  } else {
+    toast.success(t('dlBulkRemoved', { count: ok }))
   }
-  if (!(await toast.confirm(t('dlRemoveConfirm')))) return
-  await remove(task.gid, forceFor(task))
+  if (ok > 0) clearSelection()
+}
+
+// 列表行内的单条移除入口：与批量 / 右键菜单 / 详情共用同一套确认弹框。
+function confirmRemove(task: DlTask) {
+  askRemove([task])
 }
 function ctxMove(delta: number) {
   const task = ctxTask.value
@@ -1263,9 +1342,21 @@ onMounted(() => {
     const data = Array.isArray(ev) ? ev : ev?.data
     if (Array.isArray(data)) onHostFiles(data)
   })
+  if (typeof IntersectionObserver === 'function') {
+    sentinelObserver = new IntersectionObserver((entries) => {
+      for (const en of entries) {
+        if (en.isIntersecting && visible.value.length > rendered.value.length) {
+          renderLimit.value += RENDER_CHUNK
+        }
+      }
+    })
+    if (listSentinel.value) sentinelObserver.observe(listSentinel.value)
+  }
 })
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
+  sentinelObserver?.disconnect()
+  sentinelObserver = null
   offHostFiles?.()
   offHostFiles = null
   if (diskTimer) clearTimeout(diskTimer)
@@ -1488,7 +1579,7 @@ onUnmounted(() => {
 
             <div v-else class="dl-list">
               <div v-key-click
-                v-for="task in visible" :key="task.gid" class="qd-card dl-item"
+                v-for="task in rendered" :key="task.gid" class="qd-card dl-item"
                 :data-dl-gid="task.gid"
                 :class="{ 'is-current': selectedId === task.gid, 'is-checked': selectedIds.has(task.gid), 'is-flash': flashGid === task.gid }"
                 @click="selectedId = task.gid" @contextmenu.prevent="openCtx($event, task)"
@@ -1527,11 +1618,32 @@ onUnmounted(() => {
                   <button class="qd-icon-btn" :title="t('dlDetail')" @click.stop="selectedId = task.gid"><Info :size="14" /></button>
                 </div>
               </div>
+              <!-- 渐进渲染哨兵：进入视口就追加下一批任务 -->
+              <div ref="listSentinel" class="dl-list-sentinel" aria-hidden="true"></div>
             </div>
           </div>
         </div>
       </template>
     </div>
+
+    <!-- 删除确认：勾选「同时删除文件」把下载产物与 .aria2 控制文件移入回收站 -->
+    <QdModal v-if="removeModal" :model-value="true" width="460px" @update:model-value="removeModal = false">
+      <template #header>
+        <Trash2 :size="15" class="dl-modal-head-icon" />
+        <span class="dl-modal-title">{{ t('dlRemoveTitle') }}</span>
+      </template>
+      <p class="dl-remove-question">{{ removeQuestion }}</p>
+      <label v-if="removeLiveCount > 0 && !status.remote" class="dl-check-field dl-remove-files">
+        <input v-model="removeWithFiles" type="checkbox" class="dl-check" />
+        <span>{{ t('dlRemoveFilesOpt') }}</span>
+      </label>
+      <p v-if="removeWithFiles" class="dl-hint">{{ t('dlRemoveFilesHint') }}</p>
+      <template #footer>
+        <span class="dl-grow"></span>
+        <button class="qd-btn qd-btn-sm" @click="removeModal = false">{{ t('cancel') }}</button>
+        <button class="qd-btn qd-btn-sm qd-btn-danger" @click="confirmRemoveNow"><Trash2 :size="14" />{{ removeAllStale ? t('dlForgetRecord') : t('dlRemove') }}</button>
+      </template>
+    </QdModal>
 
     <!-- 右键菜单坐标是运行时算出来的，按 R7 例外就近说明 -->
     <div v-key-click v-if="ctx" class="dl-ctx" :style="{ left: ctx.x + 'px', top: ctx.y + 'px' }" @click.stop>
@@ -2080,7 +2192,14 @@ onUnmounted(() => {
                 <label class="dl-field"><span>{{ t('dlSetMaxPeers') }}</span><input v-model.number="settingsForm.btMaxPeers" type="number" min="1" max="1024" class="qd-input" /></label>
                 <label class="dl-field"><span>{{ t('dlSetSeedRatio') }}</span><input v-model="settingsForm.seedRatio" class="qd-input" placeholder="0.0" /></label>
                 <label class="dl-field"><span>{{ t('dlSetSeedTime') }}</span><input v-model="settingsForm.seedTime" class="qd-input" placeholder="0" /></label>
-                <label class="dl-field dl-field-wide"><span>{{ t('dlSetTracker') }}</span><input v-model="settingsForm.btTracker" class="qd-input" /></label>
+                <label class="dl-field dl-field-wide"><span>{{ t('dlSetTracker') }}</span>
+                  <div class="dl-add-input-row">
+                    <input v-model="settingsForm.btTracker" class="qd-input" />
+                    <button class="qd-btn qd-btn-sm dl-row-btn" :disabled="fetchingTrackers" :title="t('dlFetchTrackersTitle')" @click="doFetchTrackers">
+                      <Radio :size="14" />{{ fetchingTrackers ? t('dlFetchingTrackers') : t('dlFetchTrackers') }}
+                    </button>
+                  </div>
+                </label>
               </div>
               <p class="dl-hint">{{ t('dlSetTrackerHint') }}</p>
               <div class="dl-switch-grid">
@@ -2342,6 +2461,8 @@ onUnmounted(() => {
   .dl-art-arrow, .dl-engine.is-stopped .dl-dot { animation: none; }
 }
 
+/* 渐进渲染哨兵：不可见块，只给 IntersectionObserver 提供观测点 */
+.dl-list-sentinel { height: 1px; }
 .dl-list { display: flex; flex-direction: column; gap: var(--space-3); }
 .dl-item { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4) var(--space-5); cursor: pointer; }
 .dl-item:hover { background: var(--color-bg-hover); }
@@ -2370,6 +2491,8 @@ onUnmounted(() => {
 .dl-item-meta { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; font-size: var(--text-xs); color: var(--color-text-muted); }
 .dl-item-meta > span { display: inline-flex; align-items: center; gap: var(--space-1); }
 .dl-err-text { color: var(--color-danger-ink); }
+.dl-remove-question { margin: 0; font-size: var(--text-sm); line-height: 1.7; color: var(--color-text-primary); }
+.dl-remove-files { margin-top: var(--space-3); font-size: var(--text-sm); }
 
 /* 弹框：面层用 popover-bg（比卡片亮一级），遮罩压住整页 */
 /* 弹窗外壳统一走 QdModal：遮罩 / 卡片 / 头部 / 底栏 / 宽度都不再本地重写。 */

@@ -1,7 +1,8 @@
 package cdp
 
 // 无头浏览器生命周期：找 exe → 起进程（--remote-debugging-port=0）→ 从
-// stderr 里等 "DevTools listening on ws://..." → 连上调试端口。
+// stderr / DevToolsActivePort 里等出端口 → 经 HTTP /json/list 取 page target
+// 的 WebSocket 地址 → 连上页面调试端点。
 //
 // 为什么用系统里现成的 Edge/Chrome 而不是内嵌 WebView2 的 CDP：QuickDock
 // 自己的 WebView2 挂在 Wails 生命周期里，把调试器插到用户正在用的应用窗口
@@ -18,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -111,8 +113,17 @@ func Launch(ctx context.Context) (*Browser, error) {
 		_ = os.RemoveAll(dataDir)
 		return nil, err
 	}
-	b.wsURL, b.port = u, p
-	conn, err := Dial(ctx, b.wsURL)
+	// stderr/DevToolsActivePort 给的是 browser target（/devtools/browser/<id>），
+	// 它只认 Browser/Target 域的命令。Page.navigate 之类必须拨到 page target，
+	// 否则浏览器回 "'Page.navigate' wasn't found"。
+	pageURL, err := pageWSURL(ctx, p)
+	if err != nil {
+		b.kill()
+		_ = os.RemoveAll(dataDir)
+		return nil, fmt.Errorf("取得页面调试端点失败（browser endpoint=%s）：%w", u, err)
+	}
+	b.wsURL, b.port = pageURL, p
+	conn, err := Dial(ctx, pageURL)
 	if err != nil {
 		b.kill()
 		_ = os.RemoveAll(dataDir)
@@ -120,8 +131,72 @@ func Launch(ctx context.Context) (*Browser, error) {
 	}
 	b.conn = conn
 	// Page 事件域必须先启用，后面的 loadEventFired 等待才收得到。
-	_ = conn.Call(ctx, "Page.enable", nil, nil)
+	// 这一步不能吞错误：连错 target 时最早的征兆就在这里，别等到 navigate 才报。
+	if err := conn.Call(ctx, "Page.enable", nil, nil); err != nil {
+		b.kill()
+		_ = os.RemoveAll(dataDir)
+		return nil, fmt.Errorf("启用页面调试域失败：%w", err)
+	}
 	return b, nil
+}
+
+// cdpTarget /json/list 里的一条目标描述。只用 type/url/webSocketDebuggerUrl，
+// 其余字段（id、title、devtoolsFrontendUrl…）与本客户端无关。
+type cdpTarget struct {
+	Type                 string `json:"type"`
+	URL                  string `json:"url"`
+	WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
+}
+
+// pageWSURL 从浏览器的 HTTP 调试接口取一个 page target 的 WebSocket 地址。
+//
+// 为什么不是直接用 stderr 的 ws URL：那是 browser target，Page 域命令发过去
+// 会被回 "wasn't found"（CDP -32601）。HTTP /json/list 是 Chromium 的标准
+// 端点，返回每个标签页的 webSocketDebuggerUrl，拨号过去才是 Page 域的对手方。
+func pageWSURL(ctx context.Context, port int) (string, error) {
+	client := &http.Client{
+		Timeout:   5 * time.Second,
+		Transport: &http.Transport{Proxy: nil}, // 127.0.0.1 不走环境代理
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		fmt.Sprintf("http://127.0.0.1:%d/json/list", port), nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("读取调试目标列表失败：%w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("调试目标列表返回 HTTP %d", resp.StatusCode)
+	}
+	var targets []cdpTarget
+	if err := json.NewDecoder(resp.Body).Decode(&targets); err != nil {
+		return "", fmt.Errorf("解析调试目标列表失败：%w", err)
+	}
+	return pickPageTarget(targets)
+}
+
+// pickPageTarget 优先挑 about:blank（启动参数里指定的那张空白页），
+// 没有就退到任意 page target；browser target / service worker 一律不算。
+func pickPageTarget(targets []cdpTarget) (string, error) {
+	fallback := ""
+	for _, t := range targets {
+		if t.Type != "page" || t.WebSocketDebuggerURL == "" {
+			continue
+		}
+		if fallback == "" {
+			fallback = t.WebSocketDebuggerURL
+		}
+		if strings.HasPrefix(t.URL, "about:") || t.URL == "" {
+			return t.WebSocketDebuggerURL, nil
+		}
+	}
+	if fallback != "" {
+		return fallback, nil
+	}
+	return "", errors.New("调试端口没有可用的页面目标（type=page）")
 }
 
 // waitDevTools 等调试端口就绪：stderr 文本与 DevToolsActivePort 文件两路

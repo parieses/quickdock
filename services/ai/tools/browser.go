@@ -263,16 +263,39 @@ func headlessOpen(ctx context.Context, url string) (any, error) {
 }
 
 // browserScreenshot 当前页面截图（复用 screen_capture 的落盘与 _image_ref 通道）。
+//
+// 协作模式截图失败（扩展恰好在命令发出后断线，日志里每十几秒一次的重连很常见）
+// 时落到无头浏览器：模型本轮多半也是用 CDP 读的正文，那侧有页面可截。
+// 无头侧没有页面（about:blank）时不硬截一张空白图骗人，明确提示先 browser_open。
 func browserScreenshot(ctx context.Context, _ Deps, _ map[string]any) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if liveOn() {
-		return liveScreenshot(ctx)
+		res, err := liveScreenshot(ctx)
+		if err == nil {
+			return res, nil
+		}
+		// 只有「通道断开」才兜底；截图数据本身坏掉（解析/解码失败）说明
+		// 扩展还在，再截一次无头页是答非所问，原样报错让模型重试。
+		if !isExtDisconnected(err) {
+			return nil, err
+		}
+		return headlessScreenshot(ctx, "扩展连接断开，已改用无头浏览器当前页面")
 	}
+	return headlessScreenshot(ctx, "")
+}
+
+// headlessScreenshot 无头浏览器截图；当前页还是 about:blank 时返回错误。
+// note 非空时（live 兜底场景）写进结果，让模型知道截图来源变了。
+func headlessScreenshot(ctx context.Context, note string) (any, error) {
 	b, err := browserCtl.get(ctx)
 	if err != nil {
 		return nil, err
+	}
+	title, url := pageMeta(ctx, b)
+	if url == "" || url == "about:blank" {
+		return nil, fmt.Errorf("无头浏览器还没有打开页面，先用 browser_open 导航再截图")
 	}
 	var shot struct {
 		Data string `json:"data"`
@@ -284,7 +307,25 @@ func browserScreenshot(ctx context.Context, _ Deps, _ map[string]any) (any, erro
 	if err != nil {
 		return nil, fmt.Errorf("截图数据解码失败：%w", err)
 	}
-	return saveBrowserShot(png, "headless", func() (string, string) { return pageMeta(ctx, b) })
+	res, err := saveBrowserShot(png, "headless", func() (string, string) { return title, url })
+	if err != nil || note == "" {
+		return res, err
+	}
+	m := res.(map[string]any)
+	m["fallback"] = note
+	return m, nil
+}
+
+// isExtDisconnected 区分「通道断了」和「扩展执行出错」。前者可以兜底，
+// 后者（页面没加载完、权限被拒等）兜底到无头页是错的。
+func isExtDisconnected(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "浏览器扩展连接已断开") ||
+		strings.Contains(msg, "浏览器扩展未连接") ||
+		strings.Contains(msg, "命令发送失败")
 }
 
 // liveScreenshot 协作模式截图：captureVisibleTab 只能截可见标签页，
@@ -434,6 +475,35 @@ func browserClose(ctx context.Context, _ Deps, _ map[string]any) (any, error) {
 	return map[string]any{"ok": true, "mode": "headless", "note": "无头浏览器已关闭；下次导航时会自动重新启动"}, nil
 }
 
+// browserTabs 列出用户自己浏览器里的标签页。
+//
+// 无头模式没有「用户的标签页」这个概念——返回空列表会让模型以为用户没开标签，
+// 所以直接报错并给出接通路径。扩展端 case 'tabs' 已过滤掉 chrome:// 等页面。
+func browserTabs(ctx context.Context, _ Deps, _ map[string]any) (any, error) {
+	if !liveOn() {
+		return nil, fmt.Errorf("浏览器扩展未连接：只能列出你自己浏览器里的标签页；" +
+			"请在 QuickDock 密码库页开启「浏览器集成」，并在浏览器扩展选项页保存连接密钥后重试")
+	}
+	data, err := extbridge.Global.Command(ctx, "tabs", nil)
+	if err != nil {
+		return nil, err
+	}
+	var res struct {
+		Items []struct {
+			ID     int64  `json:"id"`
+			Title  string `json:"title"`
+			URL    string `json:"url"`
+			Active bool   `json:"active"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(data, &res); err != nil {
+		return nil, fmt.Errorf("解析标签页列表失败：%w", err)
+	}
+	return map[string]any{
+		"ok": true, "mode": "live", "count": len(res.Items), "tabs": res.Items,
+	}, nil
+}
+
 // ---- 注册 ----
 
 func registerBrowser(_ Deps) {
@@ -493,6 +563,12 @@ func registerBrowser(_ Deps) {
 
 	r.addCtx(browserClose, mcpsrv.LevelRead, "browser_close",
 		"结束浏览器控制：协作模式只关 AI 自己开的标签页；无头模式关掉受管浏览器（不调也会 10 分钟空闲自动关）",
+		nil, map[string]any{},
+		withReady(ready), withNotReadyNote(notReady))
+
+	r.addCtx(browserTabs, mcpsrv.LevelRead, "browser_tabs",
+		"列出你自己浏览器里已打开的标签页（标题、地址、是否当前激活）。"+
+			"只在浏览器扩展连接时可用；无扩展时不要用它，改用 browser_open 开独立无头页面",
 		nil, map[string]any{},
 		withReady(ready), withNotReadyNote(notReady))
 }

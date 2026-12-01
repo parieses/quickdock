@@ -38,9 +38,11 @@ type Options struct {
 	DecodeErr func(err error) error
 }
 
-// GetJSON 依次尝试 cfg.Clients，把第一个 200 + 合法 JSON 的响应解到 out。
-// 全部失败时返回最后一个错误（未包装，调用方自行加业务文案并决定是否 %w）。
-func GetJSON(ctx context.Context, rawURL string, out any, cfg Options) error {
+// fetch 是 GetJSON / GetText 共用的传输骨架：依次尝试 cfg.Clients，
+// 传输失败 / 读失败 / 非 200 都记下最后一个错误并换下一个 client，ctx 取消则立即停。
+// decode 非 nil 时逐 client 校验响应体，解码失败同样换下一个 client 重试。
+// 返回第一个通过校验的响应正文；全部失败时返回最后一个错误（未包装，调用点自行加业务文案）。
+func fetch(ctx context.Context, rawURL, accept string, cfg Options, decode func(body []byte) error) (string, error) {
 	var lastErr error
 	for _, c := range cfg.Clients {
 		if err := ctx.Err(); err != nil {
@@ -51,9 +53,9 @@ func GetJSON(ctx context.Context, rawURL string, out any, cfg Options) error {
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 		if err != nil {
-			return err
+			return "", err
 		}
-		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Accept", accept)
 		if cfg.UserAgent != "" {
 			req.Header.Set("User-Agent", cfg.UserAgent)
 		}
@@ -79,20 +81,37 @@ func GetJSON(ctx context.Context, rawURL string, out any, cfg Options) error {
 			}
 			continue
 		}
-		if err := json.Unmarshal(body, out); err != nil {
-			if cfg.DecodeErr != nil {
-				lastErr = cfg.DecodeErr(err)
-			} else {
-				lastErr = fmt.Errorf("响应不是有效 JSON: %w", err)
+		if decode != nil {
+			if err := decode(body); err != nil {
+				if cfg.DecodeErr != nil {
+					lastErr = cfg.DecodeErr(err)
+				} else {
+					lastErr = fmt.Errorf("响应不是有效 JSON: %w", err)
+				}
+				continue
 			}
-			continue
 		}
-		return nil
+		return string(body), nil
 	}
 	if lastErr == nil {
 		lastErr = errors.New("没有可用的请求通道")
 	}
-	return lastErr
+	return "", lastErr
+}
+
+// GetJSON 依次尝试 cfg.Clients，把第一个 200 + 合法 JSON 的响应解到 out。
+// 全部失败时返回最后一个错误（未包装，调用方自行加业务文案并决定是否 %w）。
+func GetJSON(ctx context.Context, rawURL string, out any, cfg Options) error {
+	_, err := fetch(ctx, rawURL, "application/json", cfg, func(b []byte) error {
+		return json.Unmarshal(b, out)
+	})
+	return err
+}
+
+// GetText 与 GetJSON 同骨架，但不做 JSON 解析，返回 200 响应的正文文本。
+// 给 tracker 列表这类纯文本资源用；DecodeErr 对它无效。
+func GetText(ctx context.Context, rawURL string, cfg Options) (string, error) {
+	return fetch(ctx, rawURL, "text/plain", cfg, nil)
 }
 
 func readBody(resp *http.Response, maxBytes int64) ([]byte, error) {

@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -22,6 +23,7 @@ import (
 	"quickdock/internal/aria2"
 	"quickdock/internal/db"
 	envengine "quickdock/internal/env"
+	"quickdock/internal/httpget"
 	"quickdock/internal/logger"
 	"quickdock/internal/platform"
 	"quickdock/services"
@@ -1091,9 +1093,30 @@ func (s *DownloadService) DlPurgeResults() *services.ApiResult {
 	return services.Ok(nil)
 }
 
-func (s *DownloadService) DlRemove(gid string, force bool) *services.ApiResult {
+func (s *DownloadService) DlRemove(gid string, force bool, deleteFiles bool) *services.ApiResult {
 	if r := s.dbOK(); r != nil {
 		return r
+	}
+	// 要连文件一起删就得先摸清路径：remove 之后 gid 大概率查不到详情了。
+	// 远程模式文件在远端机器上，本机回收站帮不上忙，直接跳过。
+	var paths []string
+	var taskDir string
+	cfg, err := aria2.LoadConfig()
+	if err != nil {
+		return services.Fail(err)
+	}
+	if deleteFiles && !cfg.IsRemote() {
+		c := aria2.NewClient(cfg)
+		if st, e := c.TellStatus(gid); e == nil {
+			taskDir = st.Dir
+			for _, f := range st.Files {
+				if p := strings.TrimSpace(f.Path); p != "" {
+					paths = append(paths, p)
+				}
+			}
+		} else {
+			logger.W("[download] 删除文件前读取任务路径失败 gid=%s: %v", gid, e)
+		}
 	}
 	if err := s.mutating(func(c *aria2.Client) error { return c.Remove(gid, force) }); err != nil {
 		return services.Fail(err)
@@ -1104,7 +1127,50 @@ func (s *DownloadService) DlRemove(gid string, force bool) *services.ApiResult {
 	if err := s.simpleCall(func(c *aria2.Client) error { return c.SaveSession() }); err != nil {
 		logger.W("[download] 同步 aria2 会话失败（任务已移除）: %v", err)
 	}
+	if len(paths) > 0 {
+		go s.trashTaskFiles(paths, taskDir)
+	}
 	return services.Ok(nil)
+}
+
+// trashTaskFiles 把一个任务下载的文件移入回收站（可恢复，不走 os.Remove，见硬约束 6）。
+// BT 多文件任务的文件都聚在 torrentName 子目录里：整个目录进回收站，免得删完
+// 只剩一串空文件夹；目录一旦等于保存根目录就退回逐文件删，绝不把同目录下
+// 别的任务的文件一起带走。aria2 控制文件（*.aria2）一并清掉，不留幽灵残本。
+// 在 goroutine 里跑：多文件任务可能有几十个文件，逐个进回收站会卡住 RPC 响应。
+func (s *DownloadService) trashTaskFiles(paths []string, taskDir string) {
+	if len(paths) == 0 {
+		return
+	}
+	parent := filepath.Dir(paths[0])
+	sameParent := true
+	for _, p := range paths[1:] {
+		if filepath.Dir(p) != parent {
+			sameParent = false
+			break
+		}
+	}
+	if sameParent && len(paths) > 1 && taskDir != "" && parent != taskDir {
+		s.trashOne(parent)
+		s.trashOne(parent + ".aria2")
+		return
+	}
+	for _, p := range paths {
+		s.trashOne(p)
+		s.trashOne(p + ".aria2")
+	}
+}
+
+func (s *DownloadService) trashOne(p string) {
+	if p == "" {
+		return
+	}
+	if _, err := os.Stat(p); err != nil {
+		return
+	}
+	if err := platform.MoveToTrash(p); err != nil {
+		logger.W("[download] 移入回收站失败 %s: %v", p, err)
+	}
 }
 
 // DlBatchAction 按传入 gid 的顺序逐条回报批量结果：
@@ -1124,7 +1190,7 @@ type DlBatchResult struct {
 // DlBatch 一次批量执行 pause / resume / remove。
 // 原先前端选中 N 个任务要串行 N 次 RPC（remove 是 2N 次），中途一项失败还会
 // 拖慢后面全部；现在 pause/resume 固定 1 次、remove 固定 2 次 system.multicall。
-func (s *DownloadService) DlBatch(action, gidsJSON string, force bool) *services.ApiResult {
+func (s *DownloadService) DlBatch(action, gidsJSON string, force bool, deleteFiles bool) *services.ApiResult {
 	if r := s.dbOK(); r != nil {
 		return r
 	}
@@ -1156,12 +1222,23 @@ func (s *DownloadService) DlBatch(action, gidsJSON string, force bool) *services
 	}
 	c := aria2.NewClient(cfg)
 	var results []aria2.MultiCallResult
+	var trashList []aria2.Status
 	switch action {
 	case "pause":
 		results, err = c.PauseMany(clean)
 	case "resume":
 		results, err = c.UnpauseMany(clean)
 	case "remove":
+		// 要连文件一起删就得先摸清路径：RemoveMany 之后 gid 就查不到了。
+		if deleteFiles && !cfg.IsRemote() {
+			if m, e := c.StatusesOf(clean); e == nil {
+				for _, st := range m {
+					trashList = append(trashList, st)
+				}
+			} else {
+				logger.W("[download] 批量删除文件前读取任务路径失败: %v", e)
+			}
+		}
 		results, err = c.RemoveMany(clean, force)
 	default:
 		return services.FailMsg("不支持的批量操作: " + action)
@@ -1199,6 +1276,19 @@ func (s *DownloadService) DlBatch(action, gidsJSON string, force bool) *services
 		// 与单条 DlRemove 一致：不同步 session，aria2 重启后会用 aria2.session 复活 GID。
 		if err := s.simpleCall(func(cl *aria2.Client) error { return cl.SaveSession() }); err != nil {
 			logger.W("[download] 批量删除后同步 aria2 会话失败: %v", err)
+		}
+		if len(trashList) > 0 {
+			go func() {
+				for _, st := range trashList {
+					paths := make([]string, 0, len(st.Files))
+					for _, f := range st.Files {
+						if p := strings.TrimSpace(f.Path); p != "" {
+							paths = append(paths, p)
+						}
+					}
+					s.trashTaskFiles(paths, st.Dir)
+				}
+			}()
 		}
 	}
 	s.invalidate()
@@ -1855,6 +1945,71 @@ func (s *DownloadService) DlForgetHistory(gid string) *services.ApiResult {
 	}
 	s.invalidate()
 	return services.Ok(nil)
+}
+
+// DlForgetHistoryMany 批量删除历史记录。本机 sqlite 逐条删足够快，不值得为它
+// 开一条 multicall 通道；一批进一次调用只是为了省 IPC 往返（前端原来逐 gid 串行）。
+func (s *DownloadService) DlForgetHistoryMany(gidsJSON string) *services.ApiResult {
+	if r := s.dbOK(); r != nil {
+		return r
+	}
+	var gids []string
+	if err := json.Unmarshal([]byte(gidsJSON), &gids); err != nil {
+		return services.FailMsg("任务列表格式不正确")
+	}
+	deleted := 0
+	for _, gid := range gids {
+		gid = strings.TrimSpace(gid)
+		if gid == "" {
+			continue
+		}
+		if err := s.App.DB.DeleteDlTask(gid); err != nil {
+			logger.W("[download] 批量删除历史记录失败 gid=%s: %v", gid, err)
+			continue
+		}
+		deleted++
+	}
+	s.invalidate()
+	return services.Ok(deleted)
+}
+
+// trackerListURL 社区维护的 tracker 列表（Motrix 同款数据源），纯文本每行一个。
+const trackerListURL = "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt"
+
+// trackerHTTP 客户端与插件市场同款「直连优先、系统代理兜底」：raw.githubusercontent
+// 在不少网络环境直连不通，必须留系统代理这一跳。
+var trackerDirectHTTP = &http.Client{
+	Timeout: 15 * time.Second,
+	Transport: &http.Transport{
+		Proxy:                 nil,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: 15 * time.Second,
+	},
+}
+var trackerProxyHTTP = &http.Client{Timeout: 20 * time.Second, Transport: envengine.ProxyTransport()}
+
+// DlFetchTrackers 拉取 tracker 列表原文，按行拆好返回。只做传输与拆行，
+// 合并去重交给前端——它知道自己输入框里已有什么。
+func (s *DownloadService) DlFetchTrackers() *services.ApiResult {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	text, err := httpget.GetText(ctx, trackerListURL, httpget.Options{
+		Clients:   []*http.Client{trackerDirectHTTP, trackerDirectHTTP, trackerProxyHTTP},
+		UserAgent: "QuickDock/download",
+		MaxBytes:  1 << 20,
+	})
+	if err != nil {
+		return services.Fail(fmt.Errorf("tracker 列表获取失败（直连重试与系统代理均失败）: %v", err))
+	}
+	out := []string{}
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		out = append(out, line)
+	}
+	return services.Ok(out)
 }
 
 // recordState 把一次状态观察写进 dl_tasks。

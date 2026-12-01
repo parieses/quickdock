@@ -16,7 +16,10 @@ import { Check, ChevronDown, ListChecks } from '@lucide/vue'
 // 归档卡（被后续清单接续的旧清单）：默认折叠，标题标「历史」。
 // 续跑时模型另建清单会让旧清单冻结在半途，展开平铺会让人误以为任务回到起点。
 const props = defineProps<{
-  card: { items: Array<{ text: string; status: string }>; note: string }
+  card: {
+    items: Array<{ text: string; status: string; id?: string; stage?: number; dependsOn?: string[] }>
+    note: string
+  }
   archived?: boolean
 }>()
 const { t } = useI18n()
@@ -54,7 +57,11 @@ function doneCount(card: { items: Array<{ status: string }> }): number {
           <span v-else-if="it.status === 'doing'" class="ai-plan-doing" />
           <span v-else-if="it.status === 'stopped'" class="ai-plan-stopped" />
         </span>
+        <span v-if="it.stage" class="ai-plan-stage">S{{ it.stage }}</span>
         <span class="ai-plan-text">{{ it.text }}</span>
+        <span v-if="it.dependsOn?.length" class="ai-plan-deps" :title="it.dependsOn.join(', ')">
+          ← {{ it.dependsOn.join(', ') }}
+        </span>
       </li>
     </ul>
     <div v-if="card.note" class="ai-plan-note">{{ card.note }}</div>
@@ -116,6 +123,24 @@ function doneCount(card: { items: Array<{ status: string }> }): number {
 .ai-plan-item.is-stopped .ai-plan-box { border-color: var(--color-warning-border); }
 .ai-plan-stopped { width: 6px; height: 2px; border-radius: 1px; background: var(--color-warning); }
 .ai-plan-text { min-width: 0; overflow-wrap: anywhere; }
+/* 阶段/依赖是可选的 DAG 标记：没有就不渲染，不占位置。 */
+.ai-plan-stage {
+  flex: none;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--card-border-color);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+.ai-plan-deps {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
 .ai-plan-note { margin-top: 7px; color: var(--color-text-muted); font-size: var(--text-sm); }
 /* 关键帧必须在本组件里也有一份：父组件 AIPage 的 @keyframes 带 scoped 哈希，
    子组件引用不到——否则「正在做」的呼吸点静止成一个灰点。 */

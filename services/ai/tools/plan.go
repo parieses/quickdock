@@ -32,6 +32,14 @@ type PlanItem struct {
 	Text string `json:"text"`
 	// Status 取 todo / doing / done。前端据此决定打勾与删除线。
 	Status string `json:"status"`
+	// ID 步骤标识（可选）。同一个清单里唯一，供 dependsOn 引用。
+	ID string `json:"id,omitempty"`
+	// Stage 阶段号（可选，从 1 开始）。相同阶段的步骤可以并行，不同阶段按号从小到大。
+	// 0 表示没分组，按清单顺序执行。
+	Stage int `json:"stage,omitempty"`
+	// DependsOn 依赖的步骤 id 列表（可选）。被依赖的步骤完成后才能做这一步。
+	// 这是「声明式 DAG」：调度由主 agent 在工具循环里按拓扑序完成，不做强制校验。
+	DependsOn []string `json:"dependsOn,omitempty"`
 }
 
 // PlanUpdate 一次清单更新（整份覆盖，不是增量）。
@@ -76,7 +84,9 @@ func registerPlan(d Deps) {
 		"维护当前任务的步骤清单（用户界面上会实时显示成一份可勾选的列表）。"+
 			"任务需要三步以上动作时，动手前先调一次建立清单：全部 status 用 todo，正在做的那条用 doing；"+
 			"每完成一步再调一次，把那条改成 done、下一条改成 doing。"+
-			"整份清单每次都要完整重发（不是只发改动的那条）。两步以内能做完的事不要用它",
+			"整份清单每次都要完整重发（不是只发改动的那条）。两步以内能做完的事不要用它。"+
+			"有明确阶段与依赖时给每条加 id / stage / dependsOn：相同阶段可并行派活，不同阶段按号从小到大；"+
+			"只有被依赖的步骤 done 之后才能派下游。",
 		[]string{"items"},
 		map[string]any{
 			"items": map[string]any{
@@ -85,8 +95,11 @@ func registerPlan(d Deps) {
 				"items": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"text":   str("一条可执行的动作，动词开头，一句话说完"),
-						"status": map[string]any{"type": "string", "enum": []string{"todo", "doing", "done"}, "description": "todo 待做 / doing 正在做 / done 已完成"},
+						"text":      str("一条可执行的动作，动词开头，一句话说完"),
+						"status":    map[string]any{"type": "string", "enum": []string{"todo", "doing", "done"}, "description": "todo 待做 / doing 正在做 / done 已完成"},
+						"id":        str("可选。步骤标识，供 dependsOn 引用；同一清单内唯一"),
+						"stage":     map[string]any{"type": "integer", "description": "可选。阶段号，从 1 开始；相同阶段的步骤可以并行，0 = 不分组"},
+						"dependsOn": map[string]any{"type": "array", "items": str("依赖的步骤 id"), "description": "可选。这些步骤完成后才能做这一步"},
 					},
 					"required": []string{"text", "status"},
 				},
@@ -125,6 +138,15 @@ func updatePlan(ctx context.Context, _ Deps, args map[string]any) (any, error) {
 
 	upd := PlanUpdate{Note: strings.TrimSpace(mcpsrv.Arg(args, "note"))}
 	done, doing := 0, 0
+	// 先收一遍 id，第二遍才能校验 dependsOn 引用的是不是真存在的步骤。
+	ids := make(map[string]bool, len(list))
+	for _, it := range list {
+		if m, ok := it.(map[string]any); ok {
+			if id := strings.TrimSpace(fmt.Sprint(m["id"])); id != "" && id != "<nil>" {
+				ids[id] = true
+			}
+		}
+	}
 	for _, it := range list {
 		m, ok := it.(map[string]any)
 		if !ok {
@@ -144,7 +166,14 @@ func updatePlan(ctx context.Context, _ Deps, args map[string]any) (any, error) {
 		case "doing":
 			doing++
 		}
-		upd.Items = append(upd.Items, PlanItem{Text: text, Status: status})
+		item := PlanItem{
+			Text:   text,
+			Status: status,
+			ID:     normalizePlanID(m["id"]),
+			Stage:  normalizePlanStage(m["stage"]),
+		}
+		item.DependsOn = normalizePlanDeps(m["dependsOn"], ids, item.ID)
+		upd.Items = append(upd.Items, item)
 	}
 	if len(upd.Items) == 0 {
 		return nil, errors.New("清单里没有有效的步骤")
@@ -168,6 +197,75 @@ func updatePlan(ctx context.Context, _ Deps, args map[string]any) (any, error) {
 		// 而不是每改一次清单就说一段「我已经完成了第 N 步」。
 		"hint": "继续做下一步，不要在正文里复述整份清单",
 	}, nil
+}
+
+// normalizePlanID 把 id 收敛成安全的短标识。允许字母数字下划线连字符，
+// 其余字符剔除——id 只在 dependsOn 里按字面比较，不需要承载任意文本。
+func normalizePlanID(raw any) string {
+	if raw == nil {
+		return ""
+	}
+	s := strings.TrimSpace(fmt.Sprint(raw))
+	if s == "" || s == "<nil>" {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' {
+			b.WriteRune(r)
+		}
+	}
+	out := b.String()
+	if len(out) > 40 {
+		out = out[:40]
+	}
+	return out
+}
+
+// normalizePlanStage 阶段号收敛到 0..99。0 = 不分组。
+func normalizePlanStage(raw any) int {
+	if raw == nil {
+		return 0
+	}
+	var n int
+	switch v := raw.(type) {
+	case float64:
+		n = int(v)
+	case int:
+		n = v
+	case string:
+		fmt.Sscanf(strings.TrimSpace(v), "%d", &n)
+	default:
+		return 0
+	}
+	if n < 0 || n > 99 {
+		return 0
+	}
+	return n
+}
+
+// normalizePlanDeps 校验依赖引用：只保留清单里真实存在、且不是自己的 id。
+// 引用不存在的 id 不报错也不丢步骤——模型写错了 id 时，最坏也就是少一个依赖，
+// 比整份清单更新失败要好。
+func normalizePlanDeps(raw any, ids map[string]bool, self string) []string {
+	if raw == nil {
+		return nil
+	}
+	arr, ok := raw.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(arr))
+	seen := map[string]bool{}
+	for _, v := range arr {
+		id := normalizePlanID(v)
+		if id == "" || id == self || !ids[id] || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
 }
 
 // normalizePlanStatus 把模型可能给出的各种写法收敛到三态。

@@ -109,11 +109,11 @@ export function artifactsFromCalls(list: AIToolCall[]): AIArtifact[] {
   const map = new Map<string, AIArtifact>()
   for (const tc of list) {
     if (tc.dedup || tc.denied || tc.error) continue
-    if ((tc.name === 'file_write' || tc.name === 'file_edit') && tc.path) {
+    if ((tc.name === 'file_write' || tc.name === 'file_edit' || tc.name === 'doc_write') && tc.path) {
       map.set(tc.path, {
         path: tc.path,
         name: tc.path.replace(/\\/g, '/').split('/').pop() || tc.path,
-        op: tc.name === 'file_write' ? 'write' : 'edit',
+        op: tc.name === 'file_edit' ? 'edit' : 'write',
         // 带上「哪一次调用写的、写完没有」：侧栏据此判断已打开的文件该不该重读。
         callId: tc.id,
         done: !tc.running,
@@ -203,7 +203,7 @@ export function hostOf(url: string): string {
 }
 
 const TOOL_ICON: Record<string, Component> = {
-  file_edit: PenLine, file_write: FilePlus, file_read: FileText, file_search: FileSearch, file_find: FileSearch, file_grep: FileSearch, code_symbols: Braces,
+  file_edit: PenLine, file_write: FilePlus, doc_write: FilePlus, file_read: FileText, file_search: FileSearch, file_find: FileSearch, file_grep: FileSearch, code_symbols: Braces,
   dir_list: FolderTree, git_status: GitBranch, git_diff: GitBranch,
   web_fetch: Globe, web_links: LinkIcon, web_head: Globe, web_search: Search,
   run_command: Terminal, check_workdir: FolderTree,
@@ -227,9 +227,10 @@ const TOOL_ICON: Record<string, Component> = {
   // 一眼能看出这一步在动用户的屏幕。
   screen_capture: Camera, window_list: LayoutList,
   computer_click: MousePointerClick, computer_type: PenLine, computer_key: Terminal, computer_scroll: MousePointerClick,
-  // 浏览器自动化：打开/读内容用地球，截图用相机，执行 JS 用终端，关闭用方块。
+  // 浏览器自动化：打开/读内容用地球，截图用相机，执行 JS 用终端，关闭用方块，
+  // 列出标签页用布局（和窗口列表同一眼的语义）。
   browser_open: Globe, browser_content: FileText, browser_screenshot: Camera,
-  browser_eval: Terminal, browser_close: Square,
+  browser_eval: Terminal, browser_close: Square, browser_tabs: LayoutList,
   // 澄清卡：有自己的专属卡片，图标/动词只在摘要等场景兜底用。
   clarify: HelpCircle,
 }
@@ -252,7 +253,7 @@ export function toolIcon(name: string): Component {
 }
 
 const TOOL_VERB: Record<string, string> = {
-  file_edit: 'aiToolVerbEdit', file_write: 'aiToolVerbWrite', file_read: 'aiToolVerbRead', file_search: 'aiToolVerbSearch',
+  file_edit: 'aiToolVerbEdit', file_write: 'aiToolVerbWrite', doc_write: 'aiToolVerbWrite', file_read: 'aiToolVerbRead', file_search: 'aiToolVerbSearch',
   file_grep: 'aiToolVerbSearch', file_find: 'aiToolVerbSearch', dir_list: 'aiToolVerbList', code_symbols: 'aiToolVerbSymbols',
   git_status: 'aiToolVerbGitStatus', git_diff: 'aiToolVerbGitDiff',
   web_fetch: 'aiToolVerbFetch', web_links: 'aiToolVerbLinks', web_head: 'aiToolVerbHead', web_search: 'aiToolVerbSearch',
@@ -277,7 +278,7 @@ const TOOL_VERB: Record<string, string> = {
   computer_click: 'aiToolVerbClick', computer_type: 'aiToolVerbInputText', computer_key: 'aiToolVerbKeyPress', computer_scroll: 'aiToolVerbScroll',
   // 浏览器自动化
   browser_open: 'aiToolVerbFetch', browser_content: 'aiToolVerbRead', browser_screenshot: 'aiToolVerbCapture',
-  browser_eval: 'aiToolVerbRun', browser_close: 'aiToolVerbStop',
+  browser_eval: 'aiToolVerbRun', browser_close: 'aiToolVerbStop', browser_tabs: 'aiToolVerbList',
   // 编排清单是运行轨迹里最常见的一步：没映射的话二十多个步骤全写「调用」，
   // 等于什么都没说。plan（事件）与 plan_update（工具）在下面各自有中文名。
   plan_update: 'aiToolVerbPlan',

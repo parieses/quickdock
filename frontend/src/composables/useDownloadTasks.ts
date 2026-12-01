@@ -21,7 +21,7 @@ import {
   DlGlobalStat, DlGlobalOptions, DlSetGlobalOption,
   DlEngineInfo, DlShutdown, DlReveal, DlDiskSpace, DlProbeUrl,
   DlImportScan, DlImportCommit,
-  DlChangePosition, DlChangeUri, DlForgetHistory,
+  DlChangePosition, DlChangeUri, DlForgetHistoryMany, DlFetchTrackers,
 } from '../../bindings/quickdock/services/download/downloadservice'
 import { SelectLocalFile, SelectLocalDirectory } from '../../bindings/quickdock/services/appservice'
 
@@ -610,9 +610,9 @@ export function useDownloadTasks() {
     }
   }
 
-  async function remove(gid: string, force = false) {
+  async function remove(gid: string, force = false, deleteFiles = false) {
     try {
-      unwrap(await DlRemove(gid, force))
+      unwrap(await DlRemove(gid, force, deleteFiles))
       toast.success(t('dlRemoved'))
       await refreshTasks()
     } catch (e) {
@@ -620,23 +620,34 @@ export function useDownloadTasks() {
     }
   }
 
-  // 批量走后端 system.multicall：pause/resume 一次往返，remove 两次（查状态 + 删除）。
-  // 旧写法是逐 gid 串行 await，选中几十项时会明显卡住界面，且单项失败会拖慢后面全部。
-  async function batchAction(action: 'pause' | 'resume' | 'remove', gids: string[], force = false): Promise<number> {
+  // DlBatch 单次 multicall 上限 200（后端硬限制）：超选时自动分批，
+  // 全部循环完再汇总成功数，中途某批失败不影响后面的批次。
+  const DL_BATCH_MAX = 200
+  async function batchAction(action: 'pause' | 'resume' | 'remove', gids: string[], force = false, deleteFiles = false): Promise<number> {
     if (gids.length === 0) return 0
-    try {
-      const r = unwrap<DlBatchResult>(await DlBatch(action, JSON.stringify(gids), force))
-      if (!r) return 0
-      await refreshTasks()
-      if (r.failed > 0) {
-        const first = r.actions.find((a) => !a.ok)
-        toast.error(t('dlBatchPartial', { failed: String(r.failed), reason: first?.error || '' }))
+    let ok = 0
+    let called = false
+    let firstFail: DlBatchResult | null = null
+    for (let i = 0; i < gids.length; i += DL_BATCH_MAX) {
+      const chunk = gids.slice(i, i + DL_BATCH_MAX)
+      try {
+        const r = unwrap<DlBatchResult>(await DlBatch(action, JSON.stringify(chunk), force, deleteFiles))
+        if (!r) continue
+        called = true
+        ok += r.succeeded
+        if (r.failed > 0 && !firstFail) firstFail = r
+      } catch (e) {
+        reportError(e, 'download/batch')
       }
-      return r.succeeded
-    } catch (e) {
-      reportError(e, 'download/batch')
-      return 0
     }
+    if (called) {
+      await refreshTasks()
+      if (firstFail) {
+        const first = firstFail.actions.find((a) => !a.ok)
+        toast.error(t('dlBatchPartial', { failed: String(firstFail.failed), reason: first?.error || '' }))
+      }
+    }
+    return ok
   }
 
   async function pauseMany(gids: string[]): Promise<number> {
@@ -649,22 +660,20 @@ export function useDownloadTasks() {
 
   // 历史记录只有本机 dl_tasks 里那一行，aria2 已不认识这个 gid——
   // 走 DlRemove 只会拿到 "GID not found"，所以单独一条通道。
+  // 批量版走后端一次调用，替代旧的逐 gid 串行 await。
   async function forgetHistory(gids: string[]): Promise<number> {
     if (!gids.length) return 0
-    let ok = 0
-    for (const gid of gids) {
-      try {
-        unwrap(await DlForgetHistory(gid))
-        ok++
-      } catch (e) {
-        reportError(e, 'download/forget')
-      }
+    try {
+      const n = unwrap<number>(await DlForgetHistoryMany(JSON.stringify(gids)))
+      await refreshTasks()
+      return typeof n === 'number' ? n : gids.length
+    } catch (e) {
+      reportError(e, 'download/forget')
+      return 0
     }
-    await refreshTasks()
-    return ok
   }
 
-  async function removeMany(items: Array<{ gid: string; force: boolean; stale?: boolean }>): Promise<number> {
+  async function removeMany(items: Array<{ gid: string; force: boolean; stale?: boolean }>, deleteFiles = false): Promise<number> {
     // 历史项与真实任务必须分开：前者只删本机记录，后者才动 aria2。
     const history = items.filter((x) => x.stale).map((x) => x.gid)
     const live = items.filter((x) => !x.stale)
@@ -672,9 +681,16 @@ export function useDownloadTasks() {
     // force 是批级参数，强制移除与普通移除要分两批，否则语义会被整批统一掉。
     const normal = live.filter((x) => !x.force).map((x) => x.gid)
     const forced = live.filter((x) => x.force).map((x) => x.gid)
-    if (normal.length) ok += await batchAction('remove', normal, false)
-    if (forced.length) ok += await batchAction('remove', forced, true)
+    if (normal.length) ok += await batchAction('remove', normal, false, deleteFiles)
+    if (forced.length) ok += await batchAction('remove', forced, true, deleteFiles)
     return ok
+  }
+
+  // 拉社区维护的 tracker 列表（纯文本按行拆好）。只返回列表，
+  // 合并去重由调用方做——它知道自己输入框里已有什么。
+  async function fetchTrackers(): Promise<string[]> {
+    const list = unwrap<string[]>(await DlFetchTrackers())
+    return Array.isArray(list) ? list : []
   }
 
   // 原生批量：一次 RPC 完成，不再串行 N 次。
@@ -899,7 +915,7 @@ export function useDownloadTasks() {
     refreshStatus, refreshOptions, refreshTasks, refreshGlobal, checkDisk, probeUrls,
     scanImport, commitImport,
     enable, disable, add, addBatch, addTorrent, addMetalink, pickFile, pickDir, optsFor,
-    pause, forcePause, resume, remove, forgetHistory, pauseMany, resumeMany, removeMany,
+    pause, forcePause, resume, remove, forgetHistory, pauseMany, resumeMany, removeMany, fetchTrackers,
     pauseAll, resumeAll, purgeResults, changePosition, changeUri,
     detailOf, setTaskOption, setFileSelection,
     globalOptions, setGlobalOption, engineInfo, shutdown, reveal, saveOptions,

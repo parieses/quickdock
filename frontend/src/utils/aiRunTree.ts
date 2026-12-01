@@ -24,6 +24,10 @@ export interface RunNode {
   run_id: string
   parent_id: string
   seq: number
+  /** DAG 编排的拓扑层级；普通树形派活为 0。 */
+  stage?: number
+  /** DAG 前驱节点 id 的 JSON 数组字符串；普通树形派活为空。 */
+  depends_on?: string
   role: string
   task: string
   status: string

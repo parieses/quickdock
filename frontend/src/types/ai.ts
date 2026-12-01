@@ -217,6 +217,10 @@ export interface AISkill {
   builtin?: boolean
   // error 非空 = 目录认得出来但读不出内容（例如缺 SKILL.md）
   error?: string
+  // allowed-tools 声明的技能专用工具白名单（只收不放，见后端 skillAllowNames）
+  allowedTools?: string[]
+  // entry 技能脚本相对路径，来自 front-matter `entry:`，模型用 run_command 执行
+  entry?: string
 }
 
 /**

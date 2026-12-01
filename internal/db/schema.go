@@ -600,6 +600,8 @@ var baseTables = []string{
 		run_id TEXT NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
 		parent_id TEXT NOT NULL DEFAULT '',
 		seq INTEGER NOT NULL DEFAULT 0,
+		stage INTEGER NOT NULL DEFAULT 0,
+		depends_on TEXT NOT NULL DEFAULT '',
 		role TEXT NOT NULL DEFAULT '',
 		task TEXT NOT NULL DEFAULT '',
 		status TEXT NOT NULL DEFAULT 'pending',
@@ -1345,6 +1347,10 @@ func (d *Database) migrate() error {
 		// 升级后不会凭空冒出闹钟图标；第一个 AI 任务保存时才建带标记的新空间。
 		{"ai_spaces", "kind", "TEXT NOT NULL DEFAULT ''"},
 		{"ai_spaces", "task_id", "TEXT NOT NULL DEFAULT ''"},
+		// agent_nodes: DAG 显式编排。stage 是拓扑层级，depends_on 是 JSON 数组
+		// 存前驱节点 id。老库的树形节点 stage=0、depends_on='' = 按 parent_id 解释。
+		{"agent_nodes", "stage", "INTEGER NOT NULL DEFAULT 0"},
+		{"agent_nodes", "depends_on", "TEXT NOT NULL DEFAULT ''"},
 		// ai_usage: 多 agent 编排的成本归集维度（老数据为空 = 不属于任何 run）。
 		{"ai_usage", "run_id", "TEXT NOT NULL DEFAULT ''"},
 		{"ai_usage", "node_id", "TEXT NOT NULL DEFAULT ''"},

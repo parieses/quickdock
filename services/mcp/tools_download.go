@@ -155,7 +155,7 @@ func registerDownloadTools(s *MCPService, r *toolRegistrar) {
 		if err != nil {
 			return nil, err
 		}
-		return unwrap(s.Download.DlRemove(gid, false))
+		return unwrap(s.Download.DlRemove(gid, false, false))
 	}, mcpsrv.LevelWrite, "download_remove",
 		"移除一个任务（活跃任务取消下载，已结束任务清掉结果记录）。注意：aria2 的 remove 不会删除磁盘上已下载的文件，只移除任务本身；删除后不能再恢复进度",
 		[]string{"gid"}, map[string]any{"gid": str("任务 gid")})

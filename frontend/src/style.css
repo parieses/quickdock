@@ -796,6 +796,14 @@ html.qd-backdrop .app-content .nd-jobs {
   background: transparent;
 }
 
+/* 密码库底部操作栏：处在 L4，自己铺的实色 bg-primary 会把 .app-content
+   那层窗口底切断，在表单下面成一块近墨的死黑板（截图里最显眼的色块）。
+   和上面几项一样让开；但它是 sticky 会盖住滚动内容，得靠模糊兜住文字。 */
+html.qd-backdrop .app-content .cred-actions {
+  background: transparent;
+  backdrop-filter: blur(12px);
+}
+
 /* 网盘预览是带阴影的浮层，底下压着文件列表：不能跟内容区一样全透明，
    否则列表文字会透上来。改用 Acrylic 那档近实底，与命令面板 / 插件窗口同一档。 */
 html.qd-backdrop .app-content .nd-pv {
