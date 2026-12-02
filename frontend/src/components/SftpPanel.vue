@@ -1160,7 +1160,7 @@ async function copyPath(e: SftpEntry) {
     <Teleport to="body">
       <Transition name="sfp">
         <div v-if="promptKind" class="sfp-overlay" @mousedown.self="closePrompt">
-          <div class="sfp-panel" role="dialog" @keydown.enter.stop="submitPrompt">
+          <div class="sfp-panel" role="dialog" @keydown.enter.stop="submitPrompt" @keydown.esc.stop="closePrompt">
             <div class="sfp-title">{{ promptTitle }}</div>
             <label class="sfp-label">{{ promptLabel }}</label>
             <input
@@ -1168,7 +1168,6 @@ async function copyPath(e: SftpEntry) {
               class="sfp-input"
               :class="{ 'sfp-input--bad': promptKind === 'chmod' && promptValue && !chmodValid }"
               autofocus
-              @keydown.esc.stop="closePrompt"
             />
             <!-- 权限是唯一需要格式校验的输入：用户敲「rwx」或不存在的位都拦在这里，
                  让后端只处理合法八进制，报错集中在网络/权限问题上。 -->

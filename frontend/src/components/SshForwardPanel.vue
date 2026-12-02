@@ -327,6 +327,15 @@ watch(
       void load()
       stopPoll()
       pollTimer = setInterval(() => void load(), 3000)
+      // 抽屉不是模态：只把焦点移进来，不做 Tab 陷阱，用户仍能 Tab 回主页面。
+      requestAnimationFrame(() => {
+        const root = panelEl.value
+        if (!root) return
+        const form = root.querySelector<HTMLElement>(
+          'input:not([type=hidden]):not([disabled]), textarea:not([disabled]), select:not([disabled])',
+        )
+        ;(form ?? root.querySelector<HTMLElement>('button:not([disabled])'))?.focus()
+      })
     } else {
       stopPoll()
       reqSeq++ // 让在途响应失效，快速开关时不覆盖新列表
