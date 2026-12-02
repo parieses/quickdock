@@ -125,6 +125,7 @@ import { PickFolderPath } from '../../bindings/quickdock/services/plugin/plugins
 import { RevealInExplorer } from '../../bindings/quickdock/services/system/systemservice'
 
 import { reportError } from '../utils/reportError'
+import { makeThumb } from '../utils/aiImage'
 // 这个 name 是 App.vue 里 <KeepAlive :include> 的匹配依据，改它等于让 AI 页失去保活。
 // 为什么必须显式声明：页面是经 defineAsyncComponent(import(...)) 注册的，而 KeepAlive 判断
 // 异步组件时读的是 `vnode.type.__asyncResolved`（内层 SFC 定义）上的名字 ——
@@ -826,11 +827,13 @@ const {
 // 常驻内存的上限：一个贴了几十张图的会话，原图 dataUrl 动辄几 MB 一张，逐条常驻会让
 // 内存随会话长度线性涨。所以列表里只放「长边 400 的缩略图」，原图点开时再按 path 读一次
 // （见 openImgViewer）；缩略图也按总字节做 LRU，超过 128MB 就从最旧的一张开始释放。
-const IMG_THUMB_MAX_EDGE = 400
 const IMG_CACHE_BUDGET = 128 * 1024 * 1024
 // 按最近使用从旧到新排列。只记「哪些 img 对象挂着缩略图」，不复制 dataUrl 字符串。
 const imgCache: { img: AIMsgImage; bytes: number }[] = []
 let imgCacheBytes = 0
+// 缩略图回填是异步的，而 AiMessageList 的 v-memo 只按 imgList.length 判断重绘，
+// 不跟踪 dataUrl。没有这个版本号，LRU 淘汰 / 重试回填后气泡不会刷新（图看着还是坏的）。
+const imgVersion = ref(0)
 
 // dataUrl 是 base64，实际字节数约为字符数的 3/4；用 ceiling 保守估算。
 function dataUrlBytes(s: string) {
@@ -857,6 +860,8 @@ function cacheThumb(img: AIMsgImage, dataUrl: string) {
     imgCacheBytes -= old.bytes
     old.img.dataUrl = ''
   }
+  // dataUrl 变了（回填或淘汰清空），通知消息列表重绘。不加这行 v-memo 会命中旧缓存。
+  imgVersion.value++
 }
 
 // 刚看过的图移到最后，避免 LRU 把大图优先踢掉。
@@ -865,38 +870,6 @@ function touchImgCache(img: AIMsgImage) {
   if (i < 0) return
   const [e] = imgCache.splice(i, 1)
   imgCache.push(e)
-}
-
-// canvas 缩到长边 400。GIF 直接原样返回（画进 canvas 会只剩第一帧），
-// 本来就小于 400 的也原样返回（省一次编码，且不重压已压缩过的图）。
-function makeThumb(full: string): Promise<string> {
-  if (full.startsWith('data:image/gif')) return Promise.resolve(full)
-  return new Promise((resolve) => {
-    const im = new Image()
-    im.onload = () => {
-      try {
-        const w = im.naturalWidth || im.width
-        const h = im.naturalHeight || im.height
-        if (!w || !h) { resolve(full); return }
-        const scale = Math.min(1, IMG_THUMB_MAX_EDGE / Math.max(w, h))
-        if (scale >= 1) { resolve(full); return }
-        const cw = Math.max(1, Math.round(w * scale))
-        const ch = Math.max(1, Math.round(h * scale))
-        const cv = document.createElement('canvas')
-        cv.width = cw
-        cv.height = ch
-        const ctx = cv.getContext('2d')
-        if (!ctx) { resolve(full); return }
-        ctx.drawImage(im, 0, 0, cw, ch)
-        // webp 体积约为 png 的 1/5；编码器不可用时 toDataURL 会静默退回 png。
-        const out = cv.toDataURL('image/webp', 0.82)
-        // 透明图别转 jpeg（alpha 会变黑底），所以退回 png 而不是 jpeg。
-        resolve(out.startsWith('data:image/') ? out : full)
-      } catch { resolve(full) }
-    }
-    im.onerror = () => resolve(full)
-    im.src = full
-  })
 }
 
 async function resolveMessageImages(msgs: AIMessage[]) {
@@ -938,14 +911,42 @@ async function resolveMessageImages(msgs: AIMessage[]) {
     if (list) list.push(p.img)
     else byPath.set(p.path, [p.img])
   }
+  // 读盘失败必须显式报错（项目硬规则），但不能一张图一条 toast——贴了几十张
+  // 失效图的会话会瞬间堆满屏幕。逐条 silent 记日志，末尾聚合弹一条。
+  let failed = 0
+  let lastErr: unknown
   await Promise.all(Array.from(byPath.entries()).map(async ([path, imgs]) => {
     try {
       const full = unwrap<string>(await AILoadImage(path))
-      if (!full) return
+      if (!full) { failed++; return }
       const thumb = await makeThumb(full)
       for (const img of imgs) cacheThumb(img, thumb)
-    } catch { /* 读不到图不阻断对话，缩略图留空 */ }
+    } catch (e) {
+      failed++
+      lastErr = e
+      reportError(e, 'AIPage.resolveMessageImages', { silent: true })
+    }
   }))
+  if (failed) {
+    // 聚合提示带张数；逐条的业务文案已在日志里，这里只给用户一个总数。
+    reportError(lastErr, 'AIPage.resolveMessageImages', {
+      message: `${t('aiImageLoadFailed')} (${failed})`,
+    })
+  }
+}
+
+/** 气泡上「图片不可用」的重试入口：文件可能还在（LRU 淘汰 / 瞬时读失败）。 */
+async function retryImage(img: AIMsgImage) {
+  if (!img.path) return
+  try {
+    const full = unwrap<string>(await AILoadImage(img.path))
+    if (!full) return
+    const thumb = await makeThumb(full)
+    cacheThumb(img, thumb)
+  } catch (e) {
+    // 这次是用户主动点的，直接弹提示，让他知道重试失败而不是又静默回到坏图。
+    reportError(e, 'AIPage.retryImage', { fallback: t('aiImageBroken') })
+  }
 }
 
 // —— Markdown 渲染 ——
@@ -4393,6 +4394,7 @@ onUnmounted(() => {
         :format-stat="formatStat"
         :cp-for-call="cpForCall"
         :cp-version="checkpoints.length"
+        :img-version="imgVersion"
         :job-rows="jobRows"
         :job-seq="jobSeq"
         :sched-times="activeIsScheduled"
@@ -4403,6 +4405,7 @@ onUnmounted(() => {
         @open-settings="emit('open-settings', 'ai:model')"
         @open-artifact="openArtifactInPanel"
         @open-img="openImgViewer"
+        @retry-img="retryImage"
         @copy="copy"
         @save-note="saveAsNote"
         @restore-checkpoint="restoreCheckpoint"

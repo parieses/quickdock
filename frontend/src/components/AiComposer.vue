@@ -11,9 +11,7 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Events } from '@wailsio/runtime'
 import { Image as ImageIcon, Link2, ArrowUp, Plus, Sparkles, Loader2, Square, X } from '@lucide/vue'
-import { AIAsk } from '../../bindings/quickdock/services/ai/aiservice'
-import { unwrap } from '../utils/api'
-import { reportError } from '../utils/reportError'
+import { useAiPromptEnhance } from '../composables/useAiPromptEnhance'
 import type { AIConnector, AIHooksInfo, AIMentionItem, AIPrompt, AISkill } from '../types/ai'
 import type { PendingImage } from '../types'
 import type { AttachedFile } from '../composables/useAiAttachedFiles'
@@ -134,34 +132,12 @@ const inputEl = ref<InstanceType<typeof AiRichInput> | null>(null)
 
 // ── 增强提示词 ─────────────────────────────────────────────────────────
 // 发送键旁的 ✨ 按钮：把输入框里那句话一次性改写成清晰、可执行的任务描述，
-// 结果直接回填输入框（用户仍可改）。走一次性问答（AIAsk）：不建会话、不写
-// 历史，与 SSH 面板同一条路径；关思考——增强要的是快，不需要推理链。
-const enhancing = ref(false)
-
-async function enhancePrompt() {
-  const text = props.input.trim()
-  if (!text || props.streaming || enhancing.value) return
-  enhancing.value = true
-  try {
-    const r = unwrap<{ text: string }>(await AIAsk({
-      system: t('aiEnhanceSystem'),
-      question: text,
-      timeoutSec: 60,
-      maxTokens: 0,
-      disableThinking: true,
-      convId: '',
-      // 一次性调用没有会话 id，给网关一个可辨认的来源标签（header 值只能用 ASCII）。
-      task: 'prompt-enhance',
-    }))
-    const out = (r?.text ?? '').trim()
-    // 空结果不动原输入：用户点了个寂寞总比被清空了强。
-    if (out) emit('update:input', out)
-  } catch (e) {
-    reportError(e, 'AiComposer.enhancePrompt')
-  } finally {
-    enhancing.value = false
-  }
-}
+// 结果直接回填输入框（用户仍可改）。链路与新建任务落地页共用，见 composable。
+const { enhancing, enhancePrompt } = useAiPromptEnhance({
+  getText: () => props.input,
+  apply: (v) => emit('update:input', v),
+  canRun: () => !props.streaming,
+})
 defineExpose({
   focus: () => inputEl.value?.focus(),
   // 技能胶囊在输入框内部（行内），所以「插入技能」这件事只能由富输入框自己做

@@ -14,7 +14,7 @@ import { useI18n } from 'vue-i18n'
 import {
   AlarmClock, AlertCircle, ArrowUp, Braces, CheckCircle2, ChevronDown, ClipboardList, Code,
   FileText, Folder, FolderOpen, History, Image as ImageIcon, Info, Languages, Link2, ListTree,
-  Plus, Sparkles, Wrench, X,
+  Loader2, Plus, Sparkles, Wrench, X,
 } from '@lucide/vue'
 import type { AIProfile } from '../../bindings/quickdock/services/ai/models'
 import type { AIConnector, AIMentionItem, AIPrompt, AISkill, AISpace } from '../types/ai'
@@ -31,6 +31,7 @@ import AiWorktreeToggle from './AiWorktreeToggle.vue'
 import AiSendButton from './AiSendButton.vue'
 import AiGitBranchChip from './AiGitBranchChip.vue'
 import AiModelSelect from './AiModelSelect.vue'
+import { useAiPromptEnhance } from '../composables/useAiPromptEnhance'
 
 const props = defineProps<{
   urlInputOpen: boolean
@@ -152,6 +153,11 @@ const TIP_ICONS: Record<string, Component> = {
 // 落地页输入框：父组件在「新建任务 / 填示例」时要把焦点放回来，所以对外暴露 focus()；
 // 技能胶囊是输入框内部的行内节点，插入也只能由富输入框自己完成。
 const heroInputEl = ref<InstanceType<typeof AiRichInput> | null>(null)
+// 新建任务落地页与聊天区共用同一条增强链路；这里只接自己的输入框与回填出口。
+const { enhancing, enhancePrompt } = useAiPromptEnhance({
+  getText: () => props.input,
+  apply: (v) => emit('update:input', v),
+})
 defineExpose({
   focus: () => heroInputEl.value?.focus(),
   insertSkill: (name: string) => heroInputEl.value?.insertSkill(name),
@@ -394,6 +400,16 @@ onBeforeUnmount(() => {
             </button>
             <button v-if="props.allowUrlImage" class="ai-tool-btn qd-btn" :title="t('aiAddImageUrl')" @click="emit('toggle-url')">
               <Link2 :size="17" />
+            </button>
+            <!-- 与聊天区输入栏同一枚 ✨：把新建任务那句话改写成可执行的任务描述，回填输入框 -->
+            <button
+              class="ai-tool-btn qd-btn"
+              :disabled="enhancing || !props.input.trim()"
+              :title="t('aiEnhanceTip')"
+              @click="enhancePrompt"
+            >
+              <Loader2 v-if="enhancing" :size="17" class="ai-enhance-spin" />
+              <Sparkles v-else :size="17" />
             </button>
             <AiSendButton
               :disabled="!props.hasKey || (!props.canSend && !props.attachments.length && !props.attachedFiles.length)"

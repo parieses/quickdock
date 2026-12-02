@@ -11,8 +11,10 @@
  */
 import { computed, nextTick, reactive, ref, watch, onUnmounted } from 'vue'
 import { FetchSiteFavicons } from '../../bindings/quickdock/services/system/systemservice'
+import { AILoadImage } from '../../bindings/quickdock/services/ai/aiservice'
 import { unwrap } from '../utils/api'
 import { reportError } from '../utils/reportError'
+import { makeThumb } from '../utils/aiImage'
 import { useI18n } from 'vue-i18n'
 import { useAiCostPreference } from '../composables/useAiCostPreference'
 import { useSaveAs } from '../composables/useSaveAs'
@@ -35,7 +37,7 @@ import type {
 } from '../types/ai'
 import {
   artifactsFromCalls, artifactsOf, callIcon, callTarget, callVerb, diffHunks, hostOf, jobIdOf, rulesOf, rulesTitle, runIDOf, sourcesFromCalls, sourcesOf,
-  spawnArgs, spawnResultText, toolList, toolOutput, toolResultLang, toolVerb as aiToolVerb,
+  shotRefOf, spawnArgs, spawnResultText, toolList, toolOutput, toolResultLang, toolVerb as aiToolVerb,
 } from '../utils/aiTools'
 
 const props = defineProps<{
@@ -74,6 +76,11 @@ const props = defineProps<{
    * 命中缓存 → 撤销按钮不出现，得手动展开一次工具卡才冒出来。
    */
   cpVersion: number
+  /**
+   * 缩略图版本号：异步回填 / LRU 淘汰清空 dataUrl 后父组件 +1。
+   * 必须进 v-memo 依赖，否则 dataUrl 变了气泡也不重绘（还显示「图片不可用」）。
+   */
+  imgVersion: number
   /**
    * 后台任务状态：job id → 一行（由父组件轮询 ai_jobs 得到，含已结束的）。
    *
@@ -315,6 +322,8 @@ const emit = defineEmits<{
   (e: 'open-settings'): void
   (e: 'open-artifact', a: AIArtifact): void
   (e: 'open-img', img: AIMsgImage): void
+  /** 「图片不可用」重试：文件可能还在（LRU 淘汰 / 瞬时读失败） */
+  (e: 'retry-img', img: AIMsgImage): void
   (e: 'copy', text: string): void
   (e: 'save-note', text: string): void
   (e: 'restore-checkpoint', cp: AICheckpointView): void
@@ -727,6 +736,42 @@ function expandToolRes(id: string) {
   expandedTools.value = next
 }
 
+// —— 截图工具的结果回显 ——
+//
+// screen_capture / browser_screenshot 的结果是一段 JSON（path / _image_ref / 尺寸），
+// 只铺在卡片上是一串看不懂的元数据。把 _image_ref 按路径读回缩略图直接显示在卡片里，
+// 点开仍走 open-img 看原图。读盘失败（截图被 24h 清理）时退回 JSON 文本，不弹 toast。
+const shotUrls = reactive(new Map<string, string>())
+const shotSeq = ref(0)
+const shotInflight = new Set<string>()
+
+/** 收集所有工具卡里的截图引用（历史 + 流式），按需加载缩略图。 */
+async function ensureShots() {
+  const calls: AIToolCall[] = []
+  for (const m of props.messages) calls.push(...toolsOf(m))
+  calls.push(...streamTools.value)
+  for (const tc of calls) {
+    const ref = shotRefOf(tc)
+    if (!ref || shotInflight.has(ref) || shotUrls.has(tc.id)) continue
+    shotInflight.add(ref)
+    try {
+      const full = unwrap<string>(await AILoadImage(ref))
+      if (full) {
+        const thumb = await makeThumb(full, 240)
+        shotUrls.set(tc.id, thumb)
+        shotSeq.value++
+      }
+    } catch {
+      // 旧截图可能已被 24h/500 张滚动清理，退回 JSON 文本是正确表现。
+    } finally {
+      shotInflight.delete(ref)
+    }
+  }
+}
+
+// 消息或工具结果变化时补一次：新消息带截图、流式工具刚返回 ref 都能覆盖。
+watch(() => [props.messages, streamTools.value.map((t) => t.result)], ensureShots, { immediate: true, deep: false })
+
 // —— 长会话分批渲染 ——
 //
 // content-visibility 省的是「离屏消息的排版」，创建 vnode、挂 DOM 仍然全量发生：
@@ -1051,7 +1096,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
           v-for="m in shownMessages"
           :key="m.id"
           :data-msg-id="m.id"
-          v-memo="[m.content, m.reasoning_content, statMap.get(m.id), costLines.get(m.id), locale, (m.imgList?.length ?? 0), m.attached_files, m.attachedList?.length, m.tool_calls, m.skills, m.plan, m.id !== latestPlanMsgId, mode, jobSeqOf(m), m.id === messages[messages.length - 1]?.id, expandedInMessage(m), schedTimes, m.created_at, elapsedByMsg.get(m.id), cpVersion, faviconSeqOf(m)]"
+          v-memo="[m.content, m.reasoning_content, statMap.get(m.id), costLines.get(m.id), locale, (m.imgList?.length ?? 0), imgVersion, shotSeq, m.attached_files, m.attachedList?.length, m.tool_calls, m.skills, m.plan, m.id !== latestPlanMsgId, mode, jobSeqOf(m), m.id === messages[messages.length - 1]?.id, expandedInMessage(m), schedTimes, m.created_at, elapsedByMsg.get(m.id), cpVersion, faviconSeqOf(m)]"
           :class="['ai-msg', m.role]"
         >
           <div class="ai-msg-role">
@@ -1082,7 +1127,9 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
             <div v-for="(img, bi) in m.imgList" :key="bi" class="ai-msg-img">
               <img v-key-click v-if="img.url" :src="img.url" :alt="img.name" class="ai-msg-img-el is-clickable" loading="lazy" @click.stop="emit('open-img', img)" />
               <img v-key-click v-else-if="img.dataUrl" :src="img.dataUrl" :alt="img.name" class="ai-msg-img-el is-clickable" loading="lazy" @click.stop="emit('open-img', img)" />
-              <div v-else class="ai-msg-img-el ai-img-broken">{{ t('aiImageBroken') }}</div>
+              <button v-else class="ai-msg-img-el ai-img-broken" :title="t('retry')" @click.stop="emit('retry-img', img)">
+                {{ t('aiImageBroken') }} · {{ t('retry') }}
+              </button>
             </div>
           </div>
           <!-- 整段思考：只在**没有**分轮信息时显示（旧数据、或模型只在一轮里思考）。
@@ -1142,6 +1189,15 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
                 <!-- 行级 diff：结果串只说「改成功了」，这里说「改成了什么」。 -->
                 <AiDiffView v-if="tc.diff" :diff="tc.diff" />
                 <div v-if="tc.error" class="ai-tool-err">{{ tc.error }}</div>
+                <!-- 截图回显：图先显示，点开看原图；没读到（旧图被清理）时退回 JSON 文本。 -->
+                <img
+                  v-else-if="shotUrls.get(tc.id)"
+                  class="ai-tool-shot is-clickable"
+                  :src="shotUrls.get(tc.id)"
+                  :alt="t('aiToolVerbCapture')"
+                  loading="lazy"
+                  @click.stop="emit('open-img', { kind: 'file', path: shotRefOf(tc), dataUrl: shotUrls.get(tc.id), name: 'screenshot' })"
+                />
                 <!-- 有 diff 时不再重放一句「已编辑 xxx（替换 1 处）」：
                      路径在摘要行上已经有了，改动在 diff 里已经有了。 -->
                 <pre v-else-if="toolOutput(tc) && !tc.diff" class="ai-tool-res" :class="{ 'is-code': !!toolResultLang(tc) }">{{ toolResText(tc) }}</pre>
@@ -1432,6 +1488,14 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
                 <div v-else-if="tc.approval === 'allowed'" class="ai-approval-done">{{ t('aiApprovalAllowed') }}</div>
                 <AiDiffView v-if="tc.diff" :diff="tc.diff" />
                 <div v-if="tc.error" class="ai-tool-err">{{ tc.error }}</div>
+                <img
+                  v-else-if="shotUrls.get(tc.id)"
+                  class="ai-tool-shot is-clickable"
+                  :src="shotUrls.get(tc.id)"
+                  :alt="t('aiToolVerbCapture')"
+                  loading="lazy"
+                  @click.stop="emit('open-img', { kind: 'file', path: shotRefOf(tc), dataUrl: shotUrls.get(tc.id), name: 'screenshot' })"
+                />
                 <pre v-else-if="toolOutput(tc) && !tc.diff" :ref="(el) => setToolResEl(tc.id, el)" class="ai-tool-res" :class="{ 'is-code': !!toolResultLang(tc) }">{{ toolOutput(tc) }}</pre>
                 <!-- 后台任务：卡片上明写「关闭应用会终止」。工具描述里也写了同一句，
                      但用户看的是这张卡；不在这里再说一次，关窗口时他一定以为
@@ -1953,6 +2017,13 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
 .ai-tool-err {
   font-size: var(--text-xs); color: var(--color-danger-ink);
   word-break: break-word;
+}
+
+/* 截图回显：缩略图直接铺在工具卡里，点开走 open-img 看原图。 */
+.ai-tool-shot {
+  display: block; max-width: 100%; max-height: 240px; object-fit: contain;
+  margin: var(--space-2) 0; border-radius: var(--radius-sm);
+  cursor: zoom-in;
 }
 
 .ai-tool-res {
@@ -2699,7 +2770,16 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
 
 .ai-msg-img-el.is-clickable { cursor: zoom-in; }
 
-.ai-img-broken { height: 80px; display: flex; align-items: center; justify-content: center; font-size: var(--text-xl); color: var(--color-text-muted); }
+.ai-img-broken {
+  height: 80px; display: flex; align-items: center; justify-content: center;
+  font-size: var(--text-xs); color: var(--color-text-muted);
+  width: 100%; padding: 0 var(--space-2);
+  background: var(--color-bg-tertiary); border: 1px dashed var(--color-border);
+  border-radius: var(--radius-sm); cursor: pointer;
+  font-family: inherit;
+  transition: border-color var(--transition-fast), color var(--transition-fast);
+}
+.ai-img-broken:hover { border-color: var(--color-accent-border-strong); color: var(--color-text-secondary); }
 
 @keyframes ai-blink { 50% { opacity: 0; } }
 

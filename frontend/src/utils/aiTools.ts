@@ -512,6 +512,22 @@ export function toolResultLang(tc: AIToolCall): string {
   return ''
 }
 
+// 截图工具的回显引用。后端 screen_capture / browser_screenshot 把图落到
+// <data>/ai/images/ 并把相对路径放进结果的 _image_ref（见 services/ai/ai_imageref.go）。
+// 卡片只把这段引用交给 AILoadImage 读盘，绝不把 result 原文拼进 <img src>。
+const SHOT_TOOLS = new Set(['screen_capture', 'browser_screenshot'])
+
+export function shotRefOf(tc: AIToolCall): string {
+  if (tc.error || tc.dedup || tc.denied || !SHOT_TOOLS.has(tc.name)) return ''
+  // 结果可能被截断成半截 JSON，JSON.parse 必失败——用宽松正则，和后端同款。
+  const m = /"_image_ref"\s*:\s*"([^"]+)"/.exec(tc.result || '')
+  const ref = m ? m[1] : ''
+  if (!ref) return ''
+  // 只接受 ai/images 下的相对路径；拒绝绝对路径、盘符、abs: 前缀与 .. 逃逸。
+  if (/^[a-zA-Z]:/.test(ref) || ref.startsWith('/') || ref.startsWith('abs:') || /(^|[\\/])\.\.([\\/]|$)/.test(ref)) return ''
+  return ref.replace(/\\/g, '/')
+}
+
 // 后台任务 id：run_command 以 background 方式跑时，结果串里会带 jobId。
 // 卡片上要靠它显式提醒「关掉应用后这个进程就没了」——用户看的是卡片，
 // 工具描述里写过的同一句话他不会记得。
