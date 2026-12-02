@@ -13,9 +13,12 @@ import (
 )
 
 func TestThresholdDefaultsUnchanged(t *testing.T) {
-	// 空档案 = 全部走默认，必须与 WP4c 之前的常量逐字一致。
-	if got := softCapOf(AIProfile{}); got != aiContextSoftCap {
-		t.Errorf("软上限默认值 = %d，期望 %d", got, aiContextSoftCap)
+	// 空档案 = 全部走默认。
+	// 历史上限的默认是 0（不额外封顶）：压缩线改由 aiHistoryLinePercent 决定，
+	// 这条断言防的是「有人把 12 万又塞回默认值」——那会让 1M 窗口重新变成
+	// 「进度条才 18% 就压缩」。
+	if got := softCapOf(AIProfile{}); got != 0 {
+		t.Errorf("历史上限默认值 = %d，期望 0（不封顶）", got)
 	}
 	if got := preflightMarginOf(AIProfile{}); got != 85 {
 		t.Errorf("触发线默认值 = %d，期望 85", got)
@@ -23,6 +26,25 @@ func TestThresholdDefaultsUnchanged(t *testing.T) {
 	lo, hi := keepRecentOf(AIProfile{})
 	if lo != aiKeepRecentMin || hi != aiKeepRecentMax {
 		t.Errorf("保留条数默认值 = %d/%d，期望 %d/%d", lo, hi, aiKeepRecentMin, aiKeepRecentMax)
+	}
+}
+
+// 压缩线必须跟着出站上限走：弹框的百分比分母也是出站上限，
+// 两边同分母才不会出现「显示 18% 却已经压缩」。
+func TestHistoryLineFollowsCeiling(t *testing.T) {
+	for _, w := range []int{128000, 400000, 1000000} {
+		lim := contextLimitsOf(AIProfile{ContextWindow: w})
+		want := lim.Ceiling * aiHistoryLinePercent / 100
+		if want < aiContextMinBudget {
+			want = aiContextMinBudget
+		}
+		if lim.History != want {
+			t.Errorf("窗口 %d: 历史预算 = %d，期望 %d（出站上限的 %d%%）",
+				w, lim.History, want, aiHistoryLinePercent)
+		}
+		if pct := lim.History * 100 / lim.Ceiling; pct < 70 {
+			t.Errorf("窗口 %d: 压缩线只占出站上限的 %d%%，大窗口会变成「看着没满就压」", w, pct)
+		}
 	}
 }
 

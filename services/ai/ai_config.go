@@ -99,8 +99,8 @@ type AIProfile struct {
 	// 对 8K 窗口是根本压不住、对 1M 窗口则是白白少带上下文。挂在档案上，
 	// 换模型时阈值自然跟着换。
 	//
-	// 默认值必须与原先的常量**逐字一致**（120000 / 85 / 8 / 40）：用户没动过
-	// 这几个数字时，行为不该有任何变化。
+	// 默认 = 0 = 不额外封顶：压缩线只按出站上限的百分比走（见
+	// aiHistoryLinePercent）。填了才封顶，给「大窗口也想少带点历史省钱」的用户留口子。
 	ContextSoftCap int `json:"contextSoftCap"`
 	// PreflightMargin 请求前压缩的触发线（占 ceiling 的百分比）。
 	PreflightMargin int `json:"preflightMargin"`
@@ -111,10 +111,12 @@ type AIProfile struct {
 
 // 阈值默认值：**别名指向原来那几个常量**，不另抄一份数字。
 //
-// 抄两份的后果很具体：有人调了 `aiContextSoftCap` 却没动这里的默认值，
+// 抄两份的后果很具体：有人调了某个常量却没动这里的默认值，
 // 于是「没配过阈值的用户」和「代码里读默认值的逻辑」用的是两个数。
 const (
-	aiContextSoftCapDefault = aiContextSoftCap
+	// aiContextSoftCapDefault 0 = 不封顶。历史预算从此只由压缩线决定，
+	// 「1M 窗口只带 12 万历史」不再是我们替用户做的默认选择。
+	aiContextSoftCapDefault = 0
 	preflightMarginDefault  = 85
 	keepRecentMinDefault    = aiKeepRecentMin
 	keepRecentMaxDefault    = aiKeepRecentMax
@@ -128,9 +130,15 @@ const (
 	keepRecentMaxCeiling = 200
 )
 
-// softCapOf 单次请求携带的历史上限。
+// softCapOf 单次请求携带的历史上限（0 = 不封顶）。
+//
+// 0 必须原样传回去，不能像其他阈值那样被夹到下限：这里 0 是「没有额外上限」
+// 这个有意义的状态，不是「没填所以用默认」——默认本身就是 0。
 func softCapOf(cfg AIProfile) int {
-	return clampInt(cfg.ContextSoftCap, aiContextSoftCapDefault, aiContextSoftCapMin, aiContextSoftCapMax)
+	if cfg.ContextSoftCap <= 0 {
+		return aiContextSoftCapDefault
+	}
+	return clampInt(cfg.ContextSoftCap, aiContextSoftCapMin, aiContextSoftCapMin, aiContextSoftCapMax)
 }
 
 // preflightMarginOf 请求前压缩的触发线（百分比）。

@@ -14,7 +14,6 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { X } from '@lucide/vue'
 import { AICompactConversation, AIContextStats, AISetContextWindow } from '../../bindings/quickdock/services/ai/aiservice'
-import { useDialogFocus } from '../composables/useDialogFocus'
 import { unwrap } from '../utils/api'
 import { logErr } from '../utils/logger'
 import { useToast } from '../composables/useToast'
@@ -71,7 +70,6 @@ const { t } = useI18n()
 const toast = useToast()
 
 const dialogEl = ref<HTMLElement | null>(null)
-useDialogFocus(() => props.open, dialogEl)
 
 const stats = ref<ContextStats | null>(null)
 const loading = ref(false)
@@ -147,13 +145,42 @@ const breakdown = computed(() => {
   }))
 })
 
-/** 会话级窗口覆盖：0 = 跟随档案。选项单位 KB（千 token），与后端 aiConvWindowKey 一致。 */
-const sizeOptions = [8, 32, 64, 128, 200, 300, 500, 1000]
+/** 会话级窗口覆盖：0 = 跟随档案。单位 KB（千 token），与后端 aiConvWindowKey 一致。
+ *
+ *  从下拉改滑块：原来 8K…1M 八个档位挤在 select 里，「选中哪档」与「这条任务
+ *  实际按多大窗口算」之间没有视觉关系；滑块把这件事变成一条连续刻度，
+ *  拖到哪就是哪，右侧标的就是当前生效值。
+ *
+ *  下限 300K：更小的窗口在真实任务里基本不出现（本地小模型除外），
+ *  留着只会把刻度压成一条细线；需要更小窗口的走档案设置，不该在这里调。 */
+const ctxSizeMin = 300
+const ctxSizeMax = 1000
+const ctxSizeStep = 50
+
 const windowKb = ref(0)
 const savingSize = ref(false)
 
-function sizeOptionLabel(kb: number): string {
-  return t('aiCtxSizeOption', { n: kb >= 1000 ? `${kb / 1000}M` : `${kb}K` })
+/** 滑块停靠值：跟随时停在档案窗口上（夹进刻度范围），否则就是覆盖值。 */
+const sliderKb = computed(() => {
+  if (windowKb.value > 0) return windowKb.value
+  const w = Math.round((stats.value?.window ?? 0) / 1000)
+  return Math.min(ctxSizeMax, Math.max(ctxSizeMin, w || ctxSizeMin))
+})
+
+/** 标签显示的是**实际生效**的窗口：跟随时可能是 128K 这种刻度以外的值，
+ *  不能拿夹过范围的滑块位置当文案（那会把 128K 标成 300K）。 */
+const sliderText = computed(() => {
+  if (windowKb.value > 0) {
+    const kb = windowKb.value
+    return t('aiCtxSizeOption', { n: kb >= 1000 ? `${kb / 1000}M` : `${kb}K` })
+  }
+  const w = stats.value?.window ?? 0
+  return t('aiCtxSizeOption', { n: w > 0 ? fmtTokens(w) : '—' })
+})
+
+/** 拖动只改本地值，松手（change）才落库：input 在拖动中会连发几十次。 */
+function onSizeInput(e: Event) {
+  windowKb.value = Number((e.target as HTMLInputElement).value)
 }
 
 async function onSizeChange() {
@@ -162,13 +189,20 @@ async function onSizeChange() {
   try {
     unwrap(await AISetContextWindow(props.convId, windowKb.value))
     // 覆盖影响的是下一轮的预算（压缩阈值、超窗兑底），重拉一次让上限行与
-    // 百分比立即反映新窗口——用户切到 1M 后看到的还是 300K 会以为没生效。
+    // 百分比立即反映新窗口——用户拖到 1M 后看到的还是 300K 会以为没生效。
     await load()
   } catch (e) {
     reportError(e, 'AiContextDialog.size')
   } finally {
     savingSize.value = false
   }
+}
+
+/** 恢复跟随档案：把覆盖清成 0，滑块回到档案窗口那一格。 */
+async function resetSize() {
+  if (windowKb.value === 0 || savingSize.value) return
+  windowKb.value = 0
+  await onSizeChange()
 }
 /** 上次压缩的一句话说明（没有就返回空串，整行不渲染）。 */
 const compactSummary = computed(() => {
@@ -252,7 +286,7 @@ onBeforeUnmount(() => window.document.removeEventListener('keydown', onKeydown, 
   <Teleport to="body">
     <template v-if="props.open">
       <div class="ctx-backdrop" @click="close" />
-      <section ref="dialogEl" class="ctx-dialog" role="dialog" aria-modal="true" tabindex="-1" :aria-label="t('aiCtxTitle')">
+      <section ref="dialogEl" v-dialog class="ctx-dialog" role="dialog" aria-modal="true" tabindex="-1" :aria-label="t('aiCtxTitle')">
         <header class="ctx-head">
           <span class="ctx-title">{{ t('aiCtxTitle') }}</span>
           <button class="ctx-close" :title="t('aiCtxClose')" @click="close"><X :size="14" /></button>
@@ -334,16 +368,31 @@ onBeforeUnmount(() => window.document.removeEventListener('keydown', onKeydown, 
              覆盖只影响预算与压缩阈值，不改模型本身——发出去的还是同一个模型，
              它不认识的小窗口值只会让我们提前压缩，不会 400。 -->
             <div class="ctx-size">
-              <span class="ctx-size-label">{{ t('aiCtxSize') }}</span>
-              <select
-                v-model.number="windowKb"
-                class="ctx-size-select"
+              <div class="ctx-size-top">
+                <span class="ctx-size-label">{{ t('aiCtxSize') }}</span>
+                <span class="ctx-size-value">
+                  {{ sliderText }}<em v-if="!windowKb"> · {{ t('aiCtxSizeFollow') }}</em>
+                </span>
+              </div>
+              <input
+                class="ctx-size-range"
+                type="range"
+                :min="ctxSizeMin"
+                :max="ctxSizeMax"
+                :step="ctxSizeStep"
+                :value="sliderKb"
                 :disabled="savingSize"
+                :aria-label="t('aiCtxSize')"
+                @input="onSizeInput"
                 @change="onSizeChange"
-              >
-                <option :value="0">{{ t('aiCtxSizeDefault') }}</option>
-                <option v-for="kb in sizeOptions" :key="kb" :value="kb">{{ sizeOptionLabel(kb) }}</option>
-              </select>
+              />
+              <div class="ctx-size-scale">
+                <span>{{ ctxSizeMin }}K</span>
+                <button v-if="windowKb" class="ctx-size-reset" @click="resetSize">
+                  {{ t('aiCtxSizeReset') }}
+                </button>
+                <span>{{ ctxSizeMax / 1000 }}M</span>
+              </div>
             </div>
 
             <p class="ctx-note">{{ t('aiCtxHint') }}</p>
@@ -538,13 +587,16 @@ onBeforeUnmount(() => window.document.removeEventListener('keydown', onKeydown, 
 
 /* 会话级窗口覆盖：一行「标签 + 选择器」，与截图底部那行同构。 */
 .ctx-size {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
   margin-top: var(--space-4);
   padding-top: var(--space-3);
   border-top: 1px solid var(--color-border-light);
+}
+
+.ctx-size-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
 }
 
 .ctx-size-label {
@@ -552,18 +604,93 @@ onBeforeUnmount(() => window.document.removeEventListener('keydown', onKeydown, 
   color: var(--color-text-muted);
 }
 
-.ctx-size-select {
-  min-width: 11em;
-  padding: 4px 8px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-tertiary);
-  color: var(--color-text-primary);
+/* 当前生效值：跟随时追加「· 默认」，让「300K 但其实是默认」和
+   「我自己拖到 300K」在视觉上分得开。 */
+.ctx-size-value {
   font-size: var(--text-sm);
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.ctx-size-value em {
+  font-style: normal;
+  color: var(--color-text-muted);
+}
+
+/* 原生 range 各浏览器默认样式差异太大。这里让 input 自身留出滑块的高度，
+   轨道单独画——直接给 input 设轨道高度会把 1em 的滑块裁掉一半。 */
+.ctx-size-range {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 1em;
+  margin: var(--space-3) 0 var(--space-1);
+  background: transparent;
   cursor: pointer;
 }
 
-.ctx-size-select:disabled { cursor: default; opacity: var(--opacity-disabled); }
+.ctx-size-range::-webkit-slider-runnable-track {
+  height: 0.3em;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-tertiary);
+}
+
+.ctx-size-range::-moz-range-track {
+  height: 0.3em;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-tertiary);
+}
+
+.ctx-size-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 1em;
+  height: 1em;
+  /* WebKit 的滑块与轨道顶端对齐，要自己往下推半个高度差。 */
+  margin-top: -0.35em;
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--color-text-primary);
+  cursor: grab;
+}
+
+.ctx-size-range::-moz-range-thumb {
+  width: 1em;
+  height: 1em;
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--color-text-primary);
+  cursor: grab;
+}
+
+.ctx-size-range:disabled {
+  cursor: default;
+  opacity: var(--opacity-disabled-soft);
+}
+
+/* 两端刻度 + 中间的「恢复默认」：只在拖离默认后出现，
+   位置放在刻度行中间，不额外占一行高度。 */
+.ctx-size-scale {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ctx-size-reset {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-accent);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.ctx-size-reset:hover { text-decoration: underline; }
 
 .ctx-meta { margin-top: var(--space-4); }
 

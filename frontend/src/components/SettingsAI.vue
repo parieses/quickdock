@@ -299,7 +299,8 @@ function newAIProfile(): AIProfile {
 
 // 默认值只用于输入框占位提示，真正的默认在后端（`softCapOf` 等）。
 // 两处写死会漂移，所以这里只在注释里说明「与后端常量一致」，不参与计算。
-const aiSoftCapDefault = 120000
+// 历史上限默认 0 = 不额外封顶：压缩线只按可用上下文的 80% 走。
+const aiSoftCapDefault = 0
 const aiPreflightMarginDefault = 85
 const aiKeepRecentMinDefault = 8
 const aiKeepRecentMaxDefault = 40

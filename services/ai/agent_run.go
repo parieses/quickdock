@@ -894,15 +894,20 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 			//
 			// 阈值取 70% 而不是贴着 85%：留出十几个百分点的缓冲，
 			// 用户看到提示时还有余量，不至于「提示即压缩」变成噪音。
-			if !usageWarned && ceiling > 0 && used*100 >= ceiling*70 {
+			// 预警线取「压缩线的七成」，百分比与压缩线共用出站上限作分母：
+			// 弹框里看到的数、这条提示里的数、「到多少就压」都是同一把尺子。
+			// 早先这里拿 85% 守卫线当分母，同一个占用会报出两个不同的百分比，
+			// 叠加 12 万历史上限之后就成了「才 18% 怎么就压缩了」。
+			line := lim.Ceiling * aiHistoryLinePercent / 100
+			if !usageWarned && line > 0 && used*100 >= line*70 {
 				usageWarned = true
-				pct := used * 100 / ceiling
+				pct := used * 100 / lim.Ceiling
 				if pct > 99 {
 					pct = 99
 				}
 				sink.Event("notice", map[string]any{
 					"level":   "warn",
-					"message": compactWarningText(pct, preflightMargin),
+					"message": compactWarningText(pct, aiHistoryLinePercent),
 				})
 			}
 			// 上一轮压完体积几乎没降：说明大头不在历史里（超大的工具定义、
@@ -1189,7 +1194,7 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	// 不新增错误语义，用户说一句「接着做」就是新的一轮、预算重新计。
 	chatBudget := aiChatTurnBudget(cfg)
 	if req.TurnBudgetFactor > 0 {
-		if b := aiContextBudget(cfg); b > 0 {
+		if b := aiTurnBudgetBase(cfg); b > 0 {
 			chatBudget = b * req.TurnBudgetFactor
 		}
 	}

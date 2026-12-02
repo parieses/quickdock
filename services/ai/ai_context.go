@@ -31,13 +31,20 @@ import (
 // 我们会从报文里学到真实值，代价只有一次请求。
 const aiContextDefaultWindow = 128000
 
-// aiContextSoftCap 单次请求愿意携带的历史上限。
+// aiHistoryLinePercent 历史压缩线：占到出站上限的百分之多少就该压缩。
 //
-// 窗口 1M 不等于要把它装满：历史是每轮重发的，装满 70 万 token 的历史
-// 意味着每问一句都付一次 70 万输入的钱，延迟也随之上来。12 万 token
-// 约合 8 万汉字，已经远超「一个真实任务里需要记住的上下文」；
-// 超过这个量级就摘要压缩，是省钱又不失忆的平衡点。
-const aiContextSoftCap = 120000
+// 早先这里是一个固定的 12 万「软上限」：历史预算 = min(出站上限的 70%, 12 万)。
+// 小窗口上没问题，1M 窗口上就变成了「弹框显示才用了 18%，却提示上下文已压缩」——
+// 12 万只占 748K 出站上限的 16%，而进度条的分母又是出站上限。用户看到的是
+// 「才用了一点你怎么就忘了」，实际发生的是「历史上限和历史进度条用了两套刻度」。
+//
+// 现在压缩线直接取出站上限的百分比，弹框上的百分比与压缩时机是同一个口径：
+// 进度条走到 80% 才压，看得见的数字就是真正在用的线。
+//
+// 留 20% 而不是贴着 100%：我们按「字数 ÷ 1.6」估 token，中文与 JSON 的真实分词
+// 普遍更贵；剩下的余量还要装系统提示、工具定义与 @ 引用。真要贴边了还有
+// 请求前守卫（85% 实测载荷）兜底，那条线与这里分工不同，不要合并。
+const aiHistoryLinePercent = 80
 
 // aiContextMinBudget 预算下限：再小的窗口也得给历史留一点，
 // 否则每轮发送前都要压缩，等于每轮多花一次模型调用。
@@ -168,7 +175,7 @@ const aiContextOverhead = 2000
 //
 //	Window  硬上限：模型的物理窗口，超了上游直接 400；
 //	Ceiling 出站上限：窗口扣掉输出预留后的可用输入空间，这是请求真正的天花板；
-//	History 软上限：历史预算，到这里就该摘要压缩，留出估算误差的余量；
+//	History 压缩线：历史到这条线就摘要压缩（出站上限的 aiHistoryLinePercent）；
 //	Floor   下限：压缩之后至少要留住的历史量，低于它就没有压的意义了。
 //
 // 分成四个数是因为「拿窗口当一个阈值」两头都错：按 Window 判太晚（一定 400），
@@ -202,11 +209,13 @@ func contextLimitsOf(cfg AIProfile) aiContextLimits {
 	if ceiling < 1024 {
 		ceiling = 1024
 	}
-	// 只取七成：我们自己的 token 估算与真实分词器之间有 1.5 倍以上的差距，
+	// 只取八成：我们自己的 token 估算与真实分词器之间有 1.5 倍以上的差距，
 	// 压到边上等于每轮都撞 400。
-	history := ceiling * 7 / 10
-	// WP4c：软上限可按档案覆盖（0 = 默认 120000）。
-	if soft := softCapOf(cfg); history > soft {
+	history := ceiling * aiHistoryLinePercent / 100
+	// 软上限是**可选的额外封顶**（0 = 不封顶，只受上面那条百分比约束）。
+	// 想「大窗口也只带几万历史」的用户自己填；默认不再替他做这个决定——
+	// 那正是「18% 就压缩」的来源。
+	if soft := softCapOf(cfg); soft > 0 && history > soft {
 		history = soft
 	}
 	if history < aiContextMinBudget {
@@ -215,7 +224,7 @@ func contextLimitsOf(cfg AIProfile) aiContextLimits {
 	if history > ceiling {
 		history = ceiling
 	}
-	// 下限同时受两头夹：不超过软上限（小窗口上软上限本来就很小），
+	// 下限同时受两头夹：不超过压缩线（小窗口上压缩线本来就很小），
 	// 也不低于 1K（再低等于把历史清空，下一句就接不上了）。
 	floor := aiContextMinBudget
 	if floor > history {
@@ -227,9 +236,29 @@ func contextLimitsOf(cfg AIProfile) aiContextLimits {
 	return aiContextLimits{Window: w, Output: out, Ceiling: ceiling, History: history, Floor: floor}
 }
 
-// aiContextBudget 返回「历史 + 工具结果」可用的 token 预算（= 软上限）。
+// aiContextBudget 返回「历史 + 工具结果」可用的 token 预算（= 历史压缩线）。
 func aiContextBudget(cfg AIProfile) int {
 	return contextLimitsOf(cfg).History
+}
+
+// aiTurnBudgetBaseCap 轮次预算的基准上限。
+//
+// 轮次预算原来直接是「历史预算 × 倍数」。压缩线改按出站上限的 80% 之后，
+// 1M 窗口的历史预算涨到约 60 万，再乘 2 就是 120 万——等于把 2026-11-24
+// 那次「主循环预算收紧到 24 万」的结论悄悄撤销。两件事必须解耦：
+// 改压缩时机不该顺手放宽单轮花费。
+//
+// 取 12 万（原来的软上限值）作基准：主对话 2× = 24 万、定时任务 1× = 12 万，
+// 与收紧后的标定值逐字一致。小窗口仍按自己的历史预算走，不受这个上限影响。
+const aiTurnBudgetBaseCap = 120000
+
+// aiTurnBudgetBase 轮次预算的基准值：历史预算，但不超过 aiTurnBudgetBaseCap。
+func aiTurnBudgetBase(cfg AIProfile) int {
+	b := aiContextBudget(cfg)
+	if b > aiTurnBudgetBaseCap {
+		b = aiTurnBudgetBaseCap
+	}
+	return b
 }
 
 // requestSizes 每条会话最近一次请求的实测输入 token（上游 usage 报的）。

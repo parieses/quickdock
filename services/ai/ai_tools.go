@@ -112,17 +112,20 @@ const (
 	// 这条线防的是挂死（网络黑洞、子进程不退出），不是限制正常调用。
 	aiToolTimeout = 5 * time.Minute
 
-	// aiChatTurnBudgetFactor 主循环的总预算＝上下文预算 × 这个倍数。
+	// aiChatTurnBudgetFactor 主循环的总预算＝轮次预算基准 × 这个倍数。
 	//
 	// 数的是**计费口径**（billableTokens：真正新增的输入 + 输出，缓存命中不算），
 	// 不是每轮重发的整份 Prompt。原来按 Prompt+Completion 逐轮累加，1M 窗口
 	// 97% 命中率下 60 轮就记 735 万、实际新增只有 25 万，长任务被提前收尾
 	// （2026-11-24 实测）。口径修正后倍数必须同步收紧，否则预算形同虚设。
 	//
-	// 取 2 倍（默认软上限 12 万 → 24 万）是正常长任务的余量：实测 61 轮的大任务
+	// 取 2 倍（基准 12 万 → 24 万）是正常长任务的余量：实测 61 轮的大任务
 	// 计费约 25 万，撞线后自动续半步（12 万）即可收工；真正打转的循环因为没有
 	// 新增内容，计费几乎不涨，靠轮次上限（aiToolMaxTotalRounds = 120）兜住。
 	// 硬顶仍是 3 倍初始预算（72 万），见 agent_run.go 的 chatBudgetHard。
+	//
+	// 基准已经与压缩线解耦（见 aiTurnBudgetBase）：改压缩时机不该顺手放宽
+	// 单轮花费，否则 1M 窗口一改压缩线，主循环预算就跟着从 24 万涨到 120 万。
 	//
 	// 为什么不直接用 agentScope 的 overBudget：那是 run 级预算，专门给派活用。
 	// 主对话自己的用量累加进去之后，spawn_agent 会在一进去就被拒——那等于把
@@ -132,7 +135,7 @@ const (
 
 // aiChatTurnBudget 一次提问在主循环里的 token 上限（0 = 不限，配置不完整时）。
 func aiChatTurnBudget(cfg AIProfile) int {
-	b := aiContextBudget(cfg)
+	b := aiTurnBudgetBase(cfg)
 	if b <= 0 {
 		return 0
 	}

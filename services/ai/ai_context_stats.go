@@ -199,11 +199,13 @@ func (a *AIService) AIContextStats(convID string) *services.ApiResult {
 	})
 }
 
-// compactWarningText 上下文用到 70% 时的那句提示（WP4c）。
+// compactWarningText 上下文接近压缩线时的那句提示（WP4c）。
 //
 // 抽成函数而不是就地拼字符串：文案里有两个必须说准的数字（当前占用、
 // 触发压缩的阈值），而它们来自两处不同的计算。写死在 Sprintf 里时，
 // 改阈值忘了改文案没人会发现——用户会按错误的预期等。
+//
+// 两个百分比必须同分母（都是出站上限），否则用户会拿弹框里的数对不上。
 func compactWarningText(pct, margin int) string {
 	if pct < 0 {
 		pct = 0
@@ -212,7 +214,7 @@ func compactWarningText(pct, margin int) string {
 		pct = 99
 	}
 	return fmt.Sprintf(
-		"上下文已用到约 %d%%，超过 %d%% 会自动压缩历史（更早的工具结果会先折叠）。", pct, margin)
+		"上下文已用到约 %d%%，到 %d%% 会自动压缩历史（更早的工具结果会先折叠）。", pct, margin)
 }
 
 // aiLastCompact 一次压缩留下的痕迹，供弹框显示「上次压了多少」。

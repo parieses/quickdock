@@ -81,8 +81,10 @@ func TestContextBudgetScalesWithWindow(t *testing.T) {
 	if !(small < mid && mid < big) {
 		t.Fatalf("预算未随窗口放大: small=%d mid=%d big=%d", small, mid, big)
 	}
-	if big > aiContextSoftCap {
-		t.Fatalf("预算超过软上限: %d", big)
+	// 没有额外封顶时，历史预算就是出站上限的 aiHistoryLinePercent。
+	limBig := contextLimitsOf(AIProfile{Model: "deepseek-v4", MaxTokens: 8192})
+	if want := limBig.Ceiling * aiHistoryLinePercent / 100; big != want {
+		t.Fatalf("预算应为出站上限的 %d%%: got %d want %d", aiHistoryLinePercent, big, want)
 	}
 	// 下限让位于物理上限：4K 窗口上「至少给历史留 8000」是不可能兑现的，
 	// 硬撑到 8000 只会让每一发都撞 400。这时预算必须收到出站上限以内。

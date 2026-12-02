@@ -55,17 +55,17 @@ func TestCompactConversationErrors(t *testing.T) {
 
 // 预警文案必须说清「多少会自动压缩」——只说「用了 75%」用户不知道下一步会怎样。
 func TestCompactWarningText(t *testing.T) {
-	msg := compactWarningText(75, 85)
-	for _, want := range []string{"75%", "85%", "自动压缩"} {
+	msg := compactWarningText(75, aiHistoryLinePercent)
+	for _, want := range []string{"75%", "80%", "自动压缩"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("预警文案缺少 %q: %s", want, msg)
 		}
 	}
 	// 越界的百分比要夹住，不能出现「用到 130%」这种话。
-	if got := compactWarningText(130, 85); strings.Contains(got, "130") {
+	if got := compactWarningText(130, aiHistoryLinePercent); strings.Contains(got, "130") {
 		t.Errorf("超过 99%% 应被夹住: %s", got)
 	}
-	if got := compactWarningText(-5, 85); strings.Contains(got, "-5") {
+	if got := compactWarningText(-5, aiHistoryLinePercent); strings.Contains(got, "-5") {
 		t.Errorf("负数应被夹到 0: %s", got)
 	}
 }
