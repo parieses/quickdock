@@ -11,6 +11,8 @@ defineOptions({ name: KEEP_ALIVE.schedule })
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
 import { logErr } from '../utils/logger'
+import { reportError } from '../utils/reportError'
+import { useToast } from '../composables/useToast'
 import { writeStored } from '../utils/storage'
 import { matchesTextOrPinyin } from '../utils/pinyin'
 // 通知中心「点通知 → 落到具体定时任务」：深链目标由 bridge 的 pendingTarget 带过来
@@ -42,6 +44,7 @@ import {
 } from '@lucide/vue'
 
 const { t, locale } = useI18n()
+const toast = useToast()
 
 // 视图 tab：列表 / 统一日历。日历作为本页的一个 tab，不占侧栏导航项（铁律 6）。
 // 偏好落 localStorage，与其他页的视图选择保持同一口径。
@@ -392,6 +395,7 @@ async function onDrop(task: ScheduledTask) {
     }
   } catch (e) {
     error.value = getErrorMessage(e)
+    reportError(e, 'SchedulePage.onDrop', { fallback: t('schedSortFailed') })
     await refresh()
   }
 }
@@ -680,8 +684,10 @@ async function save() {
     showModal.value = false
     await refresh()
     if (viewMode.value === 'calendar') void calendarRef.value?.reload()
+    toast.success(t('schedSaveOk'))
   } catch (e) {
     formErr.value = getErrorMessage(e)
+    reportError(e, 'SchedulePage.save', { fallback: t('schedSaveFailed') })
   } finally {
     saving.value = false
   }
@@ -691,7 +697,11 @@ async function toggleEnabled(t0: ScheduledTask) {
   try {
     await unwrap(await SetScheduledTaskEnabled(t0.id, !t0.enabled))
     await refresh()
-  } catch (e) { error.value = getErrorMessage(e) }
+    toast.success(t('schedToggled'))
+  } catch (e) {
+    error.value = getErrorMessage(e)
+    reportError(e, 'SchedulePage.toggleEnabled', { fallback: t('schedToggleFailed') })
+  }
 }
 
 // ---- 批量启停 ----
@@ -707,8 +717,10 @@ async function toggleAllEnabled() {
   try {
     await unwrap(await SetAllScheduledTasksEnabled(!hasEnabled.value))
     await refresh()
+    toast.success(t('schedToggled'))
   } catch (e) {
     error.value = getErrorMessage(e)
+    reportError(e, 'SchedulePage.toggleAllEnabled', { fallback: t('schedBulkToggleFailed') })
   } finally {
     bulkBusy.value = false
   }
@@ -737,14 +749,17 @@ async function runNow(t0: ScheduledTask) {
     const r = await RunScheduledTaskNowAsync(t0.id)
     if (r && r.code !== 0) {
       error.value = r.msg
+      reportError(new Error(r.msg), 'SchedulePage.runNow', { fallback: t('schedRunFailed') })
       return
     }
     runningId.value = t0.id
     armRunGuard()
     runNotice.value = t('sched_run_started', { name: t0.name })
     runProgress.value = t('sched_run_progress_start')
+    toast.success(t('sched_run_progress_start'))
   } catch (e) {
     error.value = getErrorMessage(e)
+    reportError(e, 'SchedulePage.runNow', { fallback: t('schedRunFailed') })
   }
 }
 async function cancelRun() {
@@ -752,10 +767,16 @@ async function cancelRun() {
   cancelingId.value = runningId.value
   try {
     const r = await CancelScheduledRun(runningId.value)
-    if (r && r.code !== 0) error.value = r.msg
-    else runProgress.value = t('sched_run_canceling')
+    if (r && r.code !== 0) {
+      error.value = r.msg
+      reportError(new Error(r.msg), 'SchedulePage.cancelRun', { fallback: t('schedCancelFailed') })
+    } else {
+      runProgress.value = t('sched_run_canceling')
+      toast.success(t('schedCancelled'))
+    }
   } catch (e) {
     error.value = getErrorMessage(e)
+    reportError(e, 'SchedulePage.cancelRun', { fallback: t('schedCancelFailed') })
   } finally {
     cancelingId.value = ''
   }
@@ -834,14 +855,19 @@ function openHistory(t0: ScheduledTask) {
 }
 
 async function confirmDel() {
-  const t = delTask.value
-  if (!t) return
+  // 变量名不能用 t：会遮蔽 i18n 的 t()，下面 toast.success(t(...)) 就成了调用对象。
+  const task = delTask.value
+  if (!task) return
   showDelConfirm.value = false
   delTask.value = null
   try {
-    await unwrap(await DeleteScheduledTask(t.id))
+    await unwrap(await DeleteScheduledTask(task.id))
     await refresh()
-  } catch (e) { error.value = getErrorMessage(e) }
+    toast.success(t('schedDeleted'))
+  } catch (e) {
+    error.value = getErrorMessage(e)
+    reportError(e, 'SchedulePage.confirmDel', { fallback: t('schedDeleteFailed') })
+  }
 }
 
 // stale-while-revalidate：切回来先让 KeepAlive 把上次的列表整块还回来（不空白），
@@ -1507,6 +1533,8 @@ async function openTaskFromCalendar(id: string) {
 }
 
 .sched-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); padding: 14px var(--page-gutter) var(--space-6); }
+/* 空态 flex:1 撑高后，其余行是 flex 子项，默认 shrink:1 会把长列表压扁。 */
+.sched-list > * { flex-shrink: 0; }
 /* 空态在整页高度里落到上 1/3 处：贴着页头会显得"这块是空的"，沉到底部又找不到 */
 .sched-empty { text-align: center; padding: 72px var(--space-4); color: var(--color-text-muted); }
 /* 空状态图标：一根细线图标直接浮在深底上，容易被读成「没加载出来」。

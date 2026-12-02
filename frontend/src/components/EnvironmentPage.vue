@@ -83,7 +83,7 @@ import { RUNTIME_DOCS } from '../utils/runtimeDocs'
 import { reportError } from '../utils/reportError'
 import { writeStored } from '../utils/storage'
 const { t, locale } = useI18n()
-const toast = inject<{ error: (m: string) => void; success: (m: string) => void }>('toast')!
+const toast = inject<{ error: (m: string) => void; success: (m: string) => void; confirm: (m: string) => Promise<boolean> }>('toast')!
 
 const props = defineProps<{ initialSection?: string }>()
 
@@ -128,7 +128,8 @@ function loadCollapsedGroups(): Record<string, boolean> {
     const raw = localStorage.getItem(COLLAPSE_KEY)
     if (raw) return JSON.parse(raw) as Record<string, boolean>
   } catch (e) {
-    console.warn('[env] 读取/保存分组折叠状态失败', e)
+    // 只是本地偏好读不出来，回退到全部展开即可；用 logWarn 留痕，不打扰用户。
+    logWarn('EnvironmentPage.loadCollapsedGroups', e)
   }
   return {}
 }
@@ -143,7 +144,9 @@ function persistCollapsed() {
   try {
     localStorage.setItem(COLLAPSE_KEY, JSON.stringify(collapsedGroups))
   } catch (e) {
-    console.warn('[env] 读取/保存分组折叠状态失败', e)
+    // 折叠状态存不下（存储被禁 / 配额满）：用户会看到下次进来又全展开，
+    // 属于可见的功能损失，给一条可见提示而不是只在 console 里。
+    reportError(e, 'EnvironmentPage.persistCollapsed', { fallback: t('envPrefSaveFailed') })
   }
 }
 
@@ -1185,6 +1188,7 @@ const {
 // ---- HTTP 服务（目录 → 可访问的静态服务）----
 interface HTTPServerItem { id: string; name: string; dir: string; port: number; running: boolean }
 const httpServers = ref<HTTPServerItem[]>([])
+const httpLoadFailed = ref(false)
 // 端口留空/0 = 自动分配空闲端口（写死端口必然在多服务间互撞）
 const httpForm = reactive<{ name: string; dir: string; port: number }>({ name: '', dir: '', port: 0 })
 const httpRunning = reactive<Record<string, boolean>>({})
@@ -1195,6 +1199,7 @@ const httpAnyRunning = computed(() => Object.values(httpRunning).some(Boolean))
 
 // dsh（harness）运行态：侧栏入口此前没带 running，导致 dsh 服务跑着也不显示小绿点。
 const dshRunning = ref(false)
+const dshStatusFailed = ref(false)
 const dshPort = ref(0)
 // 常驻开关（随 QuickDock 启动）：与其它运行时共用同一套 svc-switch 外观，
 // 但 dsh 不在 env 运行时体系里，期望态存在 DB 的 dsh autoStart 键，走 DSHSetAutoStart。
@@ -1208,8 +1213,12 @@ async function loadDshRunning() {
       dshPort.value = st.port || 0
       if (typeof st.autoStart === 'boolean') dshAutoStart.value = st.autoStart
     }
+    dshStatusFailed.value = false
   } catch (e) {
-    console.warn('[env] 加载 dsh 运行状态失败', e)
+    // 状态读不到时小绿点/常驻开关停在旧值，用户会以为服务没跑。
+    // 可见提示 + 行内重试入口，和 load() 的失败态同款。
+    dshStatusFailed.value = true
+    reportError(e, 'EnvironmentPage.loadDshRunning', { fallback: t('envDshStatusFailed') })
   }
 }
 
@@ -1235,8 +1244,11 @@ async function loadHTTPServers() {
       httpServers.value = list
       list.forEach((s) => { httpRunning[s.id] = s.running })
     }
+    httpLoadFailed.value = false
   } catch (e) {
-    console.warn('[env] 加载 HTTP 服务列表失败', e)
+    // 列表加载失败会显示成「一个服务都没配过」，必须让用户知道是没读到而不是真没有。
+    httpLoadFailed.value = true
+    reportError(e, 'EnvironmentPage.loadHTTPServers', { fallback: t('envHTTPLoadFailed') })
   }
 }
 
@@ -1268,6 +1280,9 @@ async function stopHTTP(id: string) {
   catch (e: any) { reportError(e, 'EnvironmentPage.stopHTTP') }
 }
 async function deleteHTTP(id: string) {
+  // 不可逆操作一律二次确认：和删版本同一档。后端会停服务并移除配置，
+  // 目录里的文件保留——确认文案里说清楚，别让人以为磁盘文件一起没了。
+  if (!(await toast.confirm(t('httpDeleteConfirm')))) return
   try { unwrap(await HTTPServeDelete(id)); await loadHTTPServers(); toast.success(t('deleted')) }
   catch (e: any) { reportError(e, 'EnvironmentPage.deleteHTTP') }
 }
@@ -1885,6 +1900,9 @@ async function startService(r: RuntimeInfo, ins: Install) {
 // 否则看门狗会在下一个巡检周期把它拉回来，用户会以为「停止无效」。
 // 场景应用拉起的服务本就非常驻（enabled=false），直接停即可。
 async function stopService(r: RuntimeInfo, ins: Install) {
+  // 停服务会一并撤销常驻期望态（否则看门狗会拉回来），不是点一下就能无损撤销的
+  // 轻量开关，按不可逆档给二次确认。确认文案说清会同时关掉常驻。
+  if (!(await toast.confirm(t('svcStopConfirm', { name: r.name, version: ins.version })))) return
   const key = r.id + ins.version
   stopping[key] = true
   try {
@@ -2415,6 +2433,11 @@ const dialogCtx = reactive({
             </div>
           </header>
           <section class="detail-block">
+            <div v-if="dshStatusFailed" class="env-inline-error">
+              <AlertCircle :size="14" />
+              <span>{{ t('envDshStatusFailed') }}</span>
+              <button class="op-btn" @click="loadDshRunning()">{{ t('retry') }}</button>
+            </div>
             <SettingsDSH :visible="isHarness" embedded @goto="(id) => (selectedId = id)" />
           </section>
         </template>
@@ -2437,7 +2460,12 @@ const dialogCtx = reactive({
               <span class="block-title">{{ t('httpServers') }}</span>
               <span class="block-count">{{ httpServers.length }}</span>
             </div>
-            <div v-if="httpServers.length" class="ver-table">
+            <div v-if="httpLoadFailed" class="env-inline-error">
+              <AlertCircle :size="14" />
+              <span>{{ t('envHTTPLoadFailed') }}</span>
+              <button class="op-btn" @click="loadHTTPServers()">{{ t('retry') }}</button>
+            </div>
+            <div v-else-if="httpServers.length" class="ver-table">
               <div class="ver-row ver-head">
                 <span class="col-ver">{{ t('httpSrvName') }}</span>
                 <span class="col-path">{{ t('httpDir') }}</span>
@@ -3738,6 +3766,17 @@ const dialogCtx = reactive({
   border-color: var(--color-border-light);
   box-shadow: none;
 }
+/* 局部加载失败（dsh 状态 / HTTP 列表）：常驻在区块内 + 重试入口，
+   比只弹 3 秒 toast 更可靠——用户回到页面时还能看见「这里没读到」。 */
+.env-inline-error {
+  display: flex; align-items: center; gap: var(--space-2);
+  margin-bottom: var(--space-3); padding: var(--space-2) var(--space-3);
+  font-size: var(--text-xs); color: var(--color-danger-ink);
+  background: var(--color-danger-bg); border: 1px solid var(--color-danger-border);
+  border-radius: var(--radius-sm);
+}
+.env-inline-error .op-btn { margin-left: auto; }
+
 .block-head { display: flex; align-items: center; gap: var(--space-4); margin-bottom: var(--space-5); }
 .block-head--spaced { margin-top: var(--space-6); }
 .block-title { font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary); }

@@ -77,21 +77,26 @@
 ```ts
 import { unwrap } from '../utils/api'          // code !== 0 时 throw
 import { getErrorMessage } from '../utils/error'
-import { logErr } from '../utils/logger'
-import type { ToastAPI } from '../types'
-const toast = inject<ToastAPI>('toast')!       // App.vue provide
+import { reportError } from '../utils/reportError'
+import { useToast } from '../composables/useToast'
+
+const toast = useToast()
 
 try {
   const data = unwrap<Foo>(await SomeService.DoSomething(a, b))
   // ...
+  toast.success(t('someOk'))                    // 用户触发的操作成功要说话
 } catch (e) {
-  logErr('Scope.action', e)
-  toast.error(getErrorMessage(e))
+  // 页面级 error.value / formErr.value 只作辅助展示，提示与日志统一走 reportError
+  error.value = getErrorMessage(e)
+  reportError(e, 'Scope.action', { fallback: t('someFailed') })
 }
 ```
 
+- 任何**用户触发**的操作失败都必须 `reportError`（toast + 日志），页面级 `error.value` / `formErr.value` 仅作辅助保留；后台加载/轮询仍用 `logErr` 只记日志。
+- tag 用「文件名.函数名」（如 `TodoPage.saveEdit`）。业务码非零分支用 `reportError(new Error(r.msg), tag, { fallback })`；批量逐条失败用 `{ silent: true }` 记日志，末尾汇总一次 toast。
 - 跨组件共享状态用 `composables/bridge.ts` / `stores/workspace.ts`，不新增全局事件总线。
-- Toast 与 theme 通过 `provide/inject` 获取（`App.vue` 注入 `toast`、`theme`）。
+- Toast 用 `const toast = useToast()`（`composables/useToast.ts`）；theme 仍通过 `provide/inject` 获取（`App.vue` 注入 `theme`）。
 
 ## 5. i18n
 

@@ -54,8 +54,9 @@ import {
   SelectLocalFiles,
   SelectSavePath,
 } from '../../bindings/quickdock/services/appservice'
-import { EnvInstall, EnvRestart, EnvStart } from '../../bindings/quickdock/services/env/environmentservice'
+import { EnvInstall, EnvInstallCancel, EnvRestart, EnvStart } from '../../bindings/quickdock/services/env/environmentservice'
 import {
+  Close as NetdiskCancelTransfers,
   NetdiskConnectExternal,
   NetdiskDelete,
   NetdiskDisconnectExternal,
@@ -135,6 +136,8 @@ const installText = ref('')
 /** 安装进度（0-100，-1 表示总量未知）：装网关是几十 MB 的下载，只给按钮文案
  *  用户判断不了「在动还是卡住」。 */
 const installPct = ref(-1)
+/** 安装刚完成：不自动启动，给用户一次明确的启动选择。 */
+const installDone = ref(false)
 const jobs = ref<JobRow[]>([])
 
 type SortKey = 'name' | 'size' | 'time'
@@ -298,6 +301,19 @@ async function installGateway() {
   }
 }
 
+/** 取消安装：走环境管理同一条 CancelInstall，后端会中断下载并清掉半成品。 */
+async function cancelInstall() {
+  try {
+    unwrap(await EnvInstallCancel('openlist'))
+    busy.value = ''
+    installPct.value = -1
+    installText.value = ''
+    toast.success(t('netdiskInstallCanceled'))
+  } catch (e) {
+    reportError(e, 'NetdiskPage.cancelInstall')
+  }
+}
+
 /** 等安装事件把 busy 清掉；超时返回 false，由调用方复位并报错。 */
 async function waitInstallSettled(timeoutMs = 20 * 60 * 1000): Promise<boolean> {
   const start = Date.now()
@@ -309,6 +325,7 @@ async function waitInstallSettled(timeoutMs = 20 * 60 * 1000): Promise<boolean> 
 
 async function startGateway() {
   if (busy.value) return
+  installDone.value = false
   busy.value = 'start'
   try {
     // 先刷新一次状态：安装完成的瞬间 gw 还是旧值（未装/无版本号），
@@ -789,13 +806,17 @@ function onUploadProgress(payload: any) {
 function upsertJob(dir: 'up' | 'down', p: any, index: number, count: number) {
   const key = dir + ':' + p.path
   const phase = p.phase || 'downloading'
+  // 主动取消会让每条在途任务各推一个 error（Err = context canceled）。
+  // 那是预期结果，cancelTransfers() 已弹过一条汇总：这里只改行内状态，不刷屏。
+  const canceled = phase === 'error' && /context canceled/i.test(p.err || '')
+  const errText = canceled ? t('netdiskCanceled') : (p.err || '')
   const row = jobs.value.find((j) => j.key === key)
   if (row) {
     row.done = p.done
     row.total = p.total
     row.percent = p.percent
-    row.phase = phase
-    row.err = p.err || ''
+    row.phase = canceled ? 'canceled' : phase
+    row.err = errText
   } else {
     jobs.value.unshift({
       key,
@@ -806,13 +827,32 @@ function upsertJob(dir: 'up' | 'down', p: any, index: number, count: number) {
       done: p.done,
       total: p.total,
       percent: p.percent,
-      phase,
-      err: p.err || '',
+      phase: canceled ? 'canceled' : phase,
+      err: errText,
     })
   }
-  if (phase === 'error') toast.error(p.err || t('netdiskFailed'))
+  if (phase === 'error' && !canceled) toast.error(p.err || t('netdiskFailed'))
   // 只留最近 20 行：页面常开时进度行不该无限堆积。
   if (jobs.value.length > 20) jobs.value.length = 20
+}
+
+/** 取消全部在途传输。后端目前只有一个父 ctx，取消会中断所有上传/下载；
+ *  .part 半成品由后端删掉，已完成的下载不受影响（原子 rename 已经落盘）。 */
+async function cancelTransfers() {
+  try {
+    await NetdiskCancelTransfers()
+    // 后端会为每个在途任务推 error(context canceled) 事件，upsertJob 会把它们
+    // 翻成 canceled；这里先本地归位一次，避免事件还没到时那几行看着像没生效。
+    for (const j of jobs.value) {
+      if (j.phase !== 'done' && j.phase !== 'error' && j.phase !== 'canceled') {
+        j.phase = 'canceled'
+        j.err = t('netdiskCanceled')
+      }
+    }
+    toast.success(t('netdiskTransfersCanceled'))
+  } catch (e) {
+    reportError(e, 'NetdiskPage.cancelTransfers')
+  }
 }
 
 /** 写操作完成后的刷新：在搜索模式里就重搜一次，别把用户甩回目录。 */
@@ -837,8 +877,10 @@ function onEnvProgress(payload: any) {
     installPct.value = -1
     installText.value = t('netdiskInstallDone')
     busy.value = ''
-    // 装完自动起网关，省掉一次「装好了，然后呢」。
-    void startGateway()
+    // 不再替用户自动启动：装完先刷新状态，让「已安装未运行 → 启动网关」这段
+    // 引导区出现，由他自己决定何时启动（装完立刻起会在后台拉起一个没配账号的网关）。
+    installDone.value = true
+    void refreshStatus()
     return
   }
   if (p.stage === 'error') {
@@ -1001,6 +1043,7 @@ function shortTime(s: string): string {
           ></div>
         </div>
         <span class="nd-install-text">{{ installText }}</span>
+        <button class="qd-btn qd-btn-sm" @click="cancelInstall">{{ t('cancel') }}</button>
       </div>
       <button class="nd-text-link" :disabled="externalBusy" @click="externalDlg = true">
         {{ t('netdiskExternalLink') }}
@@ -1010,8 +1053,8 @@ function shortTime(s: string): string {
     <!-- 已安装未运行：给启动；外部网关则给「重新连接」 -->
     <section v-else-if="!gw.running" class="nd-empty">
       <span class="nd-hero" :class="{ 'is-warn': gw.external }"><Cloud :size="20" /></span>
-      <p class="nd-empty-title">{{ gw.external ? t('netdiskExternalOffTitle') : t('netdiskStopped') }}</p>
-      <p class="nd-empty-desc">{{ gw.external ? t('netdiskExternalOffDesc', { host: hostOf(gw.externalEndpoint) }) : t('netdiskStoppedHint') }}</p>
+      <p class="nd-empty-title">{{ gw.external ? t('netdiskExternalOffTitle') : (installDone ? t('netdiskInstallDoneTitle') : t('netdiskStopped')) }}</p>
+      <p class="nd-empty-desc">{{ gw.external ? t('netdiskExternalOffDesc', { host: hostOf(gw.externalEndpoint) }) : (installDone ? t('netdiskInstallDoneHint') : t('netdiskStoppedHint')) }}</p>
       <div class="nd-empty-acts">
         <button v-if="!gw.external" class="qd-btn qd-btn-primary" :disabled="busy === 'start'" @click="startGateway">
           {{ busy === 'start' ? t('netdiskStarting') : t('netdiskStart') }}
@@ -1182,7 +1225,14 @@ function shortTime(s: string): string {
       </div>
 
       <section v-if="jobs.length" class="nd-jobs">
-        <p class="nd-jobs-title">{{ t('netdiskTransfers') }}</p>
+        <p class="nd-jobs-title">
+          {{ t('netdiskTransfers') }}
+          <button
+            v-if="jobs.some((j) => j.phase !== 'done' && j.phase !== 'error' && j.phase !== 'canceled')"
+            class="nd-jobs-cancel qd-btn qd-btn-sm"
+            @click="cancelTransfers"
+          >{{ t('netdiskCancelTransfers') }}</button>
+        </p>
         <div v-for="j in jobs" :key="j.key" class="nd-job">
           <span class="nd-job-dir" :class="'is-' + j.dir" :title="j.dir === 'up' ? t('netdiskUpload') : t('netdiskDownload')">
             <Upload v-if="j.dir === 'up'" :size="12" />
@@ -1193,7 +1243,7 @@ function shortTime(s: string): string {
           </span>
           <div class="nd-job-bar"><div class="nd-job-fill" :class="'is-' + j.phase" :style="{ width: jobWidth(j) }"></div></div>
           <span class="nd-job-state">
-            {{ j.phase === 'done' ? t('netdiskDone') : j.phase === 'error' ? t('netdiskFailed') : j.percent + '%' }}
+            {{ j.phase === 'done' ? t('netdiskDone') : j.phase === 'error' ? t('netdiskFailed') : j.phase === 'canceled' ? t('netdiskCanceled') : j.percent + '%' }}
           </span>
         </div>
       </section>
@@ -1719,10 +1769,12 @@ function shortTime(s: string): string {
   overflow: auto;
 }
 .nd-jobs-title {
-  margin: 0;
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 0 0 var(--space-2);
   font-size: var(--text-sm);
   color: var(--color-text-muted);
 }
+.nd-jobs-cancel { flex: 0 0 auto; }
 .nd-job {
   display: grid;
   grid-template-columns: 14px minmax(0, 220px) minmax(0, 1fr) 60px;

@@ -155,7 +155,7 @@ async function recordFocus(minutes: number, done: boolean, title: string,
     unwrap(await SaveFocusSession(todoId, title, toRFC3339(startedAt), toRFC3339(endedAt), m, true))
     focusStatsRefresh.value++
   } catch (e) {
-    reportError(e, 'TodoPage', { fallback: t('focusSyncFailed') })
+    reportError(e, 'TodoPage.recordFocus', { fallback: t('focusSyncFailed') })
   }
 }
 // 今日统计只算真正走完的会话（done=true），中途放弃不计入「今天专注 N 次」
@@ -552,6 +552,7 @@ async function setStatus(todo: Todo, status: string) {
     await refresh()
   } catch (e) {
     error.value = getErrorMessage(e)
+    reportError(e, 'TodoPage.setStatus', { fallback: t('todoStatusFailed') })
   }
 }
 
@@ -596,6 +597,7 @@ async function addSubtask(parent: Todo) {
     // 提交失败把标题放回去，别让用户白打一遍（清空是为了防 Enter+blur 双提交）
     newSubTitle.value = title
     error.value = getErrorMessage(e)
+    reportError(e, 'TodoPage.addSubtask', { fallback: t('todoSubtaskFailed') })
   }
 }
 // 输入框失焦：有内容就当 Enter 提交，别让打了半天的标题悄悄消失。
@@ -634,6 +636,7 @@ async function commitRenameSub(st: Todo) {
     await refresh()
   } catch (e) {
     error.value = getErrorMessage(e)
+    reportError(e, 'TodoPage.commitRenameSub', { fallback: t('todoSubtaskFailed') })
   }
 }
 
@@ -653,6 +656,7 @@ async function moveSub(st: Todo, dir: -1 | 1) {
     await refresh()
   } catch (e) {
     error.value = getErrorMessage(e)
+    reportError(e, 'TodoPage.moveSub', { fallback: t('todoSortFailed') })
   }
 }
 
@@ -670,7 +674,10 @@ async function commitSubDue(st: Todo, val: string) {
       st.startTime, st.endTime, st.reminderTime, st.recurrence,
       st.tags as unknown as string, st.status))
     await refresh()
-  } catch (e) { error.value = getErrorMessage(e) }
+  } catch (e) {
+    error.value = getErrorMessage(e)
+    reportError(e, 'TodoPage.commitSubDue', { fallback: t('todoDueFailed') })
+  }
 }
 
 // 看板：顶层待办按状态分组。
@@ -759,6 +766,7 @@ async function moveToStatus(status: string) {
     await refresh()
   } catch (e) {
     error.value = getErrorMessage(e)
+    reportError(e, 'TodoPage.moveToStatus', { fallback: t('todoSortFailed') })
   }
 }
 
@@ -780,6 +788,7 @@ async function setTodoDueDate(id: string, dueDate: string) {
     await refresh()
   } catch (e) {
     error.value = getErrorMessage(e)
+    reportError(e, 'TodoPage.setTodoDueDate', { fallback: t('todoDueFailed') })
   }
 }
 async function dropOnDate(ds: string) {
@@ -926,7 +935,6 @@ let refreshGen = 0
 async function refresh() {
   const gen = ++refreshGen
   loading.value = true
-  error.value = ''
   try {
     const r = unwrap<Todo[]>(await ListTodos()) ?? []
     if (gen !== refreshGen) return
@@ -1030,6 +1038,7 @@ async function createTodo() {
     await refresh()
   } catch (e) {
     formErr.value = getErrorMessage(e)
+    reportError(e, 'TodoPage.createTodo', { fallback: t('todoCreateFailed') })
   }
 }
 
@@ -1074,7 +1083,7 @@ async function quickCreate() {
     activeTag.value = ''
     await refresh()
   } catch (e) {
-    reportError(e, 'TodoPage.quickCreate')
+    reportError(e, 'TodoPage.quickCreate', { fallback: t('todoCreateFailed') })
   } finally {
     quickBusy.value = false
   }
@@ -1190,6 +1199,7 @@ async function saveEdit() {
     await refresh()
   } catch (e) {
     formErr.value = getErrorMessage(e)
+    reportError(e, 'TodoPage.saveEdit', { fallback: t('todoSaveFailed') })
   }
 }
 
@@ -1226,6 +1236,7 @@ async function snooze(todo: Todo, targetDate?: string) {
     await refresh()
   } catch (e) {
     error.value = getErrorMessage(e)
+    reportError(e, 'TodoPage.snooze', { fallback: t('todoSnoozeFailed') })
   }
 }
 
@@ -1247,7 +1258,13 @@ async function applySnoozeDate(todo: Todo) {
 }
 
 async function toggle(todo: Todo) {
-  try { await unwrap(await ToggleTodo(todo.id)); await refresh() } catch (e) { error.value = getErrorMessage(e) }
+  try {
+    await unwrap(await ToggleTodo(todo.id))
+    await refresh()
+  } catch (e) {
+    error.value = getErrorMessage(e)
+    reportError(e, 'TodoPage.toggle', { fallback: t('todoStatusFailed') })
+  }
 }
 
 // 重复待办「完成」的范围选择：点勾选框时先弹菜单，由用户决定这次完成应用到哪些实例。
@@ -1287,6 +1304,7 @@ async function completeRecurring(todo: Todo, scope: EditScope) {
       await refresh()
     } catch (e) {
       error.value = getErrorMessage(e)
+      reportError(e, 'TodoPage.completeRecurring', { fallback: t('todoRecurringFailed') })
     }
     return
   }
@@ -1306,6 +1324,7 @@ async function completeRecurring(todo: Todo, scope: EditScope) {
     }
   } catch (e) {
     error.value = getErrorMessage(e)
+    reportError(e, 'TodoPage.completeRecurring', { fallback: t('todoRecurringFailed') })
     await refresh()
     return
   }
@@ -1319,6 +1338,7 @@ async function completeRecurring(todo: Todo, scope: EditScope) {
     invalidateLinkTargets() // 新拆出的 occurrence 立即可当互链目标
   } catch (e) {
     error.value = getErrorMessage(e)
+    reportError(e, 'TodoPage.completeRecurring', { fallback: t('todoRecurringFailed') })
     // 模板没推进成功就把刚建的本次记录撤掉，别留下一条重复的完成项
     if (created?.id) {
       try { unwrap(await DeleteTodo(created.id)) } catch (e2) { logErr('TodoPage.rollbackOccurrence', e2) }
@@ -1343,11 +1363,17 @@ async function confirmDel() {
   if (!todo) return
   showDelConfirm.value = false
   delTodo.value = null
-  try { await unwrap(await DeleteTodo(todo.id)); await refresh() } catch (e) { error.value = getErrorMessage(e) }
+  try { await unwrap(await DeleteTodo(todo.id)); await refresh() } catch (e) {
+    error.value = getErrorMessage(e)
+    reportError(e, 'TodoPage.confirmDel', { fallback: t('todoDeleteFailed') })
+  }
 }
 async function confirmClear() {
   showClearConfirm.value = false
-  try { await unwrap(await ClearCompletedTodos()); await refresh() } catch (e) { error.value = getErrorMessage(e) }
+  try { await unwrap(await ClearCompletedTodos()); await refresh() } catch (e) {
+    error.value = getErrorMessage(e)
+    reportError(e, 'TodoPage.confirmClear', { fallback: t('todoClearFailed') })
+  }
 }
 
 // 测试提醒
@@ -1358,6 +1384,7 @@ async function testReminder() {
     await unwrap(await SendTestNotification('', ''))
   } catch (e) {
     error.value = getErrorMessage(e)
+    reportError(e, 'TodoPage.testReminder', { fallback: t('todoReminderTestFailed') })
   } finally {
     testing.value = false
   }

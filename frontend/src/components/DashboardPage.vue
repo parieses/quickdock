@@ -1171,18 +1171,29 @@ async function loadRuntimes() {
  * 独立 catch：探测失败只让那一行不出现，不该把「常驻服务」卡整张拖成加载失败。
  */
 async function loadTools() {
-  const [es, ds] = await Promise.allSettled([EnvEverythingStatus(), DSHStatus()])
-  if (es.status === 'fulfilled') {
-    const v = unwrap<{ running?: boolean; enabled?: boolean }>(es.value)
-    fileSearch.value = v ? { running: !!v.running, enabled: !!v.enabled } : null
-  } else {
-    logErr('dashboard.everything', es.reason)
-  }
-  if (ds.status === 'fulfilled') {
-    const v = unwrap<{ running?: boolean; port?: number }>(ds.value)
-    dsh.value = v ? { running: !!v.running, port: v.port || 0 } : null
-  } else {
-    logErr('dashboard.dsh', ds.reason)
+  // Promise.allSettled 只兜住 IPC 抛错；unwrap 对业务码非零仍会抛，必须在更外层再兜一次。
+  // 否则一次失败就让 refreshAll 的 Promise.all 挂掉，整页卡在 loading。
+  try {
+    const [es, ds] = await Promise.allSettled([EnvEverythingStatus(), DSHStatus()])
+    if (es.status === 'fulfilled') {
+      try {
+        const v = unwrap<{ running?: boolean; enabled?: boolean }>(es.value)
+        fileSearch.value = v ? { running: !!v.running, enabled: !!v.enabled } : null
+      } catch (e) { logErr('dashboard.everything', e) }
+    } else {
+      logErr('dashboard.everything', es.reason)
+    }
+    if (ds.status === 'fulfilled') {
+      try {
+        const v = unwrap<{ running?: boolean; port?: number }>(ds.value)
+        dsh.value = v ? { running: !!v.running, port: v.port || 0 } : null
+      } catch (e) { logErr('dashboard.dsh', e) }
+    } else {
+      logErr('dashboard.dsh', ds.reason)
+    }
+  } catch (e) {
+    // 兜底：任何未预料的异常也不能从这里漏到 refreshAll。
+    logErr('dashboard.tools', e)
   }
 }
 
@@ -1638,12 +1649,19 @@ async function refreshAll(silent = false) {
   if (!silent) loading.value = true
   // AI 用量要扫 ai_usage 全表聚合，不进 60 秒轮询；但用户点的是「全部刷新」，
   // 手动那一次得把它带上，否则卡片上的钱数会停在进来时的那个值。
-  await Promise.all([
-    loadTodos(), loadMonitors(), loadRuntimes(), loadTools(), loadPorts(), loadItems(), loadGit(),
-    loadAIConfig(), loadAIUsage(), loadActivity(), loadScripts(),
-  ])
-  loading.value = false
-  lastRefresh.value = new Date()
+  try {
+    await Promise.all([
+      loadTodos(), loadMonitors(), loadRuntimes(), loadTools(), loadPorts(), loadItems(), loadGit(),
+      loadAIConfig(), loadAIUsage(), loadActivity(), loadScripts(),
+    ])
+  } catch (e) {
+    // 兜底：只要有一个 loader 把异常漏出来，Promise.all 就会 reject。
+    // 绝不能让 loading 卡在 true——整页永久转圈比少几张卡片更伤信任。
+    logErr('dashboard.refreshAll', e)
+  } finally {
+    loading.value = false
+    lastRefresh.value = new Date()
+  }
 }
 
 // ---- 交互 ----

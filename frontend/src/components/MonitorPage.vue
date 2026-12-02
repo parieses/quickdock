@@ -14,6 +14,7 @@ import { useI18n } from 'vue-i18n'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
 import { logErr } from '../utils/logger'
+import { reportError } from '../utils/reportError'
 import { escapeHtml } from '../utils/echarts'
 import { matchesTextOrPinyin } from '../utils/pinyin'
 import { useToast } from '../composables/useToast'
@@ -122,7 +123,6 @@ async function batchSetEnabled(enabled: boolean) {
   const ids = [...selectedIds.value]
   if (!ids.length || batchBusy.value) return
   batchBusy.value = true
-  error.value = ''
   const failed: string[] = []
   for (const id of ids) {
     const m = monitors.value.find(x => x.id === id)
@@ -131,7 +131,7 @@ async function batchSetEnabled(enabled: boolean) {
       unwrap(await SetMonitorEnabled(id, enabled))
     } catch (e) {
       failed.push(m.name)
-      error.value = getErrorMessage(e)
+      reportError(e, 'MonitorPage.batchSetEnabled', { silent: true })
     }
   }
   batchBusy.value = false
@@ -152,7 +152,6 @@ async function batchDelete() {
   const ids = [...selectedIds.value]
   if (!ids.length || batchBusy.value) return
   batchBusy.value = true
-  error.value = ''
   const failed: string[] = []
   for (const id of ids) {
     const m = monitors.value.find(x => x.id === id)
@@ -161,7 +160,7 @@ async function batchDelete() {
       expanded.value.delete(id)
     } catch (e) {
       failed.push(m?.name || id)
-      error.value = getErrorMessage(e)
+      reportError(e, 'MonitorPage.batchDelete', { silent: true })
     }
   }
   batchBusy.value = false
@@ -396,7 +395,8 @@ function intervalVal(): number {
 /** 机器人 Webhook 是全局配置，跳设置页去改（本页不重复实现一份表单）。 */
 function openNotifySettings() {
   // 静默 catch 会让按钮看起来「点了没反应」：事件通道未就绪时必须说出来。
-  try { Events.Emit('app:open-settings', 'notify') } catch { toast.error(t('mon_channel_not_ready')) }
+  try { Events.Emit('app:open-settings', 'notify') }
+  catch (e) { reportError(e, 'MonitorPage.openNotifySettings', { message: t('mon_channel_not_ready') }) }
 }
 
 function openCreate() {
@@ -518,13 +518,20 @@ async function save() {
     await refresh()
   } catch (e) {
     formErr.value = getErrorMessage(e)
+    reportError(e, 'MonitorPage.save', { fallback: t('monSaveFailed') })
   } finally {
     saving.value = false
   }
 }
 
 async function toggleEnabled(m: Monitor) {
-  try { await unwrap(await SetMonitorEnabled(m.id, !m.enabled)); await refresh() } catch (e) { error.value = getErrorMessage(e) }
+  try {
+    await unwrap(await SetMonitorEnabled(m.id, !m.enabled))
+    await refresh()
+  } catch (e) {
+    error.value = getErrorMessage(e)
+    reportError(e, 'MonitorPage.toggleEnabled', { fallback: t('monToggleFailed') })
+  }
 }
 
 const checkingId = ref('')
@@ -535,8 +542,14 @@ async function checkNow(m: Monitor) {
     const r = await CheckMonitorNow(m.id)
     // refresh() 开头会清 error，故错误必须在它之后写回，否则被吞掉。
     await refresh()
-    if (r && r.code !== 0) error.value = r.msg
-  } catch (e) { error.value = getErrorMessage(e) } finally { checkingId.value = '' }
+    if (r && r.code !== 0) {
+      error.value = r.msg
+      reportError(new Error(r.msg), 'MonitorPage.checkNow', { fallback: t('monCheckFailed') })
+    }
+  } catch (e) {
+    error.value = getErrorMessage(e)
+    reportError(e, 'MonitorPage.checkNow', { fallback: t('monCheckFailed') })
+  } finally { checkingId.value = '' }
 }
 
 async function remove(m: Monitor) {
@@ -583,7 +596,14 @@ async function confirmDel() {
   if (!m) return
   showDelConfirm.value = false
   delTarget.value = null
-  try { await unwrap(await SoftDeleteMonitor(m.id)); expanded.value.delete(m.id); await refresh() } catch (e) { error.value = getErrorMessage(e) }
+  try {
+    await unwrap(await SoftDeleteMonitor(m.id))
+    expanded.value.delete(m.id)
+    await refresh()
+  } catch (e) {
+    error.value = getErrorMessage(e)
+    reportError(e, 'MonitorPage.confirmDel', { fallback: t('monDeleteFailed') })
+  }
 }
 
 // ---- 视图切换 ----
@@ -593,7 +613,8 @@ const viewMode = ref<'active' | 'status'>('active')
 
 /** 回收站的唯一入口，落到设置的历史页并直接切到回收站分段。 */
 function openRecycleBin() {
-  try { Events.Emit('app:open-settings', 'history:recycle') } catch { toast.error(t('mon_channel_not_ready')) }
+  try { Events.Emit('app:open-settings', 'history:recycle') }
+  catch (e) { reportError(e, 'MonitorPage.openRecycleBin', { message: t('mon_channel_not_ready') }) }
 }
 
 // 视图切换（活动 / 状态）在内容区的 .qd-viewtabs 里，不走 QdTabs —— 它跟的是
@@ -629,7 +650,10 @@ async function toggleMaintenance(m: Monitor) {
     const until = inMaintenance(m) ? 0 : Math.floor(Date.now() / 1000) + 3600
     await unwrap(await SetMonitorMaintenance(m.id, until))
     await refresh()
-  } catch (e) { error.value = getErrorMessage(e) }
+  } catch (e) {
+    error.value = getErrorMessage(e)
+    reportError(e, 'MonitorPage.toggleMaintenance', { fallback: t('monMaintFailed') })
+  }
 }
 
 // ---- 告警静默 ----
@@ -651,7 +675,10 @@ async function toggleMute(m: Monitor) {
     await unwrap(await SetMonitorMute(m.id, until))
     await refresh()
     toast.success(t(until ? 'mon_mute_on_toast' : 'mon_mute_off_toast', { name: m.name }))
-  } catch (e) { error.value = getErrorMessage(e) }
+  } catch (e) {
+    error.value = getErrorMessage(e)
+    reportError(e, 'MonitorPage.toggleMute', { fallback: t('monMuteFailed') })
+  }
 }
 
 // ---- 拖拽排序 ----
@@ -697,6 +724,7 @@ async function onDrop(target: Monitor) {
     await refresh()
   } catch (e) {
     error.value = getErrorMessage(e)
+    reportError(e, 'MonitorPage.onDrop', { fallback: t('monSortFailed') })
     monitors.value = serverOrder // 恢复拖拽前的本地顺序，别把假象留着
     await refresh() // 再拉一次，确保与库里实际顺序一致
   }
@@ -739,7 +767,7 @@ async function loadLogs(id: string) {
     logsFailed.value.delete(id) // 拉取成功，清掉失败态
   } catch (e) {
     // 失败时标记该条：让面板显示「加载失败 + 重试」，不伪装成「暂无检测记录」，也不拖垮整页。
-    logErr('monitor.loadLogs', e)
+    reportError(e, 'MonitorPage.loadLogs', { fallback: t('loadFailed') })
     logsFailed.value.add(id)
   }
 }
@@ -850,7 +878,14 @@ async function toggleExpand(m: Monitor) {
 }
 
 async function clearLogs(m: Monitor) {
-  try { await unwrap(await ClearMonitorLogs(m.id)); logsMap.value[m.id] = []; logsFailed.value.delete(m.id) } catch (e) { error.value = getErrorMessage(e) }
+  try {
+    await unwrap(await ClearMonitorLogs(m.id))
+    logsMap.value[m.id] = []
+    logsFailed.value.delete(m.id)
+  } catch (e) {
+    error.value = getErrorMessage(e)
+    reportError(e, 'MonitorPage.clearLogs', { fallback: t('monClearLogsFailed') })
+  }
 }
 
 // ---- 导出 CSV ----
@@ -876,6 +911,7 @@ async function exportCsv(m: Monitor) {
     downloadBlob('monitor-' + m.name.replace(/[\\/:*?"<>|]/g, '_') + '-' + new Date().toISOString().slice(0, 10) + '.csv', blob)
   } catch (e) {
     error.value = getErrorMessage(e)
+    reportError(e, 'MonitorPage.exportCsv', { fallback: t('monExportFailed') })
   }
 }
 
@@ -1750,6 +1786,8 @@ onUnmounted(() => {
 .sum-item.down .sum-num { color: var(--color-danger-ink); }
 
 .mon-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--page-gutter) var(--space-6); }
+/* 空态 flex:1 撑高后，其余行是 flex 子项，默认 shrink:1 会把长列表压扁。 */
+.mon-list > * { flex-shrink: 0; }
 
 /* ---- 分组筛选与分组头 ---- */
 .group-filter { display: flex; gap: var(--space-2); flex-wrap: wrap; margin: 0 var(--page-gutter) 10px; flex-shrink: 0; }

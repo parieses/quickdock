@@ -1538,54 +1538,45 @@ onUnmounted(() => {
               <button class="qd-icon-btn" :title="t('dlClearSelection')" @click="clearSelection"><X :size="14" /></button>
             </div>
 
-            <!-- 空态卡同时是投放区：id + data-file-drop-target 是 Wails
-                 WindowFilesDropped 的投递目标（种子 / Metalink 的真实路径只能由宿主给）。 -->
+            <!-- 空态同时是投放区：id + data-file-drop-target 是 Wails
+                 WindowFilesDropped 的投递目标（种子 / Metalink 的真实路径只能由宿主给）。
+                 排版复用全局 .qd-empty（图标 + 标题 + 说明 + 按钮），和其它页的
+                 空态保持同一种裸风格；这里只留拖拽区专属的虚线框与命中高亮。 -->
             <div
               v-if="!visible.length"
-              id="dl-drop-target" data-file-drop-target class="qd-card dl-empty dl-drop"
+              id="dl-drop-target" data-file-drop-target class="qd-empty dl-empty dl-drop"
               :class="{ 'is-drop': !tasks.length && status.running, 'is-over': dragOver }"
               @dragover="onDropDragOver" @dragenter="onDropDragOver"
               @dragleave="onDropDragLeave" @drop.prevent="onDropText"
             >
               <!-- ① 有任务，只是被筛选/搜索滤掉了 -->
               <template v-if="tasks.length">
-                <div class="dl-empty-icon"><Search :size="20" /></div>
-                <p>{{ t('dlEmptyFiltered') }}</p>
-                <span>{{ t('dlEmptyFilteredHint') }}</span>
+                <div class="qd-empty-icon"><Search :size="20" /></div>
+                <p class="qd-empty-title">{{ t('dlEmptyFiltered') }}</p>
+                <p class="qd-empty-hint">{{ t('dlEmptyFilteredHint') }}</p>
               </template>
 
               <!-- ② 引擎没跑：先启动。这时候教用户「点新建下载」是指向一个按不了的按钮 -->
               <template v-else-if="!status.running">
-                <div class="dl-empty-icon is-off"><Power :size="20" /></div>
-                <p>{{ t('dlEmptyOff') }}</p>
-                <span>{{ t('dlEmptyOffHint') }}</span>
-                <button class="qd-btn qd-btn-primary qd-btn-sm" :disabled="busy" @click="enable">
+                <div class="qd-empty-icon is-off"><Power :size="20" /></div>
+                <p class="qd-empty-title">{{ t('dlEmptyOff') }}</p>
+                <p class="qd-empty-hint">{{ t('dlEmptyOffHint') }}</p>
+                <button class="qd-empty-cta" :disabled="busy" @click="enable">
                   <Power :size="14" />{{ busy ? t('dlEnabling') : t('dlStartEngine') }}
                 </button>
               </template>
 
               <!-- ③ 在跑但一条任务都没有：拖拽引导 + 两个开箱即用的入口 -->
               <template v-else>
-                <svg class="dl-art" viewBox="0 0 96 96" aria-hidden="true">
-                  <defs>
-                    <linearGradient id="dl-art-grad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stop-color="var(--color-accent)" stop-opacity="1" />
-                      <stop offset="100%" stop-color="var(--color-accent)" stop-opacity=".45" />
-                    </linearGradient>
-                  </defs>
-                  <circle cx="48" cy="44" r="34" class="dl-art-halo" />
-                  <path d="M48 20v30" class="dl-art-arrow" stroke="url(#dl-art-grad)" />
-                  <path d="M37 42l11 11 11-11" class="dl-art-arrow" stroke="url(#dl-art-grad)" />
-                  <path d="M26 62v6a6 6 0 0 0 6 6h32a6 6 0 0 0 6-6v-6" class="dl-art-tray" />
-                </svg>
-                <p class="dl-drop-title">{{ t('dlEmptyDropTitle') }}</p>
-                <span>{{ t('dlEmptyHint') }}</span>
-                <div class="dl-empty-acts">
-                  <button class="dl-pill" @click="pasteToAdd"><ClipboardPaste :size="13" />{{ t('dlPaste') }}</button>
-                  <button class="dl-pill" @click="openTorrentPicker"><FileArchive :size="13" />{{ t('dlPickTorrent') }}</button>
+                <div class="qd-empty-icon"><Download :size="20" /></div>
+                <p class="qd-empty-title">{{ t('dlEmptyDropTitle') }}</p>
+                <p class="qd-empty-hint">{{ t('dlEmptyHint') }}</p>
+                <div class="qd-empty-actions">
+                  <button class="qd-btn qd-btn-sm" @click="pasteToAdd"><ClipboardPaste :size="13" />{{ t('dlPaste') }}</button>
+                  <button class="qd-btn qd-btn-sm" @click="openTorrentPicker"><FileArchive :size="13" />{{ t('dlPickTorrent') }}</button>
                   <!-- 三个入口做的是同一件事（往列表里加任务），不该有一个特别强调；
                        这一屏的实心蓝是页头的「新建下载」，这里三个一律中性。 -->
-                  <button class="dl-pill" @click="openAdd"><Plus :size="13" />{{ t('dlAddTitle') }}</button>
+                  <button class="qd-btn qd-btn-sm" @click="openAdd"><Plus :size="13" />{{ t('dlAddTitle') }}</button>
                 </div>
               </template>
             </div>
@@ -2404,6 +2395,10 @@ onUnmounted(() => {
 .dl-license { margin: var(--space-4) 0 0; font-size: var(--text-caption); line-height: 1.6; color: var(--color-text-caption); }
 
 .dl-workspace { display: flex; align-items: flex-start; gap: var(--space-4); }
+/* 空态时 .dl-main 是 workspace 唯一渲染的分支（侧栏随选中任务消失），
+   要把 workspace 拉满剩余高度、main 跟着拉伸，.dl-empty 的 flex:1 才有
+   空间撑开并居中。:has() 只在空态这条链上生效，不动有任务时的贴顶布局。 */
+.dl-page-body:has(.dl-empty) .dl-workspace { flex: 1; min-height: 0; align-items: stretch; }
 .dl-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-3); }
 
 .dl-toolbar {
@@ -2424,11 +2419,15 @@ onUnmounted(() => {
   font-size: var(--text-xs); color: var(--color-accent-ink);
 }
 
-/* 空态卡：一条任务都没有时它是整页唯一主体。虚线框 + 悬停淡光晕表示
-   「可以往这里扔东西」；有任务只是被筛掉时退回普通实线卡片，不暗示拖拽。 */
+/* 空态排版走全局 .qd-empty（图标 + 标题 + 说明 + 按钮），和其它页裸空态一致。
+   没任务时 .dl-main 里的 tabs / 工具栏 / 批量条全隐藏，只剩它一个子元素，
+   所以可以 flex:1 撑满剩余高度，靠 .qd-empty 的 justify-content:center
+   把整块内容落到垂直中央；有任务只是被筛掉时会加回工具栏，那时不居中，
+   仍贴着工具栏下方（basis:auto + shrink:0 保证不被压扁）。
+   虚线框 + 悬停淡光晕是投放区专属，表示「可以往这里扔东西」。 */
 .dl-empty {
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: var(--space-3); min-height: 220px; padding: var(--space-8); text-align: center;
+  flex: 1 0 auto;
+  min-height: 260px;
   transition: border-color var(--transition-fast), background var(--transition-fast), box-shadow var(--transition-fast);
 }
 .dl-empty.is-drop {
@@ -2441,35 +2440,10 @@ onUnmounted(() => {
   background: var(--color-accent-bg);
   box-shadow: inset 0 0 0 1px var(--color-accent-border-strong), 0 0 26px -12px var(--color-accent);
 }
-.dl-empty-icon { color: var(--color-text-muted); }
-.dl-empty-icon.is-off { color: var(--color-danger-ink); }
-.dl-empty p { margin: 0; font-size: var(--text-md); color: var(--color-text-secondary); }
-.dl-empty span { max-width: 40em; font-size: var(--text-caption); line-height: 1.7; color: var(--color-text-caption); }
-.dl-empty .dl-drop-title { font-size: var(--text-lg); font-weight: 600; color: var(--color-text-primary); }
-
-/* 拖拽区插画：托盘 + 蓝色渐变箭头 + 背后一圈淡光，箭头缓慢上下浮动 */
-.dl-art { width: 88px; height: 88px; margin-bottom: var(--space-1); }
-.dl-art-halo { fill: var(--color-accent-bg); }
-.dl-art-arrow {
-  fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round;
-  animation: dl-art-bob 2.6s ease-in-out infinite;
-}
-.dl-art-tray { fill: none; stroke: var(--color-accent); stroke-width: 2.5; stroke-linecap: round; opacity: 0.75; }
-@keyframes dl-art-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(3px); } }
-
-.dl-empty-acts { display: flex; align-items: center; justify-content: center; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-2); }
-.dl-pill {
-  display: inline-flex; align-items: center; gap: var(--space-2);
-  height: 28px; padding: 0 var(--space-4); cursor: pointer;
-  font-family: inherit; font-size: var(--text-xs); color: var(--color-text-secondary);
-  background: var(--color-bg-tertiary); border: 1px solid var(--color-border);
-  border-radius: var(--radius-full);
-  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
-}
-.dl-pill:hover { background: var(--color-bg-hover); color: var(--color-text-primary); border-color: var(--color-border-light); }
+.dl-empty .qd-empty-icon.is-off { color: var(--color-danger-ink); }
 
 @media (prefers-reduced-motion: reduce) {
-  .dl-art-arrow, .dl-engine.is-stopped .dl-dot { animation: none; }
+  .dl-engine.is-stopped .dl-dot { animation: none; }
 }
 
 /* 渐进渲染哨兵：不可见块，只给 IntersectionObserver 提供观测点 */
