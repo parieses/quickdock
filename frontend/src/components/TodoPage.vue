@@ -28,6 +28,7 @@ import { invalidateLinkTargets } from '../constants/linkEvents'
 import {
   Plus, Check, Trash2, Pencil, ChevronLeft, ChevronRight, CalendarDays, Bell, Clock, BellRing,
   RefreshCw, ListTree, Timer, X, ChevronUp, ChevronDown, History, BarChart3, MoreHorizontal,
+  Loader2,
 } from '@lucide/vue'
 
 import { reportError } from '../utils/reportError'
@@ -1638,8 +1639,11 @@ onUnmounted(() => {
 
           <!-- 列表 -->
           <div class="todo-list">
-            <div v-if="selectedTodos.length === 0" class="todo-empty">
-              <template v-if="searching">
+            <div v-if="selectedTodos.length === 0 && !error" class="todo-empty">
+              <template v-if="loading">
+                <Loader2 :size="18" class="spin" />
+              </template>
+              <template v-else-if="searching">
                 <div class="empty-hero">
                   <CalendarDays :size="20" class="empty-icon" />
                   <p>{{ t('noMatchItems') }}</p>
@@ -2172,6 +2176,9 @@ onUnmounted(() => {
 }
 /* 错误文案独占剩余宽度：重试按钮固定在行尾，长错误信息也不会把它挤走 */
 .todo-error-text { flex: 1; min-width: 0; }
+/* 首帧拉取：空态里就地转圈，别让「今天没有待办」冒充加载完成 */
+.spin { animation: todo-spin 900ms linear infinite; }
+@keyframes todo-spin { to { transform: rotate(360deg); } }
 
 .todo-body { display: flex; gap: var(--space-6); flex: 1; min-height: 0; padding: 14px var(--space-7) var(--space-6); }
 

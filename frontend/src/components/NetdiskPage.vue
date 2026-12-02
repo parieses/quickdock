@@ -125,6 +125,8 @@ const entries = ref<Entry[]>([])
 /** 当前目录（相对 WebDAV 根，"/" 表示根）。 */
 const dir = ref('/')
 const loading = ref(false)
+/** 列目录失败：与「空文件夹」是两回事，必须就地给出重试入口 */
+const listError = ref('')
 const busy = ref('') // install | start | restart | ''
 const testing = ref(false) // 测试连接独立标志：网关卡住时不影响安装/重启按钮
 // 首屏状态探测失败：此时 gw 还是 null，模板没有可用分支，必须显式给出重试
@@ -241,6 +243,7 @@ let listSeq = 0
 async function loadDir(path: string) {
   const seq = ++listSeq
   loading.value = true
+  listError.value = ''
   try {
     const list = unwrap<Entry[]>(await NetdiskListDir(path)) ?? []
     if (seq !== listSeq) return
@@ -253,6 +256,7 @@ async function loadDir(path: string) {
     selected.value = []
   } catch (e) {
     if (seq !== listSeq) return
+    listError.value = getErrorMessage(e)
     reportError(e, 'NetdiskPage.loadDir')
   } finally {
     if (seq === listSeq) loading.value = false
@@ -1130,7 +1134,11 @@ function shortTime(s: string): string {
           </button>
           <span class="nd-col-act">{{ t('netdiskActions') }}</span>
         </div>
-        <div v-if="loading" class="nd-tip">{{ t('netdiskLoading') }}</div>
+        <div v-if="listError && !searchMode" class="nd-tip nd-list-error">
+          <span>{{ listError }}</span>
+          <button class="qd-btn qd-btn-sm" :disabled="loading" @click="loadDir(dir)">{{ t('retry') }}</button>
+        </div>
+        <div v-else-if="loading" class="nd-tip">{{ t('netdiskLoading') }}</div>
         <div v-else-if="!displayEntries.length" class="nd-tip">
           {{ keyword.trim() ? t('netdiskSearchEmpty', { kw: keyword }) : t('netdiskEmptyDir') }}
         </div>
@@ -1690,6 +1698,10 @@ function shortTime(s: string): string {
   text-align: center;
   color: var(--color-text-muted);
   font-size: var(--text-md);
+}
+.nd-list-error {
+  display: flex; align-items: center; justify-content: center; gap: var(--space-3);
+  color: var(--color-danger-ink);
 }
 
 .nd-jobs {

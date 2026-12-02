@@ -1849,7 +1849,7 @@ onActivated(() => {
                 @toggle-select="toggleSelect"
               />
             </div>
-            <div v-if="loadFailed && !loading" class="tree-empty tree-error">
+            <div v-if="loadFailed && !loading && !tree.length" class="tree-empty tree-error">
               <span>{{ t('notesLoadFailed') }}</span>
               <button type="button" class="tree-retry" @click="load()">{{ t('retry') }}</button>
             </div>

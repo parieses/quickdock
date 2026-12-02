@@ -60,7 +60,7 @@ import {
   ChevronDown, ChevronUp, CheckCircle2, XCircle, Radio, Download, Power, Wrench,
   Bell as BellIcon, BellOff, Network, Cpu, TerminalSquare, Save,
   // 汇总卡的延迟趋势箭头：向上=变慢（告警色）、向下=变快、持平用一条短横线
-  TrendingUp, TrendingDown, Minus, Ellipsis, AlertTriangle, History,
+  TrendingUp, TrendingDown, Minus, Ellipsis, AlertTriangle, History, Loader2,
 } from '@lucide/vue'
 
 import { writeStored } from '../utils/storage'
@@ -1150,7 +1150,10 @@ onUnmounted(() => {
       </div>
     </PageHeader>
 
-    <div v-if="error" class="mon-error">{{ error }}</div>
+    <div v-if="error" class="mon-error">
+      <span>{{ error }}</span>
+      <button class="qd-btn qd-btn-sm" :disabled="loading" @click="refresh()">{{ t('retry') }}</button>
+    </div>
 
     <!-- 汇总条：三个视图共用，状态页不许把统计顶掉，否则切 tab 时上方数字会整块消失。
          排版统一为「小标签在上、读数在下」：数字与单位贴同一基线，
@@ -1247,7 +1250,8 @@ onUnmounted(() => {
 
     <!-- 列表（活动监控） -->
     <div v-else-if="viewMode === 'active'" class="mon-list">
-      <div v-if="!loading && monitors.length === 0" class="mon-empty">
+      <div v-if="loading && !monitors.length" class="mon-empty"><Loader2 :size="18" class="spin" /></div>
+      <div v-else-if="!loading && monitors.length === 0" class="mon-empty">
         <Radio :size="20" class="empty-icon" />
         <p>{{ t('mon_empty') }}</p>
         <p class="empty-hint">{{ t('mon_empty_hint') }}</p>
@@ -1694,10 +1698,15 @@ onUnmounted(() => {
 .refresh-select option { background: var(--color-popover-bg); color: var(--color-text-primary); }
 
 .mon-error {
+  display: flex; align-items: center; gap: var(--space-3);
   margin: var(--space-5) var(--space-7) 0; padding: var(--space-4) var(--space-5); font-size: var(--text-sm);
   color: var(--color-danger-ink); background: var(--color-danger-bg);
   border: 1px solid var(--color-danger-border); border-radius: var(--radius-md); flex-shrink: 0;
 }
+.mon-error span { flex: 1; min-width: 0; }
+/* 首帧拉取：空态里就地转圈，别让空态文案冒充加载完成 */
+.spin { animation: mon-spin 900ms linear infinite; }
+@keyframes mon-spin { to { transform: rotate(360deg); } }
 
 .mon-summary {
   display: flex; gap: var(--space-3); margin: 14px var(--space-7) var(--space-5); flex-shrink: 0;
