@@ -20,7 +20,6 @@ import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
 import { logErr } from '../utils/logger'
 import { useCredentialQueue, type CredentialSummary } from '../composables/useCredential'
-import { useFocusTrap } from '../utils/focusTrap'
 import { GeneratePassword, MatchCredentials, RevealCredential, SaveCredential } from '../../bindings/quickdock/services/credentials/credentialsservice'
 
 const { t } = useI18n()
@@ -39,7 +38,6 @@ const errText = ref('')
 const panelRef = ref<HTMLElement | null>(null)
 const usernameRef = ref<HTMLInputElement | null>(null)
 const secretRef = ref<HTMLInputElement | null>(null)
-const { onKeydown: onKeydownTrap } = useFocusTrap(computed(() => !!current.value), panelRef)
 
 /** 推荐列表只在「允许从库里选」时加载。 */
 const allowPick = computed(() => current.value?.req.allowPick !== false)
@@ -206,7 +204,6 @@ function onKeydown(e: KeyboardEvent) {
     cancel()
     return
   }
-  onKeydownTrap(e)
 }
 </script>
 
@@ -215,7 +212,7 @@ function onKeydown(e: KeyboardEvent) {
     <Transition name="cred">
       <div
         v-if="current"
-        class="cred-overlay"
+        v-dialog class="cred-overlay"
         @mousedown.self="cancel"
         @keydown.stop="onKeydown"
       >

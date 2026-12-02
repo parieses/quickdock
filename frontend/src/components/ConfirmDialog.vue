@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { ref, toRef, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertTriangle } from '@lucide/vue'
-import { useFocusTrap } from '../utils/focusTrap'
 
 const { t } = useI18n()
 
@@ -22,7 +21,6 @@ const emit = defineEmits<{
 }>()
 
 const panelRef = ref<HTMLElement | null>(null)
-const { onKeydown: onKeydownTrap } = useFocusTrap(toRef(props, 'visible'), panelRef)
 
 // 勾选框每次打开都回到未勾选：危险操作的默认项必须是最保守的那个，
 // 上一次的选择不该被记住。
@@ -31,7 +29,6 @@ watch(() => props.visible, (v) => { if (v) checked.value = false })
 
 function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') { emit('cancel'); return }
-  onKeydownTrap(e)
 }
 
 /** 确认时把勾选态完整交回（true/false 都发），父组件不需要自己维护默认值。 */
@@ -44,7 +41,7 @@ function onConfirm() {
 <template>
   <Teleport to="body">
     <Transition name="dialog">
-      <div v-if="visible" class="confirm-overlay" @mousedown.self="emit('cancel')" @keydown="onKeydown">
+      <div v-if="visible" v-dialog class="confirm-overlay" @mousedown.self="emit('cancel')" @keydown="onKeydown">
         <div ref="panelRef" class="confirm-panel" @mousedown.stop>
           <div class="confirm-icon">
             <AlertTriangle :size="24" />

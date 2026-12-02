@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { logErr } from '../utils/logger'
-import { ref, watch, computed, toRef, inject, nextTick } from 'vue';
+import { ref, watch, computed, inject, nextTick } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useWorkspaceStore } from '../stores/workspace'
-import { useFocusTrap } from '../utils/focusTrap'
 import { unwrap } from '../utils/api'
 import { EnvList, EnvSetActive, EnvProjectVersions } from '../../bindings/quickdock/services/env/environmentservice'
 // 「应用」类型的目标值复用应用选择器：手输自定义路径 / 浏览文件 / 系统扫描的已装应用
@@ -47,7 +46,6 @@ const collectionId = ref('');
 const noSearch = ref(false);
 const nameError = ref(false);
 const panelRef = ref<HTMLElement | null>(null)
-const { onKeydown: onKeydownTrap } = useFocusTrap(toRef(props, 'visible'), panelRef)
 
 // 可移动的目标集合 = 当前场景下的集合（跨场景移动会改变归属场景，语义上不属于"整理"，
 // 留给拖拽；这里只做同场景内的重新归类）
@@ -312,14 +310,13 @@ function handleCancel() {
 
 function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') { handleCancel(); return }
-  onKeydownTrap(e)
 }
 </script>
 
 <template>
   <Teleport to="body">
     <Transition name="dialog">
-      <div v-if="visible" class="editor-overlay" @mousedown.self="handleCancel" @keydown="onKeydown">
+      <div v-if="visible" v-dialog class="editor-overlay" @mousedown.self="handleCancel" @keydown="onKeydown">
         <div ref="panelRef" class="editor-panel" @mousedown.stop>
           <div class="editor-header">
             <span class="editor-title">{{ item ? t('itemEditorTitle') : t('itemEditorNewTitle') }}</span>

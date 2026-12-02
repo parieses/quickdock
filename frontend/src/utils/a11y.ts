@@ -11,9 +11,10 @@ import type { App, Directive } from 'vue'
  * / `.ai-modal-overlay` / `.tool-modal-overlay` 这一批已经全部迁到 QdModal（自己带 v-dialog），
  * 白名单里对应条目随之删除 —— 留着只会让新写的同名遮罩悄悄绕过 v-dialog 又拿到一份陷阱。
  *
- * 与 `useFocusTrap` 的关系：另有一批组件（SshHostDialog / ItemEditor / SettingsModal 等）
- * 自己接了焦点陷阱、自己处理 Esc，本文件的白名单**刻意不含**它们的遮罩类名
- * （.confirm-overlay 等），避免双重陷阱。走 QdModal 的组件不要再接 useFocusTrap。
+ * 焦点管理已收敛到这里：SshHostDialog / ItemEditor / SettingsModal 等原先各自接
+ * useFocusTrap / useDialogFocus 的组件，现已统一走 v-dialog —— 首焦点跳过右上角
+ * 关闭按钮的行为也并入了本文件（见 CLOSE_BUTTON）。不要再在新弹窗里接 composable，
+ * 双重陷阱会让 Tab 跳两次、焦点归还两次。
  *
  * Esc 用「延后一帧兜底」而不是抢注册：项目已有 20+ 处组件级 / 页面级 Esc 链
  * （CommandPalette / GitPage / DownloadPage / AIPage …），再加一层同步 Esc 会导致
@@ -46,6 +47,13 @@ const FORM_FOCUSABLE = [
   '[contenteditable]:not([contenteditable="false"])',
 ].join(',')
 
+/** 右上角关闭按钮：只影响「打开时的初始焦点」，Tab 循环里依然可达。
+ *  从 focusTrap.ts 并入：SSH / 设置类弹窗的键盘用户预期光标先落在要填的东西上。 */
+const CLOSE_BUTTON = [
+  '.dialog-close', '.editor-close', '.close-btn', '.md-icon', '.hd-x',
+  '.fd-x', '.batch-x', '.fp-x', '.qex-x', '.th-x',
+].join(',')
+
 function focusable(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
     (el) => el.getClientRects().length > 0,
@@ -75,7 +83,9 @@ function attachDialog(el: HTMLElement) {
     const form = Array.from(el.querySelectorAll<HTMLElement>(FORM_FOCUSABLE)).filter(
       (n) => n.getClientRects().length > 0,
     )
-    const target = form[0] ?? list[0]
+    // 没有表单控件时，首焦点跳过右上角关闭按钮，落在弹窗主体第一个可交互元素。
+    // Tab 循环仍用完整的 list —— 关闭按钮对键盘用户照样可达。
+    const target = form[0] ?? list.find((n) => !n.closest(CLOSE_BUTTON)) ?? list[0]
     if (target) target.focus()
     else {
       el.setAttribute('tabindex', '-1')
@@ -151,6 +161,11 @@ const DIALOG_SELECTOR = [
   '.gen-overlay',
   '.prompt-dialog-overlay',
   '.note-editor-mask',
+  // 以下 15 个原先各自接 useFocusTrap / useDialogFocus，已收敛到 v-dialog。
+  '.confirm-overlay', '.dialog-overlay', '.cred-overlay', '.editor-overlay',
+  '.md-overlay', '.settings-overlay', '.batch-overlay', '.fp-overlay',
+  '.fd-overlay', '.hd-overlay', '.qex-overlay', '.th-overlay',
+  '.ctx-dialog', '.sstat-dialog', '.trace-drawer',
 ].join(',')
 
 /** 给可点击但没有键盘语义的元素补 tabindex / role / Enter+Space 触发 click。 */

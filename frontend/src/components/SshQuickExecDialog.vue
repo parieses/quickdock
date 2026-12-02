@@ -21,7 +21,7 @@
  * 提供取消通道，画一个停止按钮只会让用户以为按了就真的停了。超时由
  * 后端兜底，界面如实显示「执行中」。
  */
-import { computed, onBeforeUnmount, ref, toRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertTriangle, Check, Copy, LoaderCircle, Play, ShieldAlert, SquareTerminal, X } from '@lucide/vue'
 import {
@@ -39,7 +39,6 @@ import { getErrorMessage } from '../utils/error'
 import { copyToClipboard } from '../utils/clipboard'
 import { logErr } from '../utils/logger'
 import { useToast } from '../composables/useToast'
-import { useFocusTrap } from '../utils/focusTrap'
 import {
   sshEnvClass,
   sshEnvKey,
@@ -64,7 +63,6 @@ const { error: toastError, confirm: toastConfirm } = useToast()
 
 const panelRef = ref<HTMLElement | null>(null)
 const cmdRef = ref<HTMLTextAreaElement | null>(null)
-const { onKeydown: onKeydownTrap } = useFocusTrap(toRef(props, 'visible'), panelRef)
 
 /** 执行结果。字段名与后端 ExecResult 的 json tag 完全一致（见 utils/ssh）。 */
 const command = ref('')
@@ -337,7 +335,6 @@ function onKeydown(e: KeyboardEvent) {
     requestClose()
     return
   }
-  onKeydownTrap(e)
 }
 
 /** 命令框里 Ctrl/Cmd+Enter 直接执行，省一次挪鼠标。 */
@@ -384,7 +381,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body">
     <Transition name="qex">
-      <div v-if="visible" class="qex-overlay" @mousedown.self="requestClose" @keydown="onKeydown">
+      <div v-if="visible" v-dialog class="qex-overlay" @mousedown.self="requestClose" @keydown="onKeydown">
         <div ref="panelRef" class="qex-panel" role="dialog" aria-modal="true">
           <header class="qex-head">
             <SquareTerminal :size="15" class="qex-head-icon" />

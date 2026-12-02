@@ -11,14 +11,13 @@
  * 服务端只信任「本次握手真实观察到」的指纹，页面拿到的就是那个值，
  * 交给本组件闭环处理，父组件不需要再拼参数、也不会传错。
  */
-import { computed, ref, toRef, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Check, Copy, ShieldAlert, ShieldQuestion, X } from '@lucide/vue'
 import { TrustFingerprint } from '../../bindings/quickdock/services/sshx/sshservice'
 import { CopyText } from '../../bindings/quickdock/services/clipboard/clipboardservice'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
-import { useFocusTrap } from '../utils/focusTrap'
 import { sshHostKeyFile } from '../utils/ssh'
 
 const { t } = useI18n()
@@ -47,7 +46,6 @@ const emit = defineEmits<{
 }>()
 
 const panelRef = ref<HTMLElement | null>(null)
-const { onKeydown: onKeydownTrap } = useFocusTrap(toRef(props, 'visible'), panelRef)
 
 const busy = ref(false)
 const errMsg = ref('')
@@ -102,14 +100,13 @@ function onKeydown(e: KeyboardEvent) {
     emit('cancel')
     return
   }
-  onKeydownTrap(e)
 }
 </script>
 
 <template>
   <Teleport to="body">
     <Transition name="fp">
-      <div v-if="visible" class="fp-overlay" @keydown="onKeydown">
+      <div v-if="visible" v-dialog class="fp-overlay" @keydown="onKeydown">
         <div ref="panelRef" class="fp-panel" :class="{ 'fp-panel--danger': isChanged }" role="dialog">
           <header class="fp-head">
             <span class="fp-badge">

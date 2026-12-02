@@ -11,14 +11,13 @@
  * 无脚本 / 无同源 / 无导航，远程图片默认剥掉、由用户主动勾选才加载。
  * 纯文本与原始源码仍作为兜底 Tab，经 {{ }} 转义显示。
  */
-import { ref, computed, toRef, watch, onUnmounted } from 'vue'
+import { ref, computed, watch, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { X, Copy, Check } from '@lucide/vue'
 import { GetMessage } from '../../bindings/quickdock/services/mailbox/mailboxservice'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
 import { copyToClipboard } from '../utils/clipboard'
-import { useFocusTrap } from '../utils/focusTrap'
 import { buildMailDocument, mailHtmlToText } from '../utils/mailHtml'
 
 // 返回值经 ApiResult.Data 传回，绑定生成器不会产出具名接口，本地声明与
@@ -41,7 +40,6 @@ const emit = defineEmits<{ (e: 'close'): void }>()
 const { t, locale } = useI18n()
 
 const panelRef = ref<HTMLElement | null>(null)
-const { onKeydown: onKeydownTrap } = useFocusTrap(toRef(props, 'visible'), panelRef)
 
 const detail = ref<MailDetail | null>(null)
 const loading = ref(false)
@@ -124,7 +122,6 @@ async function copyAll() {
 
 function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') { emit('close'); return }
-  onKeydownTrap(e)
 }
 
 onUnmounted(() => { if (copyTimer) clearTimeout(copyTimer) })
@@ -133,7 +130,7 @@ onUnmounted(() => { if (copyTimer) clearTimeout(copyTimer) })
 <template>
   <Teleport to="body">
     <Transition name="dialog">
-      <div v-if="visible" class="md-overlay" @mousedown.self="emit('close')" @keydown="onKeydown">
+      <div v-if="visible" v-dialog class="md-overlay" @mousedown.self="emit('close')" @keydown="onKeydown">
         <div ref="panelRef" class="md-panel" @mousedown.stop>
           <header class="md-head">
             <span class="md-title">{{ t('mailDetailTitle') }}</span>

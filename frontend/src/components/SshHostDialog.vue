@@ -10,7 +10,7 @@
  *     不该被迫先存一台连不上的机器再回头改（后端 TestHostInput 接受未落库的表单值）。
  *     但也不会偷偷保存——测试通过与否都不改动已存配置，用户点「取消」时一切照旧。
  */
-import { computed, reactive, ref, toRef, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronDown, ChevronRight, Eye, EyeOff, KeyRound, Loader2, X } from '@lucide/vue'
 import { ListHosts, SaveHost, TestHostInput } from '../../bindings/quickdock/services/sshx/sshservice'
@@ -22,7 +22,6 @@ import { MatchCredentials, RevealCredential } from '../../bindings/quickdock/ser
 import { apiErrorCode, apiErrorData, unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
 import { logErr } from '../utils/logger'
-import { useFocusTrap } from '../utils/focusTrap'
 import { useToast } from '../composables/useToast'
 import {
   SSH_ERR,
@@ -132,7 +131,6 @@ const authTabs = computed(() => [
   { id: 'key' as const, label: t('sshAuthKey') },
 ])
 const panelRef = ref<HTMLElement | null>(null)
-const { onKeydown: onKeydownTrap } = useFocusTrap(toRef(props, 'visible'), panelRef)
 
 const saving = ref(false)
 const testing = ref(false)
@@ -470,14 +468,13 @@ function onKeydown(e: KeyboardEvent) {
     emit('cancel')
     return
   }
-  onKeydownTrap(e)
 }
 </script>
 
 <template>
   <Teleport to="body">
     <Transition name="hd">
-      <div v-if="visible" class="hd-overlay" @mousedown.self="emit('cancel')" @keydown="onKeydown">
+      <div v-if="visible" v-dialog class="hd-overlay" @mousedown.self="emit('cancel')" @keydown="onKeydown">
         <div ref="panelRef" class="hd-panel" role="dialog" @mousedown.stop>
           <header class="hd-head">
             <span class="hd-title">{{ isEdit ? t('sshEditHost') : t('sshNewHost') }}</span>

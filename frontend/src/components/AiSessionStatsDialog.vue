@@ -11,7 +11,6 @@ import { X } from '@lucide/vue'
 import { AISessionStats } from '../../bindings/quickdock/services/ai/aiservice'
 import { unwrap } from '../utils/api'
 import { logErr } from '../utils/logger'
-import { useDialogFocus } from '../composables/useDialogFocus'
 
 type Tab = 'session' | 'tokens'
 
@@ -126,10 +125,9 @@ const dialogTitle = computed(() => {
   return t('aiSStatTitle')
 })
 
-// 焦点管理交给 useDialogFocus：打开时移进去、Tab 圈在框内、关闭归还。
+// 焦点管理由根元素的 v-dialog 指令负责：打开时移进去、Tab 圈在框内、关闭归还。
 // 之前只有 Esc 与遮罩，Tab 能跑到弹框背后的页面（与 AiContextDialog 同口径）。
 const dialogEl = ref<HTMLElement | null>(null)
-useDialogFocus(() => props.open, dialogEl)
 
 function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape' && props.open) { e.stopPropagation(); close() }
@@ -146,7 +144,7 @@ onBeforeUnmount(() => window.document.removeEventListener('keydown', onKeydown, 
   <Teleport to="body">
     <template v-if="props.open">
       <div class="sstat-backdrop" @click="close" />
-      <section ref="dialogEl" class="sstat-dialog" role="dialog" aria-modal="true" tabindex="-1" :aria-label="dialogTitle">
+      <section ref="dialogEl" v-dialog class="sstat-dialog" role="dialog" aria-modal="true" tabindex="-1" :aria-label="dialogTitle">
         <header class="sstat-head">
           <span class="sstat-title">{{ dialogTitle }}</span>
           <strong v-if="props.tab === 'tokens' && stats" class="sstat-head-total">{{ fmtFull(stats.total_tokens) }} tok</strong>

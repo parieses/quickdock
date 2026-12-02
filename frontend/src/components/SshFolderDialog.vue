@@ -8,10 +8,9 @@
  *
  * 只做「要一个名字」这一件事：分组没有别的字段，开主机表单去填属于用牛刀。
  */
-import { nextTick, ref, toRef, watch } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { FolderPlus } from '@lucide/vue'
-import { useFocusTrap } from '../utils/focusTrap'
 
 const { t } = useI18n()
 
@@ -28,7 +27,6 @@ const emit = defineEmits<{
 
 const inputRef = ref<HTMLInputElement | null>(null)
 const panelRef = ref<HTMLElement | null>(null)
-useFocusTrap(toRef(props, 'visible'), panelRef)
 
 const name = ref('')
 const errMsg = ref('')
@@ -84,7 +82,7 @@ function onKeydown(e: KeyboardEvent) {
 <template>
   <Teleport to="body">
     <Transition name="fd">
-      <div v-if="visible" class="fd-overlay" @mousedown.self="emit('cancel')" @keydown="onKeydown">
+      <div v-if="visible" v-dialog class="fd-overlay" @mousedown.self="emit('cancel')" @keydown="onKeydown">
         <div ref="panelRef" class="fd-panel" role="dialog" aria-modal="true">
           <header class="fd-head">
             <span class="fd-badge"><FolderPlus :size="15" /></span>

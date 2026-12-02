@@ -42,7 +42,6 @@ import { downloadCsv } from '../utils/csv'
 import { getErrorMessage } from '../utils/error'
 import { logErr } from '../utils/logger'
 import { useToast } from '../composables/useToast'
-import { useFocusTrap } from '../utils/focusTrap'
 import {
   batchRowStatus,
   sshEnvClass,
@@ -75,7 +74,6 @@ const EVENT_BATCH_HOST = 'quickdock:ssh:batch-host'
 const EVENT_BATCH_DONE = 'quickdock:ssh:batch-done'
 
 const panelRef = ref<HTMLElement | null>(null)
-const { onKeydown: onKeydownTrap } = useFocusTrap(visible, panelRef)
 
 const selected = ref<Set<string>>(new Set())
 const command = ref('')
@@ -459,7 +457,6 @@ function onKeydown(e: KeyboardEvent) {
     void requestClose()
     return
   }
-  onKeydownTrap(e)
 }
 
 function rowOf(hostId: string): SshBatchHostResult | null {
@@ -719,7 +716,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body">
     <Transition name="batch">
-      <div v-if="visible" class="batch-overlay" @mousedown.self="requestClose" @keydown="onKeydown">
+      <div v-if="visible" v-dialog class="batch-overlay" @mousedown.self="requestClose" @keydown="onKeydown">
         <div ref="panelRef" class="batch-panel" role="dialog" aria-modal="true">
           <header class="batch-head">
             <div class="batch-head-text">

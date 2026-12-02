@@ -13,7 +13,6 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Activity, ChevronDown, ChevronRight, CircleStop, X } from '@lucide/vue'
 import { AIAgentRunTree, AICancelAgentNode, AISessionTimeline } from '../../bindings/quickdock/services/ai/aiservice'
-import { useDialogFocus } from '../composables/useDialogFocus'
 import TraceStepDetail from './TraceStepDetail.vue'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
@@ -51,7 +50,6 @@ const emit = defineEmits<{ (e: 'update:open', v: boolean): void }>()
 const { t } = useI18n()
 
 const dialogEl = ref<HTMLElement | null>(null)
-useDialogFocus(() => props.open, dialogEl)
 
 const tree = ref<RunTree | null>(null)
 const loading = ref(false)
@@ -497,7 +495,7 @@ onBeforeUnmount(() => {
   <Teleport to="body">
     <template v-if="props.open">
       <div class="trace-backdrop" @click="close" />
-      <aside ref="dialogEl" class="trace-drawer" role="dialog" aria-modal="true" tabindex="-1" :aria-label="t(props.view === 'children' ? 'aiSubtasksTitle' : 'aiTraceTitle')">
+      <aside ref="dialogEl" v-dialog class="trace-drawer" role="dialog" aria-modal="true" tabindex="-1" :aria-label="t(props.view === 'children' ? 'aiSubtasksTitle' : 'aiTraceTitle')">
         <header class="trace-head">
           <Activity :size="14" class="trace-head-ico" />
           <span class="trace-title">{{ t(props.view === 'children' ? 'aiSubtasksTitle' : 'aiTraceTitle') }}</span>

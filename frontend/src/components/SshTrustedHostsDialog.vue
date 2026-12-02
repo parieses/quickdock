@@ -22,7 +22,6 @@ import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
 import { useToast } from '../composables/useToast'
 import { sshHostKeyFile, type TrustedHost } from '../utils/ssh'
-import { useFocusTrap } from '../utils/focusTrap'
 
 const { t } = useI18n()
 const { confirm, error: toastError, success: toastSuccess } = useToast()
@@ -31,7 +30,6 @@ const visible = defineModel<boolean>('visible', { required: true })
 
 const panelRef = ref<HTMLElement | null>(null)
 // defineModel 返回的 WritableComputedRef 就是 Ref<boolean>，可直接喂给 focusTrap。
-const { onKeydown: onKeydownTrap } = useFocusTrap(visible, panelRef)
 
 const list = ref<TrustedHost[]>([])
 const loading = ref(false)
@@ -130,14 +128,13 @@ function onKeydown(e: KeyboardEvent) {
     visible.value = false
     return
   }
-  onKeydownTrap(e)
 }
 </script>
 
 <template>
   <Teleport to="body">
     <Transition name="th">
-      <div v-if="visible" class="th-overlay" @mousedown.self="visible = false" @keydown="onKeydown">
+      <div v-if="visible" v-dialog class="th-overlay" @mousedown.self="visible = false" @keydown="onKeydown">
         <div ref="panelRef" class="th-panel" role="dialog">
           <header class="th-head">
             <span class="th-title">{{ t('sshTrustedTitle') }}</span>

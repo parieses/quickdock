@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { reactive, ref, watch, toRef, computed } from 'vue'
+import { reactive, ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { X } from '@lucide/vue'
-import { useFocusTrap } from '../utils/focusTrap'
 
 const { t } = useI18n()
 
@@ -33,7 +32,6 @@ const emit = defineEmits<{
 const values = reactive<Record<string, string>>({})
 const validationMessage = ref('')
 const panelRef = ref<HTMLElement | null>(null)
-const { onKeydown: onKeydownTrap } = useFocusTrap(toRef(props, 'visible'), panelRef)
 
 // 是否包含 textarea 字段：含多行文本的弹框（如笔记内容）自动加宽加高，
 // 纯文本字段的弹框（场景/工作区/集合名）保持原有紧凑尺寸。
@@ -90,14 +88,13 @@ function onKeydown(e: KeyboardEvent) {
     emit('cancel')
     return
   }
-  onKeydownTrap(e)
 }
 </script>
 
 <template>
   <Teleport to="body">
     <Transition name="dialog">
-      <div v-if="visible" class="dialog-overlay" @mousedown.self="emit('cancel')" @keydown="onKeydown">
+      <div v-if="visible" v-dialog class="dialog-overlay" @mousedown.self="emit('cancel')" @keydown="onKeydown">
         <div ref="panelRef" class="dialog-panel" :class="{ 'dialog-panel--wide': hasTextarea }" @mousedown.stop>
           <div class="dialog-header">
             <span class="dialog-title">{{ title }}</span>
