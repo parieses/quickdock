@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { logErr } from '../utils/logger'
-import { ref, computed, onMounted, onUnmounted, toRef, watch, inject } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, inject, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { X, Palette, Keyboard, Database, Info, Sun, Moon, Monitor as MonitorIcon, RotateCcw, Bot, Wrench, ExternalLink, ScrollText, History, ListOrdered, Clipboard, Bell, ShieldCheck, Settings } from '@lucide/vue'
-import { useFocusTrap } from '../utils/focusTrap'
 import { useTheme } from '../composables/useTheme'
 import { unwrap } from '../utils/api'
 import { i18n } from '../i18n'
@@ -97,7 +96,6 @@ watch(activePage, (p) => {
   markSeen('settings')
 })
 const panelRef = ref<HTMLElement | null>(null)
-const { onKeydown: onKeydownTrap } = useFocusTrap(toRef(props, 'visible'), panelRef)
 const hotkeyRef = ref<InstanceType<typeof HotkeySettings> | null>(null)
 
 // ---- 窗口材质 ----
@@ -182,6 +180,49 @@ function menuMatches(m: { key: string; label: string; desc: string }, qLC: strin
   return pinyinMatch(m.label, qLC) || pinyinMatch(m.desc, qLC)
 }
 
+// 项级定位：菜单搜索只能把人送到「通用」页，还得自己找那个开关。
+// 这里给常用项建一份索引，命中后直接进页并滚动到控件、短暂高亮。
+// 只索引本组件内联渲染的项；子组件页（AI / 通知 / 导航等）已有 activeTab 深链，
+// 页内分段由子组件自己负责，父组件不该知道它们有哪些 tab。
+interface SettingItemHit {
+  label: string
+  page: string
+  anchor: string
+}
+const settingItemIndex = computed<SettingItemHit[]>(() => {
+  const items: SettingItemHit[] = [
+    { label: t('autoStart'), page: 'preferences', anchor: 'pref-autostart' },
+    { label: t('theme'), page: 'preferences', anchor: 'pref-theme' },
+    { label: t('language'), page: 'preferences', anchor: 'pref-language' },
+    { label: t('displayScale'), page: 'preferences', anchor: 'pref-scale' },
+    { label: t('uiZoom'), page: 'preferences', anchor: 'pref-scale' },
+    { label: t('textSize'), page: 'preferences', anchor: 'pref-scale' },
+    { label: t('searchScopeTitle'), page: 'preferences', anchor: 'pref-search-scope' },
+    { label: t('showHidden'), page: 'preferences', anchor: 'pref-search-scope' },
+  ]
+  if (backdropSupported.value) items.push({ label: t('windowBackdrop'), page: 'preferences', anchor: 'pref-backdrop' })
+  return items
+})
+
+const settingItemHits = computed<SettingItemHit[]>(() => {
+  const q = settingsQuery.value.trim().toLowerCase()
+  if (!q) return []
+  return settingItemIndex.value.filter((it) =>
+    it.label.toLowerCase().includes(q) || pinyinMatch(it.label, q))
+})
+
+/** 跳到具体设置项：先进页，等 DOM 挂好再滚动定位并短暂高亮。 */
+async function gotoSettingItem(hit: SettingItemHit) {
+  if (activePage.value !== hit.page) await selectMenu(hit.page)
+  else settingsQuery.value = ''
+  await nextTick()
+  const el = document.querySelector(`[data-setting-anchor="${hit.anchor}"]`)
+  if (!el) return
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  el.classList.add('setting-item-focus')
+  window.setTimeout(() => el.classList.remove('setting-item-focus'), 1800)
+}
+
 const menuGroups = computed(() => {
   const qLC = settingsQuery.value.trim().toLowerCase()
   const byKey = Object.fromEntries(menuItems.value.map((m) => [m.key, m]))
@@ -216,6 +257,9 @@ const footerItems = computed(() => {
 
 // 回车直达第一个匹配项：搜索的意图就是「少点一次」
 function searchGoFirst() {
+  // 项级命中优先：搜「开机自启」直达开关，而不是只落到「通用」页让人再翻一遍。
+  const hit = settingItemHits.value[0]
+  if (hit) { void gotoSettingItem(hit); return }
   const first = menuGroups.value[0]?.items[0]
   if (first) selectMenu(first.key)
   else if (footerItems.value[0]) selectMenu(footerItems.value[0].key)
@@ -303,7 +347,6 @@ function onKeydown(e: KeyboardEvent) {
     return
   }
   if (e.key === 'Escape') { close(); return }
-  onKeydownTrap(e)
 }
 
 // ---- 更新检查 ----
@@ -1271,7 +1314,7 @@ async function toggleAutoStart() {
 <template>
   <Teleport to="body">
     <Transition name="panel-slide">
-      <div v-if="visible" class="settings-overlay" @mousedown.self="close" @keydown="onKeydown">
+      <div v-if="visible" v-dialog class="settings-overlay" @mousedown.self="close" @keydown="onKeydown">
         <div ref="panelRef" class="settings-panel" @mousedown.stop>
         <!-- 左侧菜单 -->
         <div class="settings-sidebar">
@@ -1291,6 +1334,17 @@ async function toggleAutoStart() {
               :placeholder="t('settingsSearchPh')"
               @keydown="onSearchKeydown"
             />
+            <!-- 项级命中：回车直达第一项，这里把其余命中也列出来供点选。
+                 只列本组件内联渲染的常用项；菜单级命中仍在下面的左侧列表。 -->
+            <div v-if="settingItemHits.length" class="settings-item-hits">
+              <button
+                v-for="hit in settingItemHits.slice(0, 5)"
+                :key="hit.anchor + hit.label"
+                class="settings-item-hit"
+                :title="t('settingsItemJump')"
+                @click="gotoSettingItem(hit)"
+              >↳ {{ hit.label }}</button>
+            </div>
           </div>
 
           <div class="settings-menu">
@@ -1441,7 +1495,7 @@ async function toggleAutoStart() {
 
           <!-- 通用设置（开机自启 + 外观主题/语言） -->
           <div v-else-if="activePage === 'preferences'" class="content-page content-left preferences-page">
-            <div class="section">
+            <div class="section" data-setting-anchor="pref-autostart">
               <h3 class="section-title">{{ t('general') }}</h3>
               <div class="setting-row">
                 <label class="setting-label">{{ t('autoStart') }}</label>
@@ -1452,7 +1506,7 @@ async function toggleAutoStart() {
                 <p v-if="autoStartResult" class="result-hint error">{{ autoStartResult }}</p>
               </div>
             </div>
-            <div class="section">
+            <div class="section" data-setting-anchor="pref-theme">
               <h3 class="section-title">{{ t('theme') }}</h3>
               <p class="section-desc">{{ t('themeDesc') }}</p>
               <QdTabs
@@ -1468,7 +1522,7 @@ async function toggleAutoStart() {
                 </template>
               </QdTabs>
             </div>
-            <div class="section">
+            <div class="section" data-setting-anchor="pref-language">
               <h3 class="section-title">{{ t('language') }}</h3>
               <p class="section-desc">{{ t('languageDesc') }}</p>
               <QdTabs
@@ -1481,7 +1535,7 @@ async function toggleAutoStart() {
             </div>
             <!-- 两种缩放放同一段里上下对照：两排刻度长得一样，拆成两个 section
                  各带一段长说明时很难看出作用范围不同。说明压到每行下方的小字。 -->
-            <div class="section">
+            <div class="section" data-setting-anchor="pref-scale">
               <h3 class="section-title">{{ t('displayScale') }}</h3>
               <div class="scale-row">
                 <label class="setting-label">{{ t('uiZoom') }}</label>
@@ -1515,7 +1569,7 @@ async function toggleAutoStart() {
             </div>
             <!-- 窗口材质：能力探测通过（Win11 22621+）才渲染这一整块。
                  Win10 / 非 Windows 下 v-if 为 false，设置页与旧版逐项一致。 -->
-            <div v-if="backdropSupported" class="section">
+            <div v-if="backdropSupported" class="section" data-setting-anchor="pref-backdrop">
               <h3 class="section-title">{{ t('windowBackdrop') }}</h3>
               <p class="section-desc">{{ t('windowBackdropDesc') }}</p>
               <QdTabs
@@ -1535,7 +1589,7 @@ async function toggleAutoStart() {
             <!-- Ctrl+K 搜索排除：三类实体各一个总开关，关掉后整类不再出现在
                  命令面板结果里。单条排除在各自的编辑表单中（场景/集合/项目）。
                  放在页尾：它是低频的高级设置，不挡在主题/缩放这些常用项前面。 -->
-            <div class="section">
+            <div class="section" data-setting-anchor="pref-search-scope">
               <h3 class="section-title">{{ t('searchScopeTitle') }}</h3>
               <p class="section-desc">{{ t('searchScopeDesc') }}</p>
               <div class="setting-row">

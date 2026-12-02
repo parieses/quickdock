@@ -34,7 +34,9 @@ const { t } = useI18n()
     <div class="pl-body">
       <!-- 通栏概览：多数页第一块是横向状态带 / 今日卡 -->
       <div class="pl-card pl-overview">
-        <div class="pl-bar pl-card-title"></div>
+        <!-- 骨架只靠灰条时用户不知道在等什么：给一句可见文案，明确是在加载页面，
+             不是数据请求失败或界面卡死。占位形状不变，切换时不会跳版。 -->
+        <span class="pl-hint">{{ t('pageLoadingHint') }}</span>
         <div class="pl-bar pl-line pl-w-55"></div>
       </div>
 
@@ -112,6 +114,14 @@ const { t } = useI18n()
 }
 
 .pl-overview { gap: var(--space-5); }
+
+/* 与骨架条同高（卡片标题条 12px），换上真实标题时行高不变。 */
+.pl-hint {
+  height: 12px;
+  font-size: var(--text-xs);
+  line-height: 12px;
+  color: var(--color-text-muted);
+}
 
 .pl-columns {
   display: grid;

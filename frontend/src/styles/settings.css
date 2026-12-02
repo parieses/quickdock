@@ -55,6 +55,31 @@
   font-size: var(--text-sm); color: var(--color-text-muted);
 }
 
+/* 项级搜索命中：搜索框下方的直达 chip，回车走第一项，这里可点选其余项。 */
+.settings-item-hits {
+  display: flex; flex-wrap: wrap; gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.settings-item-hit {
+  padding: 2px var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--color-accent-text);
+  background: var(--color-accent-bg);
+  border: 1px solid var(--color-accent-border);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+}
+.settings-item-hit:hover { background: var(--color-accent-hover); }
+
+/* 跳到具体设置项后的短暂高亮：1800ms 后由 gotoSettingItem 摘掉。
+   用 outline 而非 box-shadow，避免叠加卡片自身阴影。 */
+.setting-item-focus {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-md);
+  transition: outline-color var(--transition-fast);
+}
+
 .settings-menu {
   flex: 1; overflow-y: auto; padding: var(--space-4) 0 var(--space-5);
 }

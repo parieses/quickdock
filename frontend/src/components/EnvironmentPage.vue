@@ -2330,7 +2330,7 @@ const dialogCtx = reactive({
           <div class="block-head">
             <span class="overview-hint">{{ t('envUpdHint') }}</span>
             <button class="link-btn" :disabled="overviewLoading" @click="ensureOverviewVersions">
-              {{ overviewLoading ? t('loading') : t('refreshList') }}
+              {{ overviewLoading ? t('envUpdLoading') : t('refreshList') }}
             </button>
           </div>
           <div class="ver-table overview-table">
@@ -3347,7 +3347,7 @@ const dialogCtx = reactive({
               ><span v-if="s.fetching">…</span><ChevronUp v-else-if="s.listExpanded" :size="12" /><ChevronDown v-else :size="12" /></button>
               <!-- 展开的版本列表 -->
               <div v-if="s.listExpanded" class="version-list-panel">
-                <div v-if="s.fetching" class="version-list-loading">{{ t('loading') }}…</div>
+                <div v-if="s.fetching" class="version-list-loading">{{ t('envVersionsLoading') }}</div>
                 <div v-key-click v-else-if="s.loadError" class="version-list-error"
                   @click="loadAvailable(selected.id)">{{ t('fetchFailed') }}: {{ s.loadError }}
                   <span class="retry-link">{{ t('retry') }}</span></div>
@@ -3389,7 +3389,7 @@ const dialogCtx = reactive({
           <div v-if="s.loadError" class="version-load-error-inline">
             <span class="version-load-error-reason">{{ t('fetchFailed') }}: {{ s.loadError }}</span>
             <button class="link-btn" :disabled="s.fetching" :title="t('retryLoadVersions')"
-                    @click="loadAvailable(selected.id)">{{ s.fetching ? t('loading') : t('retry') }}</button>
+                    @click="loadAvailable(selected.id)">{{ s.fetching ? t('envVersionsLoading') : t('retry') }}</button>
           </div>
           </template>
 
@@ -3411,7 +3411,7 @@ const dialogCtx = reactive({
                 :disabled="s.fetching || s.installing"
                 @click="loadAvailable(selected.id)"
                 :title="s.loadError ? t('retry') : t('refreshList')"
-              >{{ s.fetching ? t('loading') : (s.loadError ? t('retry') : t('refreshList')) }}</button>
+              >{{ s.fetching ? t('envVersionsLoading') : (s.loadError ? t('retry') : t('refreshList')) }}</button>
             </div>
             <div v-if="MIRROR_RUNTIMES.has(selected.id)" class="adv-row">
               <span class="adv-label">{{ t('envMirrorAccel') }}</span>
@@ -3459,7 +3459,7 @@ const dialogCtx = reactive({
               >{{ s.installing ? t('installing') : t('installNewVersion', { to: newestUpdate.to }) }}</button>
               <span v-else-if="s.available.length" class="up-to-date"><Check :size="13" />{{ t('upToDate') }}</span>
               <button v-else class="link-btn" :disabled="s.fetching" @click="loadAvailable(selected.id)">
-                {{ s.fetching ? t('loading') : t('retryLoadVersions') }}
+                {{ s.fetching ? t('envVersionsLoading') : t('retryLoadVersions') }}
               </button>
             </template>
           </div>

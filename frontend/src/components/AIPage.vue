@@ -3348,6 +3348,16 @@ function reportAIPageVisible(visible: boolean) {
 // 那一次还没数据、也由 onMounted 负责，不能重复拉。
 let listsLoadedOnce = false
 
+// 切去别的导航页前记住消息区滚动位置。KeepAlive 只保住组件实例：onActivated 会
+// 重拉会话列表，conversations.value 整体替换会让列表 DOM 重建、scrollTop 归零，
+// 长回答读到一半再回来就得重新往下翻。会话 id 一并记下：若在 AI 页内切过会话，
+// 旧位置对新会话没有意义，就不恢复。
+let savedMsgScrollTop = 0
+let savedMsgConvId = ''
+// 切回时静默补侧栏数据，但短时间内重复切页不重拉：两次 IPC + 整个列表重建是
+// 「切过去顿一下」的主要来源，侧栏快照在 10s 内陈旧用户几乎无感。
+let lastListRefreshAt = 0
+
 onActivated(() => {
   pageActive.value = true
   // Esc 监听跟着「页面是否在前台」一起挂/摘：切走时若只翻转 pageActive 而把
@@ -3358,14 +3368,29 @@ onActivated(() => {
   // 回来时正看着的那条就算「已经看过了」：它的点是在别的页面期间攒下来的
   if (activeId.value) delete convRunState.value[activeId.value]
   reportAIPageVisible(true)
-  // 回来时停在原位会看不到后面生成的内容：流式期间一直是贴底的，直接拉到底
-  if (streamingHere.value) nextTick(scrollToBottom)
   // 侧栏是「进页面那一刻」的快照。定时任务在后端无头执行、空间在后端被认领/改名，
   // 两条路都不经过本页——切回来若不重拉，用户看到的就是旧快照：空间还挂着老名字
   // （早期那版叫「定时任务」）、刚跑出来的任务也不在空间里。
-  if (listsLoadedOnce) {
-    void loadConversations()
+  let convReload: Promise<void> | undefined
+  const now = Date.now()
+  if (listsLoadedOnce && now - lastListRefreshAt > 10_000) {
+    lastListRefreshAt = now
+    convReload = loadConversations()
     void loadSpaces()
+  }
+
+  if (streamingHere.value) {
+    // 回来时停在原位会看不到后面生成的内容：流式期间一直是贴底的，直接拉到底
+    nextTick(scrollToBottom)
+  } else if (savedMsgConvId && savedMsgConvId === activeId.value && savedMsgScrollTop > 0) {
+    // 必须等列表重拉完成再恢复：重拉会整体替换 conversations、重建列表 DOM，
+    // 提前写 scrollTop 只是写在旧节点上，新节点挂上后照样归零。
+    const restoreScroll = () => nextTick(() => {
+      const el = msgListRef.value?.areaEl()
+      if (el) el.scrollTop = savedMsgScrollTop
+    })
+    if (convReload) void convReload.then(restoreScroll)
+    else restoreScroll()
   }
 })
 onDeactivated(() => {
@@ -3374,6 +3399,9 @@ onDeactivated(() => {
   // 注意别在这里关预览/收面板——回来时 onActivated 只重挂监听，不做状态还原。
   document.removeEventListener('keydown', onGlobalKeydown)
   reportAIPageVisible(false)
+  // 记住位置供 onActivated 还原；流式期间由 scrollToBottom 接管，不用记。
+  savedMsgConvId = activeId.value
+  savedMsgScrollTop = streamingHere.value ? 0 : (msgListRef.value?.areaEl()?.scrollTop ?? 0)
 })
 
 async function copy(text: string) {

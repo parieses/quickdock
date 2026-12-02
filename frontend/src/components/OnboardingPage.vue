@@ -29,6 +29,11 @@ async function handleGetStarted() {
 function openSettings() {
   emit('open-settings', 'backup')
 }
+
+// 引导第 2 步直达 AI 设置：cf 侧要的是「配完模型就能用」，落到设置页的 AI 分段。
+function openAISettings() {
+  emit('open-settings', 'ai')
+}
 </script>
 
 <template>
@@ -53,9 +58,10 @@ function openSettings() {
         <span>{{ t('getStarted') }}</span>
       </button>
 
-      <!-- 三步引导：本组件只有「创建工作空间 / 打开设置」两个动作，
-           所以只把第 1 步接到创建动作；第 2、3 步没有可落地入口，
-           去掉数字与连线，保留为纯说明，不伪造可点的假按钮。 -->
+      <!-- 三步引导：每一步都接真实入口，不摆纯文字摆设。
+           1/3 都走创建工作空间——第 3 步「建场景」在工作空间建好后由
+           WorkspacePage 的 EmptyGuide variant="scene" 接手，正好接上那一步。
+           2 直达 AI 设置页，配完模型回来即能用增强提示词。 -->
       <div class="ob-steps">
         <div
           class="ob-step is-action"
@@ -72,13 +78,30 @@ function openSettings() {
             <span class="step-desc">{{ t('step1Desc') }}</span>
           </div>
         </div>
-        <div class="ob-step">
+        <div
+          class="ob-step is-action"
+          role="button"
+          tabindex="0"
+          @click="openAISettings"
+          @keydown.enter.prevent="openAISettings"
+          @keydown.space.prevent="openAISettings"
+        >
+          <div class="step-number">2</div>
           <div class="step-body">
             <span class="step-label">{{ t('step2') }}</span>
             <span class="step-desc">{{ t('step2Desc') }}</span>
           </div>
         </div>
-        <div class="ob-step">
+        <div
+          class="ob-step is-action"
+          role="button"
+          tabindex="0"
+          :aria-disabled="isCreating"
+          @click="handleGetStarted"
+          @keydown.enter.prevent="handleGetStarted"
+          @keydown.space.prevent="handleGetStarted"
+        >
+          <div class="step-number">3</div>
           <div class="step-body">
             <span class="step-label">{{ t('step3') }}</span>
             <span class="step-desc">{{ t('step3Desc') }}</span>
