@@ -2710,7 +2710,7 @@ const dialogCtx = reactive({
              写成明确文案，fetch 后由定时同步静默更新。 -->
         <span v-if="status" class="bar-sync" :class="{ 'is-stale': syncFailed }" :title="t('git_sync_tip')">
           <span :class="['sync-item', { 'has-behind': status.behind }]">
-            <ArrowDown :size="10" />{{ t('git_pending_behind', { n: status.behind }) }}
+            <Loader2 v-if="busy === 'pull'" :size="10" class="spin" /><ArrowDown v-else :size="10" />{{ t('git_pending_behind', { n: status.behind }) }}
           </span>
           <span :class="['sync-item', { 'has-ahead': status.ahead }]">
             <ArrowUp :size="10" />{{ t('git_pending_ahead', { n: status.ahead }) }}
