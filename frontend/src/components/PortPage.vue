@@ -211,9 +211,9 @@ onUnmounted(() => {
 .port-row.is-self:hover { background: var(--color-accent-bg); }
 .port-self-badge { margin-left: var(--space-3); font-size: var(--text-2xs); font-weight: 600; padding: 1px 5px; border-radius: var(--radius-xs); background: var(--color-accent); color: var(--color-accent-text); white-space: nowrap; }
 .port-num { font-size: var(--text-base); font-weight: 600; color: var(--color-text-primary); font-variant-numeric: tabular-nums; min-width: 64px; }
-.port-proto { font-size: var(--text-2xs); font-weight: 600; padding: 1px var(--space-3); border-radius: var(--radius-xs); background: var(--color-bg-tertiary); color: var(--color-text-muted); min-width: 38px; text-align: center; }
+.port-proto { font-size: var(--text-caption); font-weight: 600; padding: 1px var(--space-3); border-radius: var(--radius-xs); background: var(--color-bg-tertiary); color: var(--color-text-caption); min-width: 38px; text-align: center; }
 .port-proto.proto-udp { color: var(--color-warning-ink); }
-.port-pid { font-size: var(--text-xs); color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+.port-pid { font-size: var(--text-caption); color: var(--color-text-caption); font-variant-numeric: tabular-nums; }
 .port-name { flex: 1; min-width: 0; font-size: var(--text-md); color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .port-path { flex: 1.6; min-width: 0; font-size: var(--text-sm); color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .port-kill { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); padding: var(--space-2) 9px; border-radius: var(--radius-sm); cursor: pointer; border: 1px solid var(--color-border); background: transparent; color: var(--color-danger-ink); transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast); }

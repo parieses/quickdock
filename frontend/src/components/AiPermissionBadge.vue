@@ -286,10 +286,10 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onEsc, true))
 
 .ai-perm-menu-title {
   padding: var(--space-1) var(--space-4) var(--space-2);
-  font-size: var(--text-2xs);
+  font-size: var(--text-caption);
   font-weight: 600;
   letter-spacing: 0.06em;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 .ai-perm-opt {
@@ -319,7 +319,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onEsc, true))
 
 .ai-perm-opt-now { font-size: var(--text-2xs); font-weight: 400; color: var(--color-accent-ink); }
 
-.ai-perm-opt-desc { font-size: var(--text-xs); line-height: 1.45; color: var(--color-text-muted); }
+.ai-perm-opt-desc { font-size: var(--text-caption); line-height: 1.45; color: var(--color-text-caption); }
 
 /* ── 确认卡 ── */
 
@@ -392,7 +392,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onEsc, true))
 
 .ai-perm-risk-name { font-size: var(--text-sm); font-weight: 500; color: var(--color-text-primary); }
 
-.ai-perm-risk-desc { margin-top: 1px; font-size: var(--text-xs); line-height: 1.5; color: var(--color-text-muted); }
+.ai-perm-risk-desc { margin-top: 1px; font-size: var(--text-caption); line-height: 1.5; color: var(--color-text-caption); }
 
 /* 勾选行：整行可点，复选框自己画——原生 checkbox 在不同主题下深一块浅一块。 */
 .ai-perm-agree {
@@ -425,9 +425,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onEsc, true))
 
 .ai-perm-dialog-note {
   margin-top: 10px;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.55;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 .ai-perm-dialog-foot { display: flex; justify-content: flex-end; gap: var(--space-4); margin-top: 14px; }

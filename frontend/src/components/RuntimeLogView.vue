@@ -208,7 +208,7 @@ onMounted(() => nextTick(scrollBottom))
   flex: 1; min-width: 0; height: 100%; border: none; outline: none; background: transparent;
   font-size: var(--text-sm); font-family: inherit; color: var(--color-text-primary);
 }
-.rv-hits { font-size: var(--text-2xs); color: var(--color-text-muted); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.rv-hits { font-size: var(--text-caption); color: var(--color-text-caption); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .rv-nav {
   flex-shrink: 0; width: 16px; height: 16px; line-height: 1; padding: 0; cursor: pointer;
   border: none; border-radius: var(--radius-xs); background: var(--color-bg-tertiary);
@@ -252,5 +252,5 @@ onMounted(() => nextTick(scrollBottom))
 }
 .rv-txt { flex: 1; min-width: 0; }
 .rv-hit { background: var(--color-accent); color: var(--color-accent-text); border-radius: var(--radius-2xs); }
-.rv-trunc { font-size: var(--text-2xs); color: var(--color-text-muted); }
+.rv-trunc { font-size: var(--text-caption); color: var(--color-text-caption); }
 </style>

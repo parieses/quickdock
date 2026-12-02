@@ -32,6 +32,15 @@ func (a *AppService) ServiceStartup(ctx context.Context, options application.Ser
 		return err
 	}
 	a.DB = database
+	// AI 目录搬到 ai/ 之后（platform.MigrateAILayout 在启动最早期做），
+	// 库里存着的老路径要跟着改：图片相对路径、后台任务日志、无目录任务的 cwd。
+	// 放在这里是因为改 SQL 必须先有连接；必须早于任何 AI 读取，否则首屏读到的
+	// 还是「文件已搬走、路径还在旧位置」的记录。幂等，每次启动跑一遍。
+	if n, rerr := database.RewriteAIPaths(dbDir); rerr != nil {
+		logger.W("[db][ai] 改写 AI 目录路径失败: %v", rerr)
+	} else if n > 0 {
+		logger.I("[db][ai] 已把 %d 行记录里的 AI 路径改写到 ai/ 布局", n)
+	}
 	// 网页条目的图标是后台抓的（见 db.fillItemIconAsync）：抓回来通知渲染进程
 	// 就地换图标，用户不必刷新才能看到。db 不认识 Wails 事件，故由这里注入。
 	db.ItemIconUpdatedHook = func(itemID, icon string) {

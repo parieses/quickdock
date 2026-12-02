@@ -53,9 +53,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   font-weight: 600;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   user-select: none;
 }
 
@@ -231,9 +231,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.25;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 .qd-row.active .qd-row-sub { color: var(--color-text-secondary); }
 
@@ -300,9 +300,9 @@
 .qd-empty-hint {
   margin: 0;
   max-width: 34em;
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   line-height: 1.65;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 .qd-empty-cta {
   display: inline-flex;
@@ -326,6 +326,87 @@
   border-color: var(--color-accent);
   color: var(--color-accent-text);
 }
+.qd-empty-cta:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: default;
+}
+
+/* ---- 空态档位 ----
+   整页档（默认）与栏内档（side）只有尺寸差，结构完全一致。
+   side 用于双栏页左右两栏的局部空位：栏里只有 200 来像素宽，44px 图标
+   + 16px 标题会把侧栏塞满、看起来像报错。 */
+/* 整页空态：内容区越大，上下留白越要撑开，否则空态浮在顶部像没加载完 */
+.qd-empty--tall { padding: 72px var(--space-4); }
+.qd-empty--side { padding: 24px var(--space-4); }
+.qd-empty--side .qd-empty-icon {
+  width: 32px;
+  height: 32px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-sm);
+}
+.qd-empty--side .qd-empty-title {
+  margin-bottom: 3px;
+  font-size: var(--text-sm);
+}
+/* 栏内档的说明文字不再单独降一档字号：11px + muted 是双重弱化，
+   侧栏里那段话本来就短，压小之后只剩「看不清」。统一走 caption。 */
+.qd-empty--side .qd-empty-hint { font-size: var(--text-caption); line-height: 1.6; }
+
+/* 次要操作行：主按钮之外还有导入 / 去市场这类入口时，横排一行、不抢权重 */
+.qd-empty-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+
+/* ---- 引导型空态的卡片区 ----
+   卡片是「这里能干什么」的可点示例，不是装饰。宽度自适应但最多 620px：
+   整屏铺开的卡片会让人以为那是页面主体内容。 */
+.qd-empty-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3);
+  width: 100%;
+  max-width: 620px;
+  margin-top: var(--space-5);
+}
+.qd-empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+.qd-empty-card:hover {
+  border-color: var(--color-accent-border);
+  background: var(--color-bg-active);
+}
+.qd-empty-card:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 1px;
+}
+.qd-empty-card-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+.qd-empty-card-desc {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: 1.6;
+  color: var(--color-text-caption);
+}
 
 /* ==================== 编排 run 树（AI 页气泡内） ====================
    归类在 panels.css 而不是页面组件的 <style scoped>：样式只有一处实现，
@@ -347,7 +428,7 @@
 /* 折叠箭头：靠 details[open] 旋转，省一个状态字段。 */
 .qd-run-caret { transition: transform var(--transition-fast); transform: rotate(-90deg); flex-shrink: 0; }
 .qd-run[open] > .qd-run-sum .qd-run-caret { transform: rotate(0deg); }
-.qd-run-state { margin-left: auto; font-size: var(--text-xs); color: var(--color-text-muted); }
+.qd-run-state { margin-left: auto; font-size: var(--text-caption); color: var(--color-text-caption); }
 .qd-run-state.is-running { color: var(--color-accent-ink); }
 .qd-run-state.is-done { color: var(--color-success-ink); }
 .qd-run-state.is-failed { color: var(--color-danger-ink); }
@@ -416,13 +497,13 @@
   color: var(--color-text-primary);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.qd-run-tokens { margin-left: auto; font-size: var(--text-xs); color: var(--color-text-muted); flex-shrink: 0; }
+.qd-run-tokens { margin-left: auto; font-size: var(--text-caption); color: var(--color-text-caption); flex-shrink: 0; }
 /* 节点执行过的每一步（tool / tool_result / notice / error）。
    与结论同一缩进，折叠态只占一行——它比结论更「按需」，
    不该让默认展开的节点变成一长串工具流水。 */
 .qd-run-events { margin: 2px 0 3px var(--space-5); }
 .qd-run-events > summary {
-  font-size: var(--text-xs); color: var(--color-text-muted); cursor: pointer; user-select: none;
+  font-size: var(--text-caption); color: var(--color-text-caption); cursor: pointer; user-select: none;
 }
 .qd-run-events > summary:hover { color: var(--color-text-primary); }
 .qd-run-event-list {
@@ -433,13 +514,13 @@
   max-height: 240px; overflow-y: auto;
 }
 .qd-run-event {
-  padding: 1px 0; font-size: var(--text-xs); line-height: 1.5;
-  color: var(--color-text-muted); font-variant-numeric: tabular-nums;
+  padding: 1px 0; font-size: var(--text-caption); line-height: 1.5;
+  color: var(--color-text-caption); font-variant-numeric: tabular-nums;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .qd-run-result { margin: 3px 0 3px var(--space-5); }
 .qd-run-result > summary {
-  font-size: var(--text-xs); color: var(--color-text-muted); cursor: pointer; user-select: none;
+  font-size: var(--text-caption); color: var(--color-text-caption); cursor: pointer; user-select: none;
 }
 .qd-run-result > summary:hover { color: var(--color-text-primary); }
 .qd-run-result pre {
@@ -493,10 +574,10 @@
 .qd-run-member > summary::-webkit-details-marker { display: none; }
 .qd-run-member > summary:hover { background: var(--color-bg-hover); }
 .qd-run-member-name { font-size: var(--text-sm); color: var(--color-text-primary); font-weight: 500; }
-.qd-run-member-parent { font-size: var(--text-xs); color: var(--color-text-muted); }
+.qd-run-member-parent { font-size: var(--text-caption); color: var(--color-text-caption); }
 .qd-run-member-status {
   margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-2);
-  font-size: var(--text-xs); color: var(--color-text-muted); white-space: nowrap;
+  font-size: var(--text-caption); color: var(--color-text-caption); white-space: nowrap;
 }
 .qd-run-member-status.is-running { color: var(--color-accent-ink); }
 .qd-run-member-status.is-done { color: var(--color-success-ink); }
@@ -516,7 +597,7 @@
 }
 .qd-run-member-meta {
   display: flex; flex-wrap: wrap; gap: var(--space-3);
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   font-variant-numeric: tabular-nums;
 }
 /* ==================== 工具改动的行级 diff ==================== */

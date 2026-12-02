@@ -41,9 +41,6 @@ const (
 	// aiMaxImageURLLen 图片 URL 长度上限（对齐 DeepSeek 文档的 8192 字符）。
 	aiMaxImageURLLen = 8192
 
-	// aiImageDirName 数据目录下存放 AI 会话图片的子目录名。
-	aiImageDirName = "ai-images"
-
 	// aiImageTokenEstimate 摘要压缩时每张图片的 token 估算值。
 	// 取各家中位偏保守：DeepSeek 封顶 1024，Claude 约 1600，OpenAI high 档可到 2805。
 	aiImageTokenEstimate = 1100
@@ -63,7 +60,7 @@ type AIChatImage struct {
 type AIStoredImage struct {
 	Kind string `json:"kind"` // "file" | "url"
 	URL  string `json:"url"`  // kind=url
-	Path string `json:"path"` // kind=file，相对数据目录（如 ai-images/xxx.png）
+	Path string `json:"path"` // kind=file，相对数据目录（如 ai/images/xxx.png）
 	Name string `json:"name"` // 展示用文件名
 }
 
@@ -309,20 +306,20 @@ func detectImageMIME(b []byte) string {
 
 // aiImageDir 图片目录的绝对路径（不存在则创建）。
 func aiImageDir() (string, error) {
-	dir := filepath.Join(platform.DefaultDataDir(), aiImageDirName)
+	dir := platform.AIImageDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("创建图片目录失败: %w", err)
 	}
 	return dir, nil
 }
 
-// saveAIImageBytes 把图片字节落盘，返回相对数据目录的路径（如 ai-images/xxx.png）。
+// saveAIImageBytes 把图片字节落盘，返回相对数据目录的路径（如 ai/images/xxx.png）。
 func saveAIImageBytes(data []byte, mime string) (string, error) {
 	dir, err := aiImageDir()
 	if err != nil {
 		return "", err
 	}
-	rel := filepath.Join(aiImageDirName, uuid.New().String()+"."+extForMIME(mime))
+	rel := filepath.Join(platform.AIImageRelDir(), uuid.New().String()+"."+extForMIME(mime))
 	abs := filepath.Join(dir, filepath.Base(rel))
 	if err := os.WriteFile(abs, data, 0o644); err != nil {
 		return "", fmt.Errorf("写入图片失败: %w", err)
@@ -332,14 +329,19 @@ func saveAIImageBytes(data []byte, mime string) (string, error) {
 
 // loadAIImageDataURL 从盘上重读图片并组装 data URL（发送给模型 / 前端展示共用）。
 // relPath 来自本应用生成的 DB 记录，但仍做防逃逸校验：Clean 后必须仍在
-// ai-images 目录内，杜绝 "../" 形式的路径把数据目录外文件读走。
+// ai/images 目录内，杜绝 "../" 形式的路径把数据目录外文件读走。
 func loadAIImageDataURL(relPath string) (string, error) {
 	clean := filepath.Clean(strings.TrimSpace(relPath))
 	if clean == "" || filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") {
 		return "", fmt.Errorf("非法图片路径")
 	}
 	abs := filepath.Join(platform.DefaultDataDir(), clean)
-	base := filepath.Join(platform.DefaultDataDir(), aiImageDirName)
+	base := platform.AIImageDir()
+	// 旧布局兜底：升级前落库的记录还是 ai-images/xxx.png，文件已被 MigrateAILayout
+	// 搬到新位置，这里把旧前缀等价映射过去，免得历史会话里的图全变成「读取失败」。
+	if alt, ok := legacyAIImagePath(clean); ok {
+		abs = alt
+	}
 	if abs != base && !strings.HasPrefix(abs, base+string(filepath.Separator)) {
 		return "", fmt.Errorf("非法图片路径")
 	}
@@ -401,6 +403,23 @@ func (a *AIService) AILoadImage(relPath string) *services.ApiResult {
 		return services.FailMsg(err.Error())
 	}
 	return services.Ok(dataURL)
+}
+
+// legacyAIImagePath 把升级前落库的相对路径（ai-images/xxx.png）映射到新位置。
+//
+// 正常路径已经由 db.RewriteAIPaths 改写，这里只兜两种残留：导入了旧版本打出的
+// 整机迁移包（旧目录要等下次启动的 MigrateAILayout 才搬走），以及手工还原的旧备份。
+// 只认这一个旧前缀，命中才返回 ok=true。
+func legacyAIImagePath(rel string) (string, bool) {
+	const legacy = "ai-images"
+	if rel != legacy && !strings.HasPrefix(rel, legacy+string(filepath.Separator)) {
+		return "", false
+	}
+	rest := strings.TrimPrefix(strings.TrimPrefix(rel, legacy), string(filepath.Separator))
+	if rest == "" || strings.Contains(rest, "..") {
+		return "", false
+	}
+	return filepath.Join(platform.AIImageDir(), rest), true
 }
 
 // saveUserTurn 落库当前轮用户消息，幂等：若会话最后一条已是「同内容 + 同图片」的

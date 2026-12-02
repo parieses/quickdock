@@ -64,6 +64,16 @@ watch(() => props.visible, (v) => {
   if (v) resetValues()
 }, { immediate: true })
 
+// 必填项（首个 text 字段）为空时直接禁用确认按钮。
+// 以前只在点确认后校验、弹一行红字，用户体感是「点了一下什么都没发生」；
+// 禁用让「还不能提交」在点击之前就成立。Enter 仍走 onConfirm，照样会红字提示。
+const requiredEmpty = computed(() => {
+  for (const f of props.fields) {
+    if (f.type === 'text') return !(values[f.key] ?? '').trim()
+  }
+  return false
+})
+
 function onConfirm() {
   // 找到第一个文本字段作为"名称"进行必填校验
   for (const f of props.fields) {
@@ -147,7 +157,7 @@ function onKeydown(e: KeyboardEvent) {
           </div>
           <div class="dialog-footer">
             <button class="btn btn-cancel" @click="emit('cancel')">{{ t('cancel') }}</button>
-            <button class="btn btn-primary" @click="onConfirm">{{ t('confirm') }}</button>
+            <button class="btn btn-primary" :disabled="requiredEmpty" @click="onConfirm">{{ t('confirm') }}</button>
           </div>
         </div>
       </div>
@@ -209,7 +219,7 @@ function onKeydown(e: KeyboardEvent) {
   font-size: var(--text-sm); color: var(--color-danger-ink); margin: -8px 0 0; padding: 0;
 }
 .field-hint {
-  font-size: var(--text-xs); color: var(--color-text-muted); margin: var(--space-1) 0 0; padding: 0;
+  font-size: var(--text-caption); color: var(--color-text-caption); margin: var(--space-1) 0 0; padding: 0;
   line-height: 1.5;
 }
 .dialog-footer {

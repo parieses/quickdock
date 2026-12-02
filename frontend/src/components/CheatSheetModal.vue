@@ -204,7 +204,7 @@ function goHotkeySettings() {
 .cs-head-icon { color: var(--color-accent-ink); flex-shrink: 0; margin-top: var(--space-1); }
 .cs-head-text { flex: 1; min-width: 0; }
 .cs-title { margin: 0; font-size: var(--text-lg); font-weight: 600; color: var(--color-text-primary); }
-.cs-desc { margin: 3px 0 0; font-size: var(--text-xs); color: var(--color-text-muted); line-height: 1.5; }
+.cs-desc { margin: 3px 0 0; font-size: var(--text-caption); color: var(--color-text-caption); line-height: 1.5; }
 .cs-icon-btn {
   flex-shrink: 0;
   display: inline-flex;
@@ -231,9 +231,9 @@ function goHotkeySettings() {
 .cs-group + .cs-group { border-top: 1px solid var(--color-border); }
 .cs-group-title {
   margin: 0 0 var(--space-4);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   font-weight: 600;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   
   letter-spacing: 0.5px;
 }

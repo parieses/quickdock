@@ -107,7 +107,7 @@ function lineCount(full: string, lines: string): string {
   margin: 0; font-size: var(--text-base); font-weight: 600;
   color: var(--color-text-primary); line-height: 1.3;
 }
-.ai-paste-head-sub { color: var(--color-text-muted); font-size: var(--text-xs); }
+.ai-paste-head-sub { color: var(--color-text-caption); font-size: var(--text-caption); }
 
 /* 代码窗口式预览：顶栏标出这是 pasted_text，正文等宽保留换行。
    滚动交给 QdModal 的 body（见 QdModal 用法约定），这里不再套一层滚动。 */

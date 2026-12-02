@@ -2,6 +2,7 @@
 import EnvCoreDialogs from './EnvCoreDialogs.vue'
 import EnvConfigDialogs from './EnvConfigDialogs.vue'
 import PageHeader from './PageHeader.vue'
+import QdMoreMenu from './QdMoreMenu.vue'
 import QdSwitch from './QdSwitch.vue'
 // EnvSidebar 由下方 import 引入（侧栏是纯展示壳，分组计算仍在本页）
 import { ref, reactive, computed, onMounted, onUnmounted, watch, inject, nextTick } from 'vue'
@@ -401,8 +402,15 @@ const loadFailed = ref(false)
 // E-8 全局更新总览：true 时右侧详情区改渲染「已装 vs 最新」清单。
 // 选中任意运行时（侧栏点击 / 深链定位 / DSH 跳转）都要退回详情，见 onPickCategory 与下方 selectedId watch。
 const showUpdateOverview = ref(false)
-const overviewLoading = ref(false) // 批量拉取版本列表进行中（按钮防连点）
-const bulkUpdating = ref(false)    // 一键更新全部进行中（串行队列防重入）
+const overviewLoading = ref(false)  // 批量拉取版本列表进行中（按钮防连点）
+const bulkUpdating = ref(false)     // 一键更新全部进行中（串行队列防重入）
+// overviewCountReady 角标是否已有一轮「全量」依据。
+//
+// 本页不在 KeepAlive 白名单（见 pages/keepAlive.ts 的说明），切走即销毁、ui[] 全丢，
+// 切回来只剩 selectedId 那一个运行时的 available —— 角标于是永远是「1」，
+// 点开总览才补出真实值。所以挂载后要主动补齐一轮（走后端 verscache.json 落盘缓存，
+// 命中即返回、不联网）；补齐前不显示数字，宁可空着也不给一个假的小数字。
+const overviewCountReady = ref(false)
 
 const selected = computed<RuntimeInfo | null>(() => {
   return runtimes.value.find((r) => r.id === selectedId.value) || runtimes.value[0] || null
@@ -1688,7 +1696,10 @@ async function ensureOverviewVersions() {
     const st = ui[r.id]
     return !st.available.length && !st.fetching
   })
-  if (!targets.length) return
+  if (!targets.length) {
+    overviewCountReady.value = true
+    return
+  }
   overviewLoading.value = true
   try {
     // 复用本页已有的 chunk 分批：每批 6 个并发，loadAvailable 自带 fetching 守卫。
@@ -1697,6 +1708,7 @@ async function ensureOverviewVersions() {
     }
   } finally {
     overviewLoading.value = false
+    overviewCountReady.value = true
   }
 }
 
@@ -2103,7 +2115,11 @@ function onDocClick(e: MouseEvent) {
 onMounted(() => {
   // 首次轮询必须在运行列表就绪后执行：否则这一轮会空跑（runtimes 为空），
   // 绿点缓存要等到下一个 tick 才填充，导致刚进环境管理绿点不显示。
-  load().finally(() => statusPoller.runNow())
+  // 运行列表就绪后立刻补一轮版本列表，只为了把「更新总览」的角标算全。
+  // 本页不保活，切走再回来 ui[] 是空的；不在这里补，角标就只会显示
+  // 「selectedId 那一个」的结果（用户看到的就是「进去 1、点开 9」）。
+  // 后端 verscache.json 命中即返回，正常情况这一轮是纯内存读，不联网。
+  load().finally(() => { statusPoller.runNow(); void ensureOverviewVersions() })
   loadHTTPServers()
   loadDshRunning()
   loadConfigSupport(selectedId.value) // 初始选中运行时的配置编辑入口
@@ -2261,36 +2277,41 @@ const dialogCtx = reactive({
 
 <template>
   <div class="env-page">
-    <PageHeader>
+    <PageHeader class="is-tight">
       <template #titles>
-        <h2 class="qd-page-title">
-          {{ t('navEnvironments') }}
-          <span class="env-info" :title="t('envSubtitle')" role="img" aria-label="info">?</span>
-        </h2>
+        <h2 class="qd-page-title">{{ t('navEnvironments') }}</h2>
+        <!-- 副标题不再藏在标题后的问号里：问号要悬停才知道内容，等于没写。
+             长版说明仍挂在 title 上，想看细节的照样能看全。 -->
+        <span class="qd-page-sub" :title="t('envSubtitle')">{{ t('envHeaderSub') }}</span>
       </template>
-      <!-- 按页头动作规则收成「一组工具图标 + 1 个主操作」，中间一条短竖线。
-           原来 4 个带文字的次要按钮和刷新平铺成同级，整排一样重，
-           窗口一窄还会挤到第二行。次要动作只留图标，含义靠 title 兜住。 -->
+      <!-- 按页头动作规则：主操作 1 个（维护），次要动作 2 个（更新总览带角标、刷新），
+           其余三个低频入口收进 ⋯。原来 5 个图标平铺，扫一眼分不出主次，
+           窗口一窄还会整排换行。 -->
       <div class="qd-page-actions">
         <div class="qd-action-group">
           <!-- E-8 更新总览：角标只数已加载 available 且确有更新项 -->
           <button class="qd-icon-btn" :class="{ on: showUpdateOverview }" @click="openUpdateOverview" :title="t('envUpdTitle')">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7h-9M14 17H5"/><path d="m17 4 3 3-3 3M7 14l-3 3 3 3"/></svg>
-            <span v-if="overviewUpdateCount" class="qd-upd-badge">{{ overviewUpdateCount }}</span>
-          </button>
-          <button class="qd-icon-btn" @click="projectCheck.open = true" :title="t('projectCheck')">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="m9 14 2 2 4-4"/></svg>
-          </button>
-          <button class="qd-icon-btn" @click="pathModal.open = true" :title="t('pathPanel')">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H14a4 4 0 0 1 4 4v0M15.5 18H10a4 4 0 0 1-4-4v0"/></svg>
-          </button>
-          <button class="qd-icon-btn" @click="openPanorama" :title="t('portPanorama')">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 14h2M8 17h2M14 14h2M14 17h2"/></svg>
+            <span v-if="overviewCountReady && overviewUpdateCount" class="qd-upd-badge" :title="t('envUpdNeedUpdate', { n: overviewUpdateCount })">{{ overviewUpdateCount }}</span>
           </button>
           <button class="qd-icon-btn" :class="{ spinning: refreshing }" :disabled="refreshing"
                   @click="refresh" :title="refreshing ? t('refreshing') : t('refresh')">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9"/><path d="M3 3v6h6"/></svg>
           </button>
+          <QdMoreMenu :title="t('moreActions')">
+            <button class="qd-more-item" @click="projectCheck.open = true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="m9 14 2 2 4-4"/></svg>
+              {{ t('projectCheck') }}
+            </button>
+            <button class="qd-more-item" @click="pathModal.open = true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H14a4 4 0 0 1 4 4v0M15.5 18H10a4 4 0 0 1-4-4v0"/></svg>
+              {{ t('pathPanel') }}
+            </button>
+            <button class="qd-more-item" @click="openPanorama">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 14h2M8 17h2M14 14h2M14 17h2"/></svg>
+              {{ t('portPanorama') }}
+            </button>
+          </QdMoreMenu>
         </div>
         <span class="qd-action-sep"></span>
         <button class="qd-btn qd-btn-primary" @click="openMaintenance('check')" :title="t('maintTitle')">
@@ -2811,11 +2832,11 @@ const dialogCtx = reactive({
                 <button
                   v-if="ins.inSystemPath"
                   type="button"
-                  class="env-badge on clickable"
+                  class="env-badge attr on clickable"
                   :title="t('envVarSetTitle') + ' ' + t('envVarViewPath')"
                   @click.stop="pathModal.open = true"
                 >{{ t('envVarSet') }}</button>
-                <span v-else class="env-badge off" :title="t('envVarUnsetTitle')">{{ t('envVarUnset') }}</span>
+                <span v-else class="env-badge attr off" :title="t('envVarUnsetTitle')">{{ t('envVarUnset') }}</span>
                 <template v-if="selected.hasService && (ins.scope !== 'linked' || selected.id === 'php')">
                 <span
                   class="status"
@@ -3566,18 +3587,9 @@ const dialogCtx = reactive({
   background: var(--color-bg-primary);
 }
 /* 页头已统一到 styles/app.css 的 .qd-page-header（全应用一致），
-   这里只保留本页特有的「?」说明图标。 */
-/* 标题旁说明图标：悬停显示 envSubtitle。原为整行副标题，改为悬停提示以压缩头部高度。 */
-.env-info {
-  width: 15px; height: 15px; border-radius: 50%;
-  display: inline-flex; align-items: center; justify-content: center;
-  font-size: var(--text-xs); font-weight: 600; line-height: 1; cursor: help;
-  color: var(--color-text-muted); background: var(--color-bg-tertiary);
-  border: 1px solid var(--color-border);
-}
-.env-info:hover { color: var(--color-accent-ink); border-color: var(--color-border-focus); }
+   标题 + 副标题两行由公共页头负责，本页不再有私有头部件。 */
 
-.env-body { flex: 1; min-height: 0; display: flex; }
+.env-body { flex: 1; min-height: 0; display: flex; padding: 0 var(--page-gutter-tight) var(--page-gutter-tight); }
 
 /* 左侧分类导航 */
 
@@ -3605,7 +3617,7 @@ const dialogCtx = reactive({
 .detail-title-row { display: flex; align-items: center; gap: var(--space-4); }
 .detail-name { font-size: var(--text-xl); font-weight: 600; color: var(--color-text-primary); }
 .detail-id {
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   background: var(--color-bg-tertiary); padding: 1px var(--space-3); border-radius: var(--radius-xs);
 }
 /* 运行时介绍：标题右边的小问号。默认跟次级文字同色，hover 才亮成强调色，
@@ -3615,8 +3627,8 @@ const dialogCtx = reactive({
   width: 16px; height: 16px; flex-shrink: 0; padding: 0; margin: 0;
   display: inline-flex; align-items: center; justify-content: center;
   border-radius: 50%; border: 1px solid var(--color-border);
-  background: transparent; color: var(--color-text-muted);
-  font-size: var(--text-xs); font-weight: 600; line-height: 1; cursor: pointer;
+  background: transparent; color: var(--color-text-caption);
+  font-size: var(--text-caption); font-weight: 600; line-height: 1; cursor: pointer;
   transition: color .15s ease, border-color .15s ease;
 }
 /* 视觉仍是 16px 小问号，透明热区外扩 4px → 可点区域 24×24，高 DPI 下更易命中。 */
@@ -3643,7 +3655,7 @@ const dialogCtx = reactive({
 .doc-pop-head { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 .doc-pop-name { font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary); }
 .doc-pop-id {
-  font-size: var(--text-2xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   background: var(--color-bg-tertiary); padding: 1px 5px; border-radius: var(--radius-xs);
 }
 .doc-pop-kind {
@@ -3656,8 +3668,8 @@ const dialogCtx = reactive({
 }
 .doc-pop-section { margin-top: var(--space-5); }
 .doc-pop-label {
-  margin-bottom: var(--space-3); font-size: var(--text-2xs); font-weight: 600;
-  color: var(--color-text-muted);
+  margin-bottom: var(--space-3); font-size: var(--text-caption); font-weight: 600;
+  color: var(--color-text-caption);
 }
 .doc-pop-points {
   margin: 0; padding: 0; list-style: none;
@@ -3703,7 +3715,7 @@ const dialogCtx = reactive({
 /* 常驻开关（服务类运行时）：开=随应用自启/崩溃自愈，关=停止 */
 .svc-switch { display: inline-flex; align-items: center; gap: var(--space-3); margin-left: var(--space-2); cursor: pointer; user-select: none; -webkit-user-select: none; }
 /* 开关本体已换成 QdSwitch（34×18 几何完全一致），这里只留行内布局与文案。 */
-.svc-switch-label { font-size: var(--text-xs); color: var(--color-text-muted); white-space: nowrap; }
+.svc-switch-label { font-size: var(--text-caption); color: var(--color-text-caption); white-space: nowrap; }
 .svc-switch.on .svc-switch-label { color: var(--color-accent-ink); }
 .svc-switch.busy { opacity: .6; pointer-events: none; }
 
@@ -3751,7 +3763,9 @@ const dialogCtx = reactive({
 }
 .ver-row.ver-head {
   background: transparent; border: none; border-left: none;
-  padding: 0 var(--space-5) var(--space-2); font-size: var(--text-sm); color: var(--color-text-muted);
+  /* 表头是「这一列是什么」，比正文弱但不能弱到读不出字：
+     12px 不变，颜色从 muted 提到 caption（= secondary）。 */
+  padding: 0 var(--space-5) var(--space-2); font-size: var(--text-caption); color: var(--color-text-caption);
   letter-spacing: 0.4px;
 }
 .ver-row:not(.ver-head):hover { background: var(--color-bg-secondary); }
@@ -3777,7 +3791,7 @@ const dialogCtx = reactive({
 .ollama-ver-ok { color: var(--color-text-muted); }
 .ollama-ver-refresh { margin-left: auto; }
 .ollama-run-row { grid-template-columns: 1.6fr 0.8fr 1.6fr; }
-.ollama-time { display: block; font-size: var(--text-2xs); color: var(--color-text-muted); }
+.ollama-time { display: block; font-size: var(--text-caption); color: var(--color-text-caption); }
 .ollama-sub-head { margin-top: var(--space-6); }
 /* 官方模型库联想下拉：输入框选模型名，候选来自 ollama.com/api/tags */
 .lib-picker { position: relative; flex: 1; }
@@ -3795,8 +3809,8 @@ const dialogCtx = reactive({
 }
 .lib-option:hover { background: var(--color-bg-tertiary); color: var(--color-text-primary); }
 .lib-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lib-size { flex: 0 0 auto; font-size: var(--text-xs); color: var(--color-text-muted); }
-.lib-loading { padding: var(--space-4) 9px; font-size: var(--text-xs); color: var(--color-text-muted); }
+.lib-size { flex: 0 0 auto; font-size: var(--text-caption); color: var(--color-text-caption); }
+.lib-loading { padding: var(--space-4) 9px; font-size: var(--text-caption); color: var(--color-text-caption); }
 /* Ollama 更新提示横幅（检测到新版时出现，用户确认才替换） */
 .update-banner {
   display: flex; align-items: center; gap: var(--space-5); margin-bottom: var(--space-5);
@@ -3807,7 +3821,7 @@ const dialogCtx = reactive({
 .ub-icon { font-size: var(--text-lg); color: var(--color-accent-ink); flex: 0 0 auto; }
 .ub-text { display: flex; flex-direction: column; gap: var(--space-1); flex: 1; min-width: 0; }
 .ub-title { font-size: var(--text-md); color: var(--color-text-primary); font-weight: 500; }
-.ub-desc { font-size: var(--text-xs); color: var(--color-text-muted); }
+.ub-desc { font-size: var(--text-caption); color: var(--color-text-caption); }
 /* 模型下载后的使用引导：给出可直接粘贴的 Base URL 与模型名 */
 .ollama-usage {
   margin-top: 14px; padding: var(--space-5) 14px; border-radius: var(--radius-md);
@@ -3822,7 +3836,7 @@ const dialogCtx = reactive({
   color: var(--color-text-primary); background: var(--color-bg-primary);
   padding: var(--space-1) 7px; border-radius: var(--radius-xs); border: 1px solid var(--color-border);
 }
-.usage-tip { font-size: var(--text-xs); color: var(--color-text-muted); line-height: 1.6; }
+.usage-tip { font-size: var(--text-caption); color: var(--color-text-caption); line-height: 1.6; }
 .ollama-pull-row { display: flex; gap: var(--space-4); margin-bottom: 10px; }
 .ollama-pull-row .env-input { flex: 1; }
 .ollama-prog { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
@@ -3853,7 +3867,7 @@ const dialogCtx = reactive({
 }
 .git-row.git-head {
   background: transparent; border: none; border-left: none;
-  padding: 0 var(--space-5) var(--space-1); font-size: var(--text-xs); color: var(--color-text-muted);
+  padding: 0 var(--space-5) var(--space-1); font-size: var(--text-caption); color: var(--color-text-caption);
   letter-spacing: 0.4px;
 }
 .git-row:not(.git-head) .g-item { font-weight: 600; color: var(--color-text-primary); }
@@ -3864,7 +3878,7 @@ const dialogCtx = reactive({
 .g-status.missing { color: var(--color-text-muted); }
 .g-cmd code { font-size: var(--text-xs); color: var(--color-text-secondary); background: var(--color-bg-primary); padding: var(--space-1) var(--space-3); border-radius: var(--radius-xs); }
 .g-path, .g-result {
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono);
 }
 .g-result { font-family: inherit; }
@@ -3880,24 +3894,31 @@ const dialogCtx = reactive({
    用 center 对齐比 baseline 更稳（中文别名与等宽版本号基线并不一致）。 */
 .ver-name { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
 .ver-alias { font-size: var(--text-md); font-weight: 600; color: var(--color-accent-ink); white-space: nowrap; }
-.ver-ver { font-size: var(--text-sm); color: var(--color-text-secondary); font-family: var(--font-mono); }
+/* 版本号是这一行的主语（用户来找的就是「我装的是哪个版本」），走列表行标题档：
+   13px + text-primary + 500。路径、备注、scope 都比它弱一档以上。 */
+.ver-ver { font-size: var(--text-md); font-weight: 500; color: var(--color-text-primary); font-family: var(--font-mono); }
 .ver-scope { font-size: var(--text-2xs); padding: 1px 7px; border-radius: var(--radius-md); width: fit-content; }
 .ver-scope.portable { background: var(--color-accent-bg); color: var(--color-accent-ink); }
 .ver-scope.system { background: var(--color-border); color: var(--color-text-secondary); }
 /* 路径/备注是这一列的内容而不是禁用态：disabled 档在浅色下（#9aa2ae on #f6f7f9）
    只有 ~2.4:1，长路径读起来像「不可用」。内容一律至少 muted。 */
 .col-path, .col-note {
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono);
 }
 .col-note { font-family: inherit; }
 .env-badge { font-size: var(--text-xs); padding: var(--space-1) var(--space-4); border-radius: var(--radius-md); width: fit-content; }
+/* .on 的绿色留给「运行中」这类**状态**（HTTP 服务行）。版本表里的「已设置」
+   是**属性**不是状态：绿色药丸在一行灰字里是全表唯一的彩块，视觉重量压过版本号，
+   而版本号才是用户来这一行要找的东西。属性档一律中性色，只保留字形区分：
+   已设置 = 次级文字，未设置 = 弱文字。 */
 .env-badge.on { background: var(--color-success-bg); color: var(--color-success-ink); }
 .env-badge.off { background: var(--color-bg-primary); color: var(--color-text-muted); }
+.env-badge.attr.on { background: var(--color-bg-primary); color: var(--color-text-secondary); font-weight: 500; }
 
 .col-svc { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
-.svc-usage { font-size: var(--text-xs); color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
-.status { display: inline-flex; align-items: center; gap: 5px; font-size: var(--text-xs); color: var(--color-text-muted); }
+.svc-usage { font-size: var(--text-caption); color: var(--color-text-caption); font-variant-numeric: tabular-nums; }
+.status { display: inline-flex; align-items: center; gap: 5px; font-size: var(--text-caption); color: var(--color-text-caption); }
 .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--color-text-disabled); }
 .status.on { color: var(--color-success-ink); }
 .status.on .status-dot { background: var(--color-success); }
@@ -3921,7 +3942,7 @@ const dialogCtx = reactive({
 .svc-btn.console { background: var(--color-bg-tertiary); color: var(--color-text-muted); }
 .svc-btn:hover { opacity: 0.9; }
 .svc-btn:disabled { color: var(--color-text-disabled); cursor: default; }
-.svc-port { font-size: var(--text-xs); color: var(--color-text-muted); }
+.svc-port { font-size: var(--text-caption); color: var(--color-text-caption); }
 
 .port-conflict-banner {
   display: flex;
@@ -3971,7 +3992,7 @@ const dialogCtx = reactive({
 .cert-dir-row { display: flex; gap: var(--space-3); margin-bottom: 10px; }
 .cert-dir-row .env-input { flex: 1; }
 .cert-msg { margin: var(--space-4) 0; word-break: break-all; }
-.cert-hint { font-size: var(--text-xs); color: var(--color-text-muted); margin: 10px 0 0; }
+.cert-hint { font-size: var(--text-caption); color: var(--color-text-caption); margin: 10px 0 0; }
 
 /* ---- MCP 接入面板 ---- */
 .mcp-url-row { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
@@ -3983,7 +4004,7 @@ const dialogCtx = reactive({
 .mcp-level-row { display: flex; align-items: center; gap: 10px; margin: var(--space-5) 0; flex-wrap: wrap; }
 .mcp-label { font-size: var(--text-md); color: var(--color-text-secondary); flex: none; }
 .mcp-select { flex: none; min-width: 300px; }
-.mcp-hint { font-size: var(--text-xs); color: var(--color-text-muted); }
+.mcp-hint { font-size: var(--text-caption); color: var(--color-text-caption); }
 .mcp-agent-count { font-style: normal; margin-left: var(--space-3); font-size: var(--text-xs); color: var(--color-text-muted); }
 .mcp-cfg-head {
   display: flex; align-items: center; justify-content: space-between;
@@ -3999,11 +4020,11 @@ const dialogCtx = reactive({
 .mcp-check { margin: 0 0 var(--space-4); font-size: var(--text-sm); }
 .mcp-check.ok { color: var(--color-success-ink); }
 .mcp-check.err { color: var(--color-danger-ink); }
-.mcp-note { margin: 0 0 var(--space-3); font-size: var(--text-xs); color: var(--color-text-muted); }
+.mcp-note { margin: 0 0 var(--space-3); font-size: var(--text-caption); color: var(--color-text-caption); }
 .mcp-token-value { font-family: var(--font-mono); letter-spacing: .5px; }
 .mcp-token-require { display: flex; align-items: center; gap: var(--space-3); margin: var(--space-1) 0 var(--space-3); font-size: var(--text-sm); color: var(--color-text-secondary); cursor: pointer; }
 .mcp-level-hint { margin: 0 0 var(--space-3); font-size: var(--text-xs); color: var(--color-warning-ink); }
-.mcp-client-path { margin: 0 0 var(--space-3); font-size: var(--text-xs); color: var(--color-text-muted); word-break: break-all; }
+.mcp-client-path { margin: 0 0 var(--space-3); font-size: var(--text-caption); color: var(--color-text-caption); word-break: break-all; }
 .mcp-client-actions { display: flex; align-items: center; gap: var(--space-4); flex: none; }
 /* 两条类选择器压过后面的 .env-input{width:100%}：下拉要有确定宽度，
    否则在 flex:none 的容器里 width:100% 会跟内容互相撑，布局随内容抖动。 */
@@ -4012,8 +4033,8 @@ const dialogCtx = reactive({
 .mcp-tool-row.is-blocked { opacity: .55; }
 .mcp-tool-row { display: flex; align-items: center; gap: var(--space-4); font-size: var(--text-sm); padding: 3px 0; }
 .mcp-tool-row.is-off .mcp-tool-name { text-decoration: line-through; }
-.mcp-tool-group { margin: 10px 0 var(--space-1); font-size: var(--text-xs); color: var(--color-text-muted); }
-.mcp-tool-group-desc { margin: 0 0 var(--space-2); font-size: var(--text-xs); color: var(--color-text-muted); opacity: .8; }
+.mcp-tool-group { margin: 10px 0 var(--space-1); font-size: var(--text-caption); color: var(--color-text-caption); }
+.mcp-tool-group-desc { margin: 0 0 var(--space-2); font-size: var(--text-caption); color: var(--color-text-caption); opacity: .8; }
 .mcp-ai-off { cursor: help; }
 .mcp-tool-toggle { flex: none; margin-left: auto; }
 .mcp-tool-name { font-family: var(--font-mono); color: var(--color-text-primary); flex: none; min-width: 140px; }
@@ -4081,7 +4102,7 @@ const dialogCtx = reactive({
   box-shadow: inset 0 1px 0 var(--color-hairline);
 }
 .empty-text { font-size: var(--text-md); color: var(--color-text-muted); }
-.empty-hint { font-size: var(--text-xs); color: var(--color-text-muted); }
+.empty-hint { font-size: var(--text-caption); color: var(--color-text-caption); }
 
 /* 安装区 */
 /* 路径单元格：文本单行截断，悬停给完整值，右侧常驻复制。
@@ -4171,7 +4192,7 @@ const dialogCtx = reactive({
 }
 .adv-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .adv-row--stack { align-items: flex-start; }
-.adv-label { flex: none; min-width: 76px; font-size: var(--text-xs); color: var(--color-text-muted); }
+.adv-label { flex: none; min-width: 76px; font-size: var(--text-caption); color: var(--color-text-caption); }
 .adv-row--stack .env-input { flex: 1; min-width: 220px; }
 .install-adv .link-btn.on {
   background: var(--color-accent-bg); color: var(--color-accent-ink);
@@ -4194,6 +4215,8 @@ const dialogCtx = reactive({
   transition: border-color var(--transition-fast), filter var(--transition-fast);
 }
 .env-badge.clickable:hover { border-color: var(--color-success-border); filter: brightness(0.97); }
+/* 属性档（已设置 / 未设置）不是绿色语义，hover 也不能变绿 */
+.env-badge.attr.clickable:hover { border-color: var(--color-border-light); }
 .env-dup-fix { margin-left: auto; border-color: var(--color-warning-border); color: var(--color-warning-ink); }
 .env-dup-fix:hover { background: transparent; border-color: var(--color-warning); }
 
@@ -4240,9 +4263,9 @@ const dialogCtx = reactive({
 .env-progress-fill { height: 100%; background: var(--color-accent); border-radius: var(--radius-xs); transition: width var(--transition-base); }
 .env-progress-fill.indeterminate { animation: env-indet 1.1s ease-in-out infinite; }
 @keyframes env-indet { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }
-.env-progress-text { display: flex; justify-content: space-between; font-size: var(--text-xs); color: var(--color-text-muted); }
+.env-progress-text { display: flex; justify-content: space-between; font-size: var(--text-caption); color: var(--color-text-caption); }
 .env-cancel-install { align-self: flex-start; font-size: var(--text-xs); }
-.env-msg { font-size: var(--text-xs); color: var(--color-text-muted); margin: 10px 0 0; word-break: break-all; user-select: text; -webkit-user-select: text; }
+.env-msg { font-size: var(--text-caption); color: var(--color-text-caption); margin: 10px 0 0; word-break: break-all; user-select: text; -webkit-user-select: text; }
 .env-msg.error { color: var(--color-danger-ink); }
 .ftp-form .env-input { margin-bottom: var(--space-3); }
 .env-update-hint {
@@ -4251,8 +4274,10 @@ const dialogCtx = reactive({
   background: var(--color-accent-bg);
   font-size: var(--text-sm); color: var(--color-text-secondary);
 }
+/* 「有新版本」提示点与页头更新角标同义同色（橙=有可做的事），
+   原来是 accent 蓝，同一个意思在页头和详情里变成两种颜色。 */
 .env-update-dot {
-  width: 6px; height: 6px; border-radius: 50%; background: var(--color-accent); flex: none;
+  width: 6px; height: 6px; border-radius: 50%; background: var(--color-warning); flex: none;
 }
 
 /* E-8 更新总览：页头角标 + 全局清单 */
@@ -4269,11 +4294,11 @@ const dialogCtx = reactive({
 .update-overview-head { flex-wrap: wrap; }
 .overview-close { margin-left: auto; }
 .overview-update-all { padding: var(--space-3) var(--space-5); font-size: var(--text-sm); }
-.overview-hint { font-size: var(--text-xs); color: var(--color-text-muted); }
+.overview-hint { font-size: var(--text-caption); color: var(--color-text-caption); }
 .overview-table { gap: var(--space-2); }
 .overview-row { grid-template-columns: 1.4fr 1.1fr 1.1fr 1fr auto; }
 .ov-name { display: inline-flex; align-items: center; gap: var(--space-3); min-width: 0; color: var(--color-text-primary); font-weight: 600; }
-.ov-id { font-size: var(--text-2xs); font-weight: 400; color: var(--color-text-muted); }
+.ov-id { font-size: var(--text-caption); font-weight: 400; color: var(--color-text-caption); }
 .ov-ver { font-size: var(--text-sm); color: var(--color-text-secondary); font-family: var(--font-mono); }
 
 /* 弹窗（通用遮罩，供各类子弹窗复用） */
@@ -4296,8 +4321,8 @@ const dialogCtx = reactive({
 /* 日志区域（.lv-*）已随查看器迁到 RuntimeLogView.vue 自身的 scoped 样式里 */
 /* 特色操作输出弹窗：宽度略宽于普通弹窗，输出区可滚动 */
 .op-group {
-  padding: var(--space-2) 10px var(--space-1); font-size: var(--text-2xs); letter-spacing: 0.04em;
-  color: var(--color-text-muted); 
+  padding: var(--space-2) 10px var(--space-1); font-size: var(--text-caption); letter-spacing: 0.04em;
+  color: var(--color-text-caption); 
 }
 
 /* 日志工具栏只剩「自动刷新」这一个按钮（搜索/跟随由 RuntimeLogView 自带），
@@ -4314,7 +4339,7 @@ const dialogCtx = reactive({
 .ev-test { display: flex; flex-direction: column; gap: var(--space-3); }
 .ev-test-row { display: flex; gap: var(--space-4); }
 .ev-test-row .env-input { flex: 1; }
-.ev-hint { font-size: var(--text-xs); color: var(--color-text-muted); margin: 0; }
+.ev-hint { font-size: var(--text-caption); color: var(--color-text-caption); margin: 0; }
 .ev-results {
   max-height: 220px; overflow-y: auto;
   border: 1px solid var(--color-border); border-radius: var(--radius-sm);
@@ -4328,7 +4353,7 @@ const dialogCtx = reactive({
 .ev-res:last-child { border-bottom: none; }
 .ev-res:hover { background: var(--color-bg-hover); }
 .ev-res-name { font-size: var(--text-sm); color: var(--color-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ev-res-dir { font-size: var(--text-2xs); font-family: var(--font-mono); color: var(--color-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ev-res-dir { font-size: var(--text-caption); font-family: var(--font-mono); color: var(--color-text-caption); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* 项目版本要求检查弹窗 */
 .pc-row .env-input { flex: 1; }

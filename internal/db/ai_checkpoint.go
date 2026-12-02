@@ -3,7 +3,7 @@ package db
 // AI 编辑快照（ai_checkpoints，方案 A3 的存储层）。
 //
 // 表里只存「哪一次改动动了哪些文件」，文件本体落在
-// <dataDir>/ai_checkpoints/<convID>/<seq>/。分开存而不是把内容塞进 payload：
+// <dataDir>/ai/checkpoints/<convID>/<seq>/。分开存而不是把内容塞进 payload：
 // 一个文件动辄几百 KB，进库会让这一张表比整个库还大，而 SQLite 膨胀到那个量级后
 // VACUUM 与备份都会变成用户能感知的卡顿。
 //

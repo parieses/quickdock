@@ -1025,8 +1025,8 @@ onBeforeUnmount(() => {
 }
 
 .batch-sub {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .batch-x {
@@ -1182,8 +1182,8 @@ onBeforeUnmount(() => {
 .batch-pick-empty {
   margin: 0;
   padding: var(--space-4);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 /* ---- 环境徽标（与主树同一套色）---- */
@@ -1259,8 +1259,8 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .batch-opt input {
@@ -1379,8 +1379,8 @@ onBeforeUnmount(() => {
 
 .batch-run-hint {
   margin-right: auto;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .batch-btn {
@@ -1457,8 +1457,8 @@ onBeforeUnmount(() => {
 .batch-results-sum {
   display: inline-flex;
   gap: var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 /* 「上次执行」标记：用提示色而不是正文色，一眼能看出这不是本次跑出来的 */
@@ -1539,8 +1539,8 @@ onBeforeUnmount(() => {
 
 .batch-result-addr {
   flex: 0 0 auto;
-  font-size: var(--text-2xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .batch-result-meta {
@@ -1550,8 +1550,8 @@ onBeforeUnmount(() => {
   flex: 1 1 auto;
   min-width: 0;
   justify-content: flex-end;
-  font-size: var(--text-2xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .batch-result-meta em {
@@ -1644,7 +1644,7 @@ onBeforeUnmount(() => {
 }
 .batch-snip-select:focus { border-color: var(--color-border-focus-soft); }
 .batch-snip-select:disabled { color: var(--color-text-disabled); cursor: default; }
-.batch-snip-empty { font-size: var(--text-xs); color: var(--color-text-muted); }
+.batch-snip-empty { font-size: var(--text-caption); color: var(--color-text-caption); }
 .batch-snip-btn {
   flex: 0 0 auto;
   padding: 3px var(--space-4);

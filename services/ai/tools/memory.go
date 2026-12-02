@@ -2,7 +2,7 @@ package aitools
 
 // 记忆工具：让内置 AI 主动读写自己那份长期记忆，而不是反复重读整个项目。
 // 目录由宿主决定（project_memory 见 services/ai/ai_memory.go 的包注释）：
-// 项目任务在 <cwd>/.quickdock，无空间任务在数据目录下跨任务共享的 ai_memory/。
+// 项目任务在 <cwd>/.quickdock，无空间任务在数据目录下跨任务共享的 ai/memory/。
 //
 // 三层结构（与 services/ai/ai_memory_doc.go 一致）：
 //   - MEMORY.md              常青记忆（项目基线/硬规则/踩过的坑/项目事实/决策/分册索引）

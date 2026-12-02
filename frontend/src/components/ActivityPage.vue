@@ -238,11 +238,11 @@ onUnmounted(() => {
       <template #titles>
         <slot name="titles">
           <h2 v-if="!props.embedded" class="qd-page-title">{{ t('navActivity') }}</h2>
+          <!-- 副标题挂在标题块第二行（所有页面同一位置）；嵌进设置时外层已替换
+               titles 插槽，这里也不该重复副标题。 -->
+          <span v-if="!props.embedded" class="qd-page-sub">{{ t('activitySubtitle') }}</span>
         </slot>
       </template>
-      <!-- 副标题作为页头 flex 子项与标题同行（Knowledge/Netdisk 同款）；
-           嵌进设置时外层已替换 titles 插槽，这里也不该重复副标题。 -->
-      <span v-if="!props.embedded" class="qd-page-sub qd-page-sub-inline">{{ t('activitySubtitle') }}</span>
       <div class="qd-page-actions">
         <button class="qd-btn" :disabled="loading" @click="load">
           <RefreshCw :size="13" /> {{ t('logRefresh') }}
@@ -434,12 +434,12 @@ onUnmounted(() => {
   margin-left: auto;
   padding: 0 var(--space-2);
   border-radius: var(--radius-xs);
-  font-size: var(--text-2xs);
+  font-size: var(--text-caption);
   line-height: 1.5;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   background: var(--color-bg-tertiary);
 }
 /* AI 触发的动作用强调色：一眼能扫出「哪些不是我干的」 */
 .tl-src.is-mcp { color: var(--color-accent-ink); background: var(--color-accent-bg); }
-.tl-time { font-size: var(--text-xs); color: var(--color-text-muted); }
+.tl-time { font-size: var(--text-caption); color: var(--color-text-caption); }
 </style>

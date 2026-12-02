@@ -1041,6 +1041,21 @@ async function createTodo() {
 const quickTitle = ref('')
 const quickBusy = ref(false)
 
+/**
+ * 回车提交前先放行输入法组词。
+ *
+ * 中文输入时按回车是在「选中候选词」，浏览器仍会派发 keydown。之前直接
+ * `@keydown.enter.prevent`，等于把候选词提交和建待办绑在同一次按键上：
+ * 用户敲完拼音按下回车，候选词被吞掉（prevent 阻止了默认行为），有时
+ * 还会顺手建出一条半截标题。两个判据都要看——部分场景 isComposing 是
+ * false，但 keyCode 是 229（Chrome 在合成结束时的那次 keydown）。
+ */
+function onQuickAddEnter(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229) return
+  e.preventDefault()
+  void quickCreate()
+}
+
 async function quickCreate() {
   const title = quickTitle.value.trim()
   if (!title || quickBusy.value) return
@@ -1623,7 +1638,7 @@ onUnmounted(() => {
               class="quick-add-input"
               :placeholder="t('todoQuickAddPlaceholder')"
               :disabled="quickBusy"
-              @keydown.enter.prevent="quickCreate"
+              @keydown.enter="onQuickAddEnter"
             />
             <kbd class="quick-add-kbd" aria-hidden="true">↵</kbd>
           </div>
@@ -2120,7 +2135,7 @@ onUnmounted(() => {
   display: flex; align-items: center; gap: var(--space-2);
   margin-top: var(--space-1); padding-top: var(--space-2);
   border-top: 1px solid var(--color-border);
-  font-size: var(--text-2xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .focus-dur-custom {
   width: 56px; height: 24px; padding: 0 var(--space-2); text-align: center;
@@ -2159,7 +2174,7 @@ onUnmounted(() => {
   padding-bottom: var(--space-2); margin-bottom: var(--space-2);
   border-bottom: 1px solid var(--color-border);
 }
-.fh-empty { font-size: var(--text-xs); color: var(--color-text-muted); text-align: center; padding: var(--space-3) 0; }
+.fh-empty { font-size: var(--text-caption); color: var(--color-text-caption); text-align: center; padding: var(--space-3) 0; }
 .fh-row { display: flex; align-items: center; gap: var(--space-3); padding: 3px 0; font-size: var(--text-xs); }
 .fh-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--color-text-disabled); flex-shrink: 0; }
 .fh-dot.ok { background: var(--color-accent); }
@@ -2180,7 +2195,7 @@ onUnmounted(() => {
 .spin { animation: todo-spin 900ms linear infinite; }
 @keyframes todo-spin { to { transform: rotate(360deg); } }
 
-.todo-body { display: flex; gap: var(--space-6); flex: 1; min-height: 0; padding: 14px var(--space-7) var(--space-6); }
+.todo-body { display: flex; gap: var(--space-6); flex: 1; min-height: 0; padding: 14px var(--page-gutter) var(--space-6); }
 
 /* 日历卡片 */
 /* 日历是页面里唯一的大卡片：圆角与全站统一到 md，并给它一道内高光——
@@ -2195,7 +2210,7 @@ onUnmounted(() => {
   align-self: flex-start;
 }
 .cal-weekdays { display: grid; grid-template-columns: repeat(7, 1fr); margin-bottom: var(--space-1); }
-.cal-weekday { text-align: center; font-size: var(--text-xs); color: var(--color-text-muted); font-weight: 500; padding-bottom: var(--space-1); }
+.cal-weekday { text-align: center; font-size: var(--text-caption); color: var(--color-text-caption); font-weight: 500; padding-bottom: var(--space-1); }
 /* 日期格高度钉死在 46：原来用 1fr 且卡片被 flex 拉伸，空月份时日历会撑到
    500px 高，六行数字之间各空出一大段，整块看起来像没加载完。
    日历高度跟着内容走（日历卡自身 align-self: flex-start），右侧列表该占多高占多高。 */
@@ -2237,7 +2252,7 @@ onUnmounted(() => {
 .dot.p-high { width: 6px; height: 6px; }
 .dot.done { opacity: 0.3; }
 .cal-bell { color: var(--color-accent-ink); }
-.cal-more { font-size: var(--text-2xs); color: var(--color-text-muted); font-style: normal; }
+.cal-more { font-size: var(--text-caption); color: var(--color-text-caption); font-style: normal; }
 
 .unscheduled-chip {
   display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-3);
@@ -2289,14 +2304,14 @@ onUnmounted(() => {
 .pm-hint {
   margin: var(--space-1) 0 0; padding: var(--space-2) var(--space-3) 0;
   border-top: 1px solid var(--color-border);
-  font-size: var(--text-2xs); line-height: 1.6; color: var(--color-text-muted);
+  font-size: var(--text-caption); line-height: 1.6; color: var(--color-text-caption);
 }
 
 /* 视图切换（列表 / 看板）*/
 .view-toggle { display: inline-flex; border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden; }
 .vt-btn {display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); 
   height: 22px; padding: 0 9px; border: none; background: var(--color-bg-tertiary);
-  color: var(--color-text-muted); font-size: var(--text-xs); cursor: pointer; font-family: inherit;
+  color: var(--color-text-caption); font-size: var(--text-caption); cursor: pointer; font-family: inherit;
   transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-fast), box-shadow var(--transition-fast);
 }
 .vt-btn + .vt-btn { border-left: 1px solid var(--color-border); }
@@ -2322,7 +2337,7 @@ onUnmounted(() => {
 .sub-progress { display: flex; align-items: center; gap: var(--space-4); margin-bottom: var(--space-2); }
 .sub-progress-bar { flex: 1; height: 4px; border-radius: var(--radius-xs); background: var(--color-bg-tertiary); overflow: hidden; }
 .sub-progress-fill { height: 100%; background: var(--color-accent); border-radius: var(--radius-xs); transition: width var(--transition-fast); }
-.sub-progress-text { font-size: var(--text-xs); color: var(--color-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sub-progress-text { font-size: var(--text-caption); color: var(--color-text-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .subtasks { flex-basis: 100%; margin: var(--space-3) 0 var(--space-1) 26px; display: flex; flex-direction: column; gap: 3px; }
 .sub-item { display: flex; align-items: center; gap: 7px; padding: 3px 0; }
 .sub-item.done .sub-name { text-decoration: line-through; color: var(--color-text-disabled); }
@@ -2380,18 +2395,18 @@ onUnmounted(() => {
 .kanban-card-name { font-size: var(--text-md); color: var(--color-text-primary); }
 .kanban-card-meta { margin-top: 5px; display: flex; gap: var(--space-3); flex-wrap: wrap; align-items: center; }
 /* 卡片上的截止日：逾期改用警示色，扫一眼就知道哪张拖后腿了 */
-.kanban-due { font-size: var(--text-2xs); color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+.kanban-due { font-size: var(--text-caption); color: var(--color-text-caption); font-variant-numeric: tabular-nums; }
 .kanban-due.overdue { color: var(--color-danger-ink); font-weight: 500; }
 /* 拖拽落点：整列描边提示，比只高亮卡片更容易判断"会落到哪一列" */
 .kanban-col.drag-over { border-color: var(--color-accent); background: var(--color-accent-bg); }
 .kanban-empty {
   flex: 1; display: flex; align-items: center; justify-content: center;
-  text-align: center; font-size: var(--text-xs); color: var(--color-text-muted); padding: var(--space-5) 0;
+  text-align: center; font-size: var(--text-caption); color: var(--color-text-caption); padding: var(--space-5) 0;
 }
 
 /* 四象限视图：2×2 网格，样式沿用看板 token，不引入硬编码色值 */
 .quadrant-view { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-.quadrant-hint { margin: 0 0 var(--space-2); font-size: var(--text-xs); color: var(--color-text-muted); flex-shrink: 0; }
+.quadrant-hint { margin: 0 0 var(--space-2); font-size: var(--text-caption); color: var(--color-text-caption); flex-shrink: 0; }
 .quadrant { flex: 1; display: grid; grid-template-columns: repeat(2, 1fr); grid-template-rows: repeat(2, 1fr); gap: var(--space-3); min-height: 0; }
 .quadrant-cell {
   display: flex; flex-direction: column; min-height: 0;
@@ -2407,7 +2422,7 @@ onUnmounted(() => {
 .quadrant-title { font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary); }
 .quadrant-count { margin-left: auto; font-size: var(--text-xs); color: var(--color-text-muted); background: var(--color-bg-tertiary); border-radius: var(--radius-md); padding: 0 7px; }
 .quadrant-cards { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); }
-.quadrant-empty { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; font-size: var(--text-xs); color: var(--color-text-muted); padding: var(--space-5) 0; }
+.quadrant-empty { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; font-size: var(--text-caption); color: var(--color-text-caption); padding: var(--space-5) 0; }
 /* 象限卡片复用看板卡片，但不拖拽，光标不提示可抓取 */
 .quadrant .kanban-card, .quadrant .kanban-card:active { cursor: default; }
 
@@ -2450,7 +2465,7 @@ onUnmounted(() => {
 .quick-add-kbd {
   flex-shrink: 0; min-width: 18px; padding: 0 4px; line-height: 16px; text-align: center;
   border: 1px solid var(--color-border); border-radius: var(--radius-xs);
-  font-family: inherit; font-size: var(--text-2xs); color: var(--color-text-muted);
+  font-family: inherit; font-size: var(--text-caption); color: var(--color-text-caption);
   transition: color var(--transition-fast), border-color var(--transition-fast);
 }
 .quick-add:focus-within .quick-add-kbd { color: var(--color-text-muted); border-color: var(--color-accent-border); }
@@ -2487,7 +2502,7 @@ onUnmounted(() => {
   50% { transform: rotate(1.8deg); }
 }
 .empty-title { margin: var(--space-2) 0 0; font-size: var(--text-md); color: var(--color-text-secondary); }
-.empty-hint { margin: var(--space-2) 0 0; font-size: var(--text-xs); color: var(--color-text-muted); }
+.empty-hint { margin: var(--space-2) 0 0; font-size: var(--text-caption); color: var(--color-text-caption); }
 .empty-insights {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr));
   gap: var(--space-3); width: 100%; max-width: 460px;
@@ -2499,7 +2514,7 @@ onUnmounted(() => {
 }
 .empty-card-title {
   display: flex; align-items: center; gap: var(--space-2);
-  margin-bottom: var(--space-2); font-size: var(--text-xs); color: var(--color-text-muted);
+  margin-bottom: var(--space-2); font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .empty-card-row { display: flex; align-items: center; gap: var(--space-3); padding: 3px 0; }
 .ecr-title {
@@ -2507,7 +2522,7 @@ onUnmounted(() => {
   font-size: var(--text-sm); color: var(--color-text-secondary);
 }
 .ecr-date {
-  flex-shrink: 0; font-size: var(--text-2xs); color: var(--color-text-muted);
+  flex-shrink: 0; font-size: var(--text-caption); color: var(--color-text-caption);
   font-variant-numeric: tabular-nums;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -2516,7 +2531,7 @@ onUnmounted(() => {
 
 .todo-item {
   position: relative;
-  display: flex; align-items: center; gap: var(--space-3); padding: 10px var(--space-5);
+  display: flex; align-items: center; gap: var(--space-3); padding: 10px var(--card-pad-tight);
   background: var(--color-card-bg); border: 1px solid var(--card-border-color);
   border-radius: var(--radius-md); transition: background var(--transition-fast);
 }
@@ -2527,7 +2542,7 @@ onUnmounted(() => {
   background: var(--color-bg-primary); border: 1px solid var(--color-border);
   border-radius: var(--radius-sm); box-shadow: var(--shadow-md);
 }
-.complete-scope-title { padding: var(--space-1) var(--space-2); font-size: var(--text-2xs); color: var(--color-text-muted); }
+.complete-scope-title { padding: var(--space-1) var(--space-2); font-size: var(--text-caption); color: var(--color-text-caption); }
 .complete-scope button {
   padding: var(--space-2); text-align: left; font-size: var(--text-xs); font-family: inherit;
   color: var(--color-text-secondary); background: none; border: none; border-radius: var(--radius-xs); cursor: pointer;
@@ -2595,7 +2610,7 @@ onUnmounted(() => {
 .modal-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
 .modal-grid > * { min-width: 0; }
 .modal-grid input[type="datetime-local"] { width: 100%; box-sizing: border-box; }
-.occ-hint { margin: var(--space-1) 0 0; font-size: var(--text-xs); color: var(--color-text-muted); line-height: 1.5; }
+.occ-hint { margin: var(--space-1) 0 0; font-size: var(--text-caption); color: var(--color-text-caption); line-height: 1.5; }
 
 /* 弹窗内错误条：页面级 .todo-error 在遮罩下面，弹窗必须自带一处反馈。
    与 SchedulePage / MonitorPage 的 .form-err 同口径。 */
@@ -2612,7 +2627,7 @@ onUnmounted(() => {
 /* 窄窗口 / 高 DPI 缩放适配：800px 窗口主区仅约 590 CSS px，332px 日历 +
    右栏工具条会把新建按钮挤出 overflow:hidden。与全局页头 900px 断点对齐。 */
 @media (max-width: 900px) {
-  .todo-body { gap: var(--space-4); padding: var(--space-3) var(--space-5); }
+  .todo-body { gap: var(--space-4); padding: var(--space-3) var(--page-gutter-tight); }
   .cal-card { width: 240px; padding: var(--space-3); }
   .panel-head { flex-wrap: wrap; row-gap: var(--space-2); }
   .panel-head-right { flex-wrap: wrap; }

@@ -700,8 +700,8 @@ onBeforeUnmount(() => window.document.removeEventListener('keydown', onKeydown, 
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-1) 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .ctx-meta-line strong {
@@ -723,8 +723,8 @@ onBeforeUnmount(() => window.document.removeEventListener('keydown', onKeydown, 
   flex-wrap: wrap;
   gap: var(--space-2);
   margin: var(--space-2) 0 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .ctx-compact strong {
@@ -735,9 +735,9 @@ onBeforeUnmount(() => window.document.removeEventListener('keydown', onKeydown, 
 
 .ctx-note {
   margin: var(--space-3) 0 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.6;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 .ctx-foot {

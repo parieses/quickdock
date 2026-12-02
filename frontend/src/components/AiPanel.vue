@@ -821,8 +821,8 @@ defineExpose({ focusInput, getQuestion, setQuestion, markCopied })
 
 .ai-panel-meta {
   margin: 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 /* 结果尾部操作条：与 cmd-actions 同一套轻量语言（无边框、弱化色、hover 浮背景） */

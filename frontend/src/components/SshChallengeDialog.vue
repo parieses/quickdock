@@ -148,8 +148,8 @@ function onCancel() {
 }
 
 .challenge-label {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   word-break: break-word;
 }
 
@@ -171,8 +171,8 @@ function onCancel() {
 
 .challenge-hint {
   margin: var(--space-4) 0 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.6;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 </style>

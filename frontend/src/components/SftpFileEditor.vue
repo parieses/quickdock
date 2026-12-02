@@ -300,9 +300,9 @@ onMounted(load)
 
 /* 路径可能很长，单行截断 + title 兜底，不要让它把弹窗顶宽 */
 .sfe-path {
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   font-family: var(--font-mono);
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

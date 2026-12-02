@@ -21,6 +21,7 @@ import EntityLinkPicker from './EntityLinkPicker.vue'
 import QdSearchBox from './QdSearchBox.vue'
 import NoteGraphPanel from './NoteGraphPanel.vue'
 import NoteOutlinePanel from './NoteOutlinePanel.vue'
+import EmptyStateSide from './EmptyStateSide.vue'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { installMathOnce } from '../utils/mathMarkdown'
@@ -1733,7 +1734,7 @@ onActivated(() => {
   <div class="notes-page">
     <input ref="importInput" type="file" class="ns-file-input" accept=".json,.md,.markdown,text/markdown,text/plain" @change="onImportFile" />
     <!-- 顶部 -->
-    <PageHeader>
+    <PageHeader class="is-tight">
       <template #titles>
         <h2 class="qd-page-title">{{ t('notesTitle') }}</h2>
         <span class="qd-page-sub">{{ t('notesSubtitle') }}</span>
@@ -1853,13 +1854,14 @@ onActivated(() => {
               <span>{{ t('notesLoadFailed') }}</span>
               <button type="button" class="tree-retry" @click="load()">{{ t('retry') }}</button>
             </div>
-            <div v-else-if="!tree.length && !recentEdited.length && !loading" class="tree-empty">
-              <FileText :size="20" class="tree-empty-icon" />
-              <p class="tree-empty-text">{{ t('notesEmpty') }}</p>
-              <button type="button" class="tree-empty-btn" @click="newDocAt('')">
-                <Plus :size="13" />{{ t('notesNewDoc') }}
-              </button>
-            </div>
+            <EmptyStateSide
+              v-else-if="!tree.length && !recentEdited.length && !loading"
+              :icon="FileText"
+              :title="t('notesEmpty')"
+              :cta="t('notesNewDoc')"
+              :cta-icon="Plus"
+              @action="newDocAt('')"
+            />
           </template>
           <!-- 搜索/标签结果：扁平展示 -->
           <template v-else>
@@ -1944,9 +1946,9 @@ onActivated(() => {
             </div>
           </div>
         </div>
-        <div v-if="!selectedDoc" class="ne-empty"><FileText :size="20" /><p>{{ t('notesSelectHint') }}</p></div>
+        <EmptyStateSide v-if="!selectedDoc" class="ne-pane-empty" :icon="FileText" :title="t('notesSelectHint')" />
         <template v-else-if="selectedDoc.isFolder">
-          <div class="ne-empty ne-folder"><Folder :size="20" /><p>{{ t('notesIsFolder') }}</p></div>
+          <EmptyStateSide class="ne-pane-empty" :icon="Folder" :title="t('notesIsFolder')" />
         </template>
         <template v-else>
           <div class="ne-head">
@@ -2129,7 +2131,7 @@ onActivated(() => {
 .nt-chip:hover { color: var(--color-text-primary); }
 .nt-chip.active { color: var(--color-accent-ink); font-weight: 600; }
 
-.notes-body { flex: 1; display: flex; min-height: 0; }
+.notes-body { flex: 1; display: flex; min-height: 0; padding: 0 var(--page-gutter-tight) var(--page-gutter-tight); }
 .notes-tree { width: 250px; flex-shrink: 0; display: flex; flex-direction: column; background: var(--color-bg-primary); }
 /* 左树不再自己画右边线：那条线交给 .tree-splitter 的 ::after，
    否则线 + 拖拽条会各画一份，收不起也叠不齐。 */
@@ -2178,24 +2180,12 @@ onActivated(() => {
 .sr-row:hover { background: var(--color-bg-hover); }
 
 .notes-editor { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
-/* 编辑区空态：与其它页的空状态同一套语汇——图标先落一个方底挂牌，
-   否则一根细线图标浮在大片深底上，像还没渲染完。 */
-.ne-empty {
-  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  color: var(--color-text-muted); gap: var(--space-4);
+/* 编辑区空态：排版交给 EmptyStateSide，这里只管「在编辑区里撑满并居中」——
+   取消选中时右侧是一大片空白，空态贴在顶部会像渲染到一半停下了。 */
+.ne-pane-empty {
+  flex: 1;
+  justify-content: center;
 }
-.ne-empty :deep(svg) {
-  width: 44px;
-  height: 44px;
-  padding: 12px;
-  box-sizing: border-box;
-  color: var(--color-text-muted);
-  background: var(--color-bg-tertiary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  box-shadow: inset 0 1px 0 var(--color-hairline);
-}
-.ne-empty p { margin: 0; font-size: var(--text-md); color: var(--color-text-secondary); }
 .ne-head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-5); border-bottom: 1px solid var(--color-border); position: relative; }
 .ne-name { flex: 1; padding: var(--space-3) var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-tertiary); color: var(--color-text-primary); font-size: var(--text-base); font-weight: 600; outline: none; font-family: inherit; }
 .ne-name:focus { border-color: var(--color-border-focus-soft); }
@@ -2274,21 +2264,21 @@ onActivated(() => {
 .md-help-close:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .md-help-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-2) var(--space-4) var(--space-3); }
 .md-help-group + .md-help-group { margin-top: var(--space-3); padding-top: var(--space-2); border-top: 1px solid var(--color-border); }
-.md-help-group-title { margin: 0 0 var(--space-2); font-size: var(--text-xs); font-weight: 600; color: var(--color-text-muted); }
+.md-help-group-title { margin: 0 0 var(--space-2); font-size: var(--text-caption); font-weight: 600; color: var(--color-text-caption); }
 .md-help-row { display: flex; align-items: baseline; gap: var(--space-3); width: 100%; padding: var(--space-1) var(--space-2); margin: 0; border: none; border-radius: var(--radius-sm); background: none; text-align: left; cursor: pointer; font-family: inherit; }
 .md-help-row:hover { background: var(--color-bg-hover); }
 .md-help-row:hover .md-help-sample { color: var(--color-text-primary); }
 .md-help-sample { flex-shrink: 0; min-width: 108px; padding: var(--space-1) var(--space-2); border-radius: var(--radius-xs); background: var(--color-bg-tertiary); color: var(--color-accent-ink); font-family: var(--font-mono); font-size: var(--text-sm); white-space: nowrap; }
 .md-help-desc { font-size: var(--text-sm); color: var(--color-text-secondary); }
-.md-help-foot { padding: var(--space-2) var(--space-4); border-top: 1px solid var(--color-border); font-size: var(--text-xs); color: var(--color-text-muted); }
-.md-help-wiki { padding: 0 var(--space-4) var(--space-3); font-size: var(--text-xs); color: var(--color-text-muted); }
+.md-help-foot { padding: var(--space-2) var(--space-4); border-top: 1px solid var(--color-border); font-size: var(--text-caption); color: var(--color-text-caption); }
+.md-help-wiki { padding: 0 var(--space-4) var(--space-3); font-size: var(--text-caption); color: var(--color-text-caption); }
 .ne-wiki-search { display: flex; align-items: center; gap: var(--space-3); color: var(--color-text-muted); }
 .ne-wiki-input { flex: 1; min-width: 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-tertiary); color: var(--color-text-primary); font-size: var(--text-sm); outline: none; font-family: inherit; }
 .ne-wiki-input:focus { border-color: var(--color-border-focus-soft); }
 .ne-wiki-list { max-height: 180px; overflow-y: auto; margin-top: var(--space-3); }
 /* 一级类型档位：pop 只有 260px 宽，四档要允许换行 */
 .ne-wiki-tabs { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
-.ne-wiki-tab { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-4); border: none; border-radius: var(--radius-xs); background: transparent; color: var(--color-text-muted); font-family: inherit; font-size: var(--text-xs); cursor: pointer; }
+.ne-wiki-tab { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-4); border: none; border-radius: var(--radius-xs); background: transparent; color: var(--color-text-caption); font-family: inherit; font-size: var(--text-caption); cursor: pointer; }
 .ne-wiki-tab:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .ne-wiki-tab.on { background: var(--color-accent-bg); color: var(--color-accent-ink); }
 .ne-wiki-tab-n { color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
@@ -2299,13 +2289,13 @@ onActivated(() => {
 .ne-wiki-type { flex-shrink: 0; color: var(--color-text-muted); }
 .ne-wiki-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 次要信息（父文件夹 / 到期日 / 所属集合）：只用来区分重名，不抢标题宽度 */
-.ne-wiki-hint { flex-shrink: 0; max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); font-size: var(--text-xs); }
+.ne-wiki-hint { flex-shrink: 0; max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-caption); font-size: var(--text-caption); }
 .ne-tags { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-5); border-bottom: 1px solid var(--color-border); }
-.ne-tags-label { font-size: var(--text-xs); color: var(--color-text-muted); flex-shrink: 0; }
+.ne-tags-label { font-size: var(--text-caption); color: var(--color-text-caption); flex-shrink: 0; }
 .ne-tags-input { flex: 1; padding: var(--space-2) var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-tertiary); color: var(--color-text-primary); font-size: var(--text-sm); outline: none; font-family: inherit; }
 .ne-tags-input:focus { border-color: var(--color-border-focus-soft); }
 /* 字数统计：右对齐、弱化显示，写作时能瞄一眼但不抢注意力 */
-.ne-stats { flex-shrink: 0; font-size: var(--text-xs); color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+.ne-stats { flex-shrink: 0; font-size: var(--text-caption); color: var(--color-text-caption); font-variant-numeric: tabular-nums; }
 
 /* 目录：浮在编辑区顶部，长文档跳转到标题用。层级用左缩进表达，不画竖线保持轻。 */
 .ne-toc {
@@ -2424,14 +2414,14 @@ onActivated(() => {
 .recent-row .rn-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
 .recent-row .rn-line1 { display: flex; align-items: baseline; gap: var(--space-3); }
 .recent-row .rn-name { font-size: var(--text-md); color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
-.recent-row .rn-time { font-size: var(--text-2xs); color: var(--color-text-muted); flex-shrink: 0; }
-.recent-row .rn-path { font-size: var(--text-xs); color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-row .rn-time { font-size: var(--text-caption); color: var(--color-text-caption); flex-shrink: 0; }
+.recent-row .rn-path { font-size: var(--text-caption); color: var(--color-text-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* 批量操作栏 */
 .tree-batch { border-bottom: 1px solid var(--color-border); padding: var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); background: var(--color-bg-secondary); }
 .tb-line { display: flex; gap: var(--space-2); align-items: center; }
 .tb-count { flex: 1; font-size: var(--text-xs); color: var(--color-text-muted); }
-.tb-clear { border: none; background: none; color: var(--color-text-muted); cursor: pointer; font-size: var(--text-xs); padding: var(--space-1) var(--space-3); border-radius: var(--radius-xs); }
+.tb-clear { border: none; background: none; color: var(--color-text-caption); cursor: pointer; font-size: var(--text-caption); padding: var(--space-1) var(--space-3); border-radius: var(--radius-xs); }
 .tb-clear:hover:not(:disabled) { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .tb-clear:disabled { color: var(--color-text-disabled); cursor: default; }
 .tb-input, .tb-select { flex: 1; min-width: 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-tertiary); color: var(--color-text-primary); font-size: var(--text-sm); outline: none; font-family: inherit; }
@@ -2530,20 +2520,20 @@ onActivated(() => {
 .ns-file-input { display: none; }
 
 /* 保存态：挤在 ne-head 那一行，不新增高度 */
-.ne-save { display: inline-flex; align-items: center; gap: var(--space-1); flex-shrink: 0; font-size: var(--text-xs); color: var(--color-text-muted); }
+.ne-save { display: inline-flex; align-items: center; gap: var(--space-1); flex-shrink: 0; font-size: var(--text-caption); color: var(--color-text-caption); }
 .ne-save.saving { color: var(--color-text-muted); }
 .ne-save.saved { color: var(--color-success-ink); }
 .ne-save.failed { color: var(--color-danger-ink); }
 .ne-save-spin { animation: ne-save-rotate 1s linear infinite; }
 @keyframes ne-save-rotate { to { transform: rotate(360deg); } }
-.ne-updated { flex-shrink: 0; font-size: var(--text-xs); color: var(--color-text-muted); }
+.ne-updated { flex-shrink: 0; font-size: var(--text-caption); color: var(--color-text-caption); }
 .ne-tags datalist { display: none; }
 
 /* 搜索结果：标题 + 正文命中片段两行 */
 .sr-row .tn-icon { flex-shrink: 0; color: var(--color-text-muted); }
 .sr-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
 .sr-title { font-size: var(--text-md); color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sr-snippet { font-size: var(--text-xs); color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sr-snippet { font-size: var(--text-caption); color: var(--color-text-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* 新建模板下拉：复用浮层那套 token（popover 底 + 边框 + 阴影），不另造色彩 */
 .tt-menu-anchor { position: relative; flex-shrink: 0; }
@@ -2588,7 +2578,7 @@ onActivated(() => {
   width: 300px; flex-shrink: 0; overflow-y: auto; padding: var(--space-2);
   border-right: 1px solid var(--color-border); background: var(--color-bg-secondary);
 }
-.nh-empty { padding: var(--space-6) var(--space-4); color: var(--color-text-muted); font-size: var(--text-xs); }
+.nh-empty { padding: var(--space-6) var(--space-4); color: var(--color-text-caption); font-size: var(--text-caption); }
 .nh-loading { display: flex; align-items: center; justify-content: center; padding: var(--space-8); }
 .nh-spinner {
   width: 22px; height: 22px; border: 2px solid var(--color-border);
@@ -2622,7 +2612,7 @@ onActivated(() => {
   padding: 0 var(--space-2); border-radius: var(--radius-full); background: var(--color-accent-bg);
 }
 .nh-excerpt {
-  margin-top: var(--space-1); font-size: var(--text-xs); color: var(--color-text-muted);
+  margin-top: var(--space-1); font-size: var(--text-caption); color: var(--color-text-caption);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .nh-preview { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--color-bg-primary); }

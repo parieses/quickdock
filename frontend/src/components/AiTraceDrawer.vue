@@ -889,8 +889,8 @@ onBeforeUnmount(() => {
   background: transparent;
   padding: 2px var(--space-2);
   border-radius: var(--radius-sm);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   cursor: pointer;
 }
 
@@ -984,8 +984,8 @@ onBeforeUnmount(() => {
 
 .trace-run-meta {
   margin-top: var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1043,8 +1043,8 @@ onBeforeUnmount(() => {
 }
 
 .trace-node-status {
-  font-size: var(--text-2xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   flex-shrink: 0;
 }
 
@@ -1084,14 +1084,14 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: var(--space-2);
 }
-.trace-summary-title { font-size: var(--text-2xs); color: var(--color-text-muted); }
+.trace-summary-title { font-size: var(--text-caption); color: var(--color-text-caption); }
 .trace-summary-stats {
   display: inline-flex;
   flex-wrap: wrap;
   gap: var(--space-3);
-  font-size: var(--text-2xs);
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 .trace-summary-stats .is-done { color: var(--color-success-ink); }
 .trace-summary-stats .is-failed { color: var(--color-danger-ink); }
@@ -1191,8 +1191,8 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 .trace-sub-metric {
-  font-size: var(--text-2xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   font-variant-numeric: tabular-nums;
 }
 /* 角色后的中文职能（排查/测试/开发…）：role 是英文标识，补一个中文让
@@ -1244,14 +1244,14 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-3);
   margin-top: var(--space-2);
-  font-size: var(--text-2xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   word-break: break-all;
 }
 .trace-child-task-result-label {
   margin-top: var(--space-2);
-  font-size: var(--text-2xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 .trace-child-task-result {
   margin: var(--space-1) 0 0;
@@ -1388,8 +1388,8 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-2xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   font-family: var(--font-mono);
 }
 
@@ -1409,8 +1409,8 @@ onBeforeUnmount(() => {
 
 .trace-step-hidden {
   padding: var(--space-1) 0 var(--space-1) 28px;
-  font-size: var(--text-2xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 /* 尊重系统的「减少动态效果」：箭头旋转与透明度过渡一并关掉。
@@ -1436,12 +1436,12 @@ onBeforeUnmount(() => {
 .trace-board-dot.is-failed { background: var(--color-danger); }
 .trace-board-col-title { font-size: var(--text-xs); font-weight: 600; color: var(--color-text-secondary); }
 .trace-board-count { margin-left: auto; min-width: 18px; text-align: center; padding: 0 var(--space-2); border-radius: var(--radius-xs); background: var(--color-bg-tertiary); font-size: var(--text-xs); color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
-.trace-board-empty { padding: var(--space-2) 0; color: var(--color-text-muted); font-size: var(--text-xs); }
+.trace-board-empty { padding: var(--space-2) 0; color: var(--color-text-caption); font-size: var(--text-caption); }
 .trace-board-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
 .trace-board-card { position: relative; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-secondary); cursor: pointer; text-align: left; }
 .trace-board-card:hover { border-color: var(--color-accent); }
 .trace-board-task { font-size: var(--text-xs); line-height: 1.5; color: var(--color-text-primary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
-.trace-board-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); font-size: var(--text-xs); color: var(--color-text-muted); }
+.trace-board-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); font-size: var(--text-caption); color: var(--color-text-caption); }
 .trace-board-stop { position: absolute; top: var(--space-2); right: var(--space-2); background: none; border: none; color: var(--color-text-muted); cursor: pointer; display: flex; padding: 2px; border-radius: var(--radius-xs); }
 .trace-board-stop:hover { color: var(--color-danger-ink); background: var(--color-danger-bg); }
 </style>

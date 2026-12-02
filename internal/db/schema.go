@@ -485,7 +485,7 @@ var baseTables = []string{
 	)`,
 
 	// AI 编辑快照（回滚点）：一次写盘操作一行，文件本体落在数据目录
-	// ai_checkpoints/<conv_id>/<seq>/ 下。
+	// ai/checkpoints/<conv_id>/<seq>/ 下。
 	//
 	// 为什么文件不进库：一个快照文件动辄几百 KB，塞进 payload 会让这张表比整个库
 	// 还大，而那之后 VACUUM 与备份都会变成用户能感知的卡顿。
@@ -524,7 +524,7 @@ var baseTables = []string{
 	// 这是模型为了「跑个 dev server 看看」临时起的东西，生命周期完全不同，
 	// 混在一起会让「我配的定时任务呢」在列表里找不着。
 	//
-	// log_path 指向 <dataDir>/ai_jobs/<id>.log：输出可能很长（一条 build 几十 MB），
+	// log_path 指向 <dataDir>/ai/jobs/<id>.log：输出可能很长（一条 build 几十 MB），
 	// 塞进库会让备份与 VACUUM 变成用户能感知的卡顿。
 	// pid 留着是为了退出时能整组杀掉——它是独立进程组，宿主退出不会带走它。
 	`CREATE TABLE IF NOT EXISTS ai_jobs (

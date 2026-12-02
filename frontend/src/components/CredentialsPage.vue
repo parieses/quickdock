@@ -172,6 +172,21 @@ const filtered = computed(() => {
   })
 })
 
+/** 端口在界面上把 0 当「空」：0 是后端的「没填」哨兵，直接渲染成 0
+ *  会像一条填了一半的脏数据。输入时只认数字，越界一律回到 0。 */
+const portDisplay = computed({
+  get: () => (form.port > 0 ? String(form.port) : ''),
+  set: (v: string) => {
+    const n = Number(String(v ?? '').replace(/[^\d]/g, ''))
+    form.port = Number.isFinite(n) && n > 0 && n <= 65535 ? n : 0
+  },
+})
+
+/** 各类型最可能的端口，只作占位提示，不写进表单——用户只是选了 SSH，
+ *  不该在保存时凭空多出一条 22。 */
+const portHints: Record<string, string> = { ssh: '22', database: '3306', webdav: '443', git: '22' }
+const portPlaceholder = computed(() => portHints[form.kind] ?? '443')
+
 const kindOptions = computed(() => [
   { value: 'login', label: t('credKindLogin') },
   { value: 'ssh', label: t('credKindSsh') },
@@ -653,7 +668,7 @@ onUnmounted(() => {
 
 <template>
   <div class="cred-page">
-    <PageHeader>
+    <PageHeader class="is-tight">
       <template #titles>
         <h2 class="qd-page-title">{{ t('navCredentials') }}</h2>
         <!-- 副标题拆成三段：条数（可扫读）+ 隐私 badge（信任感）+ 自动锁定状态。
@@ -728,7 +743,10 @@ onUnmounted(() => {
           </div>
         </div>
         <span class="qd-action-sep"></span>
-        <button class="qd-btn qd-btn-primary cred-new-btn" @click="createNew">
+        <!-- 这一屏的主按钮是详情底部的「保存」：页头的「新建」只是把右栏切回空白
+             表单（等同重置），两个实心蓝并排会让人分不清哪个才是当下的动作。
+             保留描边样式：位置、图标、文字都没变，只是不再抢焦点。 -->
+        <button class="qd-btn cred-new-btn" @click="createNew">
           <Plus :size="16" />{{ t('credNew') }}
         </button>
       </div>
@@ -864,11 +882,11 @@ onUnmounted(() => {
               />
               <span class="cred-compound-sep">:</span>
               <input
-                v-model.number="form.port"
+                v-model="portDisplay"
                 class="qd-input cred-compound-port"
-                type="number"
-                min="0"
-                max="65535"
+                type="text"
+                inputmode="numeric"
+                :placeholder="portPlaceholder"
                 :title="t('credPort')"
               />
             </div>
@@ -909,8 +927,11 @@ onUnmounted(() => {
               >
                 <Copy :size="16" />
               </button>
-              <button class="qd-btn cred-gen" type="button" @click="genPassword">
-                <Wand2 :size="13" />{{ t('credGenerate') }}
+              <!-- 同一行三个按钮必须是同一种盒子：同高 / 同描边 / 同底色的工具按钮。
+                   生成密码原来单独用 .qd-btn（28px、另一套边框色），夹在两个 32px
+                   方框中间像三种控件；现在它也是 .cred-tool，只是带文字自然变宽。 -->
+              <button class="cred-tool cred-gen" type="button" @click="genPassword">
+                <Wand2 :size="14" />{{ t('credGenerate') }}
               </button>
             </div>
             <p v-if="selected?.hasSecret" class="cred-hint">{{ t('credPasswordKeepTip') }}</p>
@@ -984,9 +1005,9 @@ onUnmounted(() => {
   gap: var(--space-2);
   height: 19px;
   padding: 0 var(--space-4);
-  font-size: var(--text-2xs);
+  font-size: var(--text-caption);
   line-height: 1;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   background: var(--color-bg-secondary);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-full);
@@ -1041,11 +1062,10 @@ onUnmounted(() => {
 }
 
 .cred-new-btn {
-  /* 高度回 .qd-btn 基准 28px：页头主按钮比旁边控件高 2px，看着像另一套 */
+  /* 高度回 .qd-btn 基准 28px：页头按钮比旁边控件高 2px，看着像另一套 */
   padding: 0 var(--space-6);
   font-weight: 500;
 }
-
 /* ---- 更多菜单 ---- */
 .cred-more-wrap {
   position: relative;
@@ -1154,15 +1174,15 @@ onUnmounted(() => {
 }
 
 .cred-ext-label {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .cred-ext-hint {
   margin: var(--space-3) 0 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.6;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 /* 导出/导入面板：与集成条同构，但用主底色区分它是一次性操作。 */
@@ -1206,6 +1226,7 @@ onUnmounted(() => {
   display: flex;
   flex: 1;
   min-height: 0;
+  padding: 0 var(--page-gutter-tight) var(--page-gutter-tight);
 }
 
 .cred-list {
@@ -1310,8 +1331,8 @@ onUnmounted(() => {
 
 .cred-item-sub {
   font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1520,12 +1541,17 @@ onUnmounted(() => {
   cursor: not-allowed;
 }
 
+/* 生成密码和左右两个图标按钮同一族：同高 32px、同描边、同底色，
+   只是它有文字所以宽度自适应（.cred-tool 是定宽 32px 的方框，必须改成 auto）。
+   字体也要显式给：它不再是 .qd-btn，原生 button 的字号不会继承。 */
 .cred-gen {
-  height: 32px;
-  flex-shrink: 0;
+  width: auto;
   gap: var(--space-2);
+  padding: 0 var(--space-4);
   white-space: nowrap;
-  padding: 0 var(--space-5);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
 }
 
 .cred-gen:hover {
@@ -1536,9 +1562,9 @@ onUnmounted(() => {
 
 .cred-hint {
   margin: 6px 0 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.5;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 /* 草稿恢复提示：两条并列，密码那句用警示色强调「需要重新填」。 */

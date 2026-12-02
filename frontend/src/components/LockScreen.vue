@@ -347,11 +347,11 @@ onUnmounted(() => {
   justify-content: center;
   gap: var(--space-2);
   margin-bottom: var(--space-6);
-  font-size: var(--text-2xs);
+  font-size: var(--text-caption);
   font-weight: 600;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 .lock-brand-dot {
@@ -485,9 +485,9 @@ onUnmounted(() => {
   justify-content: center;
   gap: var(--space-2);
   margin: var(--space-4) 0 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.5;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 .lock-hint.is-warn {

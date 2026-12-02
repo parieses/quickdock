@@ -216,7 +216,9 @@ const navItems = computed<NavItemView[]>(() =>
       active: !e.activate && props.currentPage === e.id,
       busy,
       disabled: busy,
-      title: busy ? t(e.busyLabelKey || e.labelKey) : e.hintKey ? t(e.hintKey) : undefined,
+      // 没有 hintKey 时把 title 让给活动点：7px 的圆点单独悬停很难命中，
+      // 整行悬停就能读到「AI 正在后台回答」/「已回答完成」这类说明。
+      title: busy ? t(e.busyLabelKey || e.labelKey) : e.hintKey ? t(e.hintKey) : dot?.title,
       dot: dot?.cls,
       dotTitle: dot?.title,
     }
@@ -235,7 +237,7 @@ const hiddenItems = computed<NavItemView[]>(() =>
       active: e.id === props.currentPage,
       busy: props.busyPage === e.id,
       disabled: props.busyPage === e.id,
-      title: t(e.labelKey),
+      title: dot?.title ?? t(e.labelKey),
       dot: dot?.cls,
       dotTitle: dot?.title,
     }
@@ -465,10 +467,17 @@ const hiddenHasActivity = computed(() => hiddenItems.value.some((it) => !!it.dot
   margin-left: auto; min-width: 16px; height: 16px; padding: 0 var(--space-2); border-radius: var(--radius-md);
   background: var(--color-danger); color: var(--color-accent-text); font-size: var(--text-2xs); font-weight: 600; line-height: 16px; text-align: center;
 }
-/* 角标色调：红=故障/崩溃，橙=该处理的事，蓝=有好东西可用（统一走语义 token） */
+/* 角标色调（全站语义表见 docs/conventions/ui.md §2.5）：
+   danger 红=故障必处理、warning 橙=有可做的事、count 灰=纯计数。
+   「后台活动」不用角标，用下面的 .nav-dot（蓝点 + 呼吸）。 */
 .nav-badge.tone-danger { background: var(--color-danger); }
 .nav-badge.tone-warning { background: var(--color-warning); }
-.nav-badge.tone-info { background: var(--color-accent); }
+/* 计数档不抢眼：灰底 + 次级字色 + 内描边（描边走 inset shadow，不占 16px 高度） */
+.nav-badge.tone-count {
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-secondary);
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
 /* footer 上的设置角标：按钮没右侧内边距，且不能让小红点把「设置」文字挤没 */
 .footer-badge { margin-left: var(--space-2); flex-shrink: 0; }
 .sidebar.collapsed .nav-item .nav-badge,
@@ -594,8 +603,8 @@ const hiddenHasActivity = computed(() => hiddenItems.value.some((it) => !!it.dot
 .nav-menu.placing { visibility: hidden; }
 .nav-menu-title {
   padding: var(--space-2) var(--space-4) var(--space-3);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   border-bottom: 1px solid var(--color-border);
   margin-bottom: var(--space-2);
   white-space: nowrap;

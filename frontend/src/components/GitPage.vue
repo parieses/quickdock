@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { copyToClipboard } from '../utils/clipboard'
 import GitDialogs from './GitDialogs.vue'
+import QdMoreMenu from './QdMoreMenu.vue'
 /**
  * Git 面板（对位 SourceTree 的布局，而不是「三张卡片」）：
  *
@@ -66,7 +67,7 @@ import {
   FolderGit2, Plus, RefreshCw, Download, ArrowDownToLine, Upload, GitBranch,
   Users, X, Loader2, Tag, ChevronDown, ChevronRight, FileText, Check, CloudDownload,
   FileDiff, Sparkles, Archive, KeyRound, History, Copy, Trash2, Eye, Pencil, Minus,
-  Search, AlertTriangle, Link2, PanelLeft, List, ListTree, Folder, Columns2, Rows3, Boxes, MoreHorizontal,
+  Search, AlertTriangle, Link2, PanelLeft, List, ListTree, Folder, Columns2, Rows3, Boxes,
   ArrowUp, ArrowDown,
 } from '@lucide/vue'
 
@@ -278,13 +279,6 @@ const newRemote = reactive({ name: '', url: '' })
 const sideOpen = ref(true)
 
 // ---- 工具栏 ⋯ 菜单：远端 / 子模块 / SSH 三个低频入口 ----
-const moreOpen = ref(false)
-function closeMore() { moreOpen.value = false }
-watch(moreOpen, (v) => {
-  if (v) document.addEventListener('click', closeMore)
-  else document.removeEventListener('click', closeMore)
-})
-
 // ---- 多选：Ctrl 点逐个加减、Shift 点选一段，批量暂存 / 丢弃 ----
 // 键必须带组前缀：同一个文件可能同时出现在「已暂存」和「未暂存」两组（部分暂存），
 // 只按 path 存会让勾一组连带勾上另一组。
@@ -2513,7 +2507,7 @@ onMounted(async () => {
   await Promise.all([loadRepos(), checkGitEnv()])
   await loadRepo()
 })
-onUnmounted(() => { document.body.style.cursor = ''; document.body.style.userSelect = ''; document.removeEventListener('click', closeMore) })
+onUnmounted(() => { document.body.style.cursor = ''; document.body.style.userSelect = '' })
 
 // ===== PREVIEW-ONLY（截图预览用：浏览器里没有 Wails 桥，加 ?preview=1 注入假数据以便 chrome headless 截图调样式；仅 DEV 生效，保留供后续视觉迭代）=====
 const PREVIEW = import.meta.env.DEV && window.location.search.includes('preview=1')
@@ -2755,24 +2749,19 @@ const dialogCtx = reactive({
             <RefreshCw :size="13" />
           </button>
           <!-- 低频入口收进 ⋯：远端 / 子模块 / SSH 原来和 Fetch 平级排成一排，
-               图标大小不一、又没有文字，一行里看不出哪些是同一类动作。 -->
-          <div class="bar-more">
-            <button class="qd-btn qd-btn-ghost" :class="{ on: moreOpen }" :title="t('git_more')"
-                    :disabled="!activePath" :aria-expanded="moreOpen" @click.stop="moreOpen = !moreOpen">
-              <MoreHorizontal :size="14" />
+               图标大小不一、又没有文字，一行里看不出哪些是同一类动作。
+               菜单外壳走公共 QdMoreMenu（与页头操作区同一份实现）。 -->
+          <QdMoreMenu :title="t('git_more')" :disabled="!activePath">
+            <button class="qd-more-item" @click="openRemotes()">
+              <Link2 :size="13" />{{ t('git_remotes') }}
             </button>
-            <div v-if="moreOpen" class="bar-more-menu" @click.stop>
-              <button class="bm-item" @click="openRemotes(); moreOpen = false">
-                <Link2 :size="13" />{{ t('git_remotes') }}
-              </button>
-              <button class="bm-item" @click="openSubmodules(); moreOpen = false">
-                <Boxes :size="13" />{{ t('git_submodules') }}
-              </button>
-              <button class="bm-item" @click="openSSH(); moreOpen = false">
-                <KeyRound :size="13" />{{ t('git_ssh') }}
-              </button>
-            </div>
-          </div>
+            <button class="qd-more-item" @click="openSubmodules()">
+              <Boxes :size="13" />{{ t('git_submodules') }}
+            </button>
+            <button class="qd-more-item" @click="openSSH()">
+              <KeyRound :size="13" />{{ t('git_ssh') }}
+            </button>
+          </QdMoreMenu>
         </div>
         <span class="qd-action-sep"></span>
         <!-- 推送是这一页唯一「会改动远端」的主操作，给实心主按钮；
@@ -3158,7 +3147,9 @@ const dialogCtx = reactive({
         </div>
 
         <div class="commit-head" :style="showGraph ? { '--graph-w': graphWidth + 'px' } : null">
-          <span v-if="showGraph" class="col-graph"></span>
+        <!-- 占位 span 常驻（内容才按 showGraph 显隐）：网格列轨是 var(--graph-w, 0px)，
+             若把占位也 v-if 掉，搜索 / 文件历史模式下唯一子元素会掉进 0px 第一列，整行塌陷。 -->
+        <span class="col-graph"></span>
           <span class="commit-head-main">
             <span>{{ t('git_col_subject') }}</span>
             <span class="ch-time">{{ t('git_col_date') }}</span>
@@ -3195,17 +3186,18 @@ const dialogCtx = reactive({
                 @keydown.shift.f10.prevent="openCommitCtx($event, c)">
               <!-- 提交图：SVG 只画线（viewBox 纵向归一化到 0-100，随行高自适应），
                    圆点用绝对定位的 span——preserveAspectRatio=none 会把 SVG 里的圆压成椭圆。 -->
-              <span v-if="showGraph" class="col-graph">
-                <svg class="commit-graph" :viewBox="`0 0 ${graphWidth} ${ROW_H}`" preserveAspectRatio="none" aria-hidden="true">
+              <span class="col-graph">
+                <svg v-if="showGraph" class="commit-graph" :viewBox="`0 0 ${graphWidth} ${ROW_H}`" preserveAspectRatio="none" aria-hidden="true">
                   <path v-for="(p, pi) in (graphRows[gi]?.paths || [])" :key="pi"
                         :d="p.d" :stroke="laneVar(p.color)" stroke-width="1.3"
                         fill="none" stroke-linecap="round" vector-effect="non-scaling-stroke" />
                 </svg>
-                <span v-if="graphRows[gi]" class="commit-dot" :class="{ merge: graphRows[gi].merge }"
+                <span v-if="showGraph && graphRows[gi]" class="commit-dot" :class="{ merge: graphRows[gi].merge }"
                       :style="{ left: graphRows[gi].x + 'px', color: laneVar(graphRows[gi].color) }"></span>
               </span>
-              <!-- 单行：摘要 · 分支标记 · 作者 · 时间。参照 GitLens，行高压到 28px，
-                   一屏能多看一倍提交；作者靠右，竖着扫不会因为摘要长短来回跳。 -->
+              <!-- 单行：摘要 · 分支标记 · 作者 · 时间。行高 32px、摘要 13px：
+                   再密就成一屏横纹（200 条扫下来最容易串行），再疏一屏又少看一屏。
+                   作者靠右，竖着扫不会因为摘要长短来回跳。 -->
               <span class="commit-core">
                 <span class="subject-text" :title="c.subject">{{ c.subject }}</span>
                 <span v-for="r in refList(c.refs).slice(0, 2)" :key="r"
@@ -3397,14 +3389,15 @@ const dialogCtx = reactive({
 }
 
 /* ---- 工具栏 ---- */
-/* 高度 / 左右内边距对齐公共页头 .qd-page-header（46px、16px）：Git 是唯一
+/* 高度 / 左右内边距对齐公共页头 .qd-page-header（46px）：Git 是唯一
    不用页头的一级页（顶部是工具栏而不是标题），原来 40px + 12px 内边距，
-   和相邻页面切来切去时上沿明显差一截。 */
+   和相邻页面切来切去时上沿明显差一截。三栏页统一走 --page-gutter-tight（12），
+   与 .git-body 的面板左缘同线。 */
 .git-bar {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-5);
   /* 与 .qd-page-header 同高、同内边距、同分隔方式：切页时顶部基线不跳。
      内高光已去掉 —— ui.md §3.1 规定页头靠 1px border-bottom 收口，不叠第三层装饰。 */
-  height: 46px; padding: 0 var(--space-6); flex-shrink: 0;
+  height: 46px; padding: 0 var(--page-gutter-tight); flex-shrink: 0;
   border-bottom: 1px solid var(--color-border); background: var(--color-bg-secondary);
 }
 .bar-left { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
@@ -3418,14 +3411,14 @@ const dialogCtx = reactive({
 .bar-icon { color: var(--color-accent-ink); flex-shrink: 0; }
 .bar-repo { font-size: var(--text-sm); font-weight: 600; color: var(--color-text-primary); flex-shrink: 0; }
 .bar-path {
-  font-size: var(--text-xs); color: var(--color-text-muted); font-family: var(--font-mono);
+  font-size: var(--text-caption); color: var(--color-text-caption); font-family: var(--font-mono);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
 .bar-dirty { font-size: var(--text-xs); color: var(--color-warning-ink); flex-shrink: 0; }
 /* 与远端的对比读数：0 时用弱色维持「已检查过」的存在感，非 0 用警示 / 强调色。 */
 .bar-sync {
   display: inline-flex; align-items: center; gap: var(--space-3); flex-shrink: 0;
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .sync-item { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
 .sync-item.has-behind { color: var(--color-warning-ink); }
@@ -3450,21 +3443,8 @@ const dialogCtx = reactive({
 /* 按钮高度走 .qd-btn 基准 28px：原来压到 26px，与页头其他 28px 控件不齐 */
 .qd-btn-ghost.on { background: var(--color-bg-hover); color: var(--color-text-primary); }
 
-/* ⋯ 菜单：远端 / 子模块 / SSH。浮层贴在按钮右下，和右键菜单同一套材质与行高。 */
-.bar-more { position: relative; }
-.bar-more-menu {
-  position: absolute; top: calc(100% + 4px); right: 0; z-index: 60; min-width: 164px;
-  display: flex; flex-direction: column; gap: 1px; padding: var(--space-2);
-  background: var(--color-popover-bg); border: 1px solid var(--popover-border-color);
-  border-radius: var(--radius-md); box-shadow: var(--shadow-lg);
-}
-.bm-item {
-  display: flex; align-items: center; gap: var(--space-3);
-  height: 28px; padding: 0 var(--space-4); border: 0; border-radius: var(--radius-sm);
-  background: none; color: var(--color-text-secondary); font: inherit; font-size: var(--text-sm);
-  text-align: left; white-space: nowrap; cursor: pointer;
-}
-.bm-item:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+/* ⋯ 菜单（远端 / 子模块 / SSH）已收到公共 QdMoreMenu + app.css 的 .qd-more-*：
+   原来这里有一份 .bar-more / .bar-more-menu / .bm-item，与页头下拉重复。 */
 .btn-badge {
   display: inline-flex; align-items: center; justify-content: center; gap: 1px;
   min-width: 15px; height: 15px; padding: 0 3px; border-radius: var(--radius-full);
@@ -3490,11 +3470,11 @@ const dialogCtx = reactive({
 .gw-ic { color: var(--color-warning-ink); flex-shrink: 0; }
 .gw-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
 .gw-text b { font-size: var(--text-sm); font-weight: 600; color: var(--color-text-primary); }
-.gw-text span { font-size: var(--text-xs); color: var(--color-text-muted); }
+.gw-text span { font-size: var(--text-caption); color: var(--color-text-caption); }
 .git-warn .qd-btn { height: 24px; flex-shrink: 0; }
 
 /* ---- 主体 ---- */
-.git-body { flex: 1; display: flex; min-height: 0; }
+.git-body { flex: 1; display: flex; min-height: 0; padding: 0 var(--page-gutter-tight) var(--page-gutter-tight); }
 
 /* ---- 左栏 ---- */
 .git-side {
@@ -3520,8 +3500,8 @@ const dialogCtx = reactive({
 }
 .grp-toggle:hover { color: var(--color-text-secondary); }
 .grp-n {
-  margin-left: auto; font-family: var(--font-mono); font-size: var(--text-2xs); font-weight: 400;
-  letter-spacing: 0; text-transform: none; color: var(--color-text-muted);
+  margin-left: auto; font-family: var(--font-mono); font-size: var(--text-caption); font-weight: 400;
+  letter-spacing: 0; text-transform: none; color: var(--color-text-caption);
 }
 .grp-act {
   display: grid; place-items: center; width: 20px; height: 20px; flex-shrink: 0;
@@ -3537,7 +3517,7 @@ const dialogCtx = reactive({
   content: ''; position: absolute; left: 9px; top: 2px; bottom: 2px;
   width: 1px; background: var(--color-border);
 }
-.grp-empty { padding: var(--space-2) var(--space-2) var(--space-3); font-size: var(--text-xs); color: var(--color-text-muted); }
+.grp-empty { padding: var(--space-2) var(--space-2) var(--space-3); font-size: var(--text-caption); color: var(--color-text-caption); }
 .item {
   display: flex; align-items: center; gap: 5px;
   height: 24px; padding: 0 var(--space-2); border-radius: var(--radius-xs);
@@ -3564,7 +3544,7 @@ const dialogCtx = reactive({
 .item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item-cur { flex-shrink: 0; color: var(--color-accent-ink); }
 .item-remote {
-  flex-shrink: 0; font-size: var(--text-2xs); color: var(--color-text-muted);
+  flex-shrink: 0; font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .item-x {
   display: none; place-items: center; width: 20px; height: 20px; flex-shrink: 0;
@@ -3606,8 +3586,8 @@ const dialogCtx = reactive({
 }
 .hb-scope button {
   height: 18px; padding: 0 6px; min-width: 42px; border: 0; border-radius: var(--radius-xs);
-  background: none; font: inherit; font-size: var(--text-2xs); text-align: center;
-  color: var(--color-text-muted); white-space: nowrap; cursor: pointer;
+  background: none; font: inherit; font-size: var(--text-caption); text-align: center;
+  color: var(--color-text-caption); white-space: nowrap; cursor: pointer;
 }
 .hb-scope button:hover { color: var(--color-text-primary); }
 /* 选中格用页面底色提亮 + 一圈描边：不借 accent 色，免得跟旁边的搜索图标抢眼。 */
@@ -3628,8 +3608,8 @@ const dialogCtx = reactive({
 }
 .hb-x:hover { color: var(--color-text-primary); }
 .hb-n {
-  flex-shrink: 0; font-family: var(--font-mono); font-size: var(--text-2xs);
-  color: var(--color-text-muted);
+  flex-shrink: 0; font-family: var(--font-mono); font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 /* 「全历史」徽标：告诉用户当前列表已经不是本地 200 条的筛选结果 */
 .hb-mode {
@@ -3646,23 +3626,29 @@ const dialogCtx = reactive({
   column-gap: var(--space-3);
 }
 .commit-head {
-  height: 26px; padding: 0 var(--space-5); flex-shrink: 0;
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  /* 右内边距多留一条滚动条宽度（--scrollbar-w）：表头在滚动容器外，
+     列表一出现纵向滚动条，数据行整体左移 6px，表头的「时间」就比数据行的
+     时间列更靠右——这正是「表头与数据列对齐基准不一致」的成因。
+     .commit-scroll 上加了 scrollbar-gutter: stable，那道沟槽恒存在，
+     所以这里可以按常量补。 */
+  height: 28px; padding: 0 calc(var(--space-5) + var(--scrollbar-w)) 0 var(--space-5); flex-shrink: 0;
+  font-size: var(--text-caption); color: var(--color-text-caption);
   border-bottom: 1px solid var(--color-border); background: var(--color-bg-secondary);
 }
 .commit-head-main { display: flex; align-items: center; }
 .ch-time { margin-left: auto; }
 
-.commit-scroll { flex: 0 0 auto; min-height: 0; overflow: auto; }
+.commit-scroll { flex: 0 0 auto; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
 .commit-list { list-style: none; margin: 0; padding: 0; }
-/* 一条提交 = 一行。参照 GitLens：摘要、分支标记、作者、时间挤在同一行，
-   行高压到 28px，一屏能多看一倍提交；作者右对齐，扫读时视线不用来回跳。
-   行与行之间不画分隔线：28px 的行高下，一条线会在整屏织出一片横纹，
+/* 一条提交 = 一行。摘要、分支标记、作者、时间挤在同一行；行高 32px ——
+   28px 时 200 条连成一片密纹，扫读容易串行；再往上（34+）一屏就少看一屏。
+   13px 摘要字号是列表行的基准档（--text-md），12px 只配表头与 meta。
+   行与行之间不画分隔线：一条线会在整屏织出一片横纹，
    把提交图那几条竖线切成一段一段。相邻行靠 hover / 选中底色区分。
    表头下沿那条线保留，它是表头与内容的边界。 */
 .commit-item {
-  min-height: 28px; padding: 0 var(--space-5);
-  font-size: var(--text-sm); cursor: pointer;
+  min-height: 32px; padding: 0 var(--space-5);
+  font-size: var(--text-md); cursor: pointer;
 }
 .commit-item:hover { background: var(--color-bg-hover); }
 /* 选中态与 .qd-row.active 同一套：--color-select-bg 实底 + 3px accent 左标记。
@@ -3674,7 +3660,9 @@ const dialogCtx = reactive({
 }
 /* 图形列铺满整行高度：SVG 才能把线从行顶连到行底。若受行 padding 限制，
    相邻两行的线之间就会露出缺口，又回到「一截一截」的老样子。 */
-.col-graph { position: relative; align-self: stretch; min-height: 28px; }
+.col-graph { position: relative; align-self: stretch; min-height: 32px; }
+/* 表头里的占位不参与行高：表头固定 28px，min-height 32 会把它撑破 */
+.commit-head .col-graph { min-height: 0; }
 .commit-graph { position: absolute; inset: 0; width: 100%; height: 100%; }
 .commit-dot {
   position: absolute; top: 50%; width: 7px; height: 7px;
@@ -3711,12 +3699,12 @@ const dialogCtx = reactive({
    右键菜单还留了「复制 hash」，行内再挂一颗只会把时间挤离右边缘。 */
 .author-name {
   margin-left: auto; flex: 0 0 auto; max-width: 160px;
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .commit-time {
   flex-shrink: 0;
-  font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--color-text-muted);
+  font-family: var(--font-mono); font-size: var(--text-caption); color: var(--color-text-caption);
   white-space: nowrap;
 }
 
@@ -3745,8 +3733,8 @@ const dialogCtx = reactive({
 .wt-all {
   margin-left: 2px; height: 19px; padding: 0 6px; flex-shrink: 0;
   border-radius: var(--radius-xs); border: 1px solid transparent;
-  background: none; cursor: pointer; font: inherit; font-size: var(--text-2xs);
-  color: var(--color-text-muted);
+  background: none; cursor: pointer; font: inherit; font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 .wt-all:hover { color: var(--color-text-secondary); background: var(--color-bg-hover); }
 .wt-all.on { background: var(--color-accent-bg); border-color: var(--color-accent-border); color: var(--color-accent-ink); }
@@ -3767,7 +3755,7 @@ const dialogCtx = reactive({
 .wt-pane-bottom { flex: 1 1 0; }
 /* 组头里的空态：缩进对齐到组名的文字起点（16 padding + 7 点 + 5 gap），
    一眼能看出「这句是在说上面那一组」；原来齐着边框，读起来像不属于任何组。 */
-.git-wt .file-state { padding: 1px var(--space-4) 10px 28px; font-size: var(--text-xs); color: var(--color-text-muted); line-height: 1.5; }
+.git-wt .file-state { padding: 1px var(--space-4) 10px 28px; font-size: var(--text-caption); color: var(--color-text-caption); line-height: 1.5; }
 /* 两区分隔交给中间那条 .splitter 画线，组头自己不再加 border-top（会变成双线） */
 /* 组头状态点：实心 = 已在暂存区，空心 = 还在工作区。
    原来两组都用 FileText 图标，一模一样，等于没有信息。 */
@@ -3783,10 +3771,10 @@ const dialogCtx = reactive({
    勾选框抬到 15px——它在这一栏里是主操作（勾一下 = 一次 git add），14px 在
    22px 行高里偏小，鼠标要瞄一下。 */
 .stage-box { margin: 0; flex-shrink: 0; width: 15px; height: 15px; cursor: pointer; }
-.pane-n { font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--color-text-muted); }
+.pane-n { font-family: var(--font-mono); font-size: var(--text-caption); color: var(--color-text-caption); }
 .pane-act {
   margin-left: auto; padding: 0 var(--space-1); border: 0; background: none;
-  font: inherit; font-size: var(--text-2xs); color: var(--color-text-muted); cursor: pointer;
+  font: inherit; font-size: var(--text-caption); color: var(--color-text-caption); cursor: pointer;
 }
 .pane-act:hover:not(:disabled) { color: var(--color-accent-ink); }
 .pane-act:disabled { color: var(--color-text-disabled); cursor: default; }
@@ -3800,7 +3788,7 @@ const dialogCtx = reactive({
   background: var(--color-bg-secondary);
 }
 .cb-head { display: flex; align-items: center; gap: var(--space-1); }
-.cb-label { font-size: var(--text-xs); color: var(--color-text-muted); }
+.cb-label { font-size: var(--text-caption); color: var(--color-text-caption); }
 /* amend / AI 代笔收成输入框右上角的两个小图标：它们都是「对这段文字做点什么」，
    不占一行文字位置，提交框本身就能更大。悬停有 title，不靠自解释图标。 */
 .cb-mini {
@@ -3827,7 +3815,7 @@ const dialogCtx = reactive({
 .cb-foot { display: flex; align-items: center; gap: var(--space-3); }
 /* 提示语常是整句（「暂存区为空，先勾选要提交的文件」），300px 栏里会换行，
    给个可收缩的宽度 + 行高，别把提交按钮挤成竖排。 */
-.cb-hint { min-width: 0; font-size: var(--text-xs); line-height: 1.4; color: var(--color-text-muted); }
+.cb-hint { min-width: 0; font-size: var(--text-caption); line-height: 1.4; color: var(--color-text-caption); }
 .cb-foot .qd-btn { margin-left: auto; flex-shrink: 0; height: 26px; }
 
 /* ---- 拖动条 ---- */
@@ -3880,7 +3868,7 @@ const dialogCtx = reactive({
 .detail-diff { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .pane-head {
   display: flex; align-items: center; gap: 5px; height: 26px; flex-shrink: 0;
-  padding: 0 var(--space-4); font-size: var(--text-xs); color: var(--color-text-muted);
+  padding: 0 var(--space-4); font-size: var(--text-caption); color: var(--color-text-caption);
   border-bottom: 1px solid var(--color-border);
 }
 /* 拖到组头上方：整条变 accent 底 + 内描边，明确「松手就搬到这一组」 */
@@ -3916,7 +3904,7 @@ const dialogCtx = reactive({
 .tree-dir {
   display: flex; align-items: center; gap: 3px; min-height: 20px;
   padding: 0 var(--space-3); border-radius: var(--radius-xs);
-  font-size: var(--text-xs); color: var(--color-text-muted); cursor: pointer; user-select: none;
+  font-size: var(--text-caption); color: var(--color-text-caption); cursor: pointer; user-select: none;
 }
 .tree-dir:hover { background: var(--color-bg-hover); }
 .td-ic { color: var(--color-text-muted); }
@@ -3977,7 +3965,7 @@ const dialogCtx = reactive({
 .diff-toggle {
   display: inline-flex; align-items: center; gap: 3px;
   margin-left: auto; padding: 0 var(--space-2); border: 0; background: none; cursor: pointer;
-  font: inherit; font-size: var(--text-2xs); color: var(--color-text-muted);
+  font: inherit; font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .diff-toggle:hover { color: var(--color-accent-ink); }
 .diff-toggle + .diff-reset { margin-left: var(--space-4); }
@@ -4062,7 +4050,7 @@ const dialogCtx = reactive({
   color: var(--color-text-secondary);
 }
 .st-branch { display: inline-flex; align-items: center; gap: var(--space-2); font-family: var(--font-mono); color: var(--color-text-secondary); }
-.st-dim { color: var(--color-text-muted); font-size: var(--text-xs); }
+.st-dim { color: var(--color-text-caption); font-size: var(--text-caption); }
 /* 工作区脏标记：一个发光的黄点 + 加粗数字。整句染黄时数字反而不突出，
    圆点是「这里有未提交的东西」的固定信号，扫一眼状态栏就能发现。 */
 .st-dirty {

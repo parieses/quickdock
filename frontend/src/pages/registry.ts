@@ -21,7 +21,7 @@
 import { defineAsyncComponent, type AsyncComponentLoader, type Component, type Ref } from 'vue'
 import {
   FolderKanban, FileText, ListTodo, AlarmClock, Activity,
-	Clipboard, Server, SquareTerminal, Bot, Terminal, Puzzle, LayoutDashboard, GitBranch, Search, BookOpen, Download,
+	Clipboard, Server, SquareTerminal, Bot, BrainCircuit, Puzzle, LayoutDashboard, GitBranch, Search, BookOpen, Download,
 	KeyRound, Cloud, FileCode2, Bookmark,
 } from '@lucide/vue'
 // 保活白名单从零依赖模块引（名字常量与组件里 defineOptions 共用同一份）
@@ -209,8 +209,10 @@ export const navEntries: NavEntry[] = [
   // ai：被 KeepAlive 保活，回答会在别的页面继续生成 → 行尾挂活动指示点
   { id: 'ai', labelKey: 'navAi', icon: Bot, component: AIPage, dot: 'ai',
     listeners: (ctx) => ({ openSettings: ctx.openSettings }) },
-  // dsh：唤起 DeepSeek Harness 原生窗口，启动中显示 loading（App 以 busyPage='dsh' 报告）
-  { id: 'dsh', labelKey: 'navDsh', icon: Terminal,
+  // dsh：唤起 DeepSeek Harness 原生窗口，启动中显示 loading（App 以 busyPage='dsh' 报告）。
+  // 不用 Terminal：Lucide 的 terminal 就是一个「>」加下划线，14px 下看成一个尖括号前缀，
+  // 与旁边 19 个图形图标不是一套语言。BrainCircuit 表明它是 AI Agent 宿主。
+  { id: 'dsh', labelKey: 'navDsh', icon: BrainCircuit,
     activate: (ctx) => ctx.openDsh(), busyLabelKey: 'dshLaunching' },
   { id: 'plugins', labelKey: 'navPlugins', icon: Puzzle, component: PluginManagerPage },
 ]

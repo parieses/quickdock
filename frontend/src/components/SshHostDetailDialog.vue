@@ -273,14 +273,14 @@ async function copyTarget() {
   gap: var(--space-4);
   align-items: baseline;
 }
-.hdd-k { font-size: var(--text-xs); color: var(--color-text-muted); }
+.hdd-k { font-size: var(--text-caption); color: var(--color-text-caption); }
 .hdd-v { font-size: var(--text-sm); color: var(--color-text-primary); min-width: 0; }
 .hdd-v--mono { font-family: var(--font-mono); font-size: var(--text-xs); }
 /* 路径与 ID 会比面板宽，截断之后剩下的那点信息恰恰没用（看不出是哪台机器） */
 .hdd-v--wrap { word-break: break-all; }
-.hdd-sub { color: var(--color-text-muted); font-size: var(--text-xs); margin-left: 3px; }
+.hdd-sub { color: var(--color-text-caption); font-size: var(--text-caption); margin-left: 3px; }
 
-.hdd-note { margin-top: var(--space-4); font-size: var(--text-xs); color: var(--color-text-muted); }
+.hdd-note { margin-top: var(--space-4); font-size: var(--text-caption); color: var(--color-text-caption); }
 .hdd-note--warn { color: var(--color-warning-ink); }
 
 .hdd-foot {

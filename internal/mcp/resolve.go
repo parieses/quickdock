@@ -104,19 +104,23 @@ func Resolve(sc ToolScope) Surface {
 	}
 	for _, set := range sets {
 		for name, t := range set.m {
-			switch {
-			case !sc.Policy.Allows(t):
-				sf.Dropped = append(sf.Dropped, Dropped{Name: name, Reason: dropReason(sc.Policy, t)})
-				continue
-			}
-			if sc.Caller == CallerMCP {
-				if !DomainExposed(t.Domain) {
-					sf.Dropped = append(sf.Dropped, Dropped{Name: name, Reason: "不对外部客户端开放"})
+			// AlwaysOn 内置工具（clarify）：跳过策略与场景门，恒进装配。
+			// 就绪门与角色收窄照常——「内置」不等于「无条件」，环境依赖与
+			// 子 agent 的角色边界是另一回事。
+			if !t.AlwaysOn {
+				if !sc.Policy.Allows(t) {
+					sf.Dropped = append(sf.Dropped, Dropped{Name: name, Reason: dropReason(sc.Policy, t)})
 					continue
 				}
-			} else if !DomainAllows(t.Domain, sc.Scene, t.Level) {
-				sf.Dropped = append(sf.Dropped, Dropped{Name: name, Reason: "当前能力档未开放"})
-				continue
+				if sc.Caller == CallerMCP {
+					if !DomainExposed(t.Domain) {
+						sf.Dropped = append(sf.Dropped, Dropped{Name: name, Reason: "不对外部客户端开放"})
+						continue
+					}
+				} else if !DomainAllows(t.Domain, sc.Scene, t.Level) {
+					sf.Dropped = append(sf.Dropped, Dropped{Name: name, Reason: "当前能力档未开放"})
+					continue
+				}
 			}
 			snapshot = append(snapshot, t)
 		}

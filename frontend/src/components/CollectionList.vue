@@ -356,8 +356,8 @@ function onDropCol(e: DragEvent, targetId: string) {
   padding: 5px 10px 3px;
   cursor: pointer;
   user-select: none;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
+  color: var(--color-text-caption);
+  font-size: var(--text-caption);
   font-weight: 600;
   letter-spacing: 0.03em;
 }

@@ -9,7 +9,7 @@ import { logErr, logWarn } from '../utils/logger'
 import { ref, computed, onMounted, onUnmounted, onActivated, onDeactivated, watch, inject } from 'vue'
 import type { Component } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Puzzle, Power, PowerOff, Trash2, RefreshCw, RotateCcw, Upload, ExternalLink, History, ChevronDown, ChevronRight, CheckCircle2, XCircle, Globe, Square, Loader2, Search, DownloadCloud, Play, Terminal } from '@lucide/vue'
+import { Puzzle, Power, PowerOff, Trash2, RefreshCw, RotateCcw, Upload, ExternalLink, History, ChevronDown, ChevronRight, CheckCircle2, XCircle, Globe, Square, Loader2, Search, DownloadCloud, Play, Terminal, Plus } from '@lucide/vue'
 
 import {
   ListPlugins,
@@ -35,6 +35,7 @@ import { SelectLocalFiles } from '../../bindings/quickdock/services/appservice'
 import { getErrorMessage } from '../utils/error'
 import { unwrap } from '../utils/api'
 import ConfirmDialog from './ConfirmDialog.vue'
+import EmptyState from './EmptyState.vue'
 import PluginMarketPage from './PluginMarketPage.vue'
 import { pluginName, pluginDesc, commandTitle } from '../utils/localize'
 import { applyOverflowTitle } from '../utils/overflowTitle'
@@ -873,6 +874,7 @@ onUnmounted(() => {
           {{ t('pluginManager') }}
           <span v-if="plugins.length" class="plugin-count">{{ plugins.length }}</span>
         </h2>
+        <span class="qd-page-sub">{{ t('pluginManagerSubtitle') }}</span>
       </template>
       <!-- 页头动作分两级：左边一组是「顺手工具」（市场 / 检查更新 / 刷新），
            右边实心蓝只留给这一页的主操作——从文件安装。四个按钮同款描边时，
@@ -937,26 +939,42 @@ onUnmounted(() => {
     </div>
 
     <!-- 加载失败：与空态分开，给出重试入口 -->
-    <div v-else-if="loadFailed" class="plugin-empty">
-      <Puzzle :size="20" class="empty-icon" />
-      <p class="empty-title">{{ t('statusError') }}</p>
-      <button class="qd-btn" @click="loadPlugins()">{{ t('statusRetry') }}</button>
-    </div>
+    <EmptyState
+      v-else-if="loadFailed"
+      :icon="Puzzle"
+      :title="t('statusError')"
+      :cta="t('statusRetry')"
+      @action="loadPlugins()"
+    />
 
-    <!-- 空状态 -->
-    <div v-key-click v-else-if="plugins.length === 0" class="plugin-empty" @click="selectAndInstall">
-      <Puzzle :size="20" class="empty-icon" />
-      <p class="empty-title">{{ t('pluginNoPlugins') }}</p>
-      <p class="empty-desc">{{ t('pluginDragToInstall') }}</p>
-    </div>
+    <!-- 空状态：三个入口（安装 / 检查更新 / 在线市场）都在教「怎么装」，
+         却没说「装了能得到什么」。空态是唯一能解释价值的位置——用户此时
+         没有插件，最想知道的就是插件到底能干什么。 -->
+    <EmptyState
+      v-else-if="plugins.length === 0"
+      :icon="Puzzle"
+      :title="t('pluginNoPlugins')"
+      :desc="t('pluginEmptyWhatItDoes')"
+      :cta="t('pluginInstall')"
+      :cta-icon="Plus"
+      @action="selectAndInstall"
+    >
+      <template #actions>
+        <button class="qd-btn qd-btn-ghost qd-btn-sm" @click="activeView = 'market'">
+          {{ t('pluginMarket') }}
+        </button>
+      </template>
+      <p class="qd-empty-hint">{{ t('pluginDragToInstall') }}</p>
+    </EmptyState>
 
     <!-- 九宫格插件列表：空态要分清「分类里没有」和「搜了没匹配」。
          搜索态沿用市场页的 pluginMarketNoResult，别再说「该分类下暂无插件」——
          没选分类时这句话是误导；图标也同步换成搜索图标。 -->
-    <div v-else-if="filteredPlugins.length === 0" class="plugin-empty">
-      <component :is="pluginQuery.trim() ? Search : Puzzle" :size="20" class="empty-icon" />
-      <p class="empty-title">{{ pluginQuery.trim() ? t('pluginMarketNoResult') : t('pluginEmptyCategory') }}</p>
-    </div>
+    <EmptyState
+      v-else-if="filteredPlugins.length === 0"
+      :icon="pluginQuery.trim() ? Search : Puzzle"
+      :title="pluginQuery.trim() ? t('pluginMarketNoResult') : t('pluginEmptyCategory')"
+    />
 
     <div v-else class="plugin-grid">
       <div
@@ -1277,7 +1295,7 @@ onUnmounted(() => {
   flex: 1; min-height: 0;
   display: flex; flex-direction: column;
   overflow: hidden;
-  padding: var(--space-5) var(--space-7) var(--space-6);
+  padding: var(--space-5) var(--page-gutter) var(--space-6);
 }
 
 .plugin-page {
@@ -1291,8 +1309,8 @@ onUnmounted(() => {
 /* ---- 头部：已统一到 styles/app.css 的 .qd-page-header ---- */
 .plugin-count { font-size: var(--text-2xs); color: var(--color-text-muted); background: var(--color-bg-tertiary); padding: 1px 7px; border-radius: var(--radius-xs); }
 
-/* ---- 加载 / 空状态 ---- */
-.plugin-loading, .plugin-empty {
+/* ---- 加载态（空态已改用 EmptyState，不再需要 .plugin-empty） ---- */
+.plugin-loading {
   flex: 1; display: flex; flex-direction: column;
   align-items: center; justify-content: center;
   gap: 10px; color: var(--color-text-muted);
@@ -1420,8 +1438,8 @@ onUnmounted(() => {
   display: flex; align-items: center; justify-content: center;
   width: 20px; height: 20px; border-radius: var(--radius-xs);
   border: none; background: var(--color-bg-tertiary);
-  color: var(--color-text-muted); cursor: pointer;
-  font-size: var(--text-2xs); transition: background-color 100ms, color 100ms, border-color 100ms;
+  color: var(--color-text-caption); cursor: pointer;
+  font-size: var(--text-caption); transition: background-color 100ms, color 100ms, border-color 100ms;
 }
 .action-top-btn:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .action-top-btn.btn-stop-top:hover { color: var(--color-warning-ink); }
@@ -1455,7 +1473,7 @@ onUnmounted(() => {
 }
 
 /* 版本号：脚部那行灰字的一员 */
-.card-version { font-size: var(--text-2xs); color: var(--color-text-muted); }
+.card-version { font-size: var(--text-caption); color: var(--color-text-caption); }
 
 /* 状态：带头部右上，前置一个同色小圆点——纯文字色块在深底上偏弱，
    一个点就能让「绿=跑着 / 灰=停着」在余光里也能分辨。 */
@@ -1528,16 +1546,16 @@ onUnmounted(() => {
   color: var(--color-text-muted);
 }
 .cmd-more {
-  font-size: var(--text-2xs);
+  font-size: var(--text-caption);
   line-height: 15px;
   padding: 0 var(--space-2);
   border-radius: var(--radius-md);
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   background: var(--color-bg-tertiary);
 }
 
 /* 使用次数 */
-.card-usage { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-2xs); color: var(--color-text-muted); }
+.card-usage { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-caption); color: var(--color-text-caption); }
 .usage-icon { font-size: var(--text-2xs); }
 .usage-count { font-family: var(--font-mono); font-weight: 500; }
 
@@ -1572,7 +1590,7 @@ onUnmounted(() => {
 .card-tags {
   flex: 1; min-width: 0;
   display: flex; align-items: center; gap: 5px;
-  font-size: var(--text-2xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   white-space: nowrap; overflow: hidden;
 }
 .card-tags > * { flex-shrink: 0; }
@@ -1686,7 +1704,7 @@ onUnmounted(() => {
 }
 .history-body { margin-top: var(--space-3); }
 .history-loading, .history-empty, .history-failed {
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   padding: var(--space-4) var(--space-1);
 }
 .history-failed { display: flex; align-items: center; gap: var(--space-3); }
@@ -1717,11 +1735,11 @@ onUnmounted(() => {
 .row-plugin { color: var(--color-text-primary); font-weight: 500; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-cmd { color: var(--color-text-secondary); max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-trigger {
-  font-size: var(--text-2xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   background: var(--color-bg-tertiary); padding: 0 var(--space-3); border-radius: var(--radius-md); flex-shrink: 0;
 }
 .row-dur { color: var(--color-text-muted); font-family: var(--font-mono); flex-shrink: 0; }
-.row-time { color: var(--color-text-muted); font-size: var(--text-2xs); margin-left: auto; flex-shrink: 0; }
+.row-time { color: var(--color-text-caption); font-size: var(--text-caption); margin-left: auto; flex-shrink: 0; }
 .row-caret { color: var(--color-text-muted); flex-shrink: 0; }
 .exec-detail {
   padding: var(--space-3) var(--space-4) var(--space-4); margin: -2px 0 var(--space-1);
@@ -1730,7 +1748,7 @@ onUnmounted(() => {
 }
 .detail-block { margin-top: var(--space-3); }
 .detail-block:first-child { margin-top: 0; }
-.detail-label { font-size: var(--text-2xs); color: var(--color-text-muted); margin-bottom: 3px; }
+.detail-label { font-size: var(--text-caption); color: var(--color-text-caption); margin-bottom: 3px; }
 .detail-label.detail-err { color: var(--color-danger-ink); }
 .detail-pre {
   font-family: var(--font-mono); font-size: var(--text-2xs);
@@ -1780,10 +1798,6 @@ onUnmounted(() => {
   box-shadow: 0 8px 24px var(--color-bg-overlay);
 }
 
-/* 空状态可点：文案原本就写着「拖入此区域或点击安装」，之前点击是没反应的 */
-.plugin-empty { cursor: pointer; }
-.plugin-empty:hover .empty-title { color: var(--color-accent-ink); }
-
 .install-overlay-spin { color: var(--color-accent-ink); animation: qd-spin 0.9s linear infinite; }
 .install-overlay-text { font-size: var(--text-md); color: var(--color-text-secondary); }
 .spin { color: var(--color-accent-ink); animation: qd-spin 0.9s linear infinite; }
@@ -1793,7 +1807,7 @@ onUnmounted(() => {
 .market-offline-banner {
   flex-shrink: 0;
   display: flex; align-items: center; gap: var(--space-4);
-  margin: 0 var(--space-7) var(--space-4);
+  margin: 0 var(--page-gutter) var(--space-4);
   padding: 7px var(--space-5);
   border: 1px solid var(--color-warning-border);
   border-radius: var(--radius-sm);
@@ -1827,10 +1841,10 @@ onUnmounted(() => {
   background: var(--color-accent-bg); color: var(--color-accent-ink);
   white-space: nowrap;
 }
-.cmd-row-hint, .cmd-row-desc { font-size: var(--text-xs); color: var(--color-text-muted); overflow-wrap: anywhere; }
+.cmd-row-hint, .cmd-row-desc { font-size: var(--text-caption); color: var(--color-text-caption); overflow-wrap: anywhere; }
 .cmd-row-hint { font-family: var(--font-mono); }
 .cmd-row-params { display: flex; flex-direction: column; gap: 3px; }
-.cmd-row-label { font-size: var(--text-2xs); color: var(--color-text-muted); }
+.cmd-row-label { font-size: var(--text-caption); color: var(--color-text-caption); }
 .cmd-row-params code {
   font-family: var(--font-mono); font-size: var(--text-2xs);
   color: var(--color-text-secondary);

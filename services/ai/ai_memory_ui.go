@@ -9,7 +9,7 @@ import (
 	"quickdock/services"
 )
 
-// 全局长期记忆（ai_memory/MEMORY.md）的查看/编辑入口，供「个性化」页使用。
+// 全局长期记忆（ai/memory/MEMORY.md）的查看/编辑入口，供「个性化」页使用。
 // 与自动整理共用 memoryAutoFileMu：用户在界面里保存的同时，后台任务可能正在
 // 往同一份文件追加条目，不串行就会互相覆盖。
 

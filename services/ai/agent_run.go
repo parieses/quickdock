@@ -1838,7 +1838,7 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 		for _, c := range turn.ToolCalls {
 			sink.Event("tool", map[string]any{
 				"id": c.ID, "name": c.Name, "round": turnIdx,
-				"args": logger.Trunc(c.Args, 200),
+				"args": toolEventArgs(c.Name, c.Args),
 			})
 		}
 		// 命令执行期间的实时输出（pip install / npm install / go build 这类长命令）：
@@ -2119,6 +2119,22 @@ func isEmptyModelReply(turn chatTurn, reasoningChars int) bool {
 		return false
 	}
 	return reasoningChars > 0 || turn.Usage.Prompt > 0 || turn.Usage.Completion > 0
+}
+
+// toolEventArgs 决定 tool 事件里 args 发多少。
+//
+// 默认只发 200 字摘要：一次 file_write 的 content 可能几十 KB，全量塞进流里
+// 纯属浪费。但**前端有几张卡是要解析 args 才画得出来的**——clarify 的问题与
+// 选项、审批卡的目标路径——JSON 被截成半截时 parse 直接抛错，卡片静默不渲染，
+// 用户只看到「工具调了、然后什么都没发生」。clarify 的参数本身有硬上限
+// （4 问 × 4 选项），全量发出去最多两三 KB，所以按工具名豁免。
+//
+// 新增「靠 args 渲染」的工具时，必须同时在这里登记，否则会踩同一个坑。
+func toolEventArgs(name, args string) string {
+	if name == "clarify" {
+		return strings.TrimSpace(args)
+	}
+	return logger.Trunc(args, 200)
 }
 
 // raisedMaxTokensOnLength 返回 length 截断后重试该用的输出预算。

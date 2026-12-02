@@ -311,7 +311,7 @@ function formatDate(iso: string): string {
 .snapshot-settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px var(--space-5); }
 .snapshot-field { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .snapshot-field-label { font-size: var(--text-sm); color: var(--color-text-secondary); }
-.snapshot-settings-hint { font-size: var(--text-xs); color: var(--color-text-muted); margin: var(--space-4) 0 0; line-height: 1.5; }
+.snapshot-settings-hint { font-size: var(--text-caption); color: var(--color-text-caption); margin: var(--space-4) 0 0; line-height: 1.5; }
 .snapshot-settings-save { margin-top: 10px; }
 
 .snapshot-preview {

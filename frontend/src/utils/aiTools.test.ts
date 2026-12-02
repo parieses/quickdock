@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  artifactsFromCalls, artifactsOf, countToolRounds, rulesOf, rulesTitle, runIDOf,
-  serializeTools, shortPath, spawnArgs, spawnPartial, spawnResultText, spawnTaskBrief, toolList,
+  artifactsFromCalls, artifactsOf, callIcon, callTarget, callVerb, countToolRounds, rulesOf, rulesTitle, runIDOf,
+  serializeTools, shortPath, skillOfCall, spawnArgs, spawnPartial, spawnResultText, spawnTaskBrief, toolList,
   toolOutput, toolTarget,
 } from './aiTools'
 import type { AIMessage, AIToolCall } from '../types/ai'
@@ -238,5 +238,40 @@ describe('toolOutput', () => {
       liveTail: 'old tail',
       output: '最终输出',
     }))).toBe('最终输出')
+  })
+})
+
+describe('技能读取', () => {
+  const t = (k: string) => k
+  // 用字符码拼反斜杠：这个文件的路径断言要精确到「单反斜杠」与「双反斜杠」两种
+  // 形态，直接写字面量在工具链里被吃掉过一轮，读起来也更难核。
+  const BS = String.fromCharCode(92)
+  const winPath = (...seg: string[]) => seg.join(BS)
+  const skillDir = winPath('D:', 'data', 'ai', 'skills', 'visualization', 'SKILL.md')
+
+  it('认出 skills/<名字>/SKILL.md，返回技能名', () => {
+    expect(skillOfCall(call({ args: JSON.stringify({ path: skillDir }) }))).toBe('visualization')
+    expect(skillOfCall(call({ args: JSON.stringify({ path: '/data/ai/skills/pdf/SKILL.md' }) }))).toBe('pdf')
+  })
+
+  it('模型把 Windows 路径写成单反斜杠（JSON 非法）时也能认', () => {
+    const raw = `{"path":"${winPath('D:', 'data', 'ai', 'skills', 'weather-cn', 'SKILL.md')}"}`
+    expect(() => JSON.parse(raw)).toThrow()
+    expect(skillOfCall(call({ args: raw }))).toBe('weather-cn')
+  })
+
+  it('别的文件、别处的 SKILL.md、非 file_read 都不算技能', () => {
+    expect(skillOfCall(call({ args: JSON.stringify({ path: winPath('D:', 'data', 'ai', 'skills', 'visualization', 'README.md') }) }))).toBe('')
+    expect(skillOfCall(call({ args: JSON.stringify({ path: winPath('D:', 'project', 'SKILL.md') }) }))).toBe('')
+    expect(skillOfCall(call({ name: 'file_write', args: JSON.stringify({ path: '/d/ai/skills/x/SKILL.md' }) }))).toBe('')
+    expect(skillOfCall(call({ args: '' }))).toBe('')
+  })
+
+  it('动词 / 目标 / 图标都换成「使用技能」那套', () => {
+    const c = call({ args: JSON.stringify({ path: skillDir }) })
+    expect(callVerb(c, t)).toBe('aiToolVerbSkill')
+    expect(callTarget(c)).toBe('visualization')
+    // 图标与普通读取不同（技能用 Sparkles）
+    expect(callIcon(c)).not.toBe(callIcon(call({ args: JSON.stringify({ path: 'a/b.go' }) })))
   })
 })

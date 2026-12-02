@@ -29,6 +29,15 @@ const { t } = useI18n()
 interface ClarifyQ { question: string; options: string[] }
 interface ClarifyData { intro: string; questions: ClarifyQ[] }
 
+// 推荐标记：模型按约定在选项文字末尾加「（推荐）」（全/半角括号、中英文都收；
+// 没匹配上就当普通文字显示，宁可多一个后缀也不能把选项吞掉）。
+const recSuffixRe = /\s*[（(]\s*(?:推荐|Recommended)\s*[)）]\s*$/i
+
+/** 是否带推荐标记（渲染成徽标；选中/回传仍用原始串，模型认得自己的标记） */
+function recOf(opt: string): boolean {
+  return recSuffixRe.test(opt)
+}
+
 /** args 是模型写的 JSON，坏数据不能把整条消息拖崩：解析失败就跳过这张卡 */
 function parseArgs(tc: AIToolCall): ClarifyData | null {
   if (!tc.args) return null
@@ -120,7 +129,7 @@ function send(tc: AIToolCall, data: ClarifyQ[]) {
             :class="{ 'is-pick': pickOf(c.tc.id, qi) === opt }"
             :disabled="answered"
             @click="choose(c.tc.id, qi, opt)"
-          >{{ opt }}</button>
+          >{{ opt.replace(recSuffixRe, '') }}<span v-if="recOf(opt)" class="ai-clarify-rec">{{ t('aiClarifyRecommended') }}</span></button>
         </div>
       </div>
       <div class="ai-clarify-input-row">
@@ -162,8 +171,8 @@ function send(tc: AIToolCall, data: ClarifyQ[]) {
 .ai-clarify-done {
   margin-left: auto;
   padding: 0 5px; border-radius: var(--radius-sm);
-  background: var(--color-bg-tertiary); color: var(--color-text-muted);
-  font-size: var(--text-2xs);
+  background: var(--color-bg-tertiary); color: var(--color-text-caption);
+  font-size: var(--text-caption);
 }
 .ai-clarify-intro { margin-top: 6px; color: var(--color-text-secondary); }
 .ai-clarify-q { margin-top: 9px; display: flex; flex-direction: column; gap: 6px; }
@@ -184,6 +193,20 @@ function send(tc: AIToolCall, data: ClarifyQ[]) {
   font-weight: 600;
 }
 .ai-clarify-opt:disabled { cursor: default; }
+/* 推荐徽标：AI 自己标注的倾向方案，视觉上是「这个可以闭眼选」的提示 */
+.ai-clarify-rec {
+  margin-left: 5px;
+  padding: 0 6px; border-radius: 999px;
+  border: 1px solid var(--color-accent);
+  color: var(--color-accent-text);
+  background: var(--color-accent);
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+.ai-clarify-opt:not(.is-pick) .ai-clarify-rec {
+  background: transparent;
+  color: var(--color-accent);
+}
 .ai-clarify-input-row { display: flex; gap: 6px; margin-top: 10px; min-width: 0; }
 .ai-clarify-input {
   flex: 1; min-width: 0;

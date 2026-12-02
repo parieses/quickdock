@@ -24,11 +24,14 @@ import {
 } from '@lucide/vue'
 import EverythingGate from './EverythingGate.vue'
 import FilePreviewPane from './FilePreviewPane.vue'
+import EmptyState from './EmptyState.vue'
+import EmptyStateRich from './EmptyStateRich.vue'
 import { useToast } from '../composables/useToast'
 import { useSaveAs } from '../composables/useSaveAs'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
 import { removeStored, writeStored } from '../utils/storage'
+import { formatBytes } from '../utils/bytes'
 import { logErr } from '../utils/logger'
 import { EnvEverythingSearch } from '../../bindings/quickdock/services/env/environmentservice'
 import { RevealInExplorer } from '../../bindings/quickdock/services/system/systemservice'
@@ -110,6 +113,40 @@ function clearRecent() {
   removeStored(RECENT_KEY)
 }
 
+// ---- 两栏比例：拖中间分隔条定，松手持久化 ----
+// 55 而不是一半：文件名 + 目录两行是主要阅读区，预览多是看一眼就关。
+const LIST_PCT_KEY = 'quickdock.filesearch.listPct'
+const listPct = ref(55)
+
+function loadListPct() {
+  const v = Number(localStorage.getItem(LIST_PCT_KEY))
+  if (Number.isFinite(v) && v >= 25 && v <= 78) listPct.value = v
+}
+
+function startSplit(e: MouseEvent) {
+  e.preventDefault()
+  const startX = e.clientX
+  const startPct = listPct.value
+  const w = listRef.value?.parentElement?.getBoundingClientRect().width || 900
+  const move = (ev: MouseEvent) => {
+    const pct = startPct + ((ev.clientX - startX) / w) * 100
+    // 25% / 78% 是「两边都还看得见一列」的下限
+    listPct.value = Math.min(78, Math.max(25, pct))
+  }
+  const up = () => {
+    window.removeEventListener('mousemove', move)
+    window.removeEventListener('mouseup', up)
+    document.body.style.cursor = ''
+    document.body.style.userSelect = ''
+    // 只在松手时落盘：拖动过程每帧写 storage 太浪费
+    writeStored(LIST_PCT_KEY, String(listPct.value))
+  }
+  window.addEventListener('mousemove', move)
+  window.addEventListener('mouseup', up)
+  document.body.style.cursor = 'col-resize'
+  document.body.style.userSelect = 'none'
+}
+
 // 快捷检索预设：全部是 Everything 原生语法，点一下就填进搜索框并立即检索。
 // 取「最近修改 / 代码 / 大文件 / 压缩包」而不是「下载/桌面/文档」——后者的绝对路径
 // 要由后端提供（用户目录可能被 OneDrive 重定向），这一轮不加后端方法。
@@ -127,6 +164,7 @@ const selectedRows = computed(() => rows.value.filter(r => !!r.path && selected.
 const selectedCount = computed(() => selected.value.size)
 
 onMounted(loadRecent)
+onMounted(loadListPct)
 
 async function doSearch() {
   const q = query.value.trim()
@@ -377,7 +415,7 @@ function onKeydown(e: KeyboardEvent) {
 
 <template>
   <div class="qd-page fs-page" @keydown="onKeydown">
-    <PageHeader>
+    <PageHeader class="is-tight">
       <template #titles>
         <h2 class="qd-page-title">{{ t('fileSearchTitle') }}</h2>
         <span class="qd-page-sub">{{ t('fileSearchSubtitle') }}</span>
@@ -431,6 +469,9 @@ function onKeydown(e: KeyboardEvent) {
                     <div><dt>path:"D:\code"</dt><dd>{{ t('fsSyntaxPath') }}</dd></div>
                     <div><dt>size:&gt;10mb</dt><dd>{{ t('fsSyntaxSize') }}</dd></div>
                     <div><dt>dm:today</dt><dd>{{ t('fsSyntaxDate') }}</dd></div>
+                    <div><dt>*.log</dt><dd>{{ t('fsSyntaxWild') }}</dd></div>
+                    <div><dt>file: / folder:</dt><dd>{{ t('fsSyntaxKind') }}</dd></div>
+                    <div><dt>dupe:</dt><dd>{{ t('fsSyntaxDupe') }}</dd></div>
                   </dl>
                   <p class="fs-syn-note">{{ t('fsSyntaxBool') }}</p>
                   <p class="fs-syn-note">{{ t('fsSyntaxDebounce') }}</p>
@@ -498,18 +539,17 @@ function onKeydown(e: KeyboardEvent) {
         </p>
 
         <div class="fs-body" :class="{ 'is-expanded': previewExpanded }">
-          <div ref="listRef" class="fs-list">
+          <div ref="listRef" class="fs-list" :style="{ '--fs-list-basis': listPct + '%' }">
             <div v-if="loading && !rows.length" class="qd-empty">
               <p class="qd-empty-hint">{{ t('evSearching') }}</p>
             </div>
             <!-- 未开始检索：只讲「怎么开始」，把索引排查留到真的搜不到时再说 -->
-            <div v-else-if="!searched" class="fs-idle">
-              <div class="fs-idle-head">
-                <div class="qd-empty-icon"><Zap :size="20" /></div>
-                <p class="qd-empty-title">{{ t('fileSearchIdle') }}</p>
-                <p class="qd-empty-hint">{{ t('fsIdleHint') }}</p>
-              </div>
-
+            <EmptyStateRich
+              v-else-if="!searched"
+              :icon="Zap"
+              :title="t('fileSearchIdle')"
+              :desc="t('fsIdleHint')"
+            >
               <div v-if="recentSearches.length" class="fs-quick">
                 <div class="fs-quick-head">
                   <History :size="12" />
@@ -527,40 +567,39 @@ function onKeydown(e: KeyboardEvent) {
                 </div>
               </div>
 
-              <div class="fs-quick">
-                <div class="fs-quick-head">
-                  <Zap :size="12" />
-                  <span>{{ t('fsQuickTitle') }}</span>
-                </div>
-                <div class="fs-presets">
-                  <button
-                    v-for="p in PRESETS"
-                    :key="p.q"
-                    class="fs-preset"
-                    @click="applyPreset(p)"
-                  >
-                    <component :is="p.icon" :size="15" class="fs-preset-icon" />
-                    <span class="fs-preset-main">
-                      <span class="fs-preset-name">{{ t(p.labelKey) }}</span>
-                      <span class="fs-preset-q">{{ p.q }}</span>
-                    </span>
-                  </button>
-                </div>
+              <!-- 卡片区自己有间距，但没有标题；「快速检索」这个分组名不能丢，
+                   否则四张卡看起来像系统推荐而不是可点的预设查询。 -->
+              <div class="fs-quick-head fs-quick-head-cards">
+                <Zap :size="12" />
+                <span>{{ t('fsQuickTitle') }}</span>
               </div>
-            </div>
+
+              <template #cards>
+                <button
+                  v-for="p in PRESETS"
+                  :key="p.q"
+                  class="qd-empty-card"
+                  @click="applyPreset(p)"
+                >
+                  <component :is="p.icon" :size="15" />
+                  <span class="qd-empty-card-title">{{ t(p.labelKey) }}</span>
+                  <span class="qd-empty-card-desc">{{ p.q }}</span>
+                </button>
+              </template>
+            </EmptyStateRich>
             <!-- 搜过了但没有结果：先给「怎么改词」，最后一行才提索引。
                  检索报错时让位给上方红色错误条，避免同时出现「失败」和「没命中」两套解释。 -->
-            <div v-else-if="!rows.length && !errorMsg" class="fs-idle">
-              <div class="fs-idle-head">
-                <div class="qd-empty-icon"><FileIcon :size="20" /></div>
-                <p class="qd-empty-title">{{ t('fileSearchEmpty') }}</p>
-                <p class="qd-empty-hint">{{ t('fileSearchEmptyHint') }}</p>
-              </div>
+            <EmptyState
+              v-else-if="!rows.length && !errorMsg"
+              :icon="FileIcon"
+              :title="t('fileSearchEmpty')"
+              :desc="t('fileSearchEmptyHint')"
+            >
               <p class="fs-index-tip">
                 {{ t('fsIndexTip') }}
                 <button class="fs-link" @click="redetect">{{ t('evRedetect') }}</button>
               </p>
-            </div>
+            </EmptyState>
             <template v-else>
               <div v-key-click
                 v-for="(r, i) in rows"
@@ -578,6 +617,8 @@ function onKeydown(e: KeyboardEvent) {
                   <span class="qd-row-title fs-name" :title="r.path">{{ r.name }}</span>
                   <span class="qd-row-sub fs-dir" :title="r.path">{{ r.dir }}</span>
                 </span>
+                <!-- 大小：后端 es.exe 检索后 os.Stat 顺带取回；0（未知/目录）显示 — 保持列位稳定 -->
+                <span class="fs-size">{{ formatBytes(r.size || 0, '—') }}</span>
                 <span class="fs-time">{{ fmtTime(r.modified) }}</span>
                 <span class="fs-row-actions">
                   <button class="qd-icon-btn" :title="t('actCopyPath')" @click="r.path && copyText(r.path)"><Copy :size="12" /></button>
@@ -588,6 +629,10 @@ function onKeydown(e: KeyboardEvent) {
               </div>
             </template>
           </div>
+
+          <!-- 拖动条：左右比例由用户定（范式同 GitPage 的上下分隔条），比例持久化 -->
+          <div class="fs-splitter" role="separator" aria-orientation="vertical"
+               @mousedown="startSplit"></div>
 
           <div class="fs-preview">
             <FilePreviewPane
@@ -726,15 +771,15 @@ function onKeydown(e: KeyboardEvent) {
 }
 .fs-syn-list dd {
   margin: 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.5;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 .fs-syn-note {
   margin: var(--space-3) 0 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.6;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 /* ---- 高级筛选 ---- */
@@ -761,7 +806,7 @@ function onKeydown(e: KeyboardEvent) {
   background: var(--color-bg-secondary);
 }
 .fs-adv-item { display: flex; align-items: center; gap: var(--space-3); }
-.fs-adv-label { font-size: var(--text-xs); color: var(--color-text-muted); }
+.fs-adv-label { font-size: var(--text-caption); color: var(--color-text-caption); }
 .fs-select { width: auto; min-width: 92px; }
 .fs-seg {
   display: inline-flex;
@@ -777,9 +822,9 @@ function onKeydown(e: KeyboardEvent) {
   border: 0;
   border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   font-family: inherit;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition: background-color var(--transition-fast), color var(--transition-fast);
@@ -812,19 +857,34 @@ function onKeydown(e: KeyboardEvent) {
   background: var(--color-danger-bg);
 }
 
-.fs-body { display: flex; flex: 1; min-height: 0; overflow: hidden; }
+.fs-body { display: flex; flex: 1; min-height: 0; overflow: hidden; padding: 0 var(--page-gutter-tight) var(--page-gutter-tight); }
 /* 预览面板的「放大」是个上提状态：隐藏结果列表，让预览吃掉整块宽度 */
 .fs-body.is-expanded .fs-list { display: none; }
+.fs-body.is-expanded .fs-splitter { display: none; }
 .fs-list {
-  flex: 1 1 55%;
+  /* 宽度由拖动条定（--fs-list-basis 内联传入）；写成自定义属性而不是内联 flexBasis，
+     是为了让窄窗媒体查询能整条覆盖 flex 而不被内联样式压住。 */
+  flex: 0 0 var(--fs-list-basis, 55%);
   min-width: 0;
   overflow-y: auto;
   padding: var(--space-3) var(--space-4);
-  /* 两栏分界：--color-border 在深色下几乎等于底色，改用亮一档的 border-light */
-  border-right: 1px solid var(--color-border-light);
 }
+.fs-splitter {
+  /* 纵向拖动条（范式同 GitPage 的横向 .splitter）：占 7px 但只有中间 1px 画线，
+     命中区比可见线宽，不用精确瞄准。 */
+  position: relative; flex: 0 0 7px; margin: 0 -3px; z-index: 2;
+  cursor: col-resize; background: transparent;
+  transition: background-color var(--transition-fast);
+}
+.fs-splitter::before {
+  content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px;
+  background: var(--color-border-light);
+  transition: background-color var(--transition-fast);
+}
+.fs-splitter:hover { background: var(--color-accent-bg); }
+.fs-splitter:hover::before { background: var(--color-accent-border-strong); }
 .fs-preview {
-  flex: 1 1 45%;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   padding: var(--space-4);
@@ -832,32 +892,26 @@ function onKeydown(e: KeyboardEvent) {
   background: var(--color-bg-secondary);
 }
 
-/* ---- 左侧空态 ---- */
-.fs-idle {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-7);
-  padding: 44px var(--space-6) 32px;
-}
-.fs-idle-head { display: flex; flex-direction: column; align-items: center; text-align: center; }
+/* ---- 左侧空态：标题/图标交给 EmptyState，这里只留它管不到的部分 ---- */
 .fs-quick { width: 100%; max-width: 520px; }
 .fs-quick-head {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   margin-bottom: var(--space-3);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
+/* 卡片区上方的小标题：与上方的最近搜索拉开一点，别粘在 chips 下面 */
+.fs-quick-head-cards { margin-top: var(--space-2); }
 .fs-quick-clear {
   margin-left: auto;
   padding: 0;
   border: 0;
   background: none;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   font-family: inherit;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   cursor: pointer;
 }
 .fs-quick-clear:hover { color: var(--color-text-primary); }
@@ -870,7 +924,7 @@ function onKeydown(e: KeyboardEvent) {
   background: transparent;
   color: var(--color-text-secondary);
   font-family: inherit;
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -882,42 +936,10 @@ function onKeydown(e: KeyboardEvent) {
   background: var(--color-accent-bg);
   color: var(--color-accent-ink);
 }
-.fs-presets {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
-}
-.fs-preset {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: 9px var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-card-bg);
-  color: var(--color-text-secondary);
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--transition-fast), border-color var(--transition-fast);
-}
-.fs-preset:hover { background: var(--color-bg-hover); border-color: var(--color-accent-border); }
-.fs-preset-icon { flex-shrink: 0; color: var(--color-text-muted); }
-.fs-preset:hover .fs-preset-icon { color: var(--color-accent-ink); }
-.fs-preset-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.fs-preset-name { font-size: var(--text-sm); color: var(--color-text-primary); }
-.fs-preset-q {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .fs-index-tip {
   margin: 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 .fs-link {
   padding: 0;
@@ -962,8 +984,8 @@ function onKeydown(e: KeyboardEvent) {
 .fs-mock-file {
   margin-left: 6px;
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 .fs-mock-body { display: flex; flex-direction: column; gap: 6px; padding: 12px; }
 .fs-mock-line {
@@ -991,8 +1013,8 @@ function onKeydown(e: KeyboardEvent) {
   padding: 2px 8px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-full);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 /* ---- 底部状态栏 ---- */
@@ -1005,8 +1027,8 @@ function onKeydown(e: KeyboardEvent) {
   padding: 0 var(--space-6);
   border-top: 1px solid var(--color-border);
   background: var(--color-bg-secondary);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 .fs-status-dot {
   width: 6px;
@@ -1039,7 +1061,14 @@ function onKeydown(e: KeyboardEvent) {
 .fs-row-main { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: var(--space-1); }
 .fs-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fs-dir { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); }
-.fs-time { flex-shrink: 0; font-size: var(--text-xs); color: var(--color-text-muted); white-space: nowrap; }
+.fs-time { flex-shrink: 0; font-size: var(--text-caption); color: var(--color-text-caption); white-space: nowrap; }
+/* 大小列：右对齐 + tabular-nums，从 12.3 KB 滚到 47.6 MB 数字不会抖；
+   — 撑住目录行的列位。 */
+.fs-size {
+  flex-shrink: 0; min-width: 52px; text-align: right;
+  font-size: var(--text-caption); color: var(--color-text-caption);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
 .fs-row-actions { display: flex; flex-shrink: 0; gap: var(--space-1); opacity: 0; }
 /* focus-within：Tab 进到行内按钮时也要显形，否则键盘焦点落在了一个透明按钮上。 */
 .fs-row:hover .fs-row-actions,
@@ -1050,13 +1079,13 @@ function onKeydown(e: KeyboardEvent) {
    列表占上半、预览移到下方，各自保留独立滚动，不再横向抢宽度。 */
 @media (max-width: 900px) {
   .fs-body { flex-direction: column; }
+  /* 上下堆叠时拖动条没有意义：比例回到对半分 */
+  .fs-splitter { display: none; }
   .fs-list {
     flex: 1 1 50%;
-    border-right: none;
     border-bottom: 1px solid var(--color-border-light);
   }
   .fs-preview { flex: 1 1 50%; }
-  .fs-presets { grid-template-columns: 1fr; }
   .fs-query { max-width: none; }
 }
 </style>

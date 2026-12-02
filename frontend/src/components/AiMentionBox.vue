@@ -109,7 +109,7 @@ function keyOf(m: AIMentionItem, i: number): string {
 
 .ai-mention-path {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-family: var(--font-mono); font-size: var(--text-xs);
-  color: var(--color-text-muted); text-align: right;
+  font-family: var(--font-mono); font-size: var(--text-caption);
+  color: var(--color-text-caption); text-align: right;
 }
 </style>

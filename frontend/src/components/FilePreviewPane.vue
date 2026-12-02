@@ -506,8 +506,8 @@ const archiveUnsupported = computed(() => res.value?.note === 'archive_unsupport
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-4);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   flex-shrink: 0;
 }
 
@@ -524,8 +524,8 @@ const archiveUnsupported = computed(() => res.value?.note === 'archive_unsupport
   padding: 0 var(--space-2);
   border: none;
   background: transparent;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
+  color: var(--color-text-caption);
+  font-size: var(--text-caption);
   border-radius: var(--radius-xs);
   cursor: pointer;
   transition: background-color var(--transition-fast), color var(--transition-fast);
@@ -734,8 +734,8 @@ const archiveUnsupported = computed(() => res.value?.note === 'archive_unsupport
 
 .fp-entry-size {
   flex-shrink: 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 /* 目录末端的进入箭头：颜色跟条目一致、只有 hover 时才明显，
@@ -753,7 +753,7 @@ const archiveUnsupported = computed(() => res.value?.note === 'archive_unsupport
 
 .fp-note {
   margin-top: var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 </style>

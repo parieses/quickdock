@@ -283,11 +283,11 @@ watch(() => props.visible, (v) => {
 
 .prompt-group-title {
   margin-bottom: var(--space-3);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   font-weight: 600;
   letter-spacing: 0.06em;
   
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 .prompt-row {
@@ -467,8 +467,8 @@ watch(() => props.visible, (v) => {
 
 .prompt-var-note {
   margin: 0;
-  font-size: var(--text-2xs);
+  font-size: var(--text-caption);
   line-height: 1.6;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 </style>

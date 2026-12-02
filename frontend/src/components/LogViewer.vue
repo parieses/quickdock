@@ -885,8 +885,8 @@ onUnmounted(() => {
   display: flex; align-items: center; gap: var(--space-3); flex-shrink: 0;
   padding: 10px var(--space-5) var(--space-3);
   border-top: 1px solid var(--color-border);
-  font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.06em;
-  color: var(--color-text-muted);
+  font-size: var(--text-caption); font-weight: 600; letter-spacing: 0.06em;
+  color: var(--color-text-caption);
   user-select: none;
 }
 .log-side-head:first-child { border-top: none; padding-top: var(--space-5); }
@@ -949,8 +949,8 @@ onUnmounted(() => {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .log-file-meta {
-  font-size: var(--text-2xs); line-height: 1.4;
-  color: var(--color-text-muted); font-variant-numeric: tabular-nums;
+  font-size: var(--text-caption); line-height: 1.4;
+  color: var(--color-text-caption); font-variant-numeric: tabular-nums;
 }
 .log-file.active .log-file-meta { color: var(--color-accent-ink); opacity: 0.7; }
 
@@ -1023,7 +1023,7 @@ onUnmounted(() => {
   padding: var(--space-3) var(--space-5);
   border-top: 1px solid var(--color-border);
   background: var(--color-bg-secondary);
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .storage-head { display: flex; align-items: center; gap: var(--space-3); flex-shrink: 0; }
 .storage-title { font-weight: 600; letter-spacing: 0.04em; }
@@ -1082,7 +1082,7 @@ onUnmounted(() => {
 }
 .log-context-kind {
   flex-shrink: 0; padding: 1px var(--space-3); border-radius: var(--radius-full);
-  font-size: var(--text-2xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   background: var(--color-bg-tertiary);
 }
 .log-context-stats { display: flex; align-items: center; gap: var(--space-4); flex-shrink: 0; }
@@ -1188,13 +1188,13 @@ onUnmounted(() => {
 .log-line-row.lv-E { border-left-color: var(--color-log-error); }
 
 .log-ts {
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
   user-select: text;
 }
 /* info 是基线，不上色：一旦整屏每行都带颜色，警告和错误就失去信号意义 */
-.log-lv { font-size: var(--text-xs); font-weight: 600; text-align: center; color: var(--color-text-muted); }
+.log-lv { font-size: var(--text-caption); font-weight: 600; text-align: center; color: var(--color-text-caption); }
 .lv-W .log-lv { color: var(--color-warning-ink); }
 .lv-E .log-lv { color: var(--color-log-error); }
 
@@ -1237,7 +1237,7 @@ onUnmounted(() => {
 .crash-meta[data-kind='js'] { border-left-color: var(--color-warning); }
 .crash-meta-head { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
 .crash-meta-time {
-  font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted);
+  font-family: var(--font-mono); font-size: var(--text-caption); color: var(--color-text-caption);
   font-variant-numeric: tabular-nums;
 }
 .crash-meta-label {

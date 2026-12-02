@@ -498,8 +498,8 @@ defineExpose({ capturing, confirmDiscard })
   background: var(--color-bg-secondary);
   border-bottom: 1px solid var(--color-border);
 }
-.hk-panel-title { font-size: var(--text-xs); font-weight: 600; color: var(--color-text-muted); letter-spacing: 0.6px; }
-.hk-panel-hint { font-size: var(--text-xs); color: var(--color-text-muted); }
+.hk-panel-title { font-size: var(--text-caption); font-weight: 600; color: var(--color-text-caption); letter-spacing: 0.6px; }
+.hk-panel-hint { font-size: var(--text-caption); color: var(--color-text-caption); }
 
 /* 单行栅格：图标 / 功能名 / 说明（可伸长可省略） / 键帽 / 重置 */
 .hk-row {
@@ -586,8 +586,8 @@ defineExpose({ capturing, confirmDiscard })
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   line-height: 1.6;
 }
 .tip-icon { flex-shrink: 0; margin-top: 1px; }

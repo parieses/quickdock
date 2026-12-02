@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import PageHeader from './PageHeader.vue'
+import QdMoreMenu from './QdMoreMenu.vue'
 import QdTabs from './QdTabs.vue'
 import QdModal from './QdModal.vue'
 import QdSearchBox from './QdSearchBox.vue'
@@ -19,7 +20,7 @@ import {
   ClipboardPaste, Info, Folder, Clock, RotateCcw, Plus, AlertCircle,
   ChevronDown, ChevronUp, Gauge, Activity, Link, Timer,
   ArrowUp, ArrowDown, Magnet, FileArchive, Users,
-  Shield, Zap, ExternalLink, Hash, Cpu, Radio, Check, FolderInput, Save, Power,
+  Shield, Zap, ExternalLink, Hash, Cpu, Radio, Check, FolderInput, Save, Power, PowerOff,
 } from '@lucide/vue'
 import {
   useDownloadTasks, formatSpeed, formatEta, formatTime, formatRatio,
@@ -1382,29 +1383,39 @@ onUnmounted(() => {
           <span v-else>{{ t('dlNotInstalled') }}</span>
         </span>
       </div>
+      <!-- 操作区按规则收成「1 主 + 2 次」：原来 7 个控件（3 个文字按钮 + 2 个图标 +
+           2 条分隔线）平铺，主操作有两个候选，看不出这一页该先做什么。
+           现在主操作只有一个（运行时=新建任务，未运行时=启用引擎），次要只留刷新与 ⋯。 -->
       <div v-if="statusReady && status.installed" class="qd-page-actions">
-        <button
-          class="qd-btn qd-btn-primary" :disabled="!status.running"
-          :title="status.running ? t('dlAddTitle') : t('dlStartEngineHint')" @click="openAdd"
-        ><Plus :size="14" />{{ t('dlAddTitle') }}</button>
-        <button
-          class="qd-btn qd-btn-ghost" :disabled="!status.running"
-          :title="status.running ? t('dlImportTitle') : t('dlStartEngineHint')" @click="openImport"
-        ><FolderInput :size="14" />{{ t('dlImportTitle') }}</button>
-        <span class="qd-action-sep"></span>
         <div class="qd-action-group">
-          <button class="qd-btn qd-btn-ghost" @click="openSettings">
-            <Settings2 :size="14" />{{ t('dlOptions') }}
-          </button>
           <button class="qd-icon-btn" :title="t('dlRefresh')" @click="refreshTasks">
             <RefreshCw :size="14" />
           </button>
+          <QdMoreMenu :title="t('moreActions')">
+            <button class="qd-more-item" :disabled="!status.running" @click="openImport">
+              <FolderInput :size="13" />{{ t('dlImportTitle') }}
+            </button>
+            <button class="qd-more-item" @click="openSettings">
+              <Settings2 :size="13" />{{ t('dlOptions') }}
+            </button>
+            <button v-if="status.running" class="qd-more-item danger" :disabled="busy" @click="disable">
+              <PowerOff :size="13" />{{ status.remote ? t('dlConnDisconnect') : t('dlDisable') }}
+            </button>
+          </QdMoreMenu>
         </div>
         <span class="qd-action-sep"></span>
-        <button v-if="status.running" class="qd-btn qd-btn-danger" :disabled="busy" @click="disable">
-          {{ status.remote ? t('dlConnDisconnect') : t('dlDisable') }}
-        </button>
-        <button v-else class="qd-btn qd-btn-primary" :disabled="busy" @click="enable">{{ primaryLabel }}</button>
+        <button
+          v-if="status.running"
+          class="qd-btn qd-btn-primary"
+          :title="t('dlAddTitle')" @click="openAdd"
+        ><Plus :size="14" />{{ t('dlAddTitle') }}</button>
+        <!-- 未运行时这一屏的主按钮在内容区：空态卡（没有任务）或提示条（有任务）。
+             页头这里只是同一个动作的第二入口，必须降成幽灵按钮，否则同屏两个
+             同级实心蓝按钮都在喊「先点我」。 -->
+        <button
+          v-else
+          class="qd-btn qd-btn-ghost" :disabled="busy" :title="t('dlStartEngineHint')" @click="enable"
+        ><Power :size="14" />{{ primaryLabel }}</button>
       </div>
     </PageHeader>
 
@@ -1572,7 +1583,9 @@ onUnmounted(() => {
                 <div class="dl-empty-acts">
                   <button class="dl-pill" @click="pasteToAdd"><ClipboardPaste :size="13" />{{ t('dlPaste') }}</button>
                   <button class="dl-pill" @click="openTorrentPicker"><FileArchive :size="13" />{{ t('dlPickTorrent') }}</button>
-                  <button class="dl-pill is-primary" @click="openAdd"><Plus :size="13" />{{ t('dlAddTitle') }}</button>
+                  <!-- 三个入口做的是同一件事（往列表里加任务），不该有一个特别强调；
+                       这一屏的实心蓝是页头的「新建下载」，这里三个一律中性。 -->
+                  <button class="dl-pill" @click="openAdd"><Plus :size="13" />{{ t('dlAddTitle') }}</button>
                 </div>
               </template>
             </div>
@@ -2335,13 +2348,13 @@ onUnmounted(() => {
 }
 .dl-setup h3 { margin: 0; font-size: var(--text-lg); font-weight: 600; color: var(--color-text-primary); }
 .dl-setup p { margin: 0; max-width: 560px; font-size: var(--text-sm); line-height: 1.7; color: var(--color-text-secondary); }
-.dl-setup .dl-license { font-size: var(--text-xs); color: var(--color-text-muted); }
+.dl-setup .dl-license { font-size: var(--text-caption); color: var(--color-text-caption); }
 .dl-setup-icon.is-loading svg { animation: dl-spin 1.2s linear infinite; }
 @keyframes dl-spin { to { transform: rotate(360deg); } }
 
 .dl-notice {
   display: flex; align-items: center; gap: var(--space-3);
-  padding: var(--space-4) var(--space-5); font-size: var(--text-sm); color: var(--color-text-primary);
+  padding: var(--space-4) var(--card-pad); font-size: var(--text-sm); color: var(--color-text-primary);
   border-color: var(--color-warning-border);
   background: var(--color-warning-bg);
 }
@@ -2350,9 +2363,9 @@ onUnmounted(() => {
 /* 副文案原本是 text-muted，深色底上几乎看不清「列表为上次快照」这个关键信息 */
 .dl-notice p { margin: 0; font-size: var(--text-xs); color: var(--color-text-secondary); }
 
-.dl-stats { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-5); padding: var(--space-4) var(--space-5); }
+.dl-stats { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-5); padding: var(--space-4) var(--card-pad); }
 .dl-stat { display: flex; flex-direction: column; gap: var(--space-1); min-width: 62px; }
-.dl-stat-label { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); color: var(--color-text-muted); white-space: nowrap; }
+.dl-stat-label { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-caption); color: var(--color-text-caption); white-space: nowrap; }
 .dl-stat-value { font-size: var(--text-lg); font-weight: 600; color: var(--color-text-primary); }
 .dl-stat.is-speed .dl-stat-value { color: var(--color-accent-ink); }
 .dl-stat.is-up .dl-stat-value { color: var(--color-success-ink); }
@@ -2373,7 +2386,7 @@ onUnmounted(() => {
 .dl-field-block { margin-top: var(--space-4); }
 .dl-field-block .qd-input { min-height: 88px; resize: vertical; }
 .dl-card-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-5); }
-.dl-hint { margin: var(--space-3) 0 0; font-size: var(--text-xs); line-height: 1.6; color: var(--color-text-muted); }
+.dl-hint { margin: var(--space-3) 0 0; font-size: var(--text-caption); line-height: 1.6; color: var(--color-text-caption); }
 .dl-hint.is-warn { color: var(--color-danger-ink); }
 
 /* 新建弹框内的输入区：不占列表宽度，source / target / 高级选项分段 */
@@ -2384,11 +2397,11 @@ onUnmounted(() => {
 .dl-add-tools { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2); }
 .dl-row-btn { flex: none; white-space: nowrap; }
 .dl-add-file-row { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
-.dl-picked { flex: 1 1 200px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); color: var(--color-text-muted); }
+.dl-picked { flex: 1 1 200px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-caption); color: var(--color-text-caption); }
 .dl-check-field { display: flex; align-items: center; gap: var(--space-2); align-self: end; font-size: var(--text-sm); color: var(--color-text-secondary); }
 .dl-check { flex: none; margin: 0; }
 .dl-switch-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-3); margin-top: var(--space-4); }
-.dl-license { margin: var(--space-4) 0 0; font-size: var(--text-xs); line-height: 1.6; color: var(--color-text-muted); }
+.dl-license { margin: var(--space-4) 0 0; font-size: var(--text-caption); line-height: 1.6; color: var(--color-text-caption); }
 
 .dl-workspace { display: flex; align-items: flex-start; gap: var(--space-4); }
 .dl-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-3); }
@@ -2431,7 +2444,7 @@ onUnmounted(() => {
 .dl-empty-icon { color: var(--color-text-muted); }
 .dl-empty-icon.is-off { color: var(--color-danger-ink); }
 .dl-empty p { margin: 0; font-size: var(--text-md); color: var(--color-text-secondary); }
-.dl-empty span { max-width: 40em; font-size: var(--text-xs); line-height: 1.7; color: var(--color-text-muted); }
+.dl-empty span { max-width: 40em; font-size: var(--text-caption); line-height: 1.7; color: var(--color-text-caption); }
 .dl-empty .dl-drop-title { font-size: var(--text-lg); font-weight: 600; color: var(--color-text-primary); }
 
 /* 拖拽区插画：托盘 + 蓝色渐变箭头 + 背后一圈淡光，箭头缓慢上下浮动 */
@@ -2454,8 +2467,6 @@ onUnmounted(() => {
   transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
 .dl-pill:hover { background: var(--color-bg-hover); color: var(--color-text-primary); border-color: var(--color-border-light); }
-.dl-pill.is-primary { color: var(--color-accent-ink); border-color: var(--color-accent-border-strong); background: var(--color-accent-bg); }
-.dl-pill.is-primary:hover { background: var(--color-accent-bg); color: var(--color-accent-hover); }
 
 @media (prefers-reduced-motion: reduce) {
   .dl-art-arrow, .dl-engine.is-stopped .dl-dot { animation: none; }
@@ -2464,7 +2475,7 @@ onUnmounted(() => {
 /* 渐进渲染哨兵：不可见块，只给 IntersectionObserver 提供观测点 */
 .dl-list-sentinel { height: 1px; }
 .dl-list { display: flex; flex-direction: column; gap: var(--space-3); }
-.dl-item { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4) var(--space-5); cursor: pointer; }
+.dl-item { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4) var(--card-pad-tight); cursor: pointer; }
 .dl-item:hover { background: var(--color-bg-hover); }
 /* 勾选只由复选框表达，不铺底色；当前选中才是 select-bg + 3px 竖条（grid 用 inset） */
 .dl-item.is-current { background: var(--color-select-bg); box-shadow: inset 3px 0 0 var(--color-accent); }
@@ -2488,7 +2499,7 @@ onUnmounted(() => {
 
 .dl-bar { height: 6px; border-radius: var(--radius-full); background: var(--color-bg-tertiary); overflow: hidden; }
 .dl-bar-fill { height: 100%; border-radius: var(--radius-full); background: var(--color-accent); transition: width var(--transition-fast); }
-.dl-item-meta { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; font-size: var(--text-xs); color: var(--color-text-muted); }
+.dl-item-meta { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; font-size: var(--text-caption); color: var(--color-text-caption); }
 .dl-item-meta > span { display: inline-flex; align-items: center; gap: var(--space-1); }
 .dl-err-text { color: var(--color-danger-ink); }
 .dl-remove-question { margin: 0; font-size: var(--text-sm); line-height: 1.7; color: var(--color-text-primary); }
@@ -2508,7 +2519,7 @@ onUnmounted(() => {
 .dl-import-table td.is-nowrap { white-space: nowrap; }
 .dl-import-table tr.is-off { opacity: 0.55; }
 .dl-import-input { width: 100%; min-width: 0; font-size: var(--text-2xs); }
-.dl-import-note { margin-top: var(--space-1); font-size: var(--text-2xs); line-height: 1.4; color: var(--color-text-muted); }
+.dl-import-note { margin-top: var(--space-1); font-size: var(--text-caption); line-height: 1.4; color: var(--color-text-caption); }
 .dl-import-state {
   display: inline-block; padding: 1px var(--space-2); border-radius: var(--radius-full);
   font-size: var(--text-2xs); white-space: nowrap;
@@ -2524,14 +2535,14 @@ onUnmounted(() => {
 .dl-import-result .dl-hint + .dl-hint { margin-top: var(--space-1); }
 .dl-modal-head-icon { flex: none; color: var(--color-accent-ink); }
 .dl-modal-title { font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary); }
-.dl-modal-sub { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--color-text-muted); }
+.dl-modal-sub { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--text-caption); color: var(--color-text-caption); }
 .dl-modal-tabs { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .dl-modal-body { display: flex; flex-direction: column; gap: var(--space-5); }
 .dl-modal-hero { display: flex; align-items: center; gap: var(--space-3); }
 .dl-modal-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-lg); font-weight: 600; color: var(--color-text-primary); }
 .dl-modal-progress { display: flex; align-items: center; gap: var(--space-3); }
 .dl-modal-progress .dl-bar { flex: 1; }
-.dl-modal-progress span { flex: none; width: 48px; text-align: right; font-size: var(--text-xs); color: var(--color-text-muted); }
+.dl-modal-progress span { flex: none; width: 48px; text-align: right; font-size: var(--text-caption); color: var(--color-text-caption); }
 .dl-modal-section { display: flex; flex-direction: column; gap: var(--space-3); }
 .dl-modal-section h4 { margin: 0; padding-bottom: var(--space-2); border-bottom: 1px solid var(--color-border); font-size: var(--text-xs); font-weight: 600; color: var(--color-text-secondary); }
 .dl-kv { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3) var(--space-5); }
@@ -2548,10 +2559,10 @@ onUnmounted(() => {
 .dl-table th { padding: var(--space-2) var(--space-3); text-align: left; font-weight: 500; color: var(--color-text-muted); border-bottom: 1px solid var(--color-border); white-space: nowrap; }
 .dl-table td { padding: var(--space-2) var(--space-3); color: var(--color-text-secondary); border-bottom: 1px solid var(--color-border); }
 .dl-table td.is-wrap { word-break: break-all; max-width: 320px; }
-.dl-table-empty { padding: var(--space-8); text-align: center; font-size: var(--text-xs); color: var(--color-text-muted); }
+.dl-table-empty { padding: var(--space-8); text-align: center; font-size: var(--text-caption); color: var(--color-text-caption); }
 .dl-sub-title { display: inline-flex; align-items: center; gap: var(--space-2); margin: var(--space-2) 0 0; font-size: var(--text-xs); font-weight: 600; color: var(--color-text-secondary); }
 .dl-tracker-tier { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--color-bg-secondary); }
-.dl-tracker { font-size: var(--text-2xs); color: var(--color-text-muted); word-break: break-all; }
+.dl-tracker { font-size: var(--text-caption); color: var(--color-text-caption); word-break: break-all; }
 
 /* 浮层：必须比卡片亮 */
 .dl-ctx {

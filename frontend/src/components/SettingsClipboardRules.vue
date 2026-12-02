@@ -481,7 +481,7 @@ function matchLabel(r: ClipboardRule): string {
 .cr-check input { margin-top: var(--space-1); }
 .cr-check span { display: flex; flex-direction: column; gap: var(--space-1); }
 .cr-check-title { font-size: var(--text-md); color: var(--color-text-secondary); }
-.cr-check-hint { font-size: var(--text-xs); color: var(--color-text-muted); }
+.cr-check-hint { font-size: var(--text-caption); color: var(--color-text-caption); }
 
 .cr-test { margin-top: var(--space-5); }
 .cr-test-input {
@@ -545,8 +545,8 @@ function matchLabel(r: ClipboardRule): string {
   padding: 0 var(--space-1);
   border-radius: var(--radius-xs);
   background: var(--color-bg-tertiary);
-  color: var(--color-text-muted);
-  font-size: var(--text-2xs);
+  color: var(--color-text-caption);
+  font-size: var(--text-caption);
   font-weight: 400;
   text-align: center;
 }
@@ -589,7 +589,7 @@ function matchLabel(r: ClipboardRule): string {
   margin-top: var(--space-8); padding-top: var(--space-5);
   border-top: 1px solid var(--color-border);
 }
-.cr-capture-hint { margin: 0 0 var(--space-5); font-size: var(--text-xs); color: var(--color-text-muted); line-height: 1.6; }
+.cr-capture-hint { margin: 0 0 var(--space-5); font-size: var(--text-caption); color: var(--color-text-caption); line-height: 1.6; }
 .cr-ignore-add { display: flex; gap: var(--space-4); }
 .cr-ignore-add .field-input { flex: 1; min-width: 0; }
 .cr-ignore-list { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-4); }

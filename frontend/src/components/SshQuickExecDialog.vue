@@ -576,7 +576,7 @@ onBeforeUnmount(() => {
 .qex-head-icon { color: var(--color-accent-ink); margin-top: 1px; }
 .qex-head-text { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
 .qex-title { font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary); }
-.qex-sub { font-size: var(--text-xs); color: var(--color-text-muted); }
+.qex-sub { font-size: var(--text-caption); color: var(--color-text-caption); }
 .qex-x {
   margin-left: auto;
   display: flex; align-items: center;
@@ -613,8 +613,8 @@ onBeforeUnmount(() => {
 .qex-target-addr {
   margin-left: auto;
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
@@ -662,7 +662,7 @@ onBeforeUnmount(() => {
 .qex-opts { display: flex; align-items: flex-end; gap: var(--space-4); }
 .qex-opt {
   display: flex; flex-direction: column; gap: 3px;
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .qex-opt input {
   width: 72px;
@@ -676,7 +676,7 @@ onBeforeUnmount(() => {
   outline: none;
 }
 .qex-opt input:focus { border-color: var(--color-border-focus-soft); }
-.qex-kbd { margin-left: auto; font-size: var(--text-2xs); color: var(--color-text-muted); }
+.qex-kbd { margin-left: auto; font-size: var(--text-caption); color: var(--color-text-caption); }
 
 .qex-warn,
 .qex-risk {
@@ -708,7 +708,7 @@ onBeforeUnmount(() => {
 .qex-risk-text strong { font-weight: 600; }
 
 .qex-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); }
-.qex-run-hint { margin-right: auto; font-size: var(--text-xs); color: var(--color-text-muted); }
+.qex-run-hint { margin-right: auto; font-size: var(--text-caption); color: var(--color-text-caption); }
 .qex-run {
   display: inline-flex; align-items: center; gap: var(--space-2);
   padding: 5px 14px;
@@ -745,8 +745,8 @@ onBeforeUnmount(() => {
 .qex-result-meta {
   display: inline-flex; align-items: center; gap: var(--space-2);
   margin-left: auto;
-  font-size: var(--text-2xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 .qex-result-meta em { font-style: normal; opacity: 0.75; }
 .qex-code { font-family: var(--font-mono); }
@@ -806,7 +806,7 @@ onBeforeUnmount(() => {
 }
 .qex-snip-select:focus { border-color: var(--color-border-focus-soft); }
 .qex-snip-select:disabled { color: var(--color-text-disabled); cursor: default; }
-.qex-snip-empty { font-size: var(--text-xs); color: var(--color-text-muted); }
+.qex-snip-empty { font-size: var(--text-caption); color: var(--color-text-caption); }
 .qex-snip-btn {
   flex: 0 0 auto;
   padding: 3px var(--space-4);

@@ -100,8 +100,8 @@ function isPicked(sk: AISkill): boolean {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 /* 「已选」是文字标记而不是勾选框：勾选框会让人以为还有个可以单独保存的勾选状态，
@@ -114,8 +114,8 @@ function isPicked(sk: AISkill): boolean {
 
 .ai-slash-foot {
   padding: var(--space-2) var(--space-3) var(--space-1);
-  font-size: var(--text-2xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   border-top: 1px solid var(--color-border);
   margin-top: var(--space-1);
 }

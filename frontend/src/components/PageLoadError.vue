@@ -109,9 +109,9 @@ function reload() {
   margin: 0;
   padding: var(--space-4);
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.5;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   word-break: break-word;
   background: var(--color-bg-secondary);
   border-radius: var(--radius-sm);

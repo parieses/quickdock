@@ -24,6 +24,7 @@ import type { ScheduledTask } from '../../bindings/quickdock/internal/db/models'
 import type { CollectionItem } from '../types'
 import { ITEM_TYPE } from '../constants/itemTypes'
 import SceneItemPicker from './SceneItemPicker.vue'
+import EmptyState from './EmptyState.vue'
 import { ListScripts } from '../../bindings/quickdock/services/script/scriptservice'
 import UnifiedCalendar from './UnifiedCalendar.vue'
 
@@ -968,11 +969,11 @@ async function openTaskFromCalendar(id: string) {
       </div>
     </PageHeader>
 
-    <!-- 视图 tab：列表 / 日历。覆盖层写法参考 NoteManagerPage 的 .ne-viewtabs，
-         日历铺满内容区但不改侧栏结构。 -->
-    <div class="sched-viewtabs">
-      <button :class="{ active: viewMode === 'list' }" @click="viewMode = 'list'">{{ t('schedViewList') }}</button>
-      <button :class="{ active: viewMode === 'calendar' }" @click="viewMode = 'calendar'"><CalendarDays :size="13" />{{ t('schedViewCalendar') }}</button>
+    <!-- 视图 tab：列表 / 日历。属于内容区、不属于页头骨架 —— 它跟的是
+         「这份数据怎么看」，所以走页头正下方的 .qd-viewtabs 独立一行。 -->
+    <div class="qd-viewtabs">
+      <button class="qt-btn" :class="{ active: viewMode === 'list' }" @click="viewMode = 'list'">{{ t('schedViewList') }}</button>
+      <button class="qt-btn" :class="{ active: viewMode === 'calendar' }" @click="viewMode = 'calendar'"><CalendarDays :size="13" />{{ t('schedViewCalendar') }}</button>
     </div>
 
     <div v-if="error" class="sched-error">
@@ -1043,11 +1044,18 @@ async function openTaskFromCalendar(id: string) {
         <p>{{ t('loading') }}</p>
       </div>
 
-      <div v-else-if="tasks.length === 0" class="sched-empty">
-        <AlarmClock :size="20" class="empty-icon" />
-        <p>{{ t('sched_empty') }}</p>
-        <p class="empty-hint">{{ t('sched_empty_hint') }}</p>
-      </div>
+      <!-- 空态直接给按钮：之前只有一句「点击右上角新建任务」，把用户推回
+           页头再找一次。页头按钮留着（它一直可见），空态这里不再靠文字指路。 -->
+      <EmptyState
+        v-else-if="tasks.length === 0"
+        tall
+        :icon="AlarmClock"
+        :title="t('sched_empty')"
+        :desc="t('sched_empty_hint')"
+        :cta="t('sched_add')"
+        :cta-icon="Plus"
+        @action="openCreate"
+      />
 
       <div v-else-if="!loading && filteredTasks.length === 0" class="sched-empty">
         <Search :size="20" class="empty-icon" />
@@ -1399,11 +1407,6 @@ async function openTaskFromCalendar(id: string) {
   overflow: hidden; background: var(--color-bg-primary);
 }
 /* 页头已统一为 .qd-page-header（通栏），内边距下放到内容块 */
-/* 视图 tab（列表 / 日历）：参考 NoteManagerPage 的 .ne-viewtabs，安静的一行切换 */
-.sched-viewtabs { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-7); flex-shrink: 0; border-bottom: 1px solid var(--color-border); }
-.sched-viewtabs button { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-muted); font-size: var(--text-sm); cursor: pointer; font-family: inherit; }
-.sched-viewtabs button:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
-.sched-viewtabs button.active { color: var(--color-accent-ink); background: var(--color-accent-bg); border-color: var(--color-accent-border); }
 .sched-pick-btn { margin-top: var(--space-2); }
 .interval-row { display: flex; align-items: center; gap: var(--space-2); }
 .interval-num { flex: 1 1 auto; min-width: 0; }
@@ -1411,7 +1414,7 @@ async function openTaskFromCalendar(id: string) {
 /* cron 表达式等宽显示：* 与 / 挤在比例字体里很容易看错列 */
 .cron-input { font-family: var(--font-mono); letter-spacing: .5px; }
 .cron-presets { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); margin: var(--space-4) 0 var(--space-1); }
-.cron-presets-label { font-size: var(--text-xs); color: var(--color-text-muted); margin-right: var(--space-1); }
+.cron-presets-label { font-size: var(--text-caption); color: var(--color-text-caption); margin-right: var(--space-1); }
 .cron-preset {
   padding: 3px var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-sm);
   background: var(--color-bg-tertiary); color: var(--color-text-secondary);
@@ -1422,7 +1425,7 @@ async function openTaskFromCalendar(id: string) {
 /* 搜索 / 状态筛选条：跟着页头一起通栏，内边距与列表对齐 */
 .sched-toolbar {
   display: flex; align-items: center; gap: var(--space-3);
-  padding: 10px var(--space-7) 0; flex-shrink: 0; flex-wrap: wrap;
+  padding: 10px var(--page-gutter) 0; flex-shrink: 0; flex-wrap: wrap;
 }
 .sched-search {
   display: flex; align-items: center; gap: var(--space-3); height: 28px; padding: 0 9px;
@@ -1436,9 +1439,9 @@ async function openTaskFromCalendar(id: string) {
 /* 运行统计条（近 7 天） */
 .sched-stats {
   display: flex; align-items: center; gap: var(--space-4);
-  padding: var(--space-4) var(--space-7) 0; flex-shrink: 0;
+  padding: var(--space-4) var(--page-gutter) 0; flex-shrink: 0;
 }
-.stat-sum { display: flex; align-items: center; gap: var(--space-3); font-size: var(--text-xs); color: var(--color-text-muted); }
+.stat-sum { display: flex; align-items: center; gap: var(--space-3); font-size: var(--text-caption); color: var(--color-text-caption); }
 .stat-ico { color: var(--color-text-muted); flex-shrink: 0; }
 .stat-label { color: var(--color-text-secondary); }
 .stat-num { font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary); font-variant-numeric: tabular-nums; }
@@ -1447,27 +1450,27 @@ async function openTaskFromCalendar(id: string) {
 .stat-fail { color: var(--color-danger-ink); }
 .stat-fail.zero { color: var(--color-text-muted); }
 .stat-rate {
-  font-size: var(--text-2xs); padding: 0 5px; border-radius: var(--radius-md);
-  background: var(--color-bg-tertiary); color: var(--color-text-muted);
+  font-size: var(--text-caption); padding: 0 5px; border-radius: var(--radius-md);
+  background: var(--color-bg-tertiary); color: var(--color-text-caption);
   font-variant-numeric: tabular-nums;
 }
 .stat-rate.bad { background: var(--color-danger-bg); color: var(--color-danger-ink); }
 .stat-bars { margin-left: auto; display: flex; flex-direction: column; align-items: stretch; gap: 2px; width: 184px; flex-shrink: 0; }
 /* 图表两色必须有图例：蓝=当天没有失败，红=当天出现过失败 */
-.stat-legend { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); font-size: var(--text-2xs); color: var(--color-text-muted); }
+.stat-legend { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); font-size: var(--text-caption); color: var(--color-text-caption); }
 .lg-item { display: inline-flex; align-items: center; gap: 3px; }
 .lg-swatch { width: 7px; height: 7px; border-radius: 2px; display: inline-block; }
 .lg-swatch.ok { background: var(--color-accent); }
 .lg-swatch.bad { background: var(--color-danger); }
 /* 统计拉取失败：明确告知数字不可用，不拿全 0 冒充「没跑过」 */
 .stat-unavailable {
-  display: flex; align-items: center; gap: var(--space-3); font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  display: flex; align-items: center; gap: var(--space-3); font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .sched-error {
   display: flex; align-items: center; gap: var(--space-3);
-  margin: var(--space-5) var(--space-7) 0; padding: var(--space-4) var(--space-5); font-size: var(--text-sm);
+  margin: var(--space-5) var(--page-gutter) 0; padding: var(--space-4) var(--space-5); font-size: var(--text-sm);
   color: var(--color-danger-ink); background: var(--color-danger-bg);
   border: 1px solid var(--color-danger-border); border-radius: var(--radius-md); flex-shrink: 0;
 }
@@ -1476,7 +1479,7 @@ async function openTaskFromCalendar(id: string) {
 /* 立即运行同步等待提示：把「最长 30 秒」提到眼前，别让用户对着转圈干等 */
 .sched-run-notice {
   display: flex; align-items: center; gap: var(--space-2);
-  margin: var(--space-5) var(--space-7) 0; padding: var(--space-3) var(--space-5); font-size: var(--text-sm);
+  margin: var(--space-5) var(--page-gutter) 0; padding: var(--space-3) var(--space-5); font-size: var(--text-sm);
   color: var(--color-text-secondary); background: var(--color-accent-bg);
   border: 1px solid var(--color-accent-border); border-radius: var(--radius-md); flex-shrink: 0;
 }
@@ -1500,10 +1503,10 @@ async function openTaskFromCalendar(id: string) {
 /* 表单里的说明文字（如重试的代价说明）。比标签小一号、不用危险色：
    它是解释而不是错误，染红会让人以为填错了。 */
 .form-hint {
-  margin: var(--space-2) 0 0; font-size: var(--text-xs); line-height: 1.5; color: var(--color-text-muted);
+  margin: var(--space-2) 0 0; font-size: var(--text-caption); line-height: 1.5; color: var(--color-text-caption);
 }
 
-.sched-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); padding: 14px var(--space-7) var(--space-6); }
+.sched-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); padding: 14px var(--page-gutter) var(--space-6); }
 /* 空态在整页高度里落到上 1/3 处：贴着页头会显得"这块是空的"，沉到底部又找不到 */
 .sched-empty { text-align: center; padding: 72px var(--space-4); color: var(--color-text-muted); }
 /* 空状态图标：一根细线图标直接浮在深底上，容易被读成「没加载出来」。
@@ -1530,7 +1533,7 @@ async function openTaskFromCalendar(id: string) {
    和上面的卡片列明确分层——它是「终端」，不是又一张卡片。 */
 .sched-console {
   flex-shrink: 0; display: flex; flex-direction: column;
-  margin: 0 var(--space-7) var(--space-5);
+  margin: 0 var(--page-gutter) var(--space-5);
   background: var(--color-surface); border: 1px solid var(--color-border);
   border-radius: var(--radius-md); overflow: hidden;
 }
@@ -1601,7 +1604,7 @@ async function openTaskFromCalendar(id: string) {
 }
 .item-icon.a-app,
 .item-icon.a-url { background: var(--color-accent); }
-.item-icon.a-dir { background: var(--color-warning); }
+.item-icon.a-dir { background: var(--color-cat-dir); }
 .item-icon.a-command,
 .item-icon.a-script { background: var(--color-cat-command); }
 .item-icon.a-http { background: var(--color-cat-http); }
@@ -1612,18 +1615,18 @@ async function openTaskFromCalendar(id: string) {
 .item-name { font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* 类型徽标跟着图标同色：颜色只是辅助，信息仍在文字上，色弱用户也读得懂 */
 .item-kind {
-  flex-shrink: 0; font-size: var(--text-2xs); padding: 1px 7px; border-radius: var(--radius-md);
+  flex-shrink: 0; font-size: var(--text-caption); padding: 1px 7px; border-radius: var(--radius-md);
   background: var(--color-bg-tertiary); border: 1px solid var(--color-border);
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 .item-kind.a-app,
 .item-kind.a-url { color: var(--color-accent-ink); }
-.item-kind.a-dir { color: var(--color-warning-ink); }
+.item-kind.a-dir { color: var(--color-cat-dir); }
 .item-kind.a-command,
 .item-kind.a-script { color: var(--color-cat-command); }
 .item-kind.a-http { color: var(--color-cat-http); }
 .item-kind.a-ai { color: var(--color-cat-ai); }
-.item-off { flex-shrink: 0; font-size: var(--text-2xs); color: var(--color-text-muted); }
+.item-off { flex-shrink: 0; font-size: var(--text-caption); color: var(--color-text-caption); }
 /* 执行目标用等宽：路径与命令行里的空格、斜杠、参数在比例字体里很容易看错，
    单行截断 + title 兜全量，行高不被长命令撑开。 */
 .item-target {
@@ -1632,7 +1635,7 @@ async function openTaskFromCalendar(id: string) {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
 }
 .item-meta {
-  font-size: var(--text-xs); color: var(--color-text-muted); margin-top: var(--space-2);
+  font-size: var(--text-caption); color: var(--color-text-caption); margin-top: var(--space-2);
   display: flex; align-items: center; gap: var(--space-3); min-width: 0;
 }
 .meta-left-group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
@@ -1712,7 +1715,7 @@ async function openTaskFromCalendar(id: string) {
 
 .toggle-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-5); margin-top: var(--space-4); }
 /* 渠道从属于总开关：左移一点 + 略小，视觉上挂在它下面 */
-.toggle-sub { padding-left: var(--space-3); font-size: var(--text-xs); color: var(--color-text-muted); }
+.toggle-sub { padding-left: var(--space-3); font-size: var(--text-caption); color: var(--color-text-caption); }
 .toggle-label { display: flex; align-items: center; gap: var(--space-3); font-size: var(--text-sm); color: var(--color-text-secondary); cursor: pointer; margin: 0; }
 .toggle-label input { cursor: pointer; }
 /* 「机器人地址去设置配」的跳转链接：做成手型+下划线虚线，别用按钮——
@@ -1724,14 +1727,13 @@ async function openTaskFromCalendar(id: string) {
    固定 184px 图表」，再叠加 .sched-page 的 overflow:hidden，右端会被直接裁掉。
    这里让统计条可换行、图表让位，同时收紧行内边距与图标，操作按钮才不会跑出可视区。 */
 @media (max-width: 900px) {
-  .sched-stats { flex-wrap: wrap; row-gap: var(--space-2); padding-left: var(--space-5); padding-right: var(--space-5); }
+  .sched-stats { flex-wrap: wrap; row-gap: var(--space-2); padding-left: var(--page-gutter-tight); padding-right: var(--page-gutter-tight); }
   .stat-sum { flex-wrap: wrap; row-gap: var(--space-1); }
   .stat-bars { display: none; }
-  .sched-viewtabs,
   .sched-toolbar,
-  .sched-list { padding-left: var(--space-5); padding-right: var(--space-5); }
+  .sched-list { padding-left: var(--page-gutter-tight); padding-right: var(--page-gutter-tight); }
   .sched-error,
-  .sched-run-notice { margin-left: var(--space-5); margin-right: var(--space-5); }
+  .sched-run-notice { margin-left: var(--page-gutter-tight); margin-right: var(--page-gutter-tight); }
   .sched-item { gap: var(--space-2); padding: var(--space-4) var(--space-3); }
   .item-icon { width: 30px; height: 30px; }
   .item-meta { gap: var(--space-2); }

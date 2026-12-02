@@ -458,7 +458,9 @@ func describeParseErr(err error) string {
 	case errors.Is(err, ikb.ErrCorrupted):
 		return "文件已损坏或格式不标准"
 	case errors.Is(err, ikb.ErrNoText):
-		return "文件里没有可提取的文本（若为扫描件请用 OCR 插件先转成文字）"
+		// 左栏一行只放得下二十来个字，前半句「没有文本」是现象，后半句
+		// 「用 OCR」才是办法，所以把办法压进同一句、别让它被省略号吃掉。
+		return "疑似扫描件，没有文本层（请先用 OCR 插件转文字）"
 	default:
 		return err.Error()
 	}

@@ -902,8 +902,8 @@ defineExpose({
 
 .sess-target {
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -914,8 +914,8 @@ defineExpose({
   align-items: center;
   gap: var(--space-2);
   flex: 0 0 auto;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .sess-dot {
@@ -986,8 +986,8 @@ defineExpose({
   flex: 0 0 auto;
   padding: 3px var(--space-5);
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   background: var(--color-bg-secondary);
   border-bottom: 1px solid var(--color-border);
 }
@@ -1120,9 +1120,9 @@ defineExpose({
 }
 
 .sess-banner-hint {
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   font-style: normal;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 .spin {

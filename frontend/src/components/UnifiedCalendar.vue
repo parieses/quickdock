@@ -306,7 +306,7 @@ function showAllOfDay(ds: string) {
 /* 月网格：1px 间隙 + border-light 画线。原来用 --color-border，#232936 在深底上
    几乎看不见，整片格子会糊成一块；提亮一档后边界才立得住。 */
 .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--color-border-light); border: 1px solid var(--color-border-light); border-radius: var(--radius-sm); overflow: hidden; }
-.cal-weekday { padding: var(--space-2); text-align: center; font-size: var(--text-xs); color: var(--color-text-muted); background: var(--color-bg-secondary); }
+.cal-weekday { padding: var(--space-2); text-align: center; font-size: var(--text-caption); color: var(--color-text-caption); background: var(--color-bg-secondary); }
 .cal-cell { display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-height: 5.6em; padding: var(--space-2); background: var(--color-bg-primary); border: none; text-align: left; font-family: inherit; cursor: pointer; overflow: hidden; }
 .cal-cell:hover { background: var(--color-bg-hover); }
 .cal-cell.other { background: var(--color-bg-secondary); }
@@ -351,7 +351,7 @@ function showAllOfDay(ds: string) {
 .cal-detail-head { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); font-size: var(--text-sm); color: var(--color-text-primary); }
 .cd-title { font-weight: 600; }
 .cd-count { margin-left: auto; font-size: var(--text-2xs); color: var(--color-text-muted); }
-.cal-day-empty { padding: var(--space-3) 0; font-size: var(--text-xs); color: var(--color-text-muted); }
+.cal-day-empty { padding: var(--space-3) 0; font-size: var(--text-caption); color: var(--color-text-caption); }
 
 .cal-timeline { display: flex; flex-direction: column; position: relative; }
 /* 竖向轨道：从第一颗节点连到最后一行，时间轴才成立。
@@ -375,13 +375,13 @@ function showAllOfDay(ds: string) {
 /* 时间列固定宽度 + 右对齐：竖着读时刻才对得齐 */
 .cal-row-time {
   flex: 0 0 44px; text-align: right; font-family: var(--font-mono);
-  font-size: var(--text-2xs); color: var(--color-text-muted); font-variant-numeric: tabular-nums;
+  font-size: var(--text-caption); color: var(--color-text-caption); font-variant-numeric: tabular-nums;
 }
 .cal-row-node { flex: 0 0 8px; display: flex; align-items: center; justify-content: center; position: relative; z-index: 1; }
 .cal-row-node i { width: 7px; height: 7px; border-radius: 50%; background: var(--hue, var(--color-accent)); box-shadow: 0 0 0 2px var(--color-card-bg); }
 .cal-row-body { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-2); }
 .cal-row-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--color-text-primary); }
-.cal-row-kind { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; font-size: var(--text-2xs); color: var(--color-text-muted); }
+.cal-row-kind { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; font-size: var(--text-caption); color: var(--color-text-caption); }
 .cal-row-go { flex-shrink: 0; color: var(--color-text-muted); }
 .cal-row:hover .cal-row-go { color: var(--color-accent-ink); }
 

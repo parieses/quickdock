@@ -161,8 +161,8 @@ watch([range, () => props.refreshToken], () => { void load() }, { immediate: tru
 .fsp-tab {
   flex: 1; padding: var(--space-1) var(--space-2);
   border: 1px solid var(--color-border); background: var(--color-bg-tertiary);
-  color: var(--color-text-muted); border-radius: var(--radius-sm);
-  font-size: var(--text-xs); font-family: inherit; cursor: pointer;
+  color: var(--color-text-caption); border-radius: var(--radius-sm);
+  font-size: var(--text-caption); font-family: inherit; cursor: pointer;
   transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
 .fsp-tab:hover { color: var(--color-text-primary); }
@@ -184,8 +184,8 @@ watch([range, () => props.refreshToken], () => { void load() }, { immediate: tru
   font-variant-numeric: tabular-nums;
 }
 .fsp-unit {
-  margin-left: var(--space-1); font-size: var(--text-xs); font-weight: 400;
-  font-style: normal; color: var(--color-text-muted);
+  margin-left: var(--space-1); font-size: var(--text-caption); font-weight: 400;
+  font-style: normal; color: var(--color-text-caption);
 }
 .fsp-sec { font-weight: 600; color: var(--color-text-primary); margin: var(--space-3) 0 var(--space-1); }
 .fsp-sub-empty { color: var(--color-text-muted); padding: var(--space-1) 0; }

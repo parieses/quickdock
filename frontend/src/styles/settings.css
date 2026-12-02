@@ -147,8 +147,10 @@
 .content-page {
   height: 100%; display: flex; flex-direction: column;
   align-items: center; justify-content: center;
-  /* 底部比顶部多 16px：一页设置通常以按钮收尾，贴边会显得被切掉 */
-  padding: var(--space-10) var(--space-9) 56px;
+  /* 左右读 --page-gutter（24）：设置面板虽是全屏覆盖，内容列也该和普通页同一条
+     左基准线。原来是 32px + 居中限宽，720 的列被推到内容区正中，左缘比任何一页
+     都深 100px 以上，切进设置像换了个应用。 */
+  padding: var(--space-10) var(--page-gutter) 56px;
 }
 
 .content-empty {
@@ -205,7 +207,7 @@
   color: var(--color-text-muted);
   font-size: var(--text-xs);
 }
-.about-copy { font-size: var(--text-xs); color: var(--color-text-muted); margin: 0; }
+.about-copy { font-size: var(--text-caption); color: var(--color-text-caption); margin: 0; }
 
 /* 更新按钮 */
 .update-restart-btn { background: var(--color-accent); color: var(--color-accent-text); font-weight: 500; }
@@ -290,7 +292,10 @@
  * 原来是「贴左侧 + 600px 上限」——最大化时整块挤在左半边、右边一片空白，
  * 读起来像没加载完。居中限宽后，宽窗两侧留白对称，窄窗仍有 32px 内边距保底。
  * 顶部对齐（justify-content: flex-start）：设置页从第一行开始读，不该垂直居中。 */
-.content-left { align-items: center; justify-content: flex-start; }
+/* 720 的列靠内容区左缘，不再水平居中：设置页是「读一行改一行」的表单，
+   每行左缘要在一条竖线上，居中会让窄页（如快捷键）整块浮在中间、
+   宽窄不同的页切换时左缘横向漂移。 */
+.content-left { align-items: flex-start; justify-content: flex-start; }
 /* 日志查看器：撑满设置内容区，由查看器自身管理滚动 */
 /* content-flush 是通用形态：组件自带内边距与滚动，外层只负责给满高度、不做居中。
    最近动态页与日志查看器都用它（前者两个面板各自滚动，后者整列滚动）。 */
@@ -320,7 +325,7 @@
 .section + .section { margin-top: var(--space-7); }
 .section-title { font-size: var(--text-lg); font-weight: 600; color: var(--color-text-primary); margin: 0 0 var(--space-4); }
 /* 说明文字用 muted 而不是 disabled：后者是「不可用」的语义色，长句读起来发虚 */
-.section-desc { font-size: var(--text-xs); line-height: 1.5; color: var(--color-text-muted); margin: 0 0 var(--space-4); }
+.section-desc { font-size: var(--text-caption); line-height: 1.5; color: var(--color-text-caption); margin: 0 0 var(--space-4); }
 .setting-row { display: flex; align-items: center; gap: var(--space-5); margin-bottom: 14px; }
 /* 104 而不是 80：「当前存储位置」这类 6 字标签在 80 里会被压成两行，同一列表的
    标签列宽就会忽宽忽窄。flex-shrink:0 保证它不被长控件挤扁。 */
@@ -392,7 +397,7 @@
   margin-bottom: var(--space-5);
 }
 .snapshot-empty .empty-text { font-size: var(--text-md); color: var(--color-text-muted); margin: 0 0 var(--space-2); }
-.snapshot-empty .empty-hint { font-size: var(--text-xs); color: var(--color-text-muted); margin: 0; }
+.snapshot-empty .empty-hint { font-size: var(--text-caption); color: var(--color-text-caption); margin: 0; }
 
 /* WebDAV 表单 */
 .webdav-form { display: flex; flex-direction: column; gap: 14px; margin-top: var(--space-6); }
@@ -420,7 +425,7 @@
 }
 .ai-profile-edit:hover { color: var(--color-accent-ink); background: var(--color-accent-bg); }
 .ai-profile-name { flex: 1; font-size: var(--text-md); color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ai-profile-model { font-size: var(--text-xs); color: var(--color-text-muted); }
+.ai-profile-model { font-size: var(--text-caption); color: var(--color-text-caption); }
 .ai-profile-del {
   background: none; border: none; color: var(--color-text-muted); cursor: pointer;
   display: flex; align-items: center; justify-content: center; width: 22px; height: 22px;
@@ -446,7 +451,7 @@
 }
 .ai-ask-profile-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .ai-ask-profile-label { font-size: var(--text-md); color: var(--color-text-primary); }
-.ai-ask-profile-hint { font-size: var(--text-xs); color: var(--color-text-muted); line-height: 1.5; }
+.ai-ask-profile-hint { font-size: var(--text-caption); color: var(--color-text-caption); line-height: 1.5; }
 .ai-ask-profile-select {
   flex: 0 0 auto; max-width: 46%;
   padding: 5px 8px; font-family: inherit; font-size: var(--text-sm);
@@ -520,7 +525,7 @@
 .ai-usage-ranges { display: flex; gap: var(--space-1); flex-shrink: 0; }
 .usage-range {
   height: 20px; padding: 0 var(--space-4); border: none; border-radius: var(--radius-sm);
-  background: transparent; color: var(--color-text-muted); font-size: var(--text-xs);
+  background: transparent; color: var(--color-text-caption); font-size: var(--text-caption);
   font-family: inherit; cursor: pointer; transition: background 0.15s, color 0.15s;
 }
 .usage-range:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
@@ -531,7 +536,7 @@
   display: flex; flex-direction: column; gap: var(--space-1);
   padding: var(--space-3) var(--space-4); border-radius: var(--radius-sm); background: var(--color-bg-primary);
 }
-.usage-tile-label { font-size: var(--text-2xs); color: var(--color-text-muted); white-space: nowrap; }
+.usage-tile-label { font-size: var(--text-caption); color: var(--color-text-caption); white-space: nowrap; }
 .usage-tile-value {
   font-size: var(--text-base); font-weight: 600; color: var(--color-text-primary);
   font-variant-numeric: tabular-nums;
@@ -566,7 +571,7 @@
 .usage-source {
   display: inline-flex; align-items: center; gap: var(--space-2);
   height: 18px; padding: 0 var(--space-3); border-radius: var(--radius-sm);
-  background: var(--color-bg-primary); color: var(--color-text-muted); font-size: var(--text-2xs);
+  background: var(--color-bg-primary); color: var(--color-text-caption); font-size: var(--text-caption);
 }
 .usage-source b { font-weight: 600; color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
 
@@ -574,12 +579,12 @@
    它是「这一行说的是什么」，不是又一个数字。 */
 .usage-approval-head {
   display: inline-flex; align-items: center; height: 18px;
-  font-size: var(--text-2xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
 }
 
 /* 表格单元格里的次要行（模型行下挂缓存命中率） */
-.usage-cell-sub { display: block; font-size: var(--text-2xs); color: var(--color-text-muted); }
-.usage-hint { margin: var(--space-4) 0 0; font-size: var(--text-xs); line-height: 1.5; color: var(--color-text-muted); }
+.usage-cell-sub { display: block; font-size: var(--text-caption); color: var(--color-text-caption); }
+.usage-hint { margin: var(--space-4) 0 0; font-size: var(--text-caption); line-height: 1.5; color: var(--color-text-caption); }
 
 /* ── 记忆自动整理（设置 → AI） ───────────────────────────────────── */
 
@@ -614,7 +619,7 @@
 .approval-risk-tag.is-plat { background: var(--color-accent-bg); color: var(--color-accent-ink); }
 .approval-reset {
   display: block; margin: var(--space-1) 0 0 auto; padding: 0; border: none;
-  background: none; cursor: pointer; font-size: var(--text-2xs); color: var(--color-text-muted);
+  background: none; cursor: pointer; font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .approval-reset:hover { color: var(--color-accent-ink); }
 
@@ -624,7 +629,7 @@
 .approval-ro-toggle {
   display: flex; align-items: center; gap: var(--space-2);
   margin: 10px 0 0; padding: 0; border: none; background: none;
-  cursor: pointer; font-size: var(--text-xs); color: var(--color-text-muted);
+  cursor: pointer; font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .approval-ro-toggle:hover { color: var(--color-accent-ink); }
 .approval-ro-arrow { font-size: var(--text-2xs); }
@@ -695,7 +700,7 @@
 .ai-ext-secret .field-input { flex: 1; min-width: 0; }
 .ai-ext-secret .ai-hook-no { flex-shrink: 0; }
 
-.ai-ext-tip { font-size: var(--text-xs); color: var(--color-text-muted); }
+.ai-ext-tip { font-size: var(--text-caption); color: var(--color-text-caption); }
 
 .ai-ext-list { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-2); }
 
@@ -715,7 +720,7 @@
 }
 .ai-ext-cmd {
   margin-top: var(--space-1);
-  font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted);
+  font-family: var(--font-mono); font-size: var(--text-caption); color: var(--color-text-caption);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .ai-ext-err { color: var(--color-danger-ink); }
@@ -733,7 +738,7 @@
 
 /* 只读行的策略是固定的，用文字而不是下拉框——给个灰掉的 select 会让人
    以为是自己没权限点，反而更想找地方改。 */
-.approval-ro-mode { font-size: var(--text-xs); color: var(--color-text-muted); }
+.approval-ro-mode { font-size: var(--text-caption); color: var(--color-text-caption); }
 /* 整段压暗一档：它跟上面那张表不是同一类东西（一个能改、一个只能看）。 */
 .approval-rules.is-readonly td { padding: var(--space-2) 0; }
 .approval-rules.is-readonly code { color: var(--color-text-secondary); }
@@ -772,10 +777,10 @@
 }
 .model-option:hover { background: var(--color-bg-tertiary); color: var(--color-text-primary); }
 .model-option.on { color: var(--color-accent-ink); }
-.model-option-empty { padding: var(--space-4) 9px; font-size: var(--text-xs); color: var(--color-text-muted); }
+.model-option-empty { padding: var(--space-4) 9px; font-size: var(--text-caption); color: var(--color-text-caption); }
 .ollama-model-picks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-top: -2px; }
-.picks-label { font-size: var(--text-xs); color: var(--color-text-muted); }
-.picks-hint { font-size: var(--text-xs); color: var(--color-text-muted); }
+.picks-label { font-size: var(--text-caption); color: var(--color-text-caption); }
+.picks-hint { font-size: var(--text-caption); color: var(--color-text-caption); }
 .pick-chip {
   background: var(--color-bg-tertiary); border: 1px solid var(--color-border); border-radius: var(--radius-full);
   padding: 3px 10px; font-size: var(--text-xs); color: var(--color-text-secondary);
@@ -794,7 +799,7 @@
 }
 .model-fetch-btn:hover:not(:disabled) { border-color: var(--color-accent); color: var(--color-text-primary); }
 .model-fetch-btn:disabled { color: var(--color-text-disabled); background: var(--color-bg-tertiary); border-color: var(--color-border); cursor: default; }
-.model-fetch-msg { font-size: var(--text-xs); color: var(--color-text-muted); }
+.model-fetch-msg { font-size: var(--text-caption); color: var(--color-text-caption); }
 .model-fetch-msg.error { color: var(--color-danger-ink); }
 .field-textarea textarea { resize: vertical; min-height: 60px; font-family: inherit; }
 .field-row { display: flex; gap: var(--space-5); }
@@ -808,8 +813,8 @@
 .snapshot-item:hover { border-color: var(--color-border-light); }
 .snapshot-item-info { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; flex: 1; }
 .snapshot-item-label { font-size: var(--text-md); font-weight: 500; color: var(--color-text-primary); }
-.snapshot-item-note { font-size: var(--text-xs); color: var(--color-text-muted); }
-.snapshot-item-meta { font-size: var(--text-xs); color: var(--color-text-muted); }
+.snapshot-item-note { font-size: var(--text-caption); color: var(--color-text-caption); }
+.snapshot-item-meta { font-size: var(--text-caption); color: var(--color-text-caption); }
 .snapshot-item-actions { display: flex; gap: var(--space-2); flex-shrink: 0; }
 .snapshot-item-actions .action-btn {
   width: 26px; height: 26px; display: flex; align-items: center; justify-content: center;
@@ -845,7 +850,7 @@
   transform: translateX(-100%);
 }
 .field-row { display: flex; gap: var(--space-5); align-items: center; }
-.field-hint { font-size: var(--text-xs); color: var(--color-text-muted); }
+.field-hint { font-size: var(--text-caption); color: var(--color-text-caption); }
 .field-checkbox { cursor: pointer; }
 
 /* ===== 内联样式收敛用的最小工具类 =====

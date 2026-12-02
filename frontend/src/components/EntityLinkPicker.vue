@@ -460,7 +460,7 @@ function openBacklink(b: BacklinkRow) {
    展开的内容浮在正文上、不占文档流高度 —— 否则空面板也能吃掉一百多像素。 */
 .elp-compact { position: relative; }
 .elp-compact > .elp-head { padding: var(--space-2) var(--space-5); }
-.elp-hint { color: var(--color-text-muted); font-size: var(--text-xs); }
+.elp-hint { color: var(--color-text-caption); font-size: var(--text-caption); }
 .elp-chev { flex-shrink: 0; color: var(--color-text-muted); transition: transform var(--transition-fast); }
 .elp-chev.on { transform: rotate(180deg); }
 .elp-compact.elp-open .elp-scroll {
@@ -486,7 +486,7 @@ function openBacklink(b: BacklinkRow) {
 .elp-cands { max-height: 132px; overflow-y: auto; margin-top: var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-primary); }
 /* 一级类型栏吸顶：候选一多要滚，类型档位不能跟着滚出去 */
 .elp-tabs { position: sticky; top: 0; display: flex; gap: 2px; padding: 4px; background: var(--color-bg-primary); border-bottom: 1px solid var(--color-border); }
-.elp-tab { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: none; border-radius: var(--radius-xs); background: transparent; color: var(--color-text-muted); font-family: inherit; font-size: var(--text-xs); cursor: pointer; }
+.elp-tab { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: none; border-radius: var(--radius-xs); background: transparent; color: var(--color-text-caption); font-family: inherit; font-size: var(--text-caption); cursor: pointer; }
 .elp-tab:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .elp-tab.on { background: var(--color-accent-bg); color: var(--color-accent-ink); }
 .elp-tab-n { color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
@@ -497,9 +497,9 @@ function openBacklink(b: BacklinkRow) {
 .elp-cand-type { flex-shrink: 0; color: var(--color-text-muted); }
 .elp-cand-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 次要信息（父文件夹 / 到期日 / 所属集合）：只用来区分重名，不该抢标题的宽度 */
-.elp-cand-hint { flex-shrink: 0; max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); font-size: var(--text-xs); }
+.elp-cand-hint { flex-shrink: 0; max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-caption); font-size: var(--text-caption); }
 /* 「正文也写了 [[...]]」角标 */
-.elp-wiki-mark { flex-shrink: 0; color: var(--color-text-muted); font-size: var(--text-xs); }
+.elp-wiki-mark { flex-shrink: 0; color: var(--color-text-caption); font-size: var(--text-caption); }
 
 .elp-sec { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-3); padding-bottom: var(--space-1); color: var(--color-text-muted); font-weight: 600; }
 .elp-n { color: var(--color-text-muted); font-weight: 500; }

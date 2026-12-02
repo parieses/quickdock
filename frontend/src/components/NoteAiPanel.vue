@@ -299,10 +299,10 @@ function writeBack(mode: 'insert' | 'replace' | 'append') {
   align-items: center;
   gap: 3px;
   padding: var(--space-1) var(--space-3);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.5;
   font-family: inherit;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   background: transparent;
   border: none;
   border-radius: var(--radius-sm);
@@ -323,10 +323,10 @@ function writeBack(mode: 'insert' | 'replace' | 'append') {
 .note-ai-profile {
   max-width: 76px;
   padding: 0 var(--space-2);
-  font-size: var(--text-2xs);
+  font-size: var(--text-caption);
   line-height: 15px;
   border-radius: var(--radius-xs);
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   background: var(--color-bg-secondary);
   border: 1px solid var(--color-border);
   overflow: hidden;
@@ -353,9 +353,9 @@ function writeBack(mode: 'insert' | 'replace' | 'append') {
 
 .note-ai-quote-line {
   margin-top: var(--space-1);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.45;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   white-space: pre;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -363,7 +363,7 @@ function writeBack(mode: 'insert' | 'replace' | 'append') {
 
 .note-ai-cmd-hint {
   padding-left: 3px;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 </style>

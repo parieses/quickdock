@@ -92,8 +92,8 @@ function doneCount(card: { items: Array<{ status: string }> }): number {
 .ai-plan-archived {
   flex-shrink: 0;
   padding: 0 5px; border-radius: var(--radius-sm);
-  background: var(--color-bg-tertiary); color: var(--color-text-muted);
-  font-size: var(--text-2xs); font-weight: 400;
+  background: var(--color-bg-tertiary); color: var(--color-text-caption);
+  font-size: var(--text-caption); font-weight: 400;
 }
 .ai-plan-count { color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
 .ai-plan-chev {
@@ -129,8 +129,8 @@ function doneCount(card: { items: Array<{ status: string }> }): number {
   padding: 0 var(--space-1);
   border: 1px solid var(--card-border-color);
   border-radius: var(--radius-sm);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
+  color: var(--color-text-caption);
+  font-size: var(--text-caption);
 }
 .ai-plan-deps {
   flex: none;
@@ -138,8 +138,8 @@ function doneCount(card: { items: Array<{ status: string }> }): number {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
+  color: var(--color-text-caption);
+  font-size: var(--text-caption);
 }
 .ai-plan-note { margin-top: 7px; color: var(--color-text-muted); font-size: var(--text-sm); }
 /* 关键帧必须在本组件里也有一份：父组件 AIPage 的 @keyframes 带 scoped 哈希，

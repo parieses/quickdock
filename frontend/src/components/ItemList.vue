@@ -712,8 +712,8 @@ defineExpose({ flashItemById })
   padding: 1px var(--space-3);
   border-radius: var(--radius-xs);
   background: var(--color-bg-tertiary);
-  color: var(--color-text-muted);
-  font-size: var(--text-2xs);
+  color: var(--color-text-caption);
+  font-size: var(--text-caption);
 }
 
 /* 快捷链接徽标（value 里含 {query} 的条目） */

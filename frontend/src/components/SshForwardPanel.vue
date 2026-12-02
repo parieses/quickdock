@@ -568,21 +568,21 @@ onBeforeUnmount(() => {
 }
 .sfp-kind {
   flex: 0 0 auto; padding: 0 var(--space-2); border-radius: var(--radius-xs);
-  background: var(--color-bg-tertiary); color: var(--color-text-muted); font-size: var(--text-2xs);
+  background: var(--color-bg-tertiary); color: var(--color-text-caption); font-size: var(--text-caption);
 }
-.sfp-status { flex: 0 0 auto; font-size: var(--text-2xs); color: var(--color-text-muted); }
+.sfp-status { flex: 0 0 auto; font-size: var(--text-caption); color: var(--color-text-caption); }
 .sfp-row.is-running .sfp-status { color: var(--color-success-ink); }
 .sfp-row.is-error .sfp-status { color: var(--color-danger-ink); }
 .sfp-row.is-retrying .sfp-status, .sfp-row.is-starting .sfp-status { color: var(--color-warning-ink); }
 
 .sfp-line { display: flex; align-items: baseline; gap: var(--space-2); margin-top: var(--space-1); }
-.sfp-k { flex: 0 0 auto; font-size: var(--text-2xs); color: var(--color-text-muted); }
+.sfp-k { flex: 0 0 auto; font-size: var(--text-caption); color: var(--color-text-caption); }
 .sfp-addr { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-secondary); word-break: break-all; }
 
 .sfp-meta {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3);
-  margin-top: var(--space-1); font-size: var(--text-2xs);
-  color: var(--color-text-muted); font-variant-numeric: tabular-nums;
+  margin-top: var(--space-1); font-size: var(--text-caption);
+  color: var(--color-text-caption); font-variant-numeric: tabular-nums;
 }
 .sfp-active {
   padding: 0 var(--space-2); border-radius: var(--radius-xs);
@@ -594,22 +594,22 @@ onBeforeUnmount(() => {
 .sfp-act {
   display: inline-flex; align-items: center; gap: var(--space-1);
   padding: 1px var(--space-2); border: none; border-radius: var(--radius-xs);
-  background: transparent; color: var(--color-text-muted);
-  font: inherit; font-size: var(--text-xs); cursor: pointer; white-space: nowrap;
+  background: transparent; color: var(--color-text-caption);
+  font: inherit; font-size: var(--text-caption); cursor: pointer; white-space: nowrap;
 }
 .sfp-act:hover { color: var(--color-accent-ink); background: var(--color-bg-active); }
 .sfp-act.is-danger:hover { color: var(--color-danger-ink); background: var(--color-danger-bg); }
 
-.sfp-empty { padding: var(--space-6) var(--space-3); text-align: center; font-size: var(--text-xs); color: var(--color-text-muted); }
+.sfp-empty { padding: var(--space-6) var(--space-3); text-align: center; font-size: var(--text-caption); color: var(--color-text-caption); }
 .sfp-empty.is-err { color: var(--color-danger-ink); }
 
 /* —— 表单 —— */
 .sfp-form { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--space-4); }
 .sfp-form-title { margin-bottom: var(--space-4); font-size: var(--text-sm); font-weight: 600; color: var(--color-text-primary); }
 .sfp-field { display: block; margin-bottom: var(--space-3); }
-.sfp-label { display: block; margin-bottom: var(--space-1); font-size: var(--text-2xs); color: var(--color-text-muted); }
+.sfp-label { display: block; margin-bottom: var(--space-1); font-size: var(--text-caption); color: var(--color-text-caption); }
 /* 「所属标签」下拉下方的说明：复用表单小字层级，只用已有 token，无内联 style。 */
-.sfp-hint { display: block; margin-top: var(--space-1); font-size: var(--text-2xs); line-height: 1.5; color: var(--color-text-muted); }
+.sfp-hint { display: block; margin-top: var(--space-1); font-size: var(--text-caption); line-height: 1.5; color: var(--color-text-caption); }
 /* 列表里「所属标签」的值：比 sfp-k 标签高一档，便于和键区分。 */
 .sfp-owner { font-size: var(--text-xs); color: var(--color-text-secondary); }
 .sfp-input {

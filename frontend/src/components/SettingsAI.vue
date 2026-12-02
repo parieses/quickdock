@@ -804,7 +804,7 @@ async function saveGlobalSettings() {
   }
 }
 
-// 全局长期记忆：ai_memory/MEMORY.md 原文。会话收尾会自动往里汇总，
+// 全局长期记忆：ai/memory/MEMORY.md 原文。会话收尾会自动往里汇总，
 // 这里只做查看与手工修订，不碰按天笔记和分册。
 const globalMemory = ref('')
 const globalMemorySaving = ref(false)
@@ -1539,9 +1539,9 @@ watch(() => props.visible, (v) => {
 
 .ai-field-hint {
   margin: var(--space-1) 0 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.5;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 

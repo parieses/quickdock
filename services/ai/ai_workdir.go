@@ -20,7 +20,9 @@ import (
 // 目录名用任务 id 的前 8 位而不是标题：标题会变（首条消息后自动生成、手动改名、
 // 重新生成），目录名跟着变的话「上一轮刚写进去的文件」就换了个地方，
 // AI 和用户都会找不着，而已经发给模型的绝对路径也会失效。
-const aiTaskDirName = "ai_tasks"
+//
+// 落点是 <数据目录>/ai/tasks/<短码>，路径本身由 platform.AITaskDir 定义
+// （AI 相关目录统一收在 ai/ 下，别在这里再拼一次）。
 
 // ensureTaskDir 给「既没有自己目录、也不属于任何空间」的任务分配并创建专属目录。
 //
@@ -36,7 +38,7 @@ func (a *AIService) ensureTaskDir(convID string) string {
 	if len(short) > 8 {
 		short = short[:8]
 	}
-	dir := filepath.Join(platform.DefaultDataDir(), aiTaskDirName, short)
+	dir := filepath.Join(platform.AITaskDir(), short)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		logger.W("[ai] 创建任务目录失败 conv=%s dir=%s: %v", convID, dir, err)
 		return ""

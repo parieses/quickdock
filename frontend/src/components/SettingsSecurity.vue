@@ -335,9 +335,9 @@ function dismissRecovery() {
 
 .sec-hint {
   min-width: 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.6;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 .sec-msg {

@@ -460,7 +460,7 @@ const { t } = useI18n()
 
 @keyframes env-indet { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }
 
-.env-msg { font-size: var(--text-xs); color: var(--color-text-muted); margin: 10px 0 0; word-break: break-all; user-select: text; -webkit-user-select: text; }
+.env-msg { font-size: var(--text-caption); color: var(--color-text-caption); margin: 10px 0 0; word-break: break-all; user-select: text; -webkit-user-select: text; }
 
 .env-msg.error { color: var(--color-danger-ink); }
 
@@ -505,7 +505,7 @@ const { t } = useI18n()
   white-space: pre-wrap; word-break: break-word;
 }
 
-.task-hint { margin: var(--space-3) 0 0; font-size: var(--text-xs); color: var(--color-text-muted); }
+.task-hint { margin: var(--space-3) 0 0; font-size: var(--text-caption); color: var(--color-text-caption); }
 
 
 .ev-test-row .env-input { flex: 1; }
@@ -530,9 +530,9 @@ const { t } = useI18n()
   color: var(--color-text-secondary);
 }
 
-.pc-section-hint { font-size: var(--text-2xs); font-weight: 400; color: var(--color-text-muted); }
+.pc-section-hint { font-size: var(--text-caption); font-weight: 400; color: var(--color-text-caption); }
 
-.pc-note { margin: var(--space-5) 0 var(--space-2); font-size: var(--text-xs); color: var(--color-text-muted); }
+.pc-note { margin: var(--space-5) 0 var(--space-2); font-size: var(--text-caption); color: var(--color-text-caption); }
 
 .pd-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--space-4); }
 
@@ -551,7 +551,7 @@ const { t } = useI18n()
 .pd-manager-ver { color: var(--color-text-muted); }
 
 .pd-manifest {
-  margin-left: auto; min-width: 0; font-size: var(--text-2xs); color: var(--color-text-muted);
+  margin-left: auto; min-width: 0; font-size: var(--text-caption); color: var(--color-text-caption);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
@@ -569,7 +569,7 @@ const { t } = useI18n()
 }
 
 .pd-path {
-  margin-top: 7px; font-size: var(--text-2xs); color: var(--color-text-muted);
+  margin-top: 7px; font-size: var(--text-caption); color: var(--color-text-caption);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 

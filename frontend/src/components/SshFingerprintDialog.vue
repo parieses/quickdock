@@ -288,8 +288,8 @@ function onKeydown(e: KeyboardEvent) {
 .fp-label {
   flex: 0 0 auto;
   width: 64px;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .fp-value {
@@ -363,8 +363,8 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 .fp-verify-label {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .fp-cmd {

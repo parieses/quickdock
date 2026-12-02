@@ -396,6 +396,7 @@ export interface FileSearchResult {
   name?: string // 文件名（含扩展名）
   dir?: string // 所在目录
   modified?: number // 修改时间（Unix 秒）
+  size?: number // 字节（0=未知；目录恒 0，不展示）
 }
 
 // ---- 条目互链（走 ApiResult.data，wails3 不为它们生成 model，故手写一份）----

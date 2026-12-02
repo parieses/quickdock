@@ -427,7 +427,7 @@ var pathReadTools = map[string]bool{
 //
 // 技能由宿主安装到数据目录的 skills/ 下，提示词明确要求模型「先用 file_read 读
 // <路径> 再照做」（见 skills.go 的 renderSkillsPrompt）。它因此天然不在会话工作目录
-// ai_tasks/<id> 内，但属于宿主自己安装的可信内容：既不该弹「越界读取」确认卡，
+// ai/tasks/<id> 内，但属于宿主自己安装的可信内容：既不该弹「越界读取」确认卡，
 // 也不该被 scoped 读取拒绝——技能本来就是让 AI 读的。
 //
 // 判定复用 fsguard.Outside，与执行层 ResolveReadScopedExtra 是同一套 clean/within，
@@ -875,7 +875,7 @@ func prepareToolCall(ctx context.Context, c aiToolCall, cwd string) toolCallPrep
 	// 凭空多出一个根目录。
 	//
 	// _scope 默认就是 cwd：**默认只能操作当前目录**，包括系统给「没选目录」的对话
-	// 分配的 ai_tasks/<id>（那也确实是它当前唯一的目录）。想读别处只有两条路——
+	// 分配的 ai/tasks/<id>（那也确实是它当前唯一的目录）。想读别处只有两条路——
 	// 用户把它设为工作目录，或在下面对这次越界读取当场点允许。
 	delete(args, "_cwd")
 	delete(args, "_scope")

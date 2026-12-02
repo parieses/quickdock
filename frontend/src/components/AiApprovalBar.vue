@@ -365,8 +365,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   gap: 2px;
 }
 .ai-approve-hunks-hint {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   margin-bottom: 3px;
 }
 .ai-approve-hunk {

@@ -315,8 +315,8 @@ defineExpose({ reload: load })
 
 .ai-tools-group-desc {
   margin: var(--space-1) 0 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .ai-tools-row {
@@ -378,15 +378,15 @@ defineExpose({ reload: load })
 
 .ai-tools-row-desc {
   margin-top: var(--space-1);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   line-height: 1.5;
 }
 
 .ai-tools-note {
   margin: var(--space-4) 0 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   line-height: 1.6;
 }
 </style>

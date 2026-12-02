@@ -1371,8 +1371,8 @@ defineExpose({
 
 .term-keywords-label {
   flex: 0 0 auto;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .term-keywords-input {
@@ -1520,8 +1520,8 @@ defineExpose({
 }
 
 .term-menu-kbd {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   font-family: var(--font-mono);
 }
 

@@ -34,9 +34,10 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  /* 左右 padding 必须与 .qd-page-header 的 var(--space-6) 同档：
-     标题和正文第一张卡片的左边缘差 4px，切页时最明显。 */
-  padding: 18px var(--space-6) var(--space-8);
+  /* 左右留白与 .qd-page-header 同读 --page-gutter：
+     标题和正文第一张卡片的左边缘必须是一条线，切页时最明显。
+     原来写死 16px，与待办（20）和三栏页（0）各差一档。 */
+  padding: 18px var(--page-gutter) var(--space-8);
 }
 
 /* ---- 一级页头 ---- */
@@ -50,9 +51,70 @@
   gap: 10px;
   flex-shrink: 0;
   min-height: 46px;
-  padding: 0 var(--space-6);
+  padding: 0 var(--page-gutter);
   background: var(--color-bg-secondary);
   border-bottom: 1px solid var(--color-border);
+}
+
+/* 三栏/面板型页的页头：左右跟内容区一起收到 12（.is-tight）。
+   标题左缘必须和下面第一块面板的左缘是一条线，否则「三栏用 12、页头用 24」
+   又会造出第二种不对齐。Git 的 .git-bar 不在页头组件里，单独对齐同一档。 */
+.qd-page-header.is-tight {
+  padding-left: var(--page-gutter-tight);
+  padding-right: var(--page-gutter-tight);
+}
+
+/* ---- 页头下方的视图 tab 行 ----
+   视图切换（列表/日历、活动/状态）不属于页头：它决定「这份内容怎么看」，
+   不是「这一页是什么」。放在页头里会让 46px 的标题行变成两层工具栏，
+   也把页面骨架从「标题 | 操作」变成两天一变的三层结构。
+   所以统一为页头正下方的一条独立横栏：通栏、与页头同底色、下缘一根线收口，
+   切换时内容区的顶部基线不动。
+
+   三个页面共用这一套（定时任务 / 网站监控；笔记的 .ne-viewtabs 带 overlay
+   层叠，样式同族但暂未合并）。别再各写 xxx-viewtabs。 */
+.qd-viewtabs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-6);
+  flex-shrink: 0;
+  background: var(--color-bg-secondary);
+  border-bottom: 1px solid var(--color-border);
+}
+.qd-viewtabs .qt-btn {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.qd-viewtabs .qt-btn:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.qd-viewtabs .qt-btn.active {
+  color: var(--color-accent-ink);
+  background: var(--color-accent-bg);
+  border-color: var(--color-accent-border);
+}
+/* tab 上的计数（活动监控的条数）：中性小胶囊，不抢选中态 */
+.qd-viewtabs .qt-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
 }
 
 /* 窄窗口下页头放不下一行：标题 + 一票按钮组实测需要 ~650px，而 800 宽的窗口
@@ -103,15 +165,9 @@
   color: var(--color-text-muted);
 }
 
-/* 标题后的副标题（统计、说明）：作为页头 flex 子项与标题同一行，
-   而不是塞进 .qd-page-titles（那是 column，会变成第二行）。窄窗口时先压缩它，
-   别把右侧操作按钮挤到换行。 */
-.qd-page-sub-inline {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* 标题后说明（统计、状态）：一律以 .qd-page-sub 占标题块第二行。
+   早期有 .qd-page-sub-inline 让副标题与标题同行，导致「副标题有时在右下、
+   有时在标题右侧」，页头第一眼三种高度。已删，不要再加回来。 */
 
 /* 页头里需要占满中间的控件（搜索框 / 标签条）。没有它时按钮靠
    .qd-page-actions 的 margin-left:auto 自己贴右。 */
@@ -138,7 +194,12 @@
    为什么定死：页头只有 46px 高，5~7 个同级按钮平铺时「这页要做的事」和
    「顺手的工具」一样重，视线没有落点，窗口一窄还会整排挤到换行。
    类名刻意不带 .qd-page-actions 前缀：Git 顶部是工具栏 .bar-actions 而不是
-   标准页头，也要能用同一套分组。 */
+   标准页头，也要能用同一套分组。
+
+   另有一条硬规则（与页头无关，适用于整屏）：一屏只能有一个 .qd-btn-primary。
+   页头 + 内容区 + 空态卡 + 常驻提示条都算同一屏（弹窗 / 抽屉不算）。
+   同一动作在页头和空态各有一个入口时，页头那个必须降 .qd-btn-ghost ——
+   下载器曾并排两个「启动引擎」实心蓝，按哪个都像错的。细节见 ui.md §3.1。 */
 .qd-action-group {
   display: flex;
   align-items: center;
@@ -152,6 +213,51 @@
   margin: 0 var(--space-1);
   background: var(--color-border);
 }
+
+/* ---- 页头「更多」菜单 ----
+   操作区只留 1 主 + 2 次，其余低频动作收进这里（QdMoreMenu）。
+   之前 Git / 环境 / 下载器各有一套 .bar-more-menu / .bar-more / .bm-item，
+   阴影、圆角、行高都不一样；这里收成一份，按钮本体复用 .qd-icon-btn。 */
+.qd-more {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.qd-more-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  min-width: 168px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: var(--space-2);
+  background: var(--color-popover-bg);
+  border: 1px solid var(--popover-border-color);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+}
+.qd-more-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 28px;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.qd-more-item:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.qd-more-item:disabled { color: var(--color-text-disabled); cursor: default; }
+.qd-more-item.danger { color: var(--color-danger-ink); }
+.qd-more-item.danger:hover { background: var(--color-danger-bg); }
 
 /* ---- 按钮：只有一种盒子，三种语气 ----
    选择器组里的 .btn / .btn-* 是 settings.css 的历史别名：盒模型、

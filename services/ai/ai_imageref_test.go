@@ -120,3 +120,28 @@ func TestExpandImageRefsWireShape(t *testing.T) {
 		t.Errorf("降级文字应带路径: %v", ob[1]["text"])
 	}
 }
+
+// 失效的 image_ref 会被每轮历史重放反复加载。文件不会自己回来，
+// 所以失败只该探测一次：第二次直接走缓存，不再读盘、不再刷日志。
+func TestImageRefFailureCached(t *testing.T) {
+	a := &AIService{}
+	cfg := AIProfile{ImageInput: "base64"}
+	ref := "ai-images/definitely-missing-" + t.Name() + ".png"
+
+	first := a.imageRefBlock(cfg, ref)
+	if _, bad := failedImageRefs.Load(ref); !bad {
+		t.Fatalf("首次失败后应记入缓存，实际未记录")
+	}
+	if txt, _ := first["text"].(string); txt == "" {
+		t.Fatalf("降级块应是文字说明，实际 %v", first)
+	}
+	// 命中缓存后再调一次：仍是文字块（不因为缓存而漏掉降级）。
+	second := a.imageRefBlock(cfg, ref)
+	if txt, _ := second["text"].(string); txt == "" {
+		t.Fatalf("缓存命中时仍应降级为文字，实际 %v", second)
+	}
+	if first["text"] != second["text"] {
+		t.Errorf("同一失效引用的降级文案应稳定，%q vs %q", first["text"], second["text"])
+	}
+	failedImageRefs.Delete(ref)
+}

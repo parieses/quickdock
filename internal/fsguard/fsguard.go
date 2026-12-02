@@ -131,7 +131,7 @@ func ResolveRead(database *db.Database, raw, cwd string, mustBeFile bool) (strin
 //
 // scope 为空时完全退回 ResolveRead：没声明范围的对话仍然要能读用户随手提到的一个文件，
 // 否则每个任务都得先选目录才能开口。注意「没有项目目录」与「cwd 为空」不是一回事——
-// 无目录任务会被分配 ai_tasks/<id>，那种空壳由调用方判掉、不当作 scope 传进来。
+// 无目录任务会被分配 ai/tasks/<id>，那种空壳由调用方判掉、不当作 scope 传进来。
 //
 // 为什么不给 ResolveRead 加一个 bool：那个布尔会散布到 8 个调用点，而 @ 引用、
 // 前端预览、规则文件这三处必须保持宽松（它们不是模型自主发起的读取），

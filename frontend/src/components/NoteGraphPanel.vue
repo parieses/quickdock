@@ -729,8 +729,8 @@ onBeforeUnmount(() => {
   position: absolute;
   right: var(--space-3);
   bottom: var(--space-3);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
+  color: var(--color-text-caption);
+  font-size: var(--text-caption);
   z-index: 2;
   pointer-events: none;
 }
@@ -797,12 +797,12 @@ onBeforeUnmount(() => {
 }
 .qd-graph-side-sec {
   margin-top: var(--space-3);
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   font-weight: 600;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 .qd-graph-side-n { color: var(--color-text-muted); }
-.qd-graph-side-empty { padding: var(--space-3) 0; color: var(--color-text-muted); font-size: var(--text-xs); }
+.qd-graph-side-empty { padding: var(--space-3) 0; color: var(--color-text-caption); font-size: var(--text-caption); }
 .qd-graph-side-row {
   display: flex;
   align-items: center;
@@ -822,7 +822,7 @@ onBeforeUnmount(() => {
   color: var(--color-text-primary);
   font-size: var(--text-xs);
 }
-.qd-graph-side-kind { color: var(--color-text-muted); font-size: var(--text-2xs); flex-shrink: 0; }
+.qd-graph-side-kind { color: var(--color-text-caption); font-size: var(--text-caption); flex-shrink: 0; }
 .qd-graph-side-open {
   flex-shrink: 0;
   padding: 0 var(--space-2);

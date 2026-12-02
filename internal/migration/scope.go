@@ -83,7 +83,7 @@ var scopes = []Scope{
 			"ai_prompts", "ai_checkpoints", "ai_approvals", "ai_jobs",
 			"agent_runs", "agent_nodes", "agent_events",
 		},
-		Dirs: []string{"ai_checkpoints", "ai_jobs"},
+		Dirs: []string{"ai/checkpoints", "ai/jobs"},
 	},
 	// DeepSeek Harness：便携 Node 在 runtime/，无业务表。
 	{ID: "dsh", Dirs: []string{"runtime"}},

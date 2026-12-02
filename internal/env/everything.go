@@ -775,6 +775,7 @@ type FileSearchResult struct {
 	Name     string `json:"name"`     // 文件名（含扩展名）
 	Dir      string `json:"dir"`      // 所在目录
 	Modified int64  `json:"modified"` // 修改时间 Unix 秒（0=未知）
+	Size     int64  `json:"size"`     // 字节（0=未知；目录恒 0，前端不展示）
 }
 
 // Search 通过 es.exe 检索本地文件，内部调用 os/exec，默认限 -n 30、按名称排序、超时 2s。
@@ -1067,6 +1068,7 @@ func parseEsOutput(out string) []FileSearchResult {
 		res.Dir = filepath.Dir(line)
 		if info, err := os.Stat(line); err == nil {
 			res.Modified = info.ModTime().Unix()
+			res.Size = info.Size()
 		}
 		results = append(results, res)
 	}

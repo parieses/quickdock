@@ -238,8 +238,8 @@ function indentStyle(level: number): { paddingLeft: string } {
 
 .qd-outline-empty {
   padding: var(--space-8) var(--space-5);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
+  color: var(--color-text-caption);
+  font-size: var(--text-caption);
   line-height: 1.6;
   text-align: center;
 }
@@ -292,8 +292,8 @@ function indentStyle(level: number): { paddingLeft: string } {
 .qd-outline-lv {
   flex: none;
   min-width: 12px;
-  color: var(--color-text-muted);
-  font-size: var(--text-2xs);
+  color: var(--color-text-caption);
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }

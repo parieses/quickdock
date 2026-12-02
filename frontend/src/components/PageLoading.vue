@@ -7,10 +7,12 @@
  * 这里给它们统一配 loadingComponent（见 pages/registry.ts 的 lazy()）。
  *
  * 版式刻意去贴真实页面的公共框架（styles/app.css 的 .qd-page-header /
- * .qd-page-body / .qd-card）：页头 46px 通栏、内容区左右 20、卡片只靠亮度分层。
+ * .qd-page-body / .qd-card）：页头 46px 通栏、内容区左右 --page-gutter、卡片只靠亮度分层。
  * 旧版是「整页 24px padding + 页头两条占位 + 四张 1px 描边卡片」，跟任何一页
  * 都对不上：真实页头出现时凭空多出一条通栏、整页往下跳，卡片还多一圈亮边。
  * 贴框架之后，骨架到真实内容的切换只剩下「灰条变成文字」这一层变化。
+ * 水平留白固定按普通页 24；三栏页（Git/笔记…）真实内容在 12，切换时左缘差 12px，
+ * 骨架是灰条不是卡片，这个量级看不出来，不值得为它再开一套分支。
  *
  * 内容形状仍取公约数（通栏概览 + 两列卡 + 列表），不模仿某一页的具体布局，
  * 免得骨架和真实内容对不上反而像闪了一下。
@@ -95,7 +97,7 @@ const { t } = useI18n()
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
-  padding: var(--space-7) var(--space-7) var(--space-8);
+  padding: var(--space-7) var(--page-gutter) var(--space-8);
   overflow: hidden;
 }
 
@@ -118,9 +120,9 @@ const { t } = useI18n()
 /* 与骨架条同高（卡片标题条 12px），换上真实标题时行高不变。 */
 .pl-hint {
   height: 12px;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 12px;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 .pl-columns {

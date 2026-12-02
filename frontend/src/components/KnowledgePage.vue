@@ -35,6 +35,8 @@ import {
 import QdModal from './QdModal.vue'
 import QdTabs from './QdTabs.vue'
 import QdSearchBox from './QdSearchBox.vue'
+import QdMoreMenu from './QdMoreMenu.vue'
+import EmptyStateSide from './EmptyStateSide.vue'
 import { useToast } from '../composables/useToast'
 import { unwrap } from '../utils/api'
 import { askOverStream } from '../utils/aiAskStream'
@@ -1052,37 +1054,46 @@ onScopeDispose(() => {
 
 <template>
   <div class="qd-page">
-    <PageHeader>
+    <PageHeader class="is-tight">
       <template #titles>
         <h1 class="qd-page-title">
           <BookOpen :size="16" />
           {{ t('kbTitle') }}
         </h1>
+        <!-- 文档/片段统计就是这一页的副标题，固定占标题块第二行；
+             早期放在 .qd-page-titles 外是为了躲 <p> 的默认 margin，
+             现在 .qd-page-sub 已清 margin，回到统一位置。 -->
+        <span class="qd-page-sub">{{ subtitle }}</span>
       </template>
-      <!-- 文档/片段统计跟在标题后面同一行：原来放在 .qd-page-titles 里是第二行，
-           且 <p> 带浏览器默认上下 margin，把 46px 公共页头撑得比其它页都高。 -->
-      <span class="qd-page-sub qd-page-sub-inline">{{ subtitle }}</span>
+      <!-- 按页头规则收成「1 主 + 1 次 + ⋯」：原来 3 个文字按钮 + 3 个裸图标平铺，
+           图标那一串没有文字，刷新 / 重建 / 设置全靠 hover 才知道是什么。
+           停止索引用 danger 色单独出现（它是「中断」而非普通动作），不进菜单。 -->
       <div class="qd-page-actions">
         <button v-if="status?.running" class="qd-btn qd-btn-danger" :disabled="indexStopping" @click="stopIndex">
           <Square :size="12" />
           {{ t('kbStop') }}
         </button>
+        <div class="qd-action-group">
+          <button class="qd-btn qd-btn-ghost" :disabled="status?.running" @click="addFolder">
+            <FolderPlus :size="14" />
+            {{ t('kbAddFolder') }}
+          </button>
+          <QdMoreMenu :title="t('moreActions')">
+            <button class="qd-more-item" :disabled="status?.running" @click="rescan">
+              <RefreshCw :size="13" />{{ t('kbRescan') }}
+            </button>
+            <button class="qd-more-item" :disabled="status?.running || !sources.length" @click="reindexAll">
+              <Sparkles :size="13" />{{ t('kbReindexAll') }}
+            </button>
+            <button class="qd-more-item" @click="openSettings">
+              <Settings2 :size="13" />{{ t('kbSettingsTitle') }}
+            </button>
+          </QdMoreMenu>
+        </div>
+        <span class="qd-action-sep"></span>
         <button class="qd-btn qd-btn-primary" :disabled="status?.running" @click="addFiles">
           <Plus :size="14" />
           {{ t('kbAddFiles') }}
-        </button>
-        <button class="qd-btn" :disabled="status?.running" @click="addFolder">
-          <FolderPlus :size="14" />
-          {{ t('kbAddFolder') }}
-        </button>
-        <button class="qd-icon-btn" :disabled="status?.running" :title="t('kbRescan')" @click="rescan">
-          <RefreshCw :size="15" />
-        </button>
-        <button class="qd-icon-btn" :disabled="status?.running || !sources.length" :title="t('kbReindexAll')" @click="reindexAll">
-          <Sparkles :size="15" />
-        </button>
-        <button class="qd-icon-btn" :title="t('kbSettingsTitle')" @click="openSettings">
-          <Settings2 :size="15" />
         </button>
       </div>
     </PageHeader>
@@ -1160,20 +1171,24 @@ onScopeDispose(() => {
           </button>
         </div>
         <div class="kb-side-list">
-          <div v-if="sourcesFailed" class="kb-empty-side">
-            <BookOpen :size="22" />
-            <p class="kb-empty-title">{{ t('statusError') }}</p>
-            <button class="qd-btn qd-btn-sm" @click="loadSources()">{{ t('statusRetry') }}</button>
-          </div>
-          <div v-else-if="!sources.length && !loading" class="kb-empty-side">
-            <BookOpen :size="22" />
-            <p class="kb-empty-title">{{ libId ? t('kbLibraryEmpty') : t('kbEmptyTitle') }}</p>
-            <p class="kb-empty-desc">{{ t('kbEmptyDesc') }}</p>
-          </div>
-          <div v-else-if="!filteredSources.length" class="kb-empty-side">
-            <Search :size="20" />
-            <p class="kb-empty-title">{{ t('kbDocFilterEmpty') }}</p>
-          </div>
+          <EmptyStateSide
+            v-if="sourcesFailed"
+            :icon="BookOpen"
+            :title="t('statusError')"
+            :cta="t('statusRetry')"
+            @action="loadSources()"
+          />
+          <EmptyStateSide
+            v-else-if="!sources.length && !loading"
+            :icon="BookOpen"
+            :title="libId ? t('kbLibraryEmpty') : t('kbEmptyTitle')"
+            :desc="t('kbEmptyDesc')"
+          />
+          <EmptyStateSide
+            v-else-if="!filteredSources.length"
+            :icon="Search"
+            :title="t('kbDocFilterEmpty')"
+          />
           <button
             v-for="s in filteredSources"
             :key="s.id"
@@ -1184,7 +1199,11 @@ onScopeDispose(() => {
             <component :is="iconFor(s.ext)" :size="15" class="kb-doc-icon" />
             <span class="kb-doc-main">
               <span class="kb-doc-name">{{ s.name }}</span>
-              <span class="kb-doc-meta" :class="{ bad: s.status === 'failed', ocr: s.ocrHint }">{{ docMetaLine(s) }}</span>
+              <span
+                class="kb-doc-meta"
+                :class="{ bad: s.status === 'failed', ocr: s.ocrHint }"
+                :title="docMetaLine(s)"
+              >{{ docMetaLine(s) }}</span>
             </span>
             <span class="kb-doc-actions">
               <span v-key-click class="kb-doc-reindex" :title="t('kbReindex')" :aria-label="t('kbReindex')" @click="reindexOne(s, $event)">
@@ -1597,11 +1616,12 @@ onScopeDispose(() => {
 
 <style scoped>
 /* 三段水面：左栏文档清单，中间检索/问答，右侧分段抽屉。
-   抽屉是 flex 的第三段而不是浮层，这样中栏会自动收窄、不会遮住结果列表。 */
+   抽屉是 flex 的第三段而不是浮层，这样中栏会自动收窄、不会遮住结果列表。
+   三段结构按面板型页走 --page-gutter-tight（12），与页头的 .is-tight 同线。 */
 .kb-body {
   position: relative;
   display: flex;
-  padding: 0;
+  padding: 0 var(--page-gutter-tight) var(--page-gutter-tight);
   overflow: hidden;
 }
 
@@ -1612,7 +1632,7 @@ onScopeDispose(() => {
   align-items: center;
   gap: var(--space-4);
   flex-shrink: 0;
-  padding: var(--space-2) var(--space-6);
+  padding: var(--space-2) var(--page-gutter-tight);
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
   background: var(--color-bg-tertiary);
@@ -1691,8 +1711,8 @@ onScopeDispose(() => {
   gap: var(--space-4);
   flex-shrink: 0;
   padding: var(--space-2) var(--space-3) var(--space-2) var(--space-5);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   border-bottom: 1px solid var(--color-hairline);
 }
 
@@ -1807,15 +1827,22 @@ onScopeDispose(() => {
 }
 
 .kb-doc-meta {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+/* 失败原因里唯一管用的是后半句「请用 OCR 插件」，单行省略正好把它截掉，
+   于是用户只看到「没有可提取的文本」却不知道该干什么。只对失败态放成两行。 */
 .kb-doc-meta.bad {
   color: var(--color-danger-ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  text-overflow: clip;
 }
 
 /* 扫描件提示用警示色，和「失败」的红色区分：文档是可用的，只是搜不到内容。 */
@@ -1950,8 +1977,8 @@ onScopeDispose(() => {
 }
 
 .kb-tabs-meta {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2027,8 +2054,8 @@ onScopeDispose(() => {
   align-items: center;
   gap: var(--space-3);
   margin-bottom: var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .kb-hit-icon {
@@ -2175,8 +2202,8 @@ onScopeDispose(() => {
 }
 
 .kb-cites-label {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .kb-cite {
@@ -2212,8 +2239,8 @@ onScopeDispose(() => {
 }
 
 .kb-scope-label {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .kb-scope-chip {
@@ -2346,8 +2373,8 @@ onScopeDispose(() => {
   gap: var(--space-3);
   flex-shrink: 0;
   padding: var(--space-3) var(--space-5);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   border-bottom: 1px solid var(--color-hairline);
 }
 
@@ -2383,8 +2410,8 @@ onScopeDispose(() => {
   align-items: center;
   gap: var(--space-3);
   margin-bottom: var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .kb-chunk-idx {
@@ -2416,8 +2443,8 @@ onScopeDispose(() => {
 .kb-chunk-size {
   margin-left: auto;
   flex-shrink: 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-2xs);
+  color: var(--color-text-caption);
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2454,9 +2481,9 @@ onScopeDispose(() => {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   font-family: inherit;
-  font-size: var(--text-2xs);
+  font-size: var(--text-caption);
   cursor: pointer;
   transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
@@ -2509,8 +2536,8 @@ onScopeDispose(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2586,8 +2613,8 @@ onScopeDispose(() => {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .kb-ov-prompts {
@@ -2658,8 +2685,7 @@ onScopeDispose(() => {
 .kb-ask-prompts { margin-top: var(--space-3); max-width: 560px; }
 
 /* ---- 空态与提示 ---- */
-.kb-empty,
-.kb-empty-side {
+.kb-empty {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2667,13 +2693,6 @@ onScopeDispose(() => {
   padding: var(--space-10) var(--space-6);
   color: var(--color-text-muted);
   text-align: center;
-}
-
-/* 左栏窄，空态不需要那么大的上下留白，否则一屏只剩"这里什么都没有"。
-   28 = space-8 + space-2：阶梯里没有 28 这一档，但写裸值又绕开单一来源，
-   用两个 token 相加既不变视觉也不新增档位。 */
-.kb-empty-side {
-  padding: calc(var(--space-8) + var(--space-2)) var(--space-5);
 }
 
 .kb-empty-title {
@@ -2684,9 +2703,9 @@ onScopeDispose(() => {
 
 .kb-empty-desc {
   margin: 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.6;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   max-width: 240px;
 }
 
@@ -2696,8 +2715,8 @@ onScopeDispose(() => {
   align-items: center;
   gap: var(--space-2);
   margin: var(--space-3) 0 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .kb-hint.warn {
@@ -2766,8 +2785,8 @@ onScopeDispose(() => {
 }
 
 .kb-field-hint {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .kb-input {
@@ -2909,8 +2928,8 @@ onScopeDispose(() => {
   padding: 0 var(--space-2);
   border-radius: var(--radius-xs);
   background: var(--color-bg-tertiary);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
+  color: var(--color-text-caption);
+  font-size: var(--text-caption);
   flex-shrink: 0;
 }
 

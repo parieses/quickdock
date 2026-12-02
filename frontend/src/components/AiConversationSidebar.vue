@@ -610,11 +610,11 @@ onBeforeUnmount(() => {
    而不是「任务」为主、「空间」为附属——空间才是带目录的那个。 */
 .ai-group-head {
   padding: var(--space-5) 10px var(--space-3);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   font-weight: 600;
   /* disabled 太弱，两个分组标题在长列表里像是「不存在」；muted 仍低于条目正文，
      但能一眼看出这是分区 */
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   letter-spacing: 0.4px;
 }
 .ai-group-head-space { margin-top: var(--space-4); border-top: 1px solid var(--color-border); padding-top: var(--space-5); }
@@ -702,7 +702,7 @@ onBeforeUnmount(() => {
   padding: 0 var(--space-3);
 }
 .ai-conv-item.is-in-space { margin-left: 18px; padding: var(--space-3) 10px; font-size: var(--text-md); }
-.ai-space-empty { padding: var(--space-2) 10px var(--space-4) 28px; font-size: var(--text-xs); color: var(--color-text-muted); }
+.ai-space-empty { padding: var(--space-2) 10px var(--space-4) 28px; font-size: var(--text-caption); color: var(--color-text-caption); }
 
 .ai-conv-item {
   display: flex;
@@ -745,7 +745,7 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
 }
 .ai-msg-hit-snippet {
-  margin-top: var(--space-1); font-size: var(--text-xs); line-height: 1.45; color: var(--color-text-muted);
+  margin-top: var(--space-1); font-size: var(--text-caption); line-height: 1.45; color: var(--color-text-caption);
   overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
 }
 .ai-conv-item.active .ai-msg-hit-snippet { color: var(--color-text-secondary); }
@@ -792,7 +792,9 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: var(--text-2xs); color: var(--color-text-muted); white-space: nowrap;
+  /* 10px + muted 是全站最小最淡的一处（截图反馈点名）。升到 caption：
+     字号回到 12px，颜色反而更亮一档，同一个「弱化」只用一种手段。 */
+  font-size: var(--text-caption); color: var(--color-text-caption); white-space: nowrap;
   margin-right: var(--space-2); font-variant-numeric: tabular-nums;
 }
 /* 一枚闪电标出「这是用量，不是文件大小 / 行数」；数字用 muted 而不是 disabled：
@@ -809,7 +811,7 @@ onBeforeUnmount(() => {
 .ai-conv-more {
   margin: var(--space-1) var(--space-4) var(--space-4); padding: 5px 0; flex-shrink: 0;
   border: 1px dashed var(--color-border); border-radius: var(--radius-sm);
-  background: none; color: var(--color-text-muted); font-size: var(--text-xs);
+  background: none; color: var(--color-text-caption); font-size: var(--text-caption);
   font-family: inherit; cursor: pointer;
 }
 .ai-conv-more:hover { color: var(--color-text-primary); border-color: var(--color-accent); }

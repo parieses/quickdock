@@ -41,18 +41,23 @@ import (
 	"quickdock/internal/winmgr"
 )
 
-// aiImagesDirName 与 services/ai 的会话图片目录同名：截图落进同一目录，
+// 截图与会话图片同目录（<数据目录>/ai/images，见 platform.AIImageDir）：
 // 历史消息里的截图走前端现成的 AILoadImage 懒加载（loadAIImageDataURL 的
-// 防逃逸校验只认 ai-images 前缀，截图放别处历史回放就读不到了）。
-const aiImagesDirName = "ai-images"
+// 防逃逸校验只认 ai/images 前缀，截图放别处历史回放就读不到了）。
 
 // shotFilePrefix 截图文件名前缀：滚动清理只动这类文件，绝不碰用户上传的图片。
 const shotFilePrefix = "shot-"
 
 // 截图滚动清理：最多保留 shotKeepCount 张，超过 shotMaxAge 的清掉。
 // AI 一天截几十张很正常，不清理迟早堆成垃圾山。
+//
+// 上限必须远大于「一次长任务会截的张数」：清理只按数量/时间删，不看这张图
+// 是否还被历史消息引用。以前是 50，104 轮的长任务截过 50 张后就会把最早的
+// 那张清走，而历史里的 image_ref 还在——之后每轮重放都读失败、降级成文字，
+// 表现为「AI 看不到任何截图」，且界面上没有任何提示。500 张 ≈ 50MB，
+// 足够覆盖单日长任务，又不会让目录无限增长。
 const (
-	shotKeepCount = 50
+	shotKeepCount = 500
 	shotMaxAge    = 24 * time.Hour
 )
 
@@ -482,12 +487,12 @@ func regionFromArgs(args map[string]any) (screenshot.Rect, error) {
 	return r, nil
 }
 
-// saveShotPNG 截图落盘到 ai-images/shot-*.png，返回相对数据目录的路径。
+// saveShotPNG 截图落盘到 ai/images/shot-*.png，返回相对数据目录的路径。
 //
 // 不复用 services/ai 的 saveAIImageBytes：那边用 uuid 文件名，无法按前缀圈出
 // 「AI 自己的截图」做滚动清理；用户上传的图也在同一目录，绝不能一起清。
 func saveShotPNG(png []byte) (string, error) {
-	dir := filepath.Join(platform.DefaultDataDir(), aiImagesDirName)
+	dir := platform.AIImageDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("创建截图目录失败: %w", err)
 	}
@@ -499,13 +504,13 @@ func saveShotPNG(png []byte) (string, error) {
 	if err := os.WriteFile(filepath.Join(dir, name), png, 0o644); err != nil {
 		return "", fmt.Errorf("写入截图失败: %w", err)
 	}
-	return filepath.Join(aiImagesDirName, name), nil
+	return filepath.Join(platform.AIImageRelDir(), name), nil
 }
 
 // cleanupOldShots 滚动清理 AI 截图：只动 shot- 前缀，超 24h 或超出保留张数的
 // 进回收站（仓库硬约束：删文件不走 os.Remove）。
 func cleanupOldShots() {
-	dir := filepath.Join(platform.DefaultDataDir(), aiImagesDirName)
+	dir := platform.AIImageDir()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return

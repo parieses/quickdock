@@ -267,9 +267,9 @@ function onClickAway() {
   border: none;
   border-radius: var(--radius-xs);
   background: none;
-  font-size: var(--text-2xs);
+  font-size: var(--text-caption);
   line-height: 1;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   cursor: pointer;
   opacity: 0;
   transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-fast), box-shadow var(--transition-fast);

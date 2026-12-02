@@ -49,7 +49,7 @@ const (
 
 // ToolResultRoot 外置结果的根目录（测试可覆盖）。
 var toolResultRoot = func() string {
-	return filepath.Join(platform.DefaultDataDir(), "ai_tool_results")
+	return platform.AIToolResultDir()
 }
 
 // SetToolResultRoot 仅测试用：把落点指到临时目录，避免污染真实数据目录。

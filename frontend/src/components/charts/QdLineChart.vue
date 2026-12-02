@@ -253,14 +253,14 @@ onBeforeUnmount(() => {
 .qd-chart__state {
   position: absolute; inset: 0; z-index: 1;
   display: flex; align-items: center; justify-content: center;
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   background: var(--color-bg-secondary);
   border-radius: var(--radius-md);
 }
 .qd-chart__zoom {
   position: absolute; right: var(--space-2); bottom: 2px; z-index: 2;
   display: flex; align-items: center; gap: var(--space-2);
-  font-size: var(--text-2xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .qd-chart__zoom button {
   padding: 1px var(--space-3); font-size: var(--text-2xs); font-family: inherit; cursor: pointer;

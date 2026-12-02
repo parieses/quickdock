@@ -1495,8 +1495,8 @@ async function copyPath(e: SftpEntry) {
 .sftp-progress-meta {
   flex: 0 0 auto;
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 /* 取消按钮跟进度文案同一行、贴右侧：传输是阻塞式的一整段，
@@ -1507,8 +1507,8 @@ async function copyPath(e: SftpEntry) {
   align-items: center;
   gap: 3px;
   padding: 0 var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   background: none;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-xs);
@@ -1669,10 +1669,10 @@ async function copyPath(e: SftpEntry) {
   top: 0;
   z-index: 1;
   padding: var(--space-3) var(--space-4);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   font-weight: 500;
   text-align: left;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   background: var(--color-bg-secondary);
   border-bottom: 1px solid var(--color-border);
 }
@@ -1826,8 +1826,8 @@ async function copyPath(e: SftpEntry) {
 
 .sftp-note {
   margin: var(--space-4) var(--space-5);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 /* ---- 路径输入弹窗 ---- */
@@ -1861,8 +1861,8 @@ async function copyPath(e: SftpEntry) {
 }
 
 .sfp-label {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .sfp-input {
@@ -1984,8 +1984,8 @@ async function copyPath(e: SftpEntry) {
   align-items: baseline;
 }
 .props-k {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 .props-v {
   font-size: var(--text-sm);
@@ -1998,15 +1998,15 @@ async function copyPath(e: SftpEntry) {
   font-size: var(--text-xs);
   word-break: break-all;
 }
-.props-sub { color: var(--color-text-muted); font-size: var(--text-xs); margin-left: var(--space-2); }
+.props-sub { color: var(--color-text-caption); font-size: var(--text-caption); margin-left: var(--space-2); }
 .props-oct {
   font-family: var(--font-mono);
   color: var(--color-accent-ink);
 }
 .props-note {
   margin-top: var(--space-3);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 .props-note--warn { color: var(--color-warning-ink); }
 

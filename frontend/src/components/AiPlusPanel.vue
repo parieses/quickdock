@@ -583,10 +583,10 @@ onBeforeUnmount(() => {
 /* 引用列表的分组标题：两组一样式的条目挨在一起时，不写清哪组是哪组会看串 */
 .ai-plus-group {
   padding: 7px var(--space-4) 3px;
-  font-size: var(--text-2xs);
+  font-size: var(--text-caption);
   font-weight: 600;
   letter-spacing: 0.04em;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 .ai-plus-item-body {
@@ -609,9 +609,9 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.4;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 .ai-plus-item.is-bad .ai-plus-item-desc { color: var(--color-danger-ink); }
@@ -628,9 +628,9 @@ onBeforeUnmount(() => {
 
 .ai-plus-empty {
   padding: var(--space-5) 10px;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.5;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 /* 底部操作：不参与列表滚动 */
@@ -643,9 +643,9 @@ onBeforeUnmount(() => {
 /* 「引用」这组没有可跳转的设置页，底部改成一句等价性说明 */
 .ai-plus-hint {
   padding: 5px var(--space-4);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.4;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 .ai-plus-link {

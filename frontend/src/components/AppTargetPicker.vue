@@ -197,7 +197,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 .ap-path {
   flex: 1; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--color-text-muted); font-size: var(--text-xs);
+  color: var(--color-text-caption); font-size: var(--text-caption);
 }
 .ap-spin { animation: ap-spin 1s linear infinite; }
 @keyframes ap-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }

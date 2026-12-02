@@ -821,9 +821,9 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 .fd-label {
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   font-weight: 500;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 .fd-input {
@@ -909,9 +909,9 @@ function onKeydown(e: KeyboardEvent) {
 .fd-hint {
   display: block;
   margin-top: var(--space-1);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   font-style: normal;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 .hd-section {

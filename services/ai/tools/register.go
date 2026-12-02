@@ -179,6 +179,13 @@ func withReady(fn func() bool) toolOption {
 	return func(t *mcpsrv.Tool) { t.Ready = fn }
 }
 
+// withAlwaysOn 标记为内置工具：不受策略（等级/开关）与场景门约束，恒进装配；
+// 面板清单不展示。目前只有 clarify 用——它是「问用户要方向」的对话机制，
+// 关掉它模型只能瞎猜，给它配开关属于分类错误（2026-12-02 用户指出）。
+func withAlwaysOn() toolOption {
+	return func(t *mcpsrv.Tool) { t.AlwaysOn = true }
+}
+
 func withNotReadyNote(fn func() string) toolOption {
 	return func(t *mcpsrv.Tool) { t.NotReadyNote = fn }
 }

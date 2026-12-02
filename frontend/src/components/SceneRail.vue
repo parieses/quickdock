@@ -285,8 +285,8 @@ function openCreate() {
   padding: 5px 10px 3px;
   cursor: pointer;
   user-select: none;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
+  color: var(--color-text-caption);
+  font-size: var(--text-caption);
   font-weight: 600;
   letter-spacing: 0.03em;
 }
@@ -308,8 +308,8 @@ function openCreate() {
 .qd-group-drag-hint {
   margin: 0;
   padding: 4px 10px;
-  color: var(--color-text-muted);
-  font-size: var(--text-2xs);
+  color: var(--color-text-caption);
+  font-size: var(--text-caption);
   line-height: 1.5;
 }
 

@@ -406,15 +406,15 @@ async function setDefault(tool: OpenTool) {
   text-align: right;
 }
 .tool-path {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .tool-args {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -480,8 +480,8 @@ async function setDefault(tool: OpenTool) {
   border-color: var(--color-border-focus-soft);
 }
 .field-hint {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   margin: 0;
   line-height: 1.5;
 }

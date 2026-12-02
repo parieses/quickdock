@@ -101,8 +101,8 @@ const parsed = computed(() => splitPasteLines(props.data, 6))
 
 .paste-preview-label {
   margin-bottom: var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .paste-code {
@@ -120,8 +120,8 @@ const parsed = computed(() => splitPasteLines(props.data, 6))
 
 .paste-more {
   margin: var(--space-2) 0 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .paste-hint {

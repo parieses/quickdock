@@ -890,8 +890,8 @@ watch(() => props.visible, async (v) => {
   color: var(--color-text-primary);
 }
 .dsh-status-path {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   word-break: break-all;
   line-height: 1.4;
 }
@@ -1043,8 +1043,8 @@ watch(() => props.visible, async (v) => {
 }
 .dsh-plugin-empty {
   margin: var(--space-4) 0 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 .dsh-plugin-items {
   margin: var(--space-4) 0 0;
@@ -1080,8 +1080,8 @@ watch(() => props.visible, async (v) => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   font-variant-numeric: tabular-nums;
 }
 /* git / 本地路径依赖：能从 registry 更新的和钉死在某处的不是一回事，标出来 */
@@ -1120,8 +1120,8 @@ watch(() => props.visible, async (v) => {
 }
 .dsh-update-hint {
   margin: var(--space-4) 0 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   line-height: 1.5;
 }
 .plugin-update-list {

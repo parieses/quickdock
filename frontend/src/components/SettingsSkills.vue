@@ -406,9 +406,9 @@ watch(() => props.visible, (v) => {
 }
 .skill-path {
   overflow: hidden;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.4;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -427,16 +427,16 @@ watch(() => props.visible, (v) => {
   padding: 0;
   border: none;
   background: transparent;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
+  color: var(--color-text-caption);
+  font-size: var(--text-caption);
   cursor: pointer;
 }
 .skill-card-file:hover { color: var(--color-text-primary); }
 .skill-card-delete:hover { color: var(--color-danger-ink); }
 .skill-card-delete:disabled { opacity: var(--opacity-disabled); cursor: not-allowed; }
 .skill-builtin {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 .skill-toggle {
   display: inline-flex;
@@ -451,8 +451,8 @@ watch(() => props.visible, (v) => {
 .skill-check:disabled { cursor: not-allowed; color: var(--color-text-disabled); }
 .skill-or {
   margin: var(--space-4) 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   text-align: center;
 }
 </style>

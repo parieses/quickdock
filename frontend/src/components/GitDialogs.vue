@@ -432,7 +432,7 @@ const { t } = useI18n()
    这里只保留弹窗内容的样式。 */
 .modal-body { display: flex; flex-direction: column; gap: var(--space-3); }
 
-.modal-label { font-size: var(--text-xs); color: var(--color-text-muted); }
+.modal-label { font-size: var(--text-caption); color: var(--color-text-caption); }
 
 /* .modal-input 走 settings.css 的全局定义（34px / 继承字体 / bg-tertiary），
    这里不再另立同名样式。Git 专属的 mono、窄输入框由 .rm-input / .rm-name-in /
@@ -447,7 +447,7 @@ const { t } = useI18n()
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
-.modal-hint { margin: 0; font-size: var(--text-xs); color: var(--color-text-muted); overflow-wrap: anywhere; }
+.modal-hint { margin: 0; font-size: var(--text-caption); color: var(--color-text-caption); overflow-wrap: anywhere; }
 
 .modal-hint.cloning { display: flex; align-items: center; gap: 5px; color: var(--color-accent-ink); }
 
@@ -502,9 +502,9 @@ const { t } = useI18n()
 .sub-row { display: flex; align-items: center; gap: var(--space-3); }
 
 .sub-state {
-  flex-shrink: 0; width: 62px; font-size: var(--text-2xs); text-align: center; line-height: 16px;
+  flex-shrink: 0; width: 62px; font-size: var(--text-caption); text-align: center; line-height: 16px;
   border-radius: var(--radius-xs); background: var(--color-bg-tertiary);
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 .sub-state.ok { color: var(--color-success-ink); background: var(--color-success-bg); }
@@ -520,10 +520,10 @@ const { t } = useI18n()
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
-.sub-sha { flex-shrink: 0; font-size: var(--text-2xs); color: var(--color-text-muted); }
+.sub-sha { flex-shrink: 0; font-size: var(--text-caption); color: var(--color-text-caption); }
 
 .sub-desc {
-  flex-shrink: 0; max-width: 110px; font-size: var(--text-2xs); color: var(--color-text-muted);
+  flex-shrink: 0; max-width: 110px; font-size: var(--text-caption); color: var(--color-text-caption);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
@@ -540,14 +540,14 @@ const { t } = useI18n()
 
 .cmp-pill.del { color: var(--color-danger-ink); background: var(--color-danger-bg); }
 
-.cmp-files-n { font-size: var(--text-xs); color: var(--color-text-muted); }
+.cmp-files-n { font-size: var(--text-caption); color: var(--color-text-caption); }
 
 .cmp-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-4); }
 
 .cmp-col { min-width: 0; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
 
 .cmp-head {
-  padding: var(--space-2) var(--space-3); font-size: var(--text-xs); color: var(--color-text-muted);
+  padding: var(--space-2) var(--space-3); font-size: var(--text-caption); color: var(--color-text-caption);
   background: var(--color-bg-secondary); border-bottom: 1px solid var(--color-border);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
@@ -561,7 +561,7 @@ const { t } = useI18n()
 
 .cmp-list li:hover { background: var(--color-bg-hover); }
 
-.cmp-h { flex-shrink: 0; font-size: var(--text-2xs); color: var(--color-text-muted); }
+.cmp-h { flex-shrink: 0; font-size: var(--text-caption); color: var(--color-text-caption); }
 
 .cmp-s { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -579,8 +579,8 @@ const { t } = useI18n()
 }
 
 .bm-file {
-  flex: 1; min-width: 0; margin-left: var(--space-3); font-size: var(--text-xs); font-weight: 400;
-  color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  flex: 1; min-width: 0; margin-left: var(--space-3); font-size: var(--text-caption); font-weight: 400;
+  color: var(--color-text-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
 .row-hint { display: flex; align-items: center; gap: 5px; }
@@ -602,8 +602,8 @@ const { t } = useI18n()
 }
 
 .ssh-dir {
-  margin-left: auto; font-family: var(--font-mono); font-size: var(--text-2xs); font-weight: 400;
-  color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  margin-left: auto; font-family: var(--font-mono); font-size: var(--text-caption); font-weight: 400;
+  color: var(--color-text-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
 .ssh-keys { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
@@ -617,11 +617,11 @@ const { t } = useI18n()
 
 .sk-name { flex-shrink: 0; font-family: var(--font-mono); color: var(--color-text-primary); }
 
-.sk-type { flex-shrink: 0; font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--color-text-muted); }
+.sk-type { flex-shrink: 0; font-family: var(--font-mono); font-size: var(--text-caption); color: var(--color-text-caption); }
 
 .sk-fp {
-  flex: 1; min-width: 0; font-family: var(--font-mono); font-size: var(--text-2xs);
-  color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  flex: 1; min-width: 0; font-family: var(--font-mono); font-size: var(--text-caption);
+  color: var(--color-text-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
 .ssh-form { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: center; gap: var(--space-3) var(--space-3); }
@@ -633,8 +633,8 @@ const { t } = useI18n()
 .ssh-out {
   margin: 0; padding: 7px 9px; max-height: 130px; overflow: auto;
   background: var(--color-bg-primary); border: 1px solid var(--color-border);
-  border-radius: var(--radius-xs); font-family: var(--font-mono); font-size: var(--text-xs);
-  color: var(--color-text-muted); white-space: pre-wrap; overflow-wrap: anywhere;
+  border-radius: var(--radius-xs); font-family: var(--font-mono); font-size: var(--text-caption);
+  color: var(--color-text-caption); white-space: pre-wrap; overflow-wrap: anywhere;
 }
 
 .ssh-out.ok { color: var(--color-success-ink); }
@@ -657,7 +657,7 @@ const { t } = useI18n()
 
 .blame-head {
   position: sticky; top: 0; height: 24px; flex-shrink: 0;
-  font-size: var(--text-2xs); letter-spacing: .03em; color: var(--color-text-muted);
+  font-size: var(--text-caption); letter-spacing: .03em; color: var(--color-text-caption);
   background: var(--color-bg-secondary); border-bottom: 1px solid var(--color-border);
 }
 

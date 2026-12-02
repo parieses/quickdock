@@ -28,7 +28,12 @@ import { writeStorageDebounced } from '../utils/storageQueue'
 import { GetNavBadges } from '../../bindings/quickdock/services/appservice'
 import { pluginUpdateBadge } from './usePluginUpdateBadge'
 
-export type BadgeTone = 'danger' | 'warning' | 'info'
+// 角标/指示点的语义色表（全站一份，见 docs/conventions/ui.md §2.5）：
+//   danger 红  = 故障，必须处理（监控离线、崩溃记录）
+//   warning 橙 = 有可做的事（有新版本可升级、待审批）
+//   count 灰   = 纯计数，不带紧迫性（待办到期数）
+//   info 蓝    = 正在发生（后台活动），走 .nav-dot，不用数字角标
+export type BadgeTone = 'danger' | 'warning' | 'count'
 
 export interface NavBadge {
   count: number
@@ -79,15 +84,17 @@ function newCrashCount(r: NavBadgesResp, watermark: number): number {
 
 const SOURCES: Record<string, BadgeSource> = {
   monitor: { tone: 'danger', titleKey: 'badgeMonitorDown', read: (r) => r.monitorDown },
-  todo: { tone: 'warning', titleKey: 'badgeTodoDue', sticky: true, read: (r) => r.todoDue },
+  // 到期数只是计数，不是故障：灰底数字，紧迫性靠 title 说清
+  todo: { tone: 'count', titleKey: 'badgeTodoDue', sticky: true, read: (r) => r.todoDue },
   settings: {
     tone: 'danger',
     titleKey: 'badgeNewCrash',
     read: newCrashCount,
     stamp: (r) => r.crashNewest ?? 0,
   },
-  // 插件可更新是前端派生值（市场索引拉取后写入），不走后端聚合
-  plugins: { tone: 'danger', titleKey: 'pluginUpdateBadge', client: true, read: () => pluginUpdateBadge.count },
+  // 插件可更新是前端派生值（市场索引拉取后写入），不走后端聚合。
+  // 橙 = 有可做的事，不是故障（红色留给崩溃记录）。
+  plugins: { tone: 'warning', titleKey: 'pluginUpdateBadge', client: true, read: () => pluginUpdateBadge.count },
 }
 
 const SEEN_KEY = 'qd_badge_seen'

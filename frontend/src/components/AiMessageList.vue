@@ -34,8 +34,8 @@ import type {
   AIArtifact, AICheckpointView, AIJobRow, AIMessage, AIMsgImage, AIRuleFile, AISource, AIStreamStat, AIToolCall,
 } from '../types/ai'
 import {
-  artifactsFromCalls, artifactsOf, diffHunks, hostOf, jobIdOf, rulesOf, rulesTitle, runIDOf, sourcesFromCalls, sourcesOf,
-  spawnArgs, spawnResultText, toolIcon, toolList, toolOutput, toolResultLang, toolTarget, toolVerb as aiToolVerb,
+  artifactsFromCalls, artifactsOf, callIcon, callTarget, callVerb, diffHunks, hostOf, jobIdOf, rulesOf, rulesTitle, runIDOf, sourcesFromCalls, sourcesOf,
+  spawnArgs, spawnResultText, toolList, toolOutput, toolResultLang, toolVerb as aiToolVerb,
 } from '../utils/aiTools'
 
 const props = defineProps<{
@@ -236,12 +236,12 @@ const streamActivity = computed(() => {
   if (!activeRun.value) return null
   const running = streamTools.value.filter((tc) => tc.running && tc.name !== 'spawn_agent' && tc.name !== 'clarify')
   if (running.length) {
-    const target = toolTarget(running[0])
-    let label = toolVerb(running[0].name) + (target ? ' · ' + target : '')
+    const target = callTarget(running[0])
+    let label = callVerb(running[0], t) + (target ? ' · ' + target : '')
     // 并行跑好几个工具时只亮第一个，但要用「+N」说明后面还压着几个，
     // 不然每完成一个这行就换一次字，看着像在乱跳。
     if (running.length > 1) label += ` +${running.length - 1}`
-    return { icon: toolIcon(running[0].name), label }
+    return { icon: callIcon(running[0]), label }
   }
   // 主 agent 在等子任务：标题报进度（0/3），这行报子任务此刻在干嘛
   if (streamWait.value) {
@@ -449,6 +449,43 @@ function skillsOf(m: AIMessage): string[] {
   }
   skillCache.set(m.id, { sig: raw, list })
   return list
+}
+
+// —— 复制带上技能 ——
+//
+// 界面上「我 + 技能胶囊 + 这句话」是一体的，复制出去却只剩那句话：粘回输入框
+// 还要再点一次技能。复制时把技能名以 `[技能: xxx]` 追加到末尾，粘贴侧
+// （AiRichInput.onPasteInternal）认出这个标记并还原成胶囊。
+function copyTextOf(m: AIMessage): string {
+  const body = m.content || ''
+  const names = skillsOf(m)
+  if (!names.length) return body
+  return body + '\n\n' + names.map((n) => `[技能: ${n}]`).join('\n')
+}
+
+/**
+ * 选区复制（Ctrl+A / 拖选）走的是浏览器默认行为，不经过复制按钮：
+ * 在 copy 事件里把选中的用户消息技能追加到剪贴板文本尾，否则「全选复制、
+ * 再粘回输入框」这条路一样会丢技能。
+ */
+function onListCopy(e: ClipboardEvent) {
+  const sel = window.getSelection()
+  const box = msgArea.value
+  if (!box || !sel || sel.isCollapsed || !sel.rangeCount) return
+  const text = sel.toString()
+  if (!text.trim()) return
+  const range = sel.getRangeAt(0)
+  const names: string[] = []
+  for (const el of Array.from(box.querySelectorAll<HTMLElement>('.ai-msg[data-msg-id]'))) {
+    if (!range.intersectsNode(el)) continue
+    const m = props.messages.find((x) => x.id === el.dataset.msgId)
+    if (!m) continue
+    for (const n of skillsOf(m)) if (!names.includes(n)) names.push(n)
+  }
+  if (!names.length) return
+  const payload = text.replace(/[\s\u00a0]+$/, '') + '\n\n' + names.map((n) => `[技能: ${n}]`).join('\n')
+  e.clipboardData?.setData('text/plain', payload)
+  e.preventDefault()
 }
 
 // 用户消息插入过的文件：本地刚发的消息只有 attached_files JSON，
@@ -974,7 +1011,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
 </script>
 
 <template>
-  <div v-key-click ref="msgArea" class="ai-messages" :class="{ 'is-switching': switching }" @scroll="onMsgScroll" @mouseup="emit('msg-mouseup', $event)" @keyup="emit('msg-mouseup', $event)" @click="emit('msg-click', $event)" @contextmenu="emit('msg-contextmenu', $event)">
+  <div v-key-click ref="msgArea" class="ai-messages" :class="{ 'is-switching': switching }" @scroll="onMsgScroll" @mouseup="emit('msg-mouseup', $event)" @keyup="emit('msg-mouseup', $event)" @click="emit('msg-click', $event)" @contextmenu="emit('msg-contextmenu', $event)" @copy="onListCopy">
     <div ref="msgContent" class="ai-msg-content-wrap">
       <div v-if="!hasKey" class="ai-need-key">
         <Bot :size="40" />
@@ -1027,8 +1064,8 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
           <!-- 这条消息挂上的技能。技能只活在提示词里（名字 + SKILL.md 路径），
                模型读了也只留一条工具行，不标出来用户就看不出「我选的技能生效了没有」。 -->
           <div v-if="m.role === 'user' && skillsOf(m).length" class="ai-msg-skills">
-            <span v-for="n in skillsOf(m)" :key="n" class="ai-msg-skill">
-              <Sparkles :size="10" />
+            <span v-for="n in skillsOf(m)" :key="n" class="ai-msg-skill" :title="t('aiMsgSkillUsed', { name: n })">
+              <Sparkles :size="11" />
               {{ n }}
             </span>
           </div>
@@ -1083,9 +1120,9 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
               </details>
               <details v-if="tc.name !== 'spawn_agent' && tc.name !== 'clarify'" class="ai-tool" :class="{ 'is-err': !!tc.error }">
                 <summary class="ai-tool-line">
-                  <component :is="toolIcon(tc.name)" :size="12" class="ai-tool-icon" />
-                  <span class="ai-tool-verb">{{ toolVerb(tc.name) }}</span>
-                  <span v-if="toolTarget(tc)" class="ai-tool-target" :title="toolTarget(tc)">{{ toolTarget(tc) }}</span>
+                  <component :is="callIcon(tc)" :size="12" class="ai-tool-icon" />
+                  <span class="ai-tool-verb">{{ callVerb(tc, t) }}</span>
+                  <span v-if="callTarget(tc)" class="ai-tool-target" :title="callTarget(tc)">{{ callTarget(tc) }}</span>
                   <!-- 增删行数放摘要行：改文件这一件事上，「改了几行」比「成功了」
                        更值得先看到。 -->
                   <span v-if="tc.added || tc.removed" class="ai-tool-diff">
@@ -1232,7 +1269,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
             >
               <Play :size="12" /> {{ t('aiPlanRun') }}
             </button>
-            <button v-if="m.content" class="ai-copy" @click="emit('copy', m.content)" :title="t('copy')">
+            <button v-if="m.content" class="ai-copy" @click="emit('copy', copyTextOf(m))" :title="t('copy')">
               <Copy :size="12" /> {{ t('copy') }}
             </button>
             <button v-if="m.role === 'assistant' && m.content" class="ai-copy" @click="saveAsMsg($event, m)" :title="t('saveAsTitle')">
@@ -1364,9 +1401,9 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
                 <!-- 每条工具仍默认收起，交给原生 details 记展开状态 -->
                 <details v-for="tc in g.tools" :key="tc.id" class="ai-tool" :class="{ 'is-err': !!tc.error, 'is-run': tc.running, 'is-ask': tc.approval === 'pending' }">
                 <summary class="ai-tool-line">
-                  <component :is="toolIcon(tc.name)" :size="12" class="ai-tool-icon" />
-                  <span class="ai-tool-verb">{{ toolVerb(tc.name) }}</span>
-                  <span v-if="toolTarget(tc)" class="ai-tool-target" :title="toolTarget(tc)">{{ toolTarget(tc) }}</span>
+                  <component :is="callIcon(tc)" :size="12" class="ai-tool-icon" />
+                  <span class="ai-tool-verb">{{ callVerb(tc, t) }}</span>
+                  <span v-if="callTarget(tc)" class="ai-tool-target" :title="callTarget(tc)">{{ callTarget(tc) }}</span>
                   <span v-if="tc.added || tc.removed" class="ai-tool-diff">
                     <em v-if="tc.added" class="ai-diff-add">+{{ tc.added }}</em>
                     <em v-if="tc.removed" class="ai-diff-del">-{{ tc.removed }}</em>
@@ -1631,7 +1668,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
   padding-top: var(--space-2);
   border-top: 1px solid var(--color-border);
 }
-.ai-process-sub-head { font-size: var(--text-xs); color: var(--color-text-muted); margin-bottom: var(--space-1); }
+.ai-process-sub-head { font-size: var(--text-caption); color: var(--color-text-caption); margin-bottom: var(--space-1); }
 .ai-process-sub-row {
   display: flex; align-items: center; gap: 8px;
   padding: 2px 0; font-size: var(--text-sm); color: var(--color-text-secondary);
@@ -1645,7 +1682,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
 .ai-process-sub-status {
   margin-left: auto; flex-shrink: 0;
   display: inline-flex; align-items: center; gap: 4px;
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .ai-process-sub-status.is-running { color: var(--color-accent); }
 .ai-round { margin: var(--space-1) 0; }
@@ -1801,9 +1838,9 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
   flex: 0 0 auto;
   padding: 0;
   background: none;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 .ai-tool-ms.is-ask { background: none; color: var(--color-warning-ink); }
@@ -1846,7 +1883,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
 
 .ai-approval-hint { font-size: var(--text-xs); color: var(--color-warning-ink); }
 
-.ai-approval-done { font-size: var(--text-xs); color: var(--color-text-muted); }
+.ai-approval-done { font-size: var(--text-caption); color: var(--color-text-caption); }
 
 /* diff 由子组件渲染，.qd-diff 自带边框，这里只补对齐用的外边距 */
 .ai-tool :deep(.qd-diff) { margin: 0 var(--space-3) var(--space-3) 18px; }
@@ -1868,7 +1905,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
 
 .ai-rules {
   display: flex; align-items: center; gap: var(--space-2);
-  margin: var(--space-1) 0 var(--space-2); font-size: var(--text-xs); color: var(--color-text-muted);
+  margin: var(--space-1) 0 var(--space-2); font-size: var(--text-caption); color: var(--color-text-caption);
 }
 
 .ai-rules-name {
@@ -1882,7 +1919,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
 .ai-compact {
   display: flex; align-items: center; gap: var(--space-2);
   margin: var(--space-3) 0;
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
 }
 
 .ai-compact::before,
@@ -1957,7 +1994,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
 .ai-job-note {
   display: flex; align-items: center; gap: var(--space-4);
   margin-top: var(--space-2); padding: var(--space-1) 0;
-  font-size: var(--text-2xs); line-height: 1.5; color: var(--color-text-muted);
+  font-size: var(--text-caption); line-height: 1.5; color: var(--color-text-caption);
 }
 
 .ai-job-note-dot {
@@ -1985,7 +2022,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
 .ai-job-note-open {
   flex: 0 0 auto; padding: 0 var(--space-1);
   border: none; background: none;
-  font-family: inherit; font-size: var(--text-2xs); color: var(--color-text-muted);
+  font-family: inherit; font-size: var(--text-caption); color: var(--color-text-caption);
   cursor: pointer;
 }
 
@@ -2099,24 +2136,24 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
    用户消息仍收 88%，气泡太宽就失去「我说的话」那种块感。 */
 .ai-msg.assistant { align-self: flex-start; max-width: 100%; }
 
-.ai-msg-role { font-size: var(--text-xs); color: var(--color-text-muted); margin-bottom: 1px; display: flex; align-items: center; gap: var(--space-3); }
+.ai-msg-role { font-size: var(--text-caption); color: var(--color-text-caption); margin-bottom: 1px; display: flex; align-items: center; gap: var(--space-3); }
 
 .ai-msg-model {
-  font-size: var(--text-2xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   background: var(--color-bg-tertiary); padding: 0 5px;
   border-radius: var(--radius-xs);
 }
 
 /* 定时任务每轮执行的时刻。等宽数字，纵向看下来时间列是齐的。 */
 .ai-msg-clock {
-  font-size: var(--text-2xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   font-variant-numeric: tabular-nums;
 }
 
-/* 这条消息挂上的技能：一枚小胶囊，跟角色行一起读作「用户 + 用了什么」。
-   用 accent 的淡底而不是灰底——这是「技能生效了」的正面信息，不该和
-   「几点发的」这种元数据长得一样。 */
-.ai-msg-skills { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 2px 0 var(--space-2); }
+/* 这条消息挂上的技能：读作「用户 + 用了什么」，是一行标注而不是控件。
+   原来做成带边框的胶囊，看着像能点的按钮、点了没反应，还和上面的气泡抢注意力；
+   现在去掉边框与底色，只留一个 accent 的小星标 + 技能名，和「几点发的」同档字号。 */
+.ai-msg-skills { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: 2px 0 var(--space-2); }
 
 .ai-msg.user .ai-msg-skills { justify-content: flex-end; }
 
@@ -2135,16 +2172,12 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
 .ai-msg-skill {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 0 6px;
-  height: 18px;
-  border: 1px solid var(--color-accent-border);
-  border-radius: var(--radius-full);
-  background: var(--color-accent-bg);
-  color: var(--color-accent-ink);
-  font-size: var(--text-2xs);
-  line-height: 1;
+  gap: 4px;
+  color: var(--color-text-secondary);
+  font-size: var(--text-caption);
+  line-height: 1.4;
 }
+.ai-msg-skill svg { flex: none; color: var(--color-accent-ink); }
 
 .ai-msg-content {
   padding: 0;
@@ -2190,8 +2223,8 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
 
 .ai-copy {
   display: flex; align-items: center; gap: 3px;
-  background: none; border: none; color: var(--color-text-muted);
-  font-size: var(--text-xs); cursor: pointer; padding: var(--space-1) var(--space-2); border-radius: var(--radius-xs);
+  background: none; border: none; color: var(--color-text-caption);
+  font-size: var(--text-caption); cursor: pointer; padding: var(--space-1) var(--space-2); border-radius: var(--radius-xs);
   transition: background-color var(--transition-fast), color var(--transition-fast);
 }
 
@@ -2210,8 +2243,8 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
 }
 
 .ai-msg-stat {
-  font-size: var(--text-2xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   font-variant-numeric: tabular-nums;
   /* 允许换行：这行可能同时有「耗时 / 首字 / 输入输出 / 缓存命中」四段，
      窄窗口下 nowrap 会把后面的内容顶出可视区（数字被裁比换行更难接受） */
@@ -2315,8 +2348,8 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
   padding: var(--space-2) var(--space-3) var(--space-2) 10px;
   background: var(--color-code-bar-bg);
   border-bottom: none;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .ai-md :deep(.md-code-lang) {
@@ -2356,16 +2389,23 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
 .ai-md :deep(.md-code-run.is-open) { background: var(--color-bg-hover); color: var(--color-accent-ink); }
 
 /* 画中画 iframe：直接 DOM 插在 .md-code 后面（AIPage.toggleHtmlEmbed），
-   样式放这里才能命中 v-html 里动态创建的节点。 */
+   样式放这里才能命中 v-html 里动态创建的节点。
+   480px 是为了「一屏信息图」放得下；再长的内容点右上角全屏预览。
+   底色用 token 而不是写死 #fff：iframe 文档还没加载出来时露出的是这层背景，
+   深色主题下先闪一块白再变深色，比晚一点渲染还难看。 */
 .ai-md :deep(.md-embed-frame) {
   display: block;
   width: 100%;
-  height: 320px;
+  height: 480px;
   margin-top: var(--space-2);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  background: #fff;
+  background: var(--color-bg-primary);
 }
+
+/* 铺开后收起源码：整页 html 动辄两百行，图在上面、源码在下面刷屏等于没渲染。
+   想再看源码就点「内嵌渲染」按钮收起框，<pre> 原样回来。 */
+.ai-md :deep(.md-code[data-embed-shown] pre) { display: none; }
 
 .ai-md :deep(.md-code-run svg) { width: 13px; height: 13px; }
 
@@ -2408,9 +2448,9 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
 
 .ai-md :deep(.md-table-export) {
   display: inline-flex; align-items: center; gap: 3px;
-  font-size: var(--text-xs); padding: 1px 7px;
+  font-size: var(--text-caption); padding: 1px 7px;
   border: 1px solid transparent; border-radius: var(--radius-xs);
-  background: transparent; color: var(--color-text-muted);
+  background: transparent; color: var(--color-text-caption);
   cursor: pointer;
   transition: color var(--transition-fast), background-color var(--transition-fast),
               border-color var(--transition-fast);
@@ -2473,8 +2513,8 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
   padding: var(--space-2) var(--space-3) var(--space-2) 10px;
   background: var(--color-code-bar-bg);
   border-bottom: 1px solid var(--color-border);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   /* 工具栏只是外壳，别让它参与划词复制 */
   user-select: none;
 }
@@ -2518,7 +2558,81 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
 
 .ai-md :deep(.md-mermaid[data-mermaid-folded] .md-mermaid-act .md-mermaid-i-down) { display: block; }
 
-.ai-md :deep(.md-mermaid-body) { overflow-x: auto; }
+/* 缩放到头 / 到底：按钮留着（位置不跳），只是点不动了 */
+.ai-md :deep(.md-mermaid-act[disabled]) {
+  opacity: var(--opacity-disabled);
+  cursor: default;
+}
+
+.ai-md :deep(.md-mermaid-act[disabled]:hover) {
+  background: transparent;
+  color: var(--color-text-muted);
+}
+
+/* 缩放整组默认不出现：只有「图画出来了」且不在源码 / 折叠态时才放出来。
+   其余状态里没有 SVG，点了不会有任何变化，摆在那里只会让人以为按钮坏了。 */
+.ai-md :deep(.md-mermaid-zoom-group) {
+  display: none;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.ai-md :deep(.md-mermaid[data-mermaid-done="1"]:not([data-mermaid-src]):not([data-mermaid-folded]) .md-mermaid-zoom-group) {
+  display: flex;
+}
+
+/* 百分比兼「恢复原始大小」：只有非 100% 时才占位。
+   等宽 + tabular-nums：67% → 125% 时按钮宽度不会来回抖。 */
+.ai-md :deep(.md-mermaid-zoom-lv) {
+  display: none;
+  min-width: 36px;
+  height: 22px;
+  padding: 0 var(--space-1);
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.ai-md :deep(.md-mermaid[data-mermaid-zoom] .md-mermaid-zoom-lv) { display: block; }
+
+.ai-md :deep(.md-mermaid-zoom-lv:hover) {
+  background: var(--color-bg-hover);
+  color: var(--color-accent-ink);
+}
+
+/* 缩放组与「看源码 / 折叠」之间一道细线：两组按钮性质不同，不分开容易误点 */
+.ai-md :deep(.md-mermaid-sep) {
+  width: 1px;
+  height: 12px;
+  margin: 0 var(--space-1);
+  background: var(--color-border);
+}
+
+/* 图区是一个「视口」：图按原生尺寸铺开，装不下就双向滚动，还能直接拖着看（见 mermaidMarkdown.ts）。
+   高度给个上限，不然一张 2600px 高的流程图会把整条回答顶到天边；折叠按钮仍在，需要彻底收起时用它。 */
+.ai-md :deep(.md-mermaid-body) { overflow: auto; }
+
+.ai-md :deep(.md-mermaid[data-mermaid-done="1"] .md-mermaid-body) {
+  max-height: min(60vh, 560px);
+}
+
+/* 抓手光标本身就是「这里能拖」的提示，所以由 JS 在确认溢出后打属性，
+   小图不显示抓手（拖不动的抓手比没有更让人困惑）。 */
+.ai-md :deep(.md-mermaid[data-mermaid-pannable] .md-mermaid-body) { cursor: grab; }
+
+.ai-md :deep(.md-mermaid[data-mermaid-panning] .md-mermaid-body) { cursor: grabbing; }
+
+/* 拖动期间别让图上文字被刷成蓝色选中态 */
+.ai-md :deep(.md-mermaid[data-mermaid-panning]) {
+  user-select: none;
+  -webkit-user-select: none;
+}
 
 .ai-md :deep(.md-mermaid-svg) { display: none; }
 
@@ -2551,8 +2665,26 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
   padding: var(--space-2) 10px;
   border-bottom: 1px solid var(--color-border);
   background: var(--color-code-bar-bg);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
+  /* 点一下重试（见 AIPage.onMsgClick）：失败态是记在容器上的，
+     不给这个入口的话 KeepAlive 里 DOM 不重建，只能刷新整个应用。 */
+  cursor: pointer;
+}
+
+.ai-md :deep(.md-mermaid-err:hover) { color: var(--color-text-secondary); }
+
+/* 具体错误（通常是 `line 6`）：跟主文案同一行，用等宽 + 分隔点，
+   一眼能看出「是第几行语法错」而不是笼统的「定义可能不完整」。 */
+.ai-md :deep(.md-mermaid-err-detail) {
+  margin-left: var(--space-2);
+  font-family: var(--font-mono);
+  opacity: 0.75;
+}
+
+.ai-md :deep(.md-mermaid-err-detail)::before {
+  content: '·';
+  margin-right: var(--space-2);
 }
 
 .ai-msg.streaming :deep(.ai-md-block:last-child .md-mermaid-bar) { display: none; }
@@ -2576,8 +2708,8 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
    只写在本 SFC 的 scoped 块里，不改全局 styles/*.css；
    WebView2 不支持 :has()/:is()/:container，这里也不依赖它们。 */
 .ai-msg-cost {
-  font-size: var(--text-2xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   font-variant-numeric: tabular-nums;
   line-height: 1.6;
   white-space: normal;

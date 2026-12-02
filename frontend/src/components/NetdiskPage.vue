@@ -931,10 +931,10 @@ function shortTime(s: string): string {
     <PageHeader>
       <template #titles>
         <h2 class="qd-page-title"><Cloud :size="16" />{{ t('netdiskTitle') }}</h2>
+        <!-- 副标题固定占标题块第二行；状态走中间 .qd-page-fill，操作按钮走
+             .qd-page-actions 靠右，和其它一级页的「标题 | 中间控件 | 右侧动作」同一套排布。 -->
+        <span class="qd-page-sub">{{ t('netdiskSubtitle') }}</span>
       </template>
-      <!-- 副标题与标题同一行；状态走中间 .qd-page-fill，操作按钮走 .qd-page-actions 靠右，
-           和其它一级页的「标题 | 中间控件 | 右侧动作」同一套排布。 -->
-      <span class="qd-page-sub qd-page-sub-inline">{{ t('netdiskSubtitle') }}</span>
       <div class="qd-page-fill">
         <span v-if="stateChip.text" class="nd-chip" :class="stateChip.cls">{{ stateChip.text }}</span>
       </div>
@@ -1295,16 +1295,18 @@ function shortTime(s: string): string {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  padding: var(--space-6);
+  /* 上下左右与 .qd-page-body 同一套（18 / --page-gutter / 24）：
+     网盘是「页头 + 单栏列表」，归普通页那档，不是三栏页的 12。 */
+  padding: 18px var(--page-gutter) var(--space-8);
   gap: var(--space-5);
   color: var(--color-text-primary);
 }
 
-/* 页头通栏：抵消容器的上/左/右 16px padding，让公共 .qd-page-header 贴顶并撑满整行。
+/* 页头通栏：抵消容器的上/左/右 padding，让公共 .qd-page-header 贴顶并撑满整行。
    只动页头、不给内容块统一补 margin —— .nd-empty 靠 margin:auto 居中，.nd-pv-mask 是
    position:fixed + inset:0 的遮罩，给它们加左右 margin 会一个偏左、一个露出没盖住的边。 */
 .netdisk-page > :deep(.qd-page-header) {
-  margin: calc(0px - var(--space-6)) calc(0px - var(--space-6)) 0;
+  margin: -18px calc(0px - var(--page-gutter)) 0;
 }
 
 .nd-chip {
@@ -1392,8 +1394,8 @@ function shortTime(s: string): string {
   100% { margin-left: 100%; }
 }
 .nd-install-text {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 /* 「已有 OpenList？点击连接」：次要入口，做成文字链接不抢主按钮 */

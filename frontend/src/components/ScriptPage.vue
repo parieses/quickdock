@@ -1338,10 +1338,11 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="scr-page">
-    <PageHeader>
+    <PageHeader class="is-tight">
       <template #titles>
         <!-- 计数跟着标题走：放在 #titles 里会掉到第二行，变成一个孤零零的数字 -->
         <h2 class="qd-page-title">{{ t('scr_title') }}<span class="scr-count">({{ scripts.length }})</span></h2>
+        <span class="qd-page-sub">{{ t('scrSubtitle') }}</span>
       </template>
       <!-- 工具条：依赖数据的控件跟着 scripts.length 走，刷新按钮常驻 ——
            列表拉取失败时它是页面上唯一能自救的入口；空态也不重复摆「新建」 -->
@@ -1961,8 +1962,8 @@ onBeforeUnmount(() => {
 @media (prefers-reduced-motion: reduce) {
   .scr-guide-gear { animation: none; }
 }
-.scr-guide-tpl-title { margin: 0 0 10px; font-size: var(--text-xs); color: var(--color-text-muted); }
-.scr-guide-steps { margin: 0 0 14px; font-size: var(--text-xs); line-height: 1.6; color: var(--color-text-muted); }
+.scr-guide-tpl-title { margin: 0 0 10px; font-size: var(--text-caption); color: var(--color-text-caption); }
+.scr-guide-steps { margin: 0 0 14px; font-size: var(--text-caption); line-height: 1.6; color: var(--color-text-caption); }
 /* 200px 是这条容器的分界：640 宽的引导页放 2 列（3 列会因为余量不足掉成 3+1） */
 .scr-tpl-grid {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -1985,7 +1986,7 @@ onBeforeUnmount(() => {
 .scr-tpl-arrow { color: var(--color-text-muted); transition: color var(--transition-fast), transform var(--transition-fast); }
 .scr-tpl:hover:not(:disabled) .scr-tpl-arrow { color: var(--color-accent-ink); transform: translateX(2px); }
 .scr-tpl-name { font-size: var(--text-sm); font-weight: 600; color: var(--color-text-primary); }
-.scr-tpl-desc { font-size: var(--text-xs); line-height: 1.5; color: var(--color-text-muted); }
+.scr-tpl-desc { font-size: var(--text-caption); line-height: 1.5; color: var(--color-text-caption); }
 /* 搜索框皮肤由 QdSearchBox 统一提供（无边框 / 28px / bg-tertiary）。
    原来宽度是靠内部 input 的 width 撑开的，改组件后 input 是 flex:1，
    所以宽度必须落在盒子上，否则会在 flex 行里塌成 0。 */
@@ -2034,7 +2035,7 @@ onBeforeUnmount(() => {
 .scr-next { display: inline-flex; align-items: center; gap: 2px; color: var(--color-accent-ink); }
 .scr-spark { width: 86px; height: 18px; flex-shrink: 0; opacity: .85; }
 
-.scr-body { display: flex; flex: 1 1 auto; min-height: 0; }
+.scr-body { display: flex; flex: 1 1 auto; min-height: 0; padding: 0 var(--page-gutter-tight) var(--page-gutter-tight); }
 .scr-boot { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--color-text-muted); }
 /* 列表拉取失败：占满内容区，和「首次使用」引导页明确区分开 */
 .scr-list-fail {
@@ -2045,8 +2046,8 @@ onBeforeUnmount(() => {
 .scr-list-fail > svg { color: var(--color-danger-ink); }
 .scr-list-fail p { margin: 0; font-size: var(--text-sm); }
 .scr-list-fail-msg {
-  font-size: var(--text-xs) !important; font-family: var(--font-mono);
-  color: var(--color-text-muted); max-width: 70%; word-break: break-all;
+  font-size: var(--text-caption) !important; font-family: var(--font-mono);
+  color: var(--color-text-caption); max-width: 70%; word-break: break-all;
 }
 /* 列表栏给一档更亮的底色 + 深一档的分割线：深色下只靠 1px 边框分不开两块区域 */
 .scr-list {
@@ -2065,7 +2066,7 @@ onBeforeUnmount(() => {
 .scr-item-main { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; gap: 2px; }
 .scr-item-name { display: flex; align-items: center; gap: 4px; font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scr-pin { color: var(--color-accent-ink); }
-.scr-item-meta { display: flex; gap: var(--space-2); font-size: var(--text-xs); color: var(--color-text-muted); }
+.scr-item-meta { display: flex; gap: var(--space-2); font-size: var(--text-caption); color: var(--color-text-caption); }
 .scr-lang { padding: 0 4px; border-radius: 3px; background: var(--color-bg-tertiary); }
 .scr-item-act { opacity: 0; }
 /* 键盘用户点到「置顶」时也必须看得见按钮：只靠 :hover 等于把它藏起来 */
@@ -2082,7 +2083,7 @@ onBeforeUnmount(() => {
 .scr-toolbar { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-5); border-bottom: 1px solid var(--color-border); }
 .scr-title-wrap { display: flex; flex-direction: column; min-width: 0; }
 .scr-title-wrap h3 { margin: 0; font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary); }
-.scr-sub { font-size: var(--text-xs); color: var(--color-text-muted); font-family: var(--font-mono); }
+.scr-sub { font-size: var(--text-caption); color: var(--color-text-caption); font-family: var(--font-mono); }
 .scr-run-actions { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; }
 .scr-status { font-size: var(--text-xs); }
 
@@ -2095,7 +2096,7 @@ onBeforeUnmount(() => {
 
 .scr-code { flex: 1 1 auto; display: flex; min-height: 0; }
 .scr-files { width: 180px; flex-shrink: 0; border-right: 1px solid var(--color-border); overflow-y: auto; padding: var(--space-2); }
-.scr-files-head { display: flex; align-items: center; justify-content: space-between; font-size: var(--text-xs); color: var(--color-text-muted); padding: 0 var(--space-2) var(--space-2); }
+.scr-files-head { display: flex; align-items: center; justify-content: space-between; font-size: var(--text-caption); color: var(--color-text-caption); padding: 0 var(--space-2) var(--space-2); }
 .scr-files-head button { background: transparent; border: none; color: var(--color-text-muted); cursor: pointer; }
 .scr-files-head button:hover { color: var(--color-accent-ink); }
 .scr-file { display: flex; align-items: center; gap: 5px; width: 100%; padding: 4px var(--space-2); background: transparent; border: none; border-radius: var(--radius-sm); color: var(--color-text-secondary); font-size: var(--text-xs); font-family: var(--font-mono); cursor: pointer; text-align: left; }
@@ -2108,7 +2109,7 @@ onBeforeUnmount(() => {
 .scr-file:focus-within .scr-file-del { opacity: 1; }
 .scr-file-new { padding: 2px var(--space-2) var(--space-2); }
 .scr-file-new input { width: 100%; background: var(--color-bg-tertiary); border: 1px solid var(--color-accent-border); border-radius: var(--radius-sm); padding: 2px 5px; color: var(--color-text-primary); font-size: var(--text-xs); font-family: var(--font-mono); }
-.scr-files-empty { font-size: var(--text-xs); color: var(--color-text-muted); padding: var(--space-2); }
+.scr-files-empty { font-size: var(--text-caption); color: var(--color-text-caption); padding: var(--space-2); }
 .scr-editor { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
 .scr-editor-loading { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; color: var(--color-text-muted); }
 .scr-editor-err {
@@ -2117,8 +2118,8 @@ onBeforeUnmount(() => {
 }
 .scr-editor-err p { margin: 0; font-size: var(--text-sm); }
 .scr-editor-err-msg {
-  max-width: 70%; font-size: var(--text-xs) !important; font-family: var(--font-mono);
-  color: var(--color-text-muted); word-break: break-all;
+  max-width: 70%; font-size: var(--text-caption) !important; font-family: var(--font-mono);
+  color: var(--color-text-caption); word-break: break-all;
 }
 /* 未保存指示点：在文件树、代码页签、保存按钮上共用一个语义 */
 .scr-dirty-dot {
@@ -2127,30 +2128,30 @@ onBeforeUnmount(() => {
 }
 
 .scr-panel { flex: 1 1 auto; overflow: auto; padding: var(--space-4) var(--space-5); }
-.scr-hint { font-size: var(--text-xs); color: var(--color-text-muted); margin: 0 0 var(--space-3); line-height: 1.6; }
+.scr-hint { font-size: var(--text-caption); color: var(--color-text-caption); margin: 0 0 var(--space-3); line-height: 1.6; }
 .scr-table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
-.scr-table th { text-align: left; font-weight: 500; color: var(--color-text-muted); font-size: var(--text-xs); padding: var(--space-2); border-bottom: 1px solid var(--color-border); }
+.scr-table th { text-align: left; font-weight: 500; color: var(--color-text-caption); font-size: var(--text-caption); padding: var(--space-2); border-bottom: 1px solid var(--color-border); }
 .scr-table td { padding: var(--space-2); border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); }
 .scr-table input { width: 100%; background: var(--color-bg-tertiary); border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 3px 6px; color: var(--color-text-primary); font-size: var(--text-xs); font-family: inherit; }
 .scr-row-acts { display: flex; align-items: center; gap: 4px; justify-content: flex-end; }
 .scr-row-acts button { background: transparent; border: none; color: var(--color-text-muted); cursor: pointer; padding: 2px; }
 .scr-row-acts button:hover { color: var(--color-accent-ink); }
 .scr-env-val { word-break: break-all; }
-.scr-secret { display: inline-flex; align-items: center; gap: 3px; font-size: var(--text-xs); color: var(--color-text-muted); white-space: nowrap; }
+.scr-secret { display: inline-flex; align-items: center; gap: 3px; font-size: var(--text-caption); color: var(--color-text-caption); white-space: nowrap; }
 .mono { font-family: var(--font-mono); }
 .muted { color: var(--color-text-muted); }
 .center { text-align: center; }
 .w-90 { width: 90px; }
 
-.scr-stats { display: flex; align-items: center; gap: var(--space-5); font-size: var(--text-xs); color: var(--color-text-muted); margin-bottom: var(--space-3); }
+.scr-stats { display: flex; align-items: center; gap: var(--space-5); font-size: var(--text-caption); color: var(--color-text-caption); margin-bottom: var(--space-3); }
 .scr-stats b { color: var(--color-text-primary); font-weight: 600; }
 
 .scr-form { display: flex; flex-direction: column; gap: var(--space-3); }
 .scr-field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 0; min-width: 0; }
-.scr-field label { font-size: var(--text-xs); color: var(--color-text-muted); }
+.scr-field label { font-size: var(--text-caption); color: var(--color-text-caption); }
 .scr-field input, .scr-field select { background: var(--color-bg-tertiary); border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 6px var(--space-3); color: var(--color-text-primary); font-size: var(--text-sm); font-family: inherit; }
 .scr-field input:focus, .scr-field select:focus { outline: none; border-color: var(--color-accent-border); }
-.scr-field-hint { font-size: var(--text-xs); color: var(--color-text-muted); }
+.scr-field-hint { font-size: var(--text-caption); color: var(--color-text-caption); }
 .scr-field-hint.warn { color: var(--color-warning-ink); }
 .scr-row2 { display: flex; gap: var(--space-3); }
 .scr-inline { display: flex; align-items: center; gap: var(--space-2); }
@@ -2162,7 +2163,7 @@ onBeforeUnmount(() => {
 
 .scr-log { flex-shrink: 0; height: 220px; display: flex; flex-direction: column; border-top: 1px solid var(--color-border); background: var(--color-bg-secondary); }
 .scr-log-head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-5); border-bottom: 1px solid var(--color-border); }
-.scr-log-title { font-size: var(--text-xs); color: var(--color-text-muted); display: inline-flex; align-items: center; gap: 5px; }
+.scr-log-title { font-size: var(--text-caption); color: var(--color-text-caption); display: inline-flex; align-items: center; gap: 5px; }
 .scr-running-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--color-accent); animation: scr-pulse 1.2s infinite; }
 @keyframes scr-pulse { 0%, 100% { opacity: 1 } 50% { opacity: .3 } }
 .scr-log-body { flex: 1 1 auto; overflow: auto; padding: var(--space-2) var(--space-5); }
@@ -2180,7 +2181,7 @@ onBeforeUnmount(() => {
 .scr-line-err { color: var(--color-danger-ink); }
 
 .scr-detail { display: flex; flex-direction: column; gap: var(--space-3); }
-.scr-detail-meta { display: flex; align-items: center; gap: var(--space-4); font-size: var(--text-xs); color: var(--color-text-muted); }
+.scr-detail-meta { display: flex; align-items: center; gap: var(--space-4); font-size: var(--text-caption); color: var(--color-text-caption); }
 .scr-patch { background: var(--color-popover-bg); border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: var(--space-3); font-size: var(--text-sm); color: var(--color-text-secondary); }
 .scr-patch p { margin: 0 0 var(--space-2); line-height: 1.6; }
 .scr-patch p b { color: var(--color-text-primary); font-weight: 500; margin-right: 5px; }

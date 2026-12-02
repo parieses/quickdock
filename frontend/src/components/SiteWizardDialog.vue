@@ -281,7 +281,7 @@ async function openSite() {
 
 <style scoped>
 .wiz-steps { display: flex; flex-wrap: wrap; gap: var(--space-4); margin-bottom: var(--space-3); }
-.wiz-step { font-size: var(--text-xs); color: var(--color-text-muted); }
+.wiz-step { font-size: var(--text-caption); color: var(--color-text-caption); }
 .wiz-step.on { color: var(--color-accent-ink); font-weight: 600; }
 .wiz-step.past { color: var(--color-text-secondary); }
 .wiz-progress { height: 4px; border-radius: var(--radius-2xs); background: var(--color-bg-active); overflow: hidden; }

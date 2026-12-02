@@ -491,8 +491,8 @@ defineExpose({
   border: 1px solid transparent;
   border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
+  color: var(--color-text-caption);
+  font-size: var(--text-caption);
   cursor: pointer;
   transition: background-color var(--transition-fast), color var(--transition-fast);
 }

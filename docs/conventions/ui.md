@@ -116,7 +116,7 @@
 |---|---|---|
 | `text-primary` | 正文、列表标题、当前项 | ≥ 7:1 |
 | `text-secondary` | 描述、副标题、未选中项 | ≥ 6:1 |
-| `text-muted` | 元信息（版本、时间、路径、计数） | ≥ 4.5:1（WCAG AA） |
+| `text-muted` | 角标/计数这类不连读的记号；连读的 meta 一律升到 `color-text-caption`（见 §2.4） | ≥ 4.5:1（WCAG AA） |
 | `text-disabled` | 占位符、禁用态，**只此两处** | 可更低，但必须仍能辨认 |
 
 2026-11 的两次提亮就是照这张表补的：`#a3acbb` / `#74808f` / `#59616e` 分别只有
@@ -157,6 +157,30 @@ grep -rn "color: var(--color-text-disabled)" frontend/src --include=*.vue --incl
 `bg-secondary` 不再是"卡片色"，它只代表**外壳**（侧栏 / 页头 / 面板头 / 工具栏），
 以及卡片**内部**的下沉区（输入框、代码块、chip）—— 那些地方比卡片暗是对的。
 
+### 2.1.1 容器只有两类：面板与卡片
+
+一屏里能同时看到两种容器，它们**不许长得一样**，也不许互相嵌套：
+
+| 容器 | 语义 | 底色 | 描边 | 圆角 |
+|---|---|---|---|---|
+| **面板** | 页面级分栏：三栏的任一栏、列表栏、预览栏 | `--color-bg-secondary` | 相邻两栏之间**一条** `--color-border`，由 `border-right` 或可拖分隔条提供，只画一次 | 无，贴边铺满 |
+| **卡片** | 一块独立内容：总览卡、脚本模板卡、版本表容器、空态示意卡 | `--color-card-bg` | `--card-border-color`（深色 `transparent`、浅色实色） | `--radius-md` |
+
+判据一句话：**这一块是"分栏"还是"一块内容"？** 分栏用面板，内容用卡片。
+
+三条禁令：
+
+1. **面板不许拿 `bg-primary` 当底色。** 那和页底同色，只剩一条 1px 线，左栏读起来像
+   「页面的空白部分」，右边却浮着卡片，两层分不开——2026-12 环境页左栏就是这样，
+   已改回 `bg-secondary`。参照实现：Git 左栏 `.git-side`、笔记树、知识库左栏 `.kb-side`。
+2. **卡片不许写死 `1px solid var(--color-border)`。** 深色主题下每张卡片都会长出一圈亮边，
+   一律 `--card-border-color`。
+3. **同一层级不许混用**，也不许「卡片里再套卡片」：面板里放卡片 / 列表行，页底上放卡片。
+
+面板为什么还留那条线：浅色主题 `bg-secondary`（`#fafbfc`）与 `bg-primary`（`#f6f7f9`）
+只差 3/255，去掉描边就完全看不出分栏——和「卡片在浅色必须描边」是同一个道理。
+线只画一次：Git 用可拖分隔条（`.vsplit`）就不再加 `border-right`，否则是双线。
+
 其余（终端调色板 20 项、代码块、日志级别、搜索高亮、toast）见 `style.css`，同样双主题成对。
 
 ### 2.2 尺寸与阶梯
@@ -164,15 +188,42 @@ grep -rn "color: var(--color-text-disabled)" frontend/src --include=*.vue --incl
 | 阶梯 | 值 | 用途 |
 |---|---|---|
 | 间距 | `--space-1..11` = 2/4/6/8/12/16/20/24/32/40/48 | 组件内边距与块间距 |
+| 页面留白 | `--page-gutter` 24 / `--page-gutter-tight` 12 | 见 §2.2.1，**只有这两档** |
+| 卡片内边距 | `--card-pad` 16 / `--card-pad-tight` 12 | 内容卡 / 密集列表卡，见 §2.2.1 |
 | 圆角 | `--radius-xs` 4 / `-sm` 6 / `-md` 8 / `-lg` 12 / `-full` | 控件 6、卡片 8、浮层 12；`-md` 与插件影子令牌同值，别跨档用 |
 | 阴影 | `--shadow-card`（静态，深色为 `none`）/ `-md`（中浮层）/ `-pop`=`-lg`（模态、命令面板）/ `-toast` | 只有这四层；`-sm` 是 `-md` 的别名、`-border-right` 已废弃为 `none`，新代码不许用 |
 | 动效 | `--transition-fast` 110ms / `-base` 160ms | 只给 color/background/border，不给尺寸 |
+
+#### 2.2.1 页面留白：只准两档
+
+内容区左右留白不许再写裸 `16px` / `20px` / `0`。按「这页有没有常驻侧栏」分两档：
+
+| 档 | 值 | 页面 | 页头 |
+|---|---|---|---|
+| 普通页 `--page-gutter` | 24 | 总览、待办、定时任务、网站监控、剪贴板、文件搜索、知识库*、书签、下载器、网盘、插件 | `.qd-page-header`（默认） |
+| 面板密集页 `--page-gutter-tight` | 12 | Git、环境管理、笔记、工作空间、凭据库、脚本、知识库、文件搜索 | `<PageHeader class="is-tight">` |
+
+\* 知识库/文件搜索是「列表 + 预览」两段水面，按面板型算。
+
+三条硬规则：
+1. **页头与内容必须同档**。三栏页的面板左缘在 12，页头标题也必须 12（`.is-tight`），
+   否则标题比卡片缩进 12px，反而制造第二种不对齐。
+2. **外壳留白只出现一次**。`--page-gutter` 只能落在页级容器上（`.qd-page-body` /
+   `xxx-body`），内部列表行、卡片不许再补一层左右 padding —— 原来 Git 左栏
+   `padding: 2px 0 12px` 与 body 的内边距叠加，实际左缘成了 28。
+3. **居中限宽只给阅读型内容**（`.dash` 1680、设置 `.settings-max` 720）。设置面板
+   的内容列靠左对齐 `--page-gutter`，不再水平居中：一页设置是「读一行改一行」，
+   每行左缘要在一条竖线上，居中会让窄页整块浮在中间、切页时左缘横向漂移。
+
+卡片内边距同理两档：内容卡 16（`--card-pad`：总览卡头、下载统计条），
+一行一项的密集列表卡 12（`--card-pad-tight`：待办项、下载任务行）。
+判据是「一屏要看多少条」，不是卡片层级。
 
 **高度基准（全应用统一，不得自造）**
 
 | 元素 | 高度 | 水平内边距 |
 |---|---|---|
-| 一级页头 `.qd-page-header` | 46（`min-height`） | 16 |
+| 一级页头 `.qd-page-header` | 46（`min-height`） | `--page-gutter` 24（`.is-tight` 时 12） |
 | 面板头 `.qd-panel-header` | 38 | 12 左 / 8 右 |
 | 工具栏 `.qd-toolbar` | 44（8+28+8） | 16 |
 | 按钮 `.qd-btn`（= **md**） | 28 | 11 |
@@ -194,7 +245,8 @@ grep -rn "color: var(--color-text-disabled)" frontend/src --include=*.vue --incl
 | 字号 | token | 用途 |
 |---|---|---|
 | 10 | `--text-2xs` | 角标、计数徽章、图表刻度 |
-| 11 | `--text-xs` | 分区标题（`.qd-panel-title` / `.navigator-header`）、行副标题、时间与 meta |
+| 11 | `--text-xs` | 分区标题（`.qd-panel-title` / `.navigator-header`）、工具栏/标签条里的紧凑文字 |
+| 12 | `--text-caption` | **说明性小字**：卡片描述、空态提示、表头、行副标题、时间与 meta（见 §2.4） |
 | 12 | `--text-sm` | 控件文字（按钮、输入框）、页头副标题 `.qd-page-sub`、表格单元格 |
 | 13 | `--text-md` | **界面正文基准**：列表行标题、表单值 |
 | 14 | `--text-base` | **长文正文**：AI 回复 / Markdown、对话框正文与标题；只用于「读」，不进列表行 |
@@ -218,9 +270,62 @@ grep -rn "color: var(--color-text-disabled)" frontend/src --include=*.vue --incl
 > 分区标题不再大写、不再加 `letter-spacing`：中文没有大小写，`uppercase` 对中文无效，
 > 剩下的只有「字距被拉开」。标题的层级靠字号与字重表达，不靠字距。
 
-**注意字号与正文档位的关系**：存量里 11px 仍有约 495 处（元信息、密集表格），
-这是历史密度决定的，不是目标值。新增的「列表标题 / 卡片标题 / 表单标签」一律 13px 起，
-不要在 11px 上继续堆正文。
+**注意字号与正文档位的关系**：存量里 11px 仍剩 60 余处，全部是角标/计数这类
+「不连读的数字或单字」，这是历史密度决定的，不是目标值。新增的「列表标题 / 卡片标题 / 表单标签」
+一律 13px 起，不要在 11px 上继续堆正文。
+
+### 2.4 说明性小字：弱化只能用一种手段
+
+`font-size: 11px` **加** `color: var(--color-text-muted)` 是双重弱化——小字号本身笔画更细，
+再乘一个更暗的色，同一段话被压两次，在 `#0c0e13` 上对比度掉到 4:1 附近，读起来发糊。
+2026-12 起这类文字统一走 caption 档，**只降字号、不再降色**：
+
+```css
+/* 唯一正确写法 */
+font-size: var(--text-caption);   /* 12px */
+color: var(--color-text-caption); /* = text-secondary，随主题跟随 */
+/* 也可以直接用工具类 */
+<p class="qd-caption">…</p>
+```
+
+| 文字性质 | 字号 | 颜色 |
+|---|---|---|
+| 说明性小字（描述、提示、表头、meta） | `--text-caption` | `--color-text-caption` |
+| 角标 / 计数徽章 / 图表刻度 | `--text-2xs` | 可继续 muted（不连读，尺寸优先） |
+| 控件文字（按钮、输入框） | `--text-sm` | 按控件态 |
+
+判据：**这段字需要连读吗？** 需要连读（哪怕只有一行「抓取网页标题并写入日志文件」）
+就不能 11px + muted；只是「3」「12:40」这种单个记号，才可以留在角标档。
+需要更强的存在感就升到 `--color-text-secondary`（同 caption 色），需要更弱就说明这段字该删。
+
+### 2.5 状态语义色（角标 / 指示点）
+
+**一个颜色只表达一个意思，一个意思只用一种颜色。** 2026-12 前橙色同时出现在
+「待办到期数」「运行时更新角标」「定时任务按钮图标」上，红色同时用于「监控离线」和
+「插件可更新」——用户看到颜色只能猜。现在固定四档：
+
+| 语义 | token | 形状 | 用在哪 |
+|---|---|---|---|
+| `info` 正在发生 | `--color-accent`（蓝） | 7px 圆点，运行中呼吸 | 侧栏 AI 后台回答中 / 已完成待查看 |
+| `count` 纯计数 | `--color-bg-tertiary` 底 + `--color-text-secondary` 字 | 数字胶囊 + 细描边 | 侧栏待办到期数 |
+| `warn` 有可做的事 | `--color-warning`（橙） | 数字胶囊 / 6px 点 | 运行时/插件有新版本、待审批、配置未保存 |
+| `danger` 故障 | `--color-danger`（红） | 数字胶囊 | 监控离线、崩溃记录 |
+
+实现落点（改色只改这四处，别在页面里另写）：
+`Sidebar.vue` 的 `.nav-badge.tone-*` 与 `.nav-dot`、`SettingsModal.vue` 的 `.menu-badge.tone-*`、
+`EnvironmentPage.vue` 的 `.qd-upd-badge` / `.env-update-dot`。色值来源统一是
+`composables/useNavBadges.ts` 的 `SOURCES`（`tone` 字段），**不要给单个页面写死颜色**。
+
+两条硬规则：
+- **指示点必须有 tooltip**：数字胶囊带 `title="{n} 个…"`，圆点带状态文案，
+  且整行 `title` 在无 `hintKey` 时让给指示点（7px 圆点单独悬停几乎点不中）。
+- **动作按钮不许用语义色**：`.qd-btn` 一律中性灰，「恢复所有」「立即执行」这类
+  是动作不是状态；橙色/红色只出现在状态指示物上。
+
+**类别身份色不在上表内**：定时任务类型图标用 `--color-cat-dir` / `-command` / `-http` / `-ai`
+（见 `style.css`），它们表达「这是什么」，不是「出事了」。目录的琥珀色相与 `warn`
+接近，是色相占满后的妥协——所以类别色**只准出现在带文字的徽标和 34px 图标块上**
+（有文字兜底），绝不落到小圆点/角标上。改状态色时不要去动 `--color-cat-*`，反之亦然。
 
 ---
 
@@ -229,27 +334,62 @@ grep -rn "color: var(--color-text-disabled)" frontend/src --include=*.vue --incl
 ### 3.1 页头（只有两级）
 
 **一级页头一律用组件 `components/PageHeader.vue`，不要再手写三段式 DOM。**
-2026-11 已把 14 个页面里逐字复制的 `.qd-page-header` 外壳收敛到组件：组件输出
-`.qd-page-header > .qd-page-titles`，标题内容走 `#titles` 插槽，中间的搜索/标签条
-和右侧动作走默认插槽（原样透传，各页的 `v-if`、事件、scoped 样式都不受影响）。
-纯文本标题的新页面可以直接 `:title` / `:subtitle`；带图标、badge、外层转发插槽
-的页面用 `#titles`。组件根元素仍会被父页面 scoped 样式命中，所以
-`.clipboard-panel.compact .qd-page-header` 这类覆写继续生效。
+2026-11 已把 14 个页面里逐字复制的 `.qd-page-header` 外壳收敛到组件；
+2026-12 又把「副标题位置 / 操作区容量」两处不一致收进同一份定义。
 
-插槽内容属于**调用方作用域**，这一点很关键：标题里的 `.qd-page-title` 仍带父页面
-的 `data-v`，父页面的 scoped 规则（如紧凑模式改字号）不会因组件化而失效。
+组件的三段结构（缺省即省略，不留占位）：
+
+| 段 | 内容 | 位置 |
+|---|---|---|
+| ① 标题块 | `title` + `subtitle`，或 `#titles`（图标 / 计数 / 外层转发） | 左侧 |
+| ② 中间填充 | `#default`（搜索框、标签条、引擎状态），没有就让 ③ 贴右 | 中部 |
+| ③ 操作区 | `#actions`（组件自动包 `.qd-page-actions`），或默认插槽里自己写 | 右侧 |
+
+**副标题只能占标题块第二行**（`.qd-page-titles` 是 column）。历史上
+`.qd-page-sub-inline` 让副标题跑到标题右侧，于是「总览是两行、知识库是一行、
+剪贴板有时没有」，页头第一眼出现三种高度。该类已删除，不要再加回来；
+长说明挂 `title` 属性，不要塞进副标题。
+
+**视图切换不属于页头**：列表/日历、活动/状态这类 tab 跟的是「这份数据怎么看」，
+不是「这一页是什么」。放进页头会把 46px 的标题行变成两层工具栏，页头高度
+随「这页有没有 tab」跳动。统一走页头正下方的 `.qd-viewtabs` 独立横栏
+（通栏、同底色、下缘线收口），切换时内容区顶部基线不动：
+
+```html
+<PageHeader :title="…" :subtitle="…">…</PageHeader>
+<div class="qd-viewtabs">
+  <button class="qt-btn" :class="{ active: view === 'list' }" @click="view = 'list'">列表</button>
+  <button class="qt-btn" :class="{ active: view === 'cal' }" @click="view = 'cal'">日历</button>
+</div>
+```
+
+已落地：定时任务（列表/日历）、网站监控（活动/状态）。别再各写 `xxx-viewtabs`。
 
 ```html
 <!-- 新页面首选（纯文本） -->
 <PageHeader :title="t('xxxTitle')" :subtitle="t('xxxSubtitle')">
-  <div class="qd-page-actions">…</div>
+  <template #actions>
+    <button class="qd-btn qd-btn-primary">新建</button>
+  </template>
 </PageHeader>
 
-<!-- 带图标 / badge / 外层转发插槽 -->
+<!-- 带图标 / badge / 中间搜索框 / 更多菜单 -->
 <PageHeader>
-  <template #titles><h2 class="qd-page-title">…</h2></template>
-  <div class="qd-page-fill">…</div>
-  <div class="qd-page-actions">…</div>
+  <template #titles>
+    <h2 class="qd-page-title"><Icon :size="16" />{{ t('xxxTitle') }}</h2>
+    <span class="qd-page-sub">{{ t('xxxSubtitle') }}</span>
+  </template>
+  <div class="qd-page-fill"><QdSearchBox v-model="q" /></div>
+  <template #actions>
+    <div class="qd-action-group">
+      <button class="qd-icon-btn" title="刷新"><RefreshCw :size="14" /></button>
+      <QdMoreMenu :title="t('moreActions')">
+        <button class="qd-more-item" @click="openImport"><FolderInput :size="13" />导入</button>
+      </QdMoreMenu>
+    </div>
+    <span class="qd-action-sep"></span>
+    <button class="qd-btn qd-btn-primary">新建</button>
+  </template>
 </PageHeader>
 ```
 
@@ -280,15 +420,44 @@ grep -rn "color: var(--color-text-disabled)" frontend/src --include=*.vue --incl
 ```
 
 - 页头需要中间控件（搜索、标签）时用 `.qd-page-fill` 占位，动作区靠 `.qd-page-actions` 的 `margin-left:auto` 自己贴右。
-- **右侧动作规则**：最多 1 个主按钮（`.qd-btn-primary`，给这一页的主操作）+ 一组
-  `.qd-action-group`（次要动作，一律 ghost / 图标按钮），两者之间用 `.qd-action-sep`
-  一条 16px 短竖线分开；没有主操作的页面只放一组、不画线。46px 的页头里平铺
-  5~7 个同级按钮时，「这页要做的事」和「顺手的工具」一样重，视线没有落点。
+- **右侧动作规则：1 主 + 2 次，再多就收进 ⋯。** 最多 1 个主按钮
+  （`.qd-btn-primary`，给这一页的主操作）+ 最多 2 个次要动作（`.qd-action-group` 里的
+  ghost / 图标按钮），两者之间用 `.qd-action-sep` 一条 16px 短竖线分开；没有主操作的
+  页面只放一组、不画线。46px 的页头里平铺 5~7 个同级按钮时，「这页要做的事」和
+  「顺手的工具」一样重，视线没有落点，窗口一窄还会整排换行。
+  第 3 个及以后的低频动作一律进 `QdMoreMenu`（自带键盘导航与外部点击关闭），
+  菜单项用 `.qd-more-item`，不可逆动作用 `.danger`。
   类名刻意不带 `.qd-page-actions` 前缀：Git 顶部是 `.bar-actions` 工具栏，也用同一套。
-  已落地：Git（Push 为主按钮）、环境页（环境体检为主按钮，另 3 个工具收成图标）。
+  已落地：Git（Push 主按钮，远端/子模块/SSH 进 ⋯）、环境页（维护主按钮 + 更新总览 /
+  刷新 + ⋯）、下载器（运行时「新建下载」为主、未运行时「启动引擎」降 ghost，导入 · 选项 ·
+  停用进 ⋯）、知识库（「添加文件」为主，添加文件夹 + 重扫 / 重建 / 设置）、
+  网站监控（「新建监控」为主，回收站 / 机器人通知进 ⋯）。
+- **一屏只允许一个 `.qd-btn-primary`（硬规则）。** 「一屏」按可视区域算：页头 +
+  内容区 + 空态卡 + 常驻提示条都在同一屏里，弹窗 / 抽屉里的不算（那是独立层）。
+  实心蓝是这一屏唯一的「现在就做这个」；出现第二个，用户的视线就没有落点，
+  尤其当两个按钮还是同一个动作时（两个「启动引擎」并排，按哪个都像错的）。
+  四种高频冲突的定法：
+
+  | 冲突 | 定法 | 已落地 |
+  |---|---|---|
+  | 页头主按钮 = 空态里的主按钮（同一动作） | 页头降 `.qd-btn-ghost`，实心蓝留给空态（用户视线本来就在内容区中央） | 下载器「启动引擎」 |
+  | 页头主按钮 = 横幅里的主按钮（同一动作） | 同上，横幅保留 primary | 下载器未运行提示条 |
+  | 页头「新建 / 把表单切空白」+ 表单底部「保存」 | 页头降描边 `.qd-btn`（它只是重置，不是这一屏的任务），主按钮归底部 | 密码库 |
+  | 危险动作和普通动作并列、权重相同 | 危险动作移出操作区：能进 `⋯` 就进 `⋯`（配 `.danger`），必须常驻就用 `.qd-btn-danger`，不与主按钮同组 | 网站监控「回收站 / 机器人通知」→ `⋯` |
+
+- **同一行里的按钮必须是同一族。** 密码框右侧「显示 / 复制 / 生成密码」曾经是
+  两个 32px 方框夹一个 28px 的 `.qd-btn`（边框色、圆角、底色各一套），一眼看是三种控件。
+  现在三个都用 `.cred-tool`：同高、同描边、同底色，带文字的那个只是 `width:auto`。
+  判断标准——把它们单独截图出来，应该像同一个组件库出的东西。
+
+- **一条免检例外**：紧贴输入框的「发送 / 提交」按钮（如知识库问答的发送）算输入区的
+  一部分，与页头动作不构成并列，两者可以同时是实心蓝。它跟输入框是一个整体控件，
+  拆掉实心反而认不出哪个是提交。
+
 - **主按钮必须是"这一页要做的事"，不是"顺手工具"**：新建、安装、保存、推送这类才配实心蓝；
   在线市场、检查更新、刷新、导出这类一律 `.qd-btn-ghost` 或 `.qd-icon-btn`，否则一排同款描边按钮
   谁也看不出先点哪个。已落地：插件页（「安装插件」实心蓝，市场 / 检查更新 / 刷新归 ghost 组）。
+
 - **任何页面不许再写 `xxx-header`。** 存量 5 种写法（10/14/16/20px 内边距、14/15/18px 标题、有无分隔线）已全部迁移；新增一律用上面两个类。
 
 ### 3.2 按钮（四种尺寸，四种语气）
@@ -389,16 +558,21 @@ grep -rn "color: var(--color-text-disabled)" frontend/src --include=*.vue --incl
 ```html
 <template>
   <div class="qd-page">
-    <PageHeader :title="t('xxxTitle')">
-      <div class="qd-page-actions">…</div>
+    <PageHeader :title="t('xxxTitle')" :subtitle="t('xxxSubtitle')">
+      <template #actions>
+        <button class="qd-btn qd-btn-primary">新建</button>
+      </template>
     </PageHeader>
-    <div class="qd-page-body"><!-- 可滚动内容，padding 16 --></div>
+    <div class="qd-page-body"><!-- 可滚动内容，左右 --page-gutter（24） --></div>
   </div>
 </template>
 ```
 
 - 页容器**不要加 padding**：页头必须通栏，内边距由 `.qd-page-body` / 内容块自己承担。
   历史上监控、定时任务、待办、插件把 padding 加在页容器上，页头缩在里面，与其它页错位 20px。
+  网盘页仍是个例外（`.netdisk-page` 带 padding + 给页头负 margin 抵消），加新页不要照抄这套。
+- 三栏页用 `padding: 0 var(--page-gutter-tight) var(--page-gutter-tight)`，页头同时加
+  `class="is-tight"`，两处同档（详见 §2.2.1）。
 - 列表类页面：`.qd-toolbar`（筛选条）+ 滚动区，滚动区自己 `flex:1; min-height:0`。
 - 滚动容器必须是 flex 子项且 `min-height: 0`，否则内容一多整页被裁、滚不动。
 
@@ -462,6 +636,8 @@ grep -rn "color: var(--color-text-disabled)" frontend/src --include=*.vue --incl
 | 在 `html.qd-backdrop` 里把 `bg-primary/secondary/tertiary` 改成 rgba | 494 处控件底色一起透壁纸；多栏页左栏再叠一层后左右透过率差一倍 | 窗口铺底改用 `--color-window-bg*`，组件层保持实色，见 §2.1 |
 | 给设置面板（`inset:0` 全屏覆盖层）留半透明 | 除了壁纸，还会隐约透出被它盖住的主窗口卡片轮廓，像两层界面叠在一起 | 保持实色 `--color-settings-bg`（默认就是实色） |
 | 卡片写 `1px solid var(--color-border)` | 深色主题下每张卡片一圈亮边 | `var(--card-border-color)` |
+| 分栏面板用 `bg-primary` 当底色 | 与页底同色，只剩一条 1px 线，左栏读成「页面的空白部分」 | `bg-secondary`，见 §2.1.1 |
+| 卡片里再套卡片 | 没有更高一档亮度可用，套了只能靠加描边，等于回到三层装饰 | 面板里放卡片、页底上放卡片，不叠（§2.1.1） |
 | 半像素字号（10.5 / 11.5 / 12.5） | 100% 缩放下不可辨，只让字号阶梯失去参照 | 落到最近的一档，见 §2.3 |
 | 组件里给 `input[type=checkbox]` 写尺寸或 `accent-color` | 12/13/15/16px 五个尺寸并存，系统绘制在深色下是发白方块 | 全局只有 `style.css` 那一份；换色改 `--qd-check-color` |
 | 中文标题写 `letter-spacing: -0.01em` 或 `uppercase` | 中文负字距把笔画挤在一起；大写对中文无效，只剩"字距被拉开" | 层级靠字号与字重表达，字距留空 |

@@ -997,9 +997,9 @@ watch(() => props.visible, (v) => {
   color: var(--color-warning-ink);
 }
 .ai-ext-tool-desc {
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.5;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   word-break: break-word;
   display: -webkit-box;
   -webkit-line-clamp: 2;

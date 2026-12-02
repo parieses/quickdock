@@ -9,7 +9,7 @@ package aitools
 // 设计上的三条底线：
 //  1. **关闭 QuickDock 会终止任务**。它是随宿主活的临时进程，不是守护进程。
 //     这一点必须写在工具描述和结果里——不写，用户一定以为关掉窗口它还在跑。
-//  2. 输出进文件不进库（<dataDir>/ai_jobs/<id>.log）：一条构建的输出可以几十 MB。
+//  2. 输出进文件不进库（<dataDir>/ai/jobs/<id>.log）：一条构建的输出可以几十 MB。
 //  3. 进程独立成组，退出/超时都整组杀：`npm run dev` 退出后留下的 node
 //     会一直占着端口，而那是最难排查的一类故障。
 
@@ -35,7 +35,6 @@ import (
 )
 
 const (
-	aiJobDirName = "ai_jobs"
 	// 单次 job_output 最多回多少字节：模型看的是「跑到哪一步了」，
 	// 不是把整份构建日志读进上下文——一份几十 MB 的日志会直接把窗口打满。
 	aiJobOutputMax = 16 << 10
@@ -67,7 +66,7 @@ var (
 
 // jobDir 后台任务日志目录（不存在则创建）。
 func jobDir() string {
-	dir := filepath.Join(platform.DefaultDataDir(), aiJobDirName)
+	dir := platform.AIJobDir()
 	_ = os.MkdirAll(dir, 0o755)
 	return dir
 }
@@ -79,7 +78,7 @@ func jobLogPath(id string) string {
 
 // isUnderDir 判断 p 是否真的位于 dir 之内。
 //
-// 为什么不能只用 strings.HasPrefix：这样 ai_jobs_bak\x.log 也会命中 ai_jobs，
+// 为什么不能只用 strings.HasPrefix：这样 ai/jobs_bak\x.log 也会命中 ai/jobs，
 // 清理过期任务时会把隔壁目录的文件一起删掉。比较必须在目录分隔符边界上做。
 func isUnderDir(p, dir string) bool {
 	cp, cd := filepath.Clean(p), filepath.Clean(dir)
@@ -172,9 +171,11 @@ func startBackgroundCommand(ctx context.Context, d Deps, command, dir string) (m
 		"command":    command,
 		"logPath":    logPath,
 		"background": true,
-		"note": "任务已在后台启动并立刻返回。**接着干别的事**：它结束时会有通知送到你这里，" +
-			"不要 sleep 或反复 job_status 轮询（每查一次都是一次完整的模型往返）；" +
+		"note": "任务已在后台启动并立刻返回。不要 sleep 或反复 job_status 轮询（每查一次都是一次完整的模型往返）；" +
 			"用户问起进度时用 job_output 看最新输出。" +
+			"结束通知只在**本轮对话还在跑**时递进来：本轮一旦收尾，不会有自动续跑——" +
+			"结果要等用户下一次发言才随消息递给你。若你的后续工作押在任务结果上，" +
+			"必须在本轮回复里明确告诉用户「任务结束后发一句『继续』」，不要承诺『跑完我会汇报』——你做不到。" +
 			"**关闭 QuickDock 会终止这个任务**——它不是守护进程，随宿主一起结束。" +
 			"需要一条不会随应用退出的长期服务时，请让用户用系统服务 / 计划任务自己配。",
 	}
@@ -635,7 +636,7 @@ func PurgeOldJobs(database *db.Database) {
 	for _, p := range paths {
 		// 只删自己目录下的文件：库里的路径是当初自己写的，但硬盘上的东西
 		// 不归我们保证（用户可能把数据目录指到别处、或手动改过库）。
-		// 比较必须带上一层分隔符：光用 HasPrefix，ai_jobs_bak/… 也会命中 ai_jobs。
+		// 比较必须带上一层分隔符：光用 HasPrefix，ai/jobs_bak/… 也会命中 ai/jobs。
 		if isUnderDir(p, jobDir()) {
 			_ = os.Remove(p)
 		}

@@ -47,6 +47,14 @@ defineEmits<{ (e: 'click'): void }>()
 .ai-bit-send:not(:disabled):hover { transform: scale(1.06); }
 .ai-bit-send:not(:disabled):active { transform: scale(0.94); }
 .ai-bit-send:disabled { background: var(--color-bg-active); color: var(--color-text-disabled); cursor: default; }
-.ai-bit-send.is-stop { background: var(--color-danger); color: var(--color-danger-text); }
+/* 停止是「中止」，语义与发送相反，所以除了配色还要在形状上分开：
+   两个都做成 32px 正圆时，一旦主题 accent 偏暖（橙红），一眼几乎分不出
+   哪个是发送、哪个会中断长任务。停止键改圆角方形（10px），颜色仍走
+   danger，形状本身就能说明「按下去就结束」。 */
+.ai-bit-send.is-stop {
+  border-radius: 10px;
+  background: var(--color-danger);
+  color: var(--color-danger-text);
+}
 .ai-bit-send.is-stop:hover { background: var(--color-danger-hover); }
 </style>

@@ -106,9 +106,9 @@ const { t } = useI18n()
 
 .ai-digest-gen:disabled { color: var(--color-text-disabled); border-color: var(--color-border); cursor: default; }
 
-.ai-digest-hint { margin: var(--space-3) 0 var(--space-2); font-size: var(--text-xs); color: var(--color-text-muted); line-height: 1.4; }
+.ai-digest-hint { margin: var(--space-3) 0 var(--space-2); font-size: var(--text-caption); color: var(--color-text-caption); line-height: 1.4; }
 
-.ai-digest-sub { padding: var(--space-4) 10px var(--space-2); font-size: var(--text-xs); color: var(--color-text-muted); }
+.ai-digest-sub { padding: var(--space-4) 10px var(--space-2); font-size: var(--text-caption); color: var(--color-text-caption); }
 
 .ai-digest-list { overflow-y: auto; padding: 0 var(--space-3) var(--space-4); }
 

@@ -237,7 +237,7 @@ function close() {
   display: flex; align-items: center; justify-content: space-between;
   width: 100%;
 }
-.dlg-retention { font-size: var(--text-xs); color: var(--color-text-muted); }
+.dlg-retention { font-size: var(--text-caption); color: var(--color-text-caption); }
 /* 工具条与头部之间留白；导出按钮靠右 */
 .dlg-tools { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); }
 .dlg-export { margin-left: auto; }

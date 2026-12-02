@@ -7,7 +7,7 @@
 import type { Component } from 'vue'
 import {
   Bell, Bot, Braces, Bug, Camera, Clock, FilePlus, FileSearch, FileText, FolderTree, GitBranch, Globe, HelpCircle,
-  LayoutList, Link as LinkIcon, ListChecks, MousePointerClick, Network, PackagePlus, PenLine, Play, Plus, Search, Square,
+  LayoutList, Link as LinkIcon, ListChecks, MousePointerClick, Network, PackagePlus, PenLine, Play, Plus, Search, Sparkles, Square,
   StickyNote, Terminal, Wrench,
 } from '@lucide/vue'
 import type { AIArtifact, AIMessage, AIRuleFile, AISource, AIToolCall } from '../types/ai'
@@ -293,6 +293,55 @@ const TOOL_VERB: Record<string, string> = {
 export function toolVerb(name: string, t: (key: string) => string): string {
   const k = TOOL_VERB[name]
   return k ? t(k) : t('aiToolVerbCall')
+}
+
+// —— 技能：把「读 SKILL.md」显示成「使用技能 <名字>」 ——
+//
+// 模型打开技能的那一步，工具上确实是 file_read，但对用户来说它的含义是
+// 「这次回答动用了哪个技能」。按原样渲染就是一行
+// 「读取 \...\.quickdock\ai\skills\visualization\SKILL.md」——路径占满摘要行、
+// 还让人以为它在翻本地文件。识别出来以后动词、图标、目标三处一起换掉。
+//
+// 只认 skills/<名字>/SKILL.md 这个形状：技能安装位置由宿主固定（见
+// services/ai/skills.go 的 skillsRoot），别的 SKILL.md 不是本机技能。
+// 分隔符先统一成 `/` 再匹配：库里存的可能是 JSON 转义后的双反斜杠、正斜杠，
+// 或者模型手写的单反斜杠（那会让 JSON.parse 整段失败），三种都得认。
+// 结尾不能锚 `$`：JSON.parse 失败时是在参数原文上匹配的，后面还跟着 `"}`。
+const SKILL_FILE_RE = /(?:^|\/)skills\/([^/"\s]+)\/SKILL\.md\b/i
+
+/** skillOfCall 这次调用是不是「打开某个技能」；是则返回技能名，否则空串。 */
+export function skillOfCall(tc: AIToolCall): string {
+  if (tc.name !== 'file_read') return ''
+  const raw = (tc.args || '').trim()
+  if (!raw) return ''
+  // 优先按 JSON 取 path；模型把 Windows 路径写成单反斜杠时（`\p` 是非法转义）
+  // JSON.parse 会整段失败，这时直接在原文上匹配——两种写法统一分隔符后都能认。
+  let path = ''
+  try {
+    const obj = JSON.parse(raw) as Record<string, unknown>
+    if (typeof obj.path === 'string') path = obj.path
+  } catch {
+    path = ''
+  }
+  const m = SKILL_FILE_RE.exec((path || raw).replace(/[\\/]+/g, '/'))
+  return m ? m[1] : ''
+}
+
+/** callIcon 工具卡图标：技能用 Sparkles（与输入框里的技能胶囊同一个符号）。 */
+export function callIcon(tc: AIToolCall): Component {
+  return skillOfCall(tc) ? Sparkles : toolIcon(tc.name)
+}
+
+/** callVerb 工具卡动词：技能说「使用技能」，其余走工具名映射。 */
+export function callVerb(tc: AIToolCall, t: (key: string) => string): string {
+  if (skillOfCall(tc)) return t('aiToolVerbSkill')
+  return toolVerb(tc.name, t)
+}
+
+/** callTarget 工具卡目标：技能的「目标」就是技能名，不再显示 SKILL.md 路径。 */
+export function callTarget(tc: AIToolCall): string {
+  const sk = skillOfCall(tc)
+  return sk || toolTarget(tc)
 }
 
 // 子 agent 角色的职能说明：成员行只显示角色名（Explore/Code），用户看不出

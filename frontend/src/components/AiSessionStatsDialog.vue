@@ -287,7 +287,7 @@ onBeforeUnmount(() => window.document.removeEventListener('keydown', onKeydown, 
   border-bottom: 1px solid var(--color-border-light);
 }
 .sstat-hero strong { font-size: var(--text-xl); color: var(--color-text-primary); font-variant-numeric: tabular-nums; }
-.sstat-hero span { font-size: var(--text-xs); color: var(--color-text-muted); }
+.sstat-hero span { font-size: var(--text-caption); color: var(--color-text-caption); }
 .sstat-rows { margin: 0; padding: 0; }
 .sstat-row {
   display: flex;
@@ -316,8 +316,8 @@ onBeforeUnmount(() => window.document.removeEventListener('keydown', onKeydown, 
 /* 多模型明细：会话中途换模型时列全部，模型名可折行、数值右对齐。 */
 .sstat-models { margin-top: var(--space-3); }
 .sstat-models-title {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   padding-bottom: var(--space-1);
 }
 .sstat-model-row {
@@ -344,8 +344,8 @@ onBeforeUnmount(() => window.document.removeEventListener('keydown', onKeydown, 
 .sstat-model-num em { font-style: normal; color: var(--color-text-muted); }
 .sstat-note {
   margin: var(--space-3) 0 0;
-  font-size: var(--text-2xs);
+  font-size: var(--text-caption);
   line-height: 1.6;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 </style>

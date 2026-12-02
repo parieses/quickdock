@@ -419,5 +419,5 @@ watch(() => props.visible, (v) => {
 .nt-send-row-channel { color: var(--color-text-primary); }
 .nt-send-row-flag.ok { color: var(--color-success-ink); }
 .nt-send-row-flag.fail { color: var(--color-danger-ink); }
-.nt-send-row-error { color: var(--color-text-muted); font-size: var(--text-xs); word-break: break-all; }
+.nt-send-row-error { color: var(--color-text-caption); font-size: var(--text-caption); word-break: break-all; }
 </style>

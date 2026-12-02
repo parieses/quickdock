@@ -249,7 +249,7 @@ const footerItems = computed(() => {
       desc: crashHint || t('logsDesc'), alert: crashHint,
       badge: badge?.count ?? 0, badgeTone: badge?.tone ?? 'danger' },
     { key: 'about', label: t('appName'), icon: Info, desc: t('aboutDesc'),
-      alert: '', badge: 0, badgeTone: 'info' },
+      alert: '', badge: 0, badgeTone: 'count' },
   ]
   if (!qLC) return all
   return all.filter((m) => menuMatches(m, qLC))
@@ -1936,7 +1936,12 @@ async function toggleAutoStart() {
 }
 .menu-badge.tone-danger { background: var(--color-danger); }
 .menu-badge.tone-warning { background: var(--color-warning); }
-.menu-badge.tone-info { background: var(--color-accent); }
+/* 计数档与侧栏 .nav-badge.tone-count 同一套配方（语义表见 ui.md §2.5） */
+.menu-badge.tone-count {
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-secondary);
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
 
 /* 导出范围选择：两列网格排导航项，21 项一屏能扫完，不必滚很多屏。 */
 .export-scope-whole {
@@ -1977,7 +1982,7 @@ async function toggleAutoStart() {
 .scale-row + .scale-hint { margin: 4px 0 0 116px; }
 .scale-row + .scale-hint + .scale-row { margin-top: var(--space-5); }
 .scale-hint {
-  font-size: var(--text-xs); line-height: 1.5; color: var(--color-text-muted);
+  font-size: var(--text-caption); line-height: 1.5; color: var(--color-text-caption);
 }
 /* 六档百分比收紧到截图那种一排紧凑刻度的密度 */
 .scale-tabs :deep(.qd-tab) { padding: 0 var(--space-3); }

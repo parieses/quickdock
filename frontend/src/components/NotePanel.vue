@@ -240,7 +240,7 @@ function selSaveAs(e: MouseEvent) {
   background: var(--color-accent); color: var(--color-accent-text); border: none;
 }
 .note-ask:disabled { background: var(--color-bg-tertiary); color: var(--color-text-disabled);  cursor: not-allowed; }
-.note-status { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); color: var(--color-text-muted); }
+.note-status { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-caption); color: var(--color-text-caption); }
 .note-status.saved { color: var(--color-success-ink); }
 .note-status.error { color: var(--color-danger-ink); }
 .spin { animation: note-spin 1s linear infinite; }

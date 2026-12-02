@@ -17,6 +17,20 @@
   --space-10: 40px;
   --space-11: 48px;
 
+  /* 页面留白两档（只这两档，不许再写裸 16/20px）：
+       --page-gutter        普通一级页：标题、卡片、表格的左缘都从这条线开始（24）
+       --page-gutter-tight  三栏/面板密集页（Git/环境/笔记/凭据/文件搜索…）：12
+     存量里 16（qd-page-body）、20（todo-body）、0（三栏贴边）三套并存，
+     切页时内容左缘会横跳 8~24px。两档的判据是「这页有没有常驻侧栏」——
+     有侧栏的页内容已经被切碎，外层再留 24 会把中间栏压到 400px 以下。 */
+  --page-gutter: var(--space-8);
+  --page-gutter-tight: var(--space-5);
+
+  /* 卡片内边距两档：内容卡 16，密集列表卡 12（一行一项，密度优先）。
+     两者只差在「一屏要看多少条」，与卡片层级无关，故不叫 --card-pad-*。 */
+  --card-pad: var(--space-6);
+  --card-pad-tight: var(--space-5);
+
   /* 圆角阶梯：4/6/8/12 四档。控件 6、卡片 8、浮层 12。
      卡片 8 与插件影子令牌 --radius-md 同值（插件 iframe 拿不到宿主变量，
      自带一份副本，见 plugins/shared/common.css 与插件仓库的 qd-theme.css）；
@@ -97,6 +111,11 @@
   --font-scale: 1;
   --text-2xs: calc(10px * var(--font-scale));
   --text-xs: calc(11px * var(--font-scale));
+  /* 说明性小字（卡片描述、空态提示、表头、元信息）—— 低于正文的**唯一**一档。
+     与 --text-sm 同为 12px 但语义不同：--text-sm 是控件文字（按钮 / 输入框），
+     caption 是「读的但不是主体」的说明文字，两者不要互相顶替。
+     规则见下面 --color-text-caption：弱化只能用一种手段。 */
+  --text-caption: calc(12px * var(--font-scale));
   --text-sm: calc(12px * var(--font-scale));
   --text-md: calc(13px * var(--font-scale));
   --text-base: calc(14px * var(--font-scale));
@@ -191,6 +210,13 @@
   --color-text-secondary: #bfc9d6;
   --color-text-muted: #a5b0c1;
   --color-text-disabled: #8b95a4;
+  /* 说明性小字专用色：**只降字号、不再降色**（= secondary）。
+     以前各页写 font-size:11px + color:muted，两重弱化叠加后笔画糊成一片：
+     11px 的汉字在小字号下本来就更细，再乘一个更暗的色，等于同一段话被压两次。
+     现在只有一种手段——小字走 caption 字号（12px）+ 这一档颜色；
+     需要更强的存在感就升回 --color-text-secondary，需要更弱就说明它其实该删。
+     引用 secondary 而不是写死色值：浅色主题覆盖 --color-text-secondary 时会自动跟随。 */
+  --color-text-caption: var(--color-text-secondary);
   --color-border: #232936;
   --color-border-light: #313948;
   /* hairline：1px 内高光/极细分隔。深色下"白 4%"能勾出边缘又不显线 */
@@ -374,9 +400,13 @@
   --color-toast-success-text: #6ee7b7;
   --color-toast-success-border: #1a5c1a;
   --color-star: #f59e0b;
-  /* 定时任务类型图标分类色：类别身份色，深浅主题保持一致（类图表系列色）。
-     app/url 用 --color-accent、dir 用 --color-warning，不另立 token；
-     AI 任务单独一支青色，和命令紫 / Webhook 玫红区分得开。 */
+  /* 定时任务类型图标分类色：类别身份色（类图表系列色），**不复用状态色 token**。
+     蓝=应用/网页（借 accent）、紫=命令/脚本、玫红=Webhook、青=AI、琥珀=目录。
+     目录是唯一借了琥珀色相的类别（其余色相已被命令紫/HTTP 玫红/AI 青占满），
+     所以值暂时与 --color-warning 相同，但走独立 token：以后调 warning 不会连带
+     改掉类型色。规则见 docs/conventions/ui.md §2.5 —— 类别色只出现在
+     「带文字的徽标 + 图标块」上，状态色只出现在点/角标上，靠形状区分。 */
+  --color-cat-dir: #f59e0b;
   --color-cat-command: #9b6dff;
   --color-cat-http: #e0556b;
   --color-cat-ai: #22d3ee;
@@ -542,6 +572,7 @@
   --color-star: #f59e0b;
   /* 定时任务类型分类色：深色档用高饱和身份色；浅色档压深一档保证浅底上 4.5:1，
      且仍用于 SchedulePage 的类型图标/标签文字（不只是色块） */
+  --color-cat-dir: #b45309;
   --color-cat-command: #7c4de0;
   --color-cat-http: #c22e46;
   --color-cat-ai: #0e7190;
@@ -949,6 +980,13 @@ input[type='radio']:disabled { cursor: not-allowed; opacity: var(--opacity-disab
 .text-disabled { color: var(--color-text-disabled); }
 .text-accent { color: var(--color-accent-ink); }
 .text-danger { color: var(--color-danger-ink); }
+/* 说明性小字：卡片描述、空态提示、表头、元信息（时间 / 计数 / 路径）。
+   新增这类文字**一律用它**，不要各页手写 font-size + color 组合。 */
+.qd-caption {
+  font-size: var(--text-caption);
+  line-height: 1.6;
+  color: var(--color-text-caption);
+}
 
 /* ==================== 选中文本 ==================== */
 /* 选中文本：整块实心强调色在密集界面里像"贴了张便签"，半透明底 + 原文字色
@@ -1045,8 +1083,8 @@ svg[stroke='currentColor'] { stroke-width: 1.75; }
 .version-item.active { background: var(--color-accent); color: var(--color-accent-text); }
 .version-list-note {
   padding: var(--space-3) var(--space-5);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   text-align: center;
   border-top: 1px solid var(--color-border);
 }

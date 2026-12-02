@@ -46,7 +46,7 @@ const props = defineProps<{
   mentionIdx: number
   hasKey: boolean
   newTaskSpace: string
-  /** 普通任务选定的工作目录（空 = 由后端自动分配 ai_tasks/<id>） */
+  /** 普通任务选定的工作目录（空 = 由后端自动分配 ai/tasks/<id>） */
   newTaskDir: string
   spaces: AISpace[]
   /** 「新建空间」的哨兵值；选中它时父组件会立刻弹目录选择器 */
@@ -765,8 +765,8 @@ onBeforeUnmount(() => {
 }
 
 .ai-hero-tips-label {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   flex-shrink: 0;
 }
 

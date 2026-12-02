@@ -248,7 +248,7 @@ onBeforeUnmount(() => {
 .qd-chart__state {
   position: absolute; inset: 0; z-index: 1;
   display: flex; align-items: center; justify-content: center;
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   background: var(--color-bg-secondary);
   border-radius: var(--radius-md);
 }

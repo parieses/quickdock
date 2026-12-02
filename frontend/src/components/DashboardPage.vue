@@ -2086,9 +2086,18 @@ onUnmounted(() => {
                 <span class="db-weather-off">{{ t('daybarWeatherOff') }}</span>
                 <button class="db-text-btn" @click="openWeatherSettings(true)">{{ t('daybarWeatherEnable') }}</button>
               </template>
+              <!-- 只在没配城市时出现。以前这里是个光秃秃的「城市」文字，
+                   看着像一个标签、旁边又没有箭头，用户不知道点了会开设置。
+                   现在写明动作 + 带箭头，点击目标一眼可见。 -->
               <template v-else-if="!weatherCfg.city">
                 <span class="db-weather-off">{{ t('daybarNoCity') }}</span>
-                <button class="db-text-btn" @click="showDaySettings = true">{{ t('daybarCity') }}</button>
+                <button
+                  class="db-text-btn db-text-btn-arrow"
+                  :title="t('daybarSettingsTitle')"
+                  @click="showDaySettings = true"
+                >
+                  {{ t('daybarSetCity') }}<ChevronDown :size="11" />
+                </button>
               </template>
               <template v-else-if="!weather && weatherBusy">
                 <span class="db-weather-off">{{ t('daybarWeatherLoading') }}</span>
@@ -2932,8 +2941,8 @@ onUnmounted(() => {
 }
 .band-head-dot.alert { background: var(--color-danger); }
 .band-head-title { font-size: var(--text-sm); font-weight: 600; color: var(--color-text-secondary); }
-.band-head-hint { font-size: var(--text-2xs); color: var(--color-text-muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.band-head-meta { margin-left: auto; flex-shrink: 0; font-size: var(--text-2xs); color: var(--color-text-muted); white-space: nowrap; }
+.band-head-hint { font-size: var(--text-caption); color: var(--color-text-caption); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.band-head-meta { margin-left: auto; flex-shrink: 0; font-size: var(--text-caption); color: var(--color-text-caption); white-space: nowrap; }
 .band-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .band-grid > * + * { border-left: 1px solid var(--color-border); }
 
@@ -2952,7 +2961,7 @@ onUnmounted(() => {
 .readout.static:hover { background: none; }
 .r-label {
   display: flex; align-items: center; gap: 5px;
-  font-size: var(--text-xs); color: var(--color-text-muted); white-space: nowrap;
+  font-size: var(--text-caption); color: var(--color-text-caption); white-space: nowrap;
 }
 /* 大号读数：mono 保证四位数字不跳宽，字距收一点让它更像"仪表读数"而不是代码 */
 .r-num {
@@ -2961,7 +2970,7 @@ onUnmounted(() => {
   line-height: 1.2; color: var(--color-text-primary);
 }
 .r-foot {
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .r-foot.danger { color: var(--color-danger-ink); }
@@ -2994,17 +3003,17 @@ onUnmounted(() => {
   border-radius: var(--radius-sm); cursor: pointer;
 }
 .next-item:hover { border-color: var(--color-accent); }
-.next-time { font-size: var(--text-2xs); color: var(--color-text-muted); }
+.next-time { font-size: var(--text-caption); color: var(--color-text-caption); }
 /* 主次两级：任务名粗一档、副标签降到 muted。原来两者都是 secondary，
    全局提亮之后几乎同级，一行里读不出哪个是主角。 */
 .next-label { font-size: var(--text-sm); font-weight: 600; color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.next-sub { font-size: var(--text-2xs); color: var(--color-text-muted); }
+.next-sub { font-size: var(--text-caption); color: var(--color-text-caption); }
 .activity-strip {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
   margin-top: var(--space-3); padding-top: var(--space-3);
   border-top: 1px solid var(--color-border-light);
 }
-.activity-label { font-size: var(--text-xs); color: var(--color-text-muted); }
+.activity-label { font-size: var(--text-caption); color: var(--color-text-caption); }
 .activity-pill {
   font-size: var(--text-xs); color: var(--color-text-secondary);
   padding: 2px var(--space-2); border-radius: var(--radius-sm);
@@ -3019,7 +3028,7 @@ onUnmounted(() => {
   padding: var(--space-4) var(--space-5);
 }
 .dcs-head { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-3); }
-.dcs-hint { color: var(--color-text-muted); font-size: var(--text-xs); }
+.dcs-hint { color: var(--color-text-caption); font-size: var(--text-caption); }
 .dcs-head .qc-link { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-1); }
 .dcs-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--space-2); }
 .dcs-row {
@@ -3054,7 +3063,7 @@ onUnmounted(() => {
 }
 .card-head {
   display: flex; align-items: center; gap: var(--space-3);
-  padding: var(--space-4) var(--space-6);
+  padding: var(--space-4) var(--card-pad);
 }
 .t-ic { color: var(--color-text-muted); flex-shrink: 0; }
 .card-title { font-size: var(--text-sm); font-weight: 600; color: var(--color-text-primary); }
@@ -3067,7 +3076,7 @@ onUnmounted(() => {
 .card-link {
   display: inline-flex; align-items: center; gap: 1px; margin-left: auto;
   background: none; border: 0; padding: 0; cursor: pointer;
-  font: inherit; font-size: var(--text-xs); color: var(--color-text-muted);
+  font: inherit; font-size: var(--text-caption); color: var(--color-text-caption);
   /* 满屏「全部 ›」是噪音：静止时压到半透明，鼠标进卡才回到正常亮度。
      不是 display:none——键盘 Tab 仍能聚焦，悬停也有 0.15s 过渡不至于突然冒出。 */
   opacity: 0.55;
@@ -3094,7 +3103,7 @@ onUnmounted(() => {
   display: flex; align-items: baseline; gap: var(--space-3);
   margin-bottom: var(--space-3);
 }
-.ribbon-label { font-size: var(--text-xs); color: var(--color-text-muted); }
+.ribbon-label { font-size: var(--text-caption); color: var(--color-text-caption); }
 .ribbon-pct {
   margin-left: auto; font-size: var(--text-md); font-weight: 600;
   font-variant-numeric: tabular-nums; color: var(--color-success-ink);
@@ -3207,7 +3216,7 @@ onUnmounted(() => {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .qc-sub {
-  font-size: var(--text-2xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .qc-dot { width: 6px; height: 6px; border-radius: var(--radius-full); flex-shrink: 0; }
@@ -3261,7 +3270,7 @@ onUnmounted(() => {
 .qc-acct-empty {
   margin: 0; padding: 9px 10px;
   border: 1px dashed var(--color-border); border-radius: var(--radius-sm);
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .qc-acct-form-head {
   display: flex; align-items: baseline; gap: var(--space-3);
@@ -3270,7 +3279,7 @@ onUnmounted(() => {
 }
 .qc-acct-form-target {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: var(--text-2xs); font-weight: 400; color: var(--color-text-muted);
+  font-size: var(--text-caption); font-weight: 400; color: var(--color-text-caption);
 }
 /* 邮箱浮层比日期面板高，视口一矮内容就要滚；「测试连接 / 保存」是唯一出口，
    滚到看不见等于加不了邮箱。改成三段式：标题与操作栏固定，只有中间滚。
@@ -3307,13 +3316,13 @@ onUnmounted(() => {
   padding-right: var(--space-5); border-right: 1px solid var(--color-border);
 }
 .ai-stat { display: flex; flex-direction: column; gap: 1px; min-width: 84px; }
-.ai-label { font-size: var(--text-2xs); color: var(--color-text-muted); }
+.ai-label { font-size: var(--text-caption); color: var(--color-text-caption); }
 .ai-num {
   font-family: var(--font-mono); font-variant-numeric: tabular-nums;
   font-size: var(--text-2xl); font-weight: 600;  line-height: 1.25;
   color: var(--color-text-primary);
 }
-.ai-sub { font-size: var(--text-2xs); color: var(--color-text-muted); white-space: nowrap; }
+.ai-sub { font-size: var(--text-caption); color: var(--color-text-caption); white-space: nowrap; }
 .ai-chart { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-3); }
 /* 柱条基线：重写前由 .ai-bars 自己画，换成图形库后图表组件只管画布，
    基线留在外层，免得和图表内部的圆角/overflow 样式打架。 */
@@ -3405,7 +3414,7 @@ onUnmounted(() => {
   font-size: var(--text-sm); font-weight: 500; color: var(--color-text-primary);
 }
 .tile-type {
-  flex-shrink: 0; font-size: var(--text-2xs); color: var(--color-text-muted);
+  flex-shrink: 0; font-size: var(--text-caption); color: var(--color-text-caption);
   padding: 1px var(--space-2);
 }
 
@@ -3432,7 +3441,7 @@ onUnmounted(() => {
 }
 .row-target {
   max-width: 46%; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted);
+  font-family: var(--font-mono); font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .mono { font-family: var(--font-mono); }
 
@@ -3457,8 +3466,8 @@ onUnmounted(() => {
 .pri { width: 0; height: 0; flex-shrink: 0; border-left: 3px solid transparent; border-right: 3px solid transparent; border-bottom: 5px solid var(--color-danger); }
 
 .due {
-  flex-shrink: 0; font-size: var(--text-2xs); line-height: 1.6; padding: 0 5px;
-  border-radius: var(--radius-xs); color: var(--color-text-muted); background: var(--color-bg-tertiary);
+  flex-shrink: 0; font-size: var(--text-caption); line-height: 1.6; padding: 0 5px;
+  border-radius: var(--radius-xs); color: var(--color-text-caption); background: var(--color-bg-tertiary);
 }
 .due.warn { color: var(--color-danger-ink); background: var(--color-danger-bg); }
 
@@ -3533,11 +3542,11 @@ onUnmounted(() => {
 }
 .db-note {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .db-body {
   display: flex; align-items: center; gap: var(--space-6);
-  min-height: 68px; padding: var(--space-4) var(--space-6);
+  min-height: 68px; padding: var(--space-4) var(--card-pad);
 }
 .db-date { display: flex; align-items: center; gap: var(--space-4); flex-shrink: 0; }
 .db-day {
@@ -3547,7 +3556,7 @@ onUnmounted(() => {
 }
 .db-date-meta { display: flex; flex-direction: column; gap: var(--space-1); }
 .db-ym { font-size: var(--text-sm); color: var(--color-text-secondary); white-space: nowrap; }
-.db-week { font-size: var(--text-xs); color: var(--color-text-muted); white-space: nowrap; }
+.db-week { font-size: var(--text-caption); color: var(--color-text-caption); white-space: nowrap; }
 
 .db-lunar {
   display: flex; flex-direction: column; gap: 5px; flex: 1 1 auto; min-width: 0;
@@ -3561,9 +3570,9 @@ onUnmounted(() => {
 .db-title { font-weight: 600; }
 .db-lunar-sub { display: flex; gap: var(--space-3); flex-wrap: wrap; }
 .db-zodiac, .db-term, .db-festival {
-  font-size: var(--text-xs); line-height: 1.6; padding: 0 var(--space-3);
+  font-size: var(--text-caption); line-height: 1.6; padding: 0 var(--space-3);
   border-radius: var(--radius-full);
-  color: var(--color-text-muted); background: var(--color-bg-tertiary);
+  color: var(--color-text-caption); background: var(--color-bg-tertiary);
 }
 .db-festival { color: var(--color-accent-ink); background: var(--color-accent-bg); }
 
@@ -3595,7 +3604,7 @@ onUnmounted(() => {
   transition: transform var(--transition-fast);
 }
 .yj-chev.open { transform: rotate(180deg); }
-.yj-empty { font-size: var(--text-xs); color: var(--color-text-muted); }
+.yj-empty { font-size: var(--text-caption); color: var(--color-text-caption); }
 
 .db-yiji-detail {
   display: flex; flex-direction: column; gap: var(--space-2);
@@ -3610,12 +3619,12 @@ onUnmounted(() => {
 .yj-facts {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1) var(--space-4);
   padding-top: 5px; border-top: 1px solid var(--color-border);
-  font-size: var(--text-2xs); line-height: 1.7; color: var(--color-text-muted);
+  font-size: var(--text-caption); line-height: 1.7; color: var(--color-text-caption);
 }
 .yj-facts > span { min-width: 0; }
 .yj-facts b { margin-right: var(--space-2); font-weight: 500; color: var(--color-text-muted); }
-.yj-disclaimer { font-size: var(--text-2xs); color: var(--color-text-muted); }
-.db-pref-hint { font-size: var(--text-2xs); line-height: 1.5; color: var(--color-text-muted); }
+.yj-disclaimer { font-size: var(--text-caption); color: var(--color-text-caption); }
+.db-pref-hint { font-size: var(--text-caption); line-height: 1.5; color: var(--color-text-caption); }
 /* 当前生效的数据源：单独一行，不然会和上面的说明挤成一条长句 */
 .db-src-now { display: block; margin-top: var(--space-1); color: var(--color-text-secondary); }
 /* 需要 key 的源：输入区与上面的下拉拉开一点，否则会被读成同一组控件 */
@@ -3655,12 +3664,12 @@ onUnmounted(() => {
 }
 .db-w-kind { font-size: var(--text-sm); color: var(--color-text-secondary); white-space: nowrap; }
 .db-w-city {
-  font-size: var(--text-xs); color: var(--color-text-muted); white-space: nowrap;
+  font-size: var(--text-caption); color: var(--color-text-caption); white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis;
 }
 .db-w-meta {
   display: flex; flex-wrap: wrap; gap: var(--space-3);
-  font-size: var(--text-2xs); color: var(--color-text-muted); white-space: nowrap;
+  font-size: var(--text-caption); color: var(--color-text-caption); white-space: nowrap;
 }
 /* 更新时间只是详情行的最后一项，比其余读数更淡，用中点跟前面三个读数分开，
    不再单独挂成一列歪在刷新按钮下面 */
@@ -3690,6 +3699,8 @@ onUnmounted(() => {
   transition: color var(--transition-fast);
 }
 .db-text-btn:hover { color: var(--color-accent-hover); }
+/* 带箭头的文字按钮：箭头跟文字同一行居中，点击区仍是整块（含箭头）。 */
+.db-text-btn-arrow { display: inline-flex; align-items: center; gap: 2px; }
 
 /* 设置浮层：Teleport 到 body 后 fixed 锚定齿轮，不占文档流，也不被 .qd-page-body
    的滚动盒裁掉；maxHeight 由 placeDaySettings 按剩余视口高度算，超高时面板自己滚。
@@ -3727,13 +3738,13 @@ onUnmounted(() => {
 .db-city-hit small {
   margin-left: auto; max-width: 62%; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: var(--text-2xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .db-settings-foot {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
   padding-top: var(--space-2); border-top: 1px solid var(--color-border);
 }
-.db-settings-foot > span { font-size: var(--text-2xs); color: var(--color-text-muted); }
+.db-settings-foot > span { font-size: var(--text-caption); color: var(--color-text-caption); }
 
 @media (max-width: 1080px) {
   .db-body { flex-wrap: wrap; gap: var(--space-4); }

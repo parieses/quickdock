@@ -455,8 +455,8 @@ onUnmounted(stopPoll)
   align-items: center;
   gap: var(--space-3);
   margin-top: var(--space-1);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   font-variant-numeric: tabular-nums;
 }
 
@@ -485,8 +485,8 @@ onUnmounted(stopPoll)
   border: none;
   border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
+  color: var(--color-text-caption);
+  font-size: var(--text-caption);
   font-family: inherit;
   cursor: pointer;
   white-space: nowrap;
@@ -532,8 +532,8 @@ onUnmounted(stopPoll)
 
 .ai-job-trunc {
   margin: 3px 0 0 13px;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .ai-jobs-empty {
@@ -566,8 +566,8 @@ onUnmounted(stopPoll)
   margin: 0;
   padding: 7px 10px;
   border-top: 1px solid var(--color-border);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.45;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 </style>

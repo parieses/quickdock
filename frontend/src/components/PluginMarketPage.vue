@@ -577,13 +577,13 @@ let autoTimer: ReturnType<typeof setInterval> | null = null
 </template>
 
 <style scoped>
-.market-page { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 10px var(--space-7) var(--space-6); }
+.market-page { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 10px var(--page-gutter) var(--space-6); }
 /* 头部改为 .qd-toolbar（副工具栏），只承担状态 + 操作，不再重复标题 */
 .market-header { padding: 0; box-shadow: none; }
 .market-header-left { display: flex; align-items: center; gap: var(--space-4); }
 .market-header-actions { margin-left: auto; display: flex; align-items: center; gap: var(--space-3); }
 .market-count { font-size: var(--text-xs); color: var(--color-text-muted); background: var(--color-bg-tertiary); padding: 1px var(--space-4); border-radius: var(--radius-xs); }
-.market-updated { font-size: var(--text-2xs); color: var(--color-text-muted); margin-left: var(--space-2); }
+.market-updated { font-size: var(--text-caption); color: var(--color-text-caption); margin-left: var(--space-2); }
 .filter-chip {
   display: inline-flex; align-items: center; gap: var(--space-2); height: 32px; padding: 0 10px; border-radius: var(--radius-sm);
   border: 1px solid var(--color-border); background: var(--color-bg-secondary);
@@ -608,7 +608,7 @@ let autoTimer: ReturnType<typeof setInterval> | null = null
   color: var(--color-text-primary); font: inherit; font-size: var(--text-sm);
 }
 .market-cat-select:focus { outline: none; border-color: var(--color-border-focus-soft); }
-.market-result { font-size: var(--text-xs); color: var(--color-text-muted); white-space: nowrap; }
+.market-result { font-size: var(--text-caption); color: var(--color-text-caption); white-space: nowrap; }
 .market-loading, .market-empty {
   flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 10px; color: var(--color-text-muted);
@@ -659,7 +659,7 @@ let autoTimer: ReturnType<typeof setInterval> | null = null
 .card-title { font-size: var(--text-base); font-weight: 600; color: var(--color-text-primary); }
 /* 插件 ID 是无空格的长串（如 io.github.parieses.database），默认不可断行，
    会撑出很大的 min-content 宽度把列顶宽；anywhere 让它在窄列里也能断行。 */
-.card-id { font-size: var(--text-xs); color: var(--color-text-muted); font-family: var(--font-mono); width: 100%; overflow-wrap: anywhere; }
+.card-id { font-size: var(--text-caption); color: var(--color-text-caption); font-family: var(--font-mono); width: 100%; overflow-wrap: anywhere; }
 .badge { font-size: var(--text-2xs); padding: 1px 7px; border-radius: var(--radius-md); background: var(--color-accent-bg); color: var(--color-accent-ink); }
 .badge-installed { background: var(--color-success-bg); color: var(--color-success-ink); }
 .badge-upgrade { background: var(--color-warning-bg); color: var(--color-warning-ink); }
@@ -674,7 +674,7 @@ let autoTimer: ReturnType<typeof setInterval> | null = null
   overflow: hidden; overflow-wrap: anywhere;
   margin: 0;
 }
-.card-meta { display: flex; gap: var(--space-4); font-size: var(--text-xs); color: var(--color-text-muted); }
+.card-meta { display: flex; gap: var(--space-4); font-size: var(--text-caption); color: var(--color-text-caption); }
 .card-perms { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .perm-tag { font-size: var(--text-2xs); padding: 1px var(--space-3); border-radius: var(--radius-sm); background: var(--color-bg-tertiary); color: var(--color-text-muted); }
 .card-actions { margin-top: auto; }
@@ -725,11 +725,11 @@ let autoTimer: ReturnType<typeof setInterval> | null = null
 .detail-titles { min-width: 0; }
 .detail-name-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
 .detail-name { font-size: var(--text-lg); font-weight: 600; color: var(--color-text-primary); }
-.detail-id { font-size: var(--text-2xs); color: var(--color-text-muted); font-family: var(--font-mono); margin-top: var(--space-1); }
+.detail-id { font-size: var(--text-caption); color: var(--color-text-caption); font-family: var(--font-mono); margin-top: var(--space-1); }
 .detail-body { display: flex; flex-direction: column; gap: 14px; }
 .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .detail-section { display: flex; flex-direction: column; gap: 5px; }
-.detail-h { font-size: var(--text-xs); font-weight: 600; letter-spacing: .3px; color: var(--color-text-muted); margin: 0; }
+.detail-h { font-size: var(--text-caption); font-weight: 600; letter-spacing: .3px; color: var(--color-text-caption); margin: 0; }
 .detail-desc, .detail-meta { font-size: var(--text-sm); color: var(--color-text-secondary); line-height: 1.55; margin: 0; white-space: pre-wrap; }
 .detail-muted { color: var(--color-text-muted); }
 .detail-tags { display: flex; flex-wrap: wrap; gap: 5px; }

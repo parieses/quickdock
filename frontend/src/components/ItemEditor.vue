@@ -513,7 +513,7 @@ function onKeydown(e: KeyboardEvent) {
 }
 .field-textarea:focus { border-color: var(--color-border-focus-soft); }
 .field-error { font-size: var(--text-xs); color: var(--color-danger-ink); margin-top: var(--space-1); }
-.field-hint { font-size: var(--text-xs); color: var(--color-text-muted); margin-top: var(--space-1); }
+.field-hint { font-size: var(--text-caption); color: var(--color-text-caption); margin-top: var(--space-1); }
 
 /* 外观行：颜色 + 自定义图标（都是可选，默认不占视觉重量） */
 .appearance-row { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
@@ -543,7 +543,7 @@ function onKeydown(e: KeyboardEvent) {
 .env-tag { padding: 1px var(--space-3); border-radius: var(--radius-xs); font-size: var(--text-xs); }
 .env-tag.ok { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .env-tag.bad { background: var(--color-danger); color: var(--color-accent-text); }
-.env-active { color: var(--color-text-muted); font-size: var(--text-xs); }
+.env-active { color: var(--color-text-caption); font-size: var(--text-caption); }
 .env-row-actions { display: flex; align-items: center; gap: var(--space-4); }
 .env-add { display: flex; align-items: center; gap: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--color-border); }
 .env-add-select { flex: 1; padding: var(--space-2) var(--space-4); font-size: var(--text-sm); }

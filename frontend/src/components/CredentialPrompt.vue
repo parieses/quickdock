@@ -353,9 +353,9 @@ function onKeydown(e: KeyboardEvent) {
 
 .cred-hint {
   margin: 3px 0 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.5;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 .cred-picks {
@@ -406,14 +406,14 @@ function onKeydown(e: KeyboardEvent) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .cred-empty {
   margin: 0 0 10px;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .cred-field {
@@ -424,8 +424,8 @@ function onKeydown(e: KeyboardEvent) {
 .cred-label {
   display: block;
   margin-bottom: var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .cred-pw-row {

@@ -370,7 +370,50 @@ function foldLargePaste(e: ClipboardEvent): boolean {
   return true
 }
 
+/**
+ * 复制出去的对话在末尾带一行 `[技能: xxx]`（标记由 AiMessageList.onListCopy 加），
+ * 那是「这条消息用了哪个技能」，不是正文。粘回来要摘掉并还原成胶囊，否则
+ * 这段标记会被当正文发给模型，用户还得再手动点一次技能。
+ */
+const SKILL_MARK_RE = /^\s*[\[［]\s*(?:技能|skill)\s*[:：]\s*([^\]］]+?)\s*[\]］]\s*$/i
+
+function absorbSkillMarks(text: string): { body: string; skills: string[] } {
+  const skills: string[] = []
+  const kept: string[] = []
+  for (const line of text.split('\n')) {
+    const m = SKILL_MARK_RE.exec(line)
+    if (!m) { kept.push(line); continue }
+    const name = m[1].trim()
+    if (name && !skills.includes(name)) skills.push(name)
+  }
+  // 标记前面那行空行是复制时加的分隔，不该留成正文里的空行
+  while (kept.length && !kept[kept.length - 1].trim()) kept.pop()
+  return { body: kept.join('\n'), skills }
+}
+
 function onPasteInternal(e: ClipboardEvent) {
+  // 带技能标记的粘贴要自己接管：先摘标记再插正文，顺序反了（先折叠成
+  // 「已粘贴」chip）技能就找不回来了。
+  const raw = e.clipboardData?.getData('text/plain') ?? ''
+  if (raw && !props.disabled && SKILL_MARK_RE.test(raw)) {
+    const { body, skills } = absorbSkillMarks(raw)
+    if (skills.length) {
+      e.preventDefault()
+      el.value?.focus()
+      if (body.trim()) {
+        if (body.length >= PASTE_MIN_CHARS || body.split('\n').length >= PASTE_MIN_LINES) {
+          insertChipAtCaret(buildPasteChip(body))
+        } else {
+          insertTextAtCaret(body)
+        }
+      }
+      for (const n of skills) {
+        if (!domSkills().includes(n)) insertChipAtCaret(buildChip(n))
+      }
+      emitAll()
+      return
+    }
+  }
   if (foldLargePaste(e)) {
     e.preventDefault()
     return

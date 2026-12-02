@@ -460,6 +460,12 @@ func main() {
 	defer logger.CapturePanic("main")
 	logger.I("QuickDock 启动 -------------------------------------------------------------")
 
+	// AI 目录布局升级：旧版把 ai_checkpoints / ai_jobs / ai_memory / ai_tasks /
+	// ai_tool_results / ai-images / skills 平铺在数据目录根上，现在统一收进 ai/。
+	// 搬目录必须在 DB 打开之前，库里那些路径由 db.RewriteAIPaths 在打开之后改写
+	// （见 services/lifecycle.go）。幂等：没有旧目录就什么都不做，两边都在时逐条目合并。
+	platform.MigrateAILayout()
+
 	// 窗口材质（Mica / Acrylic）在「窗口创建时」就固定了，必须在下面建主窗口之前
 	// 一次性判定系统能力 + 读持久化档位。浮窗是懒创建，读同一份缓存即可。
 	// 不支持的系统（Win10 / 非 Windows）恒判定为 off，后面所有窗口都走原来的实色路径。

@@ -118,7 +118,7 @@ type AIConversation struct {
 // AIMessage AI 对话消息
 //
 // Images 为 JSON 数组字符串，元素形如 {"kind":"url","url":"https://..."} 或
-// {"kind":"file","path":"ai-images/xxx.png","name":"shot.png"}（path 相对数据目录）。
+// {"kind":"file","path":"ai/images/xxx.png","name":"shot.png"}（path 相对数据目录）。
 // 只出现在 user 消息上：assistant 回复永远是纯文本。图片字节本身不放 DB——
 // file 类落盘到数据目录，发送时按需重读；url 类只存链接。
 //

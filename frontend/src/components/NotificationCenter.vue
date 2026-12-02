@@ -563,11 +563,11 @@ watch(open, (v) => { if (v) void nextTick(placePanel) })
 .nc-item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
 .nc-item-top { display: flex; align-items: center; gap: var(--space-3); }
 .nc-kind {
-  font-size: var(--text-2xs); padding: 0 5px; height: 15px; line-height: 15px;
+  font-size: var(--text-caption); padding: 0 5px; height: 15px; line-height: 15px;
   border-radius: var(--radius-xs);
-  background: var(--color-bg-tertiary); color: var(--color-text-muted);
+  background: var(--color-bg-tertiary); color: var(--color-text-caption);
 }
-.nc-time { font-size: var(--text-2xs); color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+.nc-time { font-size: var(--text-caption); color: var(--color-text-caption); font-variant-numeric: tabular-nums; }
 .nc-dot {
   margin-left: auto; width: 6px; height: 6px; border-radius: 50%;
   background: var(--color-accent);
@@ -578,7 +578,7 @@ watch(open, (v) => { if (v) void nextTick(placePanel) })
 }
 .nc-item.unread .nc-item-title { color: var(--color-text-primary); font-weight: 500; }
 .nc-item-body {
-  font-size: var(--text-xs); color: var(--color-text-muted); line-height: 1.5;
+  font-size: var(--text-caption); color: var(--color-text-caption); line-height: 1.5;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   overflow: hidden; white-space: pre-wrap;
 }

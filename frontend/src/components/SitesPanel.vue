@@ -774,7 +774,7 @@ onMounted(() => { load(); loadCert() })
 .detail-titles { display: flex; flex-direction: column; gap: var(--space-2); }
 .detail-title-row { display: flex; align-items: baseline; gap: var(--space-4); }
 .detail-name { font-size: var(--text-lg); font-weight: 600; color: var(--color-text-primary); }
-.detail-id { font-size: var(--text-xs); color: var(--color-text-muted); }
+.detail-id { font-size: var(--text-caption); color: var(--color-text-caption); }
 .detail-badges { display: flex; gap: var(--space-3); }
 .badge {
   font-size: var(--text-2xs); padding: 1px var(--space-3); border-radius: var(--radius-xs);
@@ -787,7 +787,7 @@ onMounted(() => { load(); loadCert() })
 }
 .block-head { display: flex; align-items: center; justify-content: space-between; }
 .block-title { font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary); }
-.block-hint { font-size: var(--text-xs); color: var(--color-text-muted); margin: 0; }
+.block-hint { font-size: var(--text-caption); color: var(--color-text-caption); margin: 0; }
 .block-hint.warn { color: var(--color-danger-ink); }
 .status-grid { display: flex; flex-direction: column; gap: var(--space-3); }
 .status-item { display: flex; align-items: center; gap: 10px; font-size: var(--text-sm); }
@@ -814,20 +814,20 @@ onMounted(() => { load(); loadCert() })
 .site-name { font-size: var(--text-sm); color: var(--color-text-muted); }
 /* 文档根徽标：一眼看出这个站点不是从项目根对外服务的（Laravel→public 之类） */
 .site-doc-root {
-  flex: 0 0 auto; font-size: var(--text-2xs); padding: 1px 5px; border-radius: var(--radius-xs);
-  background: var(--color-bg-active); color: var(--color-text-muted);
+  flex: 0 0 auto; font-size: var(--text-caption); padding: 1px 5px; border-radius: var(--radius-xs);
+  background: var(--color-bg-active); color: var(--color-text-caption);
   font-family: ui-monospace, Consolas, monospace;
 }
 .site-dir {
-  font-size: var(--text-xs); color: var(--color-text-muted); overflow: hidden;
+  font-size: var(--text-caption); color: var(--color-text-caption); overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; max-width: 240px;
 }
 .site-off { font-size: var(--text-xs); color: var(--color-danger-ink); }
 .site-ops { display: flex; gap: var(--space-3); flex: 0 0 auto; }
 .op-btn {display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); 
   height: 24px; padding: 0 var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-sm);
-  background: var(--color-bg-tertiary); color: var(--color-text-muted);
-  font-size: var(--text-xs); font-family: inherit; cursor: pointer;
+  background: var(--color-bg-tertiary); color: var(--color-text-caption);
+  font-size: var(--text-caption); font-family: inherit; cursor: pointer;
 }
 .op-btn:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
 .op-btn.danger { color: var(--color-danger-ink); }
@@ -882,7 +882,7 @@ onMounted(() => { load(); loadCert() })
 .gen-tpl { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
 .gen-tpl-label { font-size: var(--text-sm); color: var(--color-text-muted); }
 .gen-tpl-select { width: 260px; }
-.gen-tpl-desc { flex: 1 1 100%; font-size: var(--text-xs); color: var(--color-text-muted); }
+.gen-tpl-desc { flex: 1 1 100%; font-size: var(--text-caption); color: var(--color-text-caption); }
 .gen-code {
   min-height: 200px; width: 100%; box-sizing: border-box; resize: vertical; margin: 0;
   padding: var(--space-5); border-radius: var(--radius-md); border: 1px solid var(--color-border);
@@ -908,9 +908,9 @@ onMounted(() => { load(); loadCert() })
 .gen-mod.disabled { color: var(--color-text-disabled); cursor: not-allowed; }
 .gen-mod input { grid-row: 1 / 3; width: 14px; height: 14px; align-self: center; }
 .gen-mod-label { font-size: var(--text-sm); color: var(--color-text-primary); }
-.gen-mod-desc { font-size: var(--text-2xs); color: var(--color-text-muted); line-height: 1.3; }
+.gen-mod-desc { font-size: var(--text-caption); color: var(--color-text-caption); line-height: 1.3; }
 .gen-proxy { display: flex; align-items: center; gap: var(--space-4); }
-.gen-proxy-label { font-size: var(--text-xs); color: var(--color-text-muted); }
+.gen-proxy-label { font-size: var(--text-caption); color: var(--color-text-caption); }
 
 /* 新增 / 编辑弹窗：字段是竖向表单，比配置弹窗窄 */
 .form-panel { width: 520px; }

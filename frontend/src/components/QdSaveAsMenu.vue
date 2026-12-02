@@ -31,8 +31,21 @@ function run(target: 'note' | 'todo' | 'kb') {
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape' && visible.value) close()
 }
-onMounted(() => document.addEventListener('keydown', onKey))
-onUnmounted(() => document.removeEventListener('keydown', onKey))
+// 点菜单外部关闭。用 pointerdown 而非 click：焦点转移前先收起，避免误触到下层元素
+// （范式同 ItemList 的移动菜单）。capture 捕获，防个别页面 stopPropagation 吞掉事件。
+// 顺序注：右键换一个目标时 pointerdown 先到（关旧菜单），随后 contextmenu 再开新菜单，互不干扰。
+function onDocPointerDown(e: PointerEvent) {
+  if (!visible.value) return
+  if (floatingRef.value && !floatingRef.value.contains(e.target as Node)) close()
+}
+onMounted(() => {
+  document.addEventListener('keydown', onKey)
+  document.addEventListener('pointerdown', onDocPointerDown, true)
+})
+onUnmounted(() => {
+  document.removeEventListener('keydown', onKey)
+  document.removeEventListener('pointerdown', onDocPointerDown, true)
+})
 </script>
 
 <template>
@@ -71,8 +84,8 @@ onUnmounted(() => document.removeEventListener('keydown', onKey))
 }
 .sa-head {
   padding: var(--space-2) var(--space-3);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   border-bottom: 1px solid var(--popover-border-color);
   margin-bottom: var(--space-1);
 }

@@ -565,10 +565,10 @@ function saveAsResult(e: MouseEvent) {
 .ssh-ai-profile {
   max-width: 76px;
   padding: 0 var(--space-2);
-  font-size: var(--text-2xs);
+  font-size: var(--text-caption);
   line-height: 15px;
   border-radius: var(--radius-xs);
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   background: var(--color-bg-secondary);
   border: 1px solid var(--color-border);
   overflow: hidden;
@@ -614,9 +614,9 @@ function saveAsResult(e: MouseEvent) {
 .ssh-ai-quote-line {
   margin-top: var(--space-1);
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.45;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   white-space: pre;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -629,8 +629,8 @@ function saveAsResult(e: MouseEvent) {
   align-items: center;
   gap: var(--space-2);
   padding: 3px var(--space-3);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   background: var(--color-card-bg);
   border: 1px solid var(--card-border-color);
   border-radius: var(--radius-sm);
@@ -639,9 +639,9 @@ function saveAsResult(e: MouseEvent) {
 /* 历史压缩提示：一行弱化的说明，不抢输入区的注意力。 */
 .ssh-ai-summary-note {
   padding: var(--space-1) var(--space-1) 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.4;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
 }
 
 /*
@@ -657,9 +657,9 @@ function saveAsResult(e: MouseEvent) {
   align-items: center;
   gap: 3px;
   padding: var(--space-1) var(--space-3);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   line-height: 1.5;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   background: transparent;
   border: none;
   border-radius: var(--radius-sm);
@@ -698,7 +698,7 @@ function saveAsResult(e: MouseEvent) {
    这里不是报错，只是"这类命令留给你自己确认"，不该看起来像出了问题。 */
 .ssh-ai-cmd-lock {
   padding-left: 3px;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 </style>

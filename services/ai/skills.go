@@ -29,11 +29,10 @@ import (
 )
 
 const (
-	skillDirName  = "skills"
 	skillFileName = "SKILL.md"
-	// skillManifestName 启用清单。只存「哪些开着」，不存技能本体信息——
-	// 本体永远以磁盘上的 SKILL.md 为准，否则改了描述还得同步两份。
-	skillManifestName = "skills.json"
+	// 启用清单（skills.json）的位置由 platform.AISkillManifestPath 定义：
+	// 只存「哪些开着」，不存技能本体信息——本体永远以磁盘上的 SKILL.md 为准，
+	// 否则改了描述还得同步两份。
 	// skillDescMax 注入系统提示时的描述上限。描述是给模型判断「要不要用」的，
 	// 一句话足够；写成小作文会挤掉真正的内容。
 	skillDescMax = 300
@@ -72,25 +71,20 @@ type aiSkill struct {
 	Entry string `json:"entry,omitempty"`
 }
 
-// skillsDataDir QuickDock 数据目录（skills/ 与 skills.json 都在它下面）。
-func skillsDataDir() string {
-	dir, _ := platform.DataDirInfo()
-	return dir
-}
-
-// skillsRoot 技能根目录（不存在时创建：安装方式就是「往里拷目录」，
-// 入口必须能真的打开一个存在的文件夹）。
+// skillsRoot 技能根目录（<数据目录>/ai/skills，不存在时创建：
+// 安装方式就是「往里拷目录」，入口必须能真的打开一个存在的文件夹）。
 func skillsRoot() string {
-	root := filepath.Join(skillsDataDir(), skillDirName)
+	root := platform.AISkillsDir()
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		logger.W("[skills] 创建技能目录失败 %s: %v", root, err)
 	}
 	return root
 }
 
-// skillManifestPath 启用清单的绝对路径。
+// skillManifestPath 启用清单的绝对路径（<数据目录>/ai/skills.json，
+// 与技能目录同级：一个技能一个目录，清单单独一个文件）。
 func skillManifestPath() string {
-	return filepath.Join(skillsDataDir(), skillManifestName)
+	return platform.AISkillManifestPath()
 }
 
 // readSkillManifest 读启用清单。文件不存在/损坏一律当「全关」，
@@ -394,12 +388,16 @@ func renderSkillsPrompt(picked []aiSkill, global bool) string {
 	if global {
 		b.WriteString("\n用户在本机启用了下列技能（全局默认，与本次对话是否相关无关）。")
 	} else {
-		b.WriteString("\n用户为本次对话选定了下列技能——这表明他期望用这些套路完成当前任务。")
+		b.WriteString("\n用户为本次对话选定了下列技能——这就是他期望本次任务走的做法，不要绕开它们自己发挥。")
 	}
-	b.WriteString("它们是操作说明，不是工具：")
-	b.WriteString("\n- 先用 file_read 读 <路径> 再照做，不要凭技能名猜内容；")
-	b.WriteString("\n- 只有在当前任务确实属于该技能的适用场景时才读，避免无谓的上下文开销；")
-	b.WriteString("\n- 读到的步骤与用户的直接要求冲突时，以用户的直接要求为准。")
+	b.WriteString("技能是操作说明，不是工具：先用 file_read 打开 <路径> 读完再动手（界面上这一步显示为「使用技能」），不要凭技能名猜内容。")
+	if global {
+		b.WriteString("\n- 任务命中某条描述的适用场景时，必须先打开它再开始做，不要凭经验跳过——技能里写的交付形式（产出什么、不要什么）同样是要求；")
+		b.WriteString("\n- 没命中就不要打开，避免无谓的上下文开销；")
+	} else {
+		b.WriteString("\n- 列在这里的技能默认视为命中：先打开读，再按它要求的交付形式作答；确有必要判定某个技能与本次任务完全无关时，说明理由再跳过；")
+	}
+	b.WriteString("\n- 打开的技能与用户的直接要求冲突时，以用户的直接要求为准。")
 	for _, sk := range picked {
 		b.WriteString("\n- ")
 		b.WriteString(sk.Name)

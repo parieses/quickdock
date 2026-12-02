@@ -80,6 +80,10 @@ type Tool struct {
 	// 不用「把 ctx 塞进 args」代替：args 是模型可见/可伪造的 JSON，取消信号
 	// 混在里面既不合协议，也会被工具卡片序列化显示出来。
 	HandlerCtx func(ctx context.Context, args map[string]any) (any, error)
+	// AlwaysOn 内置工具：AI 的对话机制而非「能力」，不受策略（等级/开关）与
+	// 场景门约束，恒进装配；面板也不展示它——clarify 这类工具关掉只会让模型
+	// 在方向不明时硬着头皮猜，没有任何收益，给它配开关属于分类错误。
+	AlwaysOn bool
 	// GrantKey 可选：「本次会话都允许」记在哪个 key 上、给不给记住按钮。
 	//
 	// 默认按工具名记忆。声明它让「记住」不越界：run_command 按命令族、
@@ -414,6 +418,11 @@ func CatalogWith(pol Policy) []ToolInfo {
 	out := make([]ToolInfo, 0, len(items))
 	for _, it := range items {
 		t, agent := it.t, it.agent
+		// AlwaysOn 是 AI 的内置机制（clarify）而不是可配置能力：不给开关、
+		// 不进清单——展示一行「关不掉的开关」只会引来「这个能不能关」的提问。
+		if t.AlwaysOn {
+			continue
+		}
 		off := pol.Disabled[t.Name]
 		info := ToolInfo{
 			Name:        t.Name,
@@ -547,7 +556,7 @@ func Cwd(args map[string]any) string {
 //
 // 与 Cwd 分开是因为两者不同：Cwd 是「干活的地方」（相对路径补全、写操作的默认目录），
 // 它总是一个真实目录；Scope 是「这次对话被允许看的范围」，只在 cwd 是用户亲手选的
-// 项目目录时才存在——系统给无目录任务自动开的 ai_tasks/<id> 不是项目，
+// 项目目录时才存在——系统给无目录任务自动开的 ai/tasks/<id> 不是项目，
 // 拿它当范围会让普通聊天连一个文件都读不到。
 //
 // 同样由 AI 服务注入、同样不在任何工具的 schema 里；MCP 客户端调用时不存在，

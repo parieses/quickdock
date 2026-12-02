@@ -15,15 +15,18 @@ package ai
 //	      过 expandImageRefs 展开——转换收敛在 expandImageRefs 一个函数。
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"regexp"
 	"strings"
+	"sync"
 
 	"quickdock/internal/logger"
 )
 
 // aiImageRefAbsPrefix 绝对路径引用前缀（file_read 读图片时生成）。
-// 区别于 ai-images 相对引用：图片在用户的任意可读目录里，不在数据目录下。
+// 区别于 ai/images 相对引用：图片在用户的任意可读目录里，不在数据目录下。
 const aiImageRefAbsPrefix = "abs:"
 
 // aiImageRefKey 工具结果 JSON 里的截图引用键。
@@ -118,6 +121,13 @@ func (a *AIService) expandImageRefs(messages []map[string]interface{}, cfg AIPro
 // imageRefBlock 单个截图引用 → 发送块。加载失败或档案不支持时降级为文字说明。
 func (a *AIService) imageRefBlock(cfg AIProfile, ref string) map[string]interface{} {
 	if allowsFileImage(cfg.ImageInput) {
+		// 同一份历史每轮都会重放同一个 image_ref。引用一旦失效（截图被滚动
+		// 清理、用户删了图），文件永远不会自己回来，但每轮都会重读一次盘、
+		// 刷一条 W 日志——用户看到的就是「同一个错反复报」。缓存降级文案，
+		// 只告警第一次；进程重启后重新探测，不担心文件被手动放回。
+		if cached, ok := failedImageRefs.Load(ref); ok {
+			return map[string]interface{}{"type": "text", "text": cached.(string)}
+		}
 		var dataURL string
 		var err error
 		if strings.HasPrefix(ref, aiImageRefAbsPrefix) {
@@ -134,12 +144,24 @@ func (a *AIService) imageRefBlock(cfg AIProfile, ref string) map[string]interfac
 			}
 		}
 		logger.W("[ai] 图片引用加载失败，降级为文字 ref=%s: %v", ref, err)
+		note := fmt.Sprintf("（图片 %s 当前无法在模型中显示：模型不支持本地图片输入，或文件已被移动/删除）", ref)
+		if errors.Is(err, fs.ErrNotExist) {
+			// 文件真的没了：说清理比说「模型不支持」准确，用户才知道
+			// 是截图过期而不是配置有问题。
+			note = fmt.Sprintf("（图片 %s 已不在本地，可能已被自动清理）", ref)
+		}
+		failedImageRefs.Store(ref, note)
+		return map[string]interface{}{"type": "text", "text": note}
 	}
 	return map[string]interface{}{
 		"type": "text",
 		"text": fmt.Sprintf("（图片 %s 当前无法在模型中显示：模型不支持本地图片输入，或文件已被移动/删除）", ref),
 	}
 }
+
+// failedImageRefs 加载失败的图片引用（ref → 降级文案）。
+// 缓存失败而不是成功：成功路径本来就走内存里的 base64，不会重复读盘。
+var failedImageRefs sync.Map
 
 // blocksHaveImageRef 快速判消息里有没有 image_ref 块。
 func blocksHaveImageRef(blocks []map[string]interface{}) bool {

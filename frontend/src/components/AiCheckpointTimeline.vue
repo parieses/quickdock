@@ -174,14 +174,14 @@ function baseName(p: string): string {
 .ai-cptl-time { margin-left: auto; color: var(--color-text-muted); flex: 0 0 auto; }
 .ai-cptl-files { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-1); }
 .ai-cptl-file { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 var(--space-2); border-radius: var(--radius-xs); background: var(--color-bg-tertiary); font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-secondary); }
-.ai-cptl-empty { font-size: var(--text-xs); color: var(--color-text-muted); }
+.ai-cptl-empty { font-size: var(--text-caption); color: var(--color-text-caption); }
 .ai-cptl-actions { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
 .ai-cptl-look, .ai-cptl-undo { display: inline-flex; align-items: center; gap: var(--space-1); background: none; border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 2px var(--space-2); font-size: var(--text-xs); color: var(--color-text-secondary); cursor: pointer; }
 .ai-cptl-look:hover { color: var(--color-accent); border-color: var(--color-accent); }
 .ai-cptl-look.is-open { color: var(--color-accent); background: var(--color-bg-tertiary); }
 .ai-cptl-undo:hover { color: var(--color-danger-ink); border-color: var(--color-danger-border); background: var(--color-danger-bg); }
 .ai-cptl-diff { margin-top: var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-secondary); }
-.ai-cptl-diff-loading { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); font-size: var(--text-xs); color: var(--color-text-muted); }
+.ai-cptl-diff-loading { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); font-size: var(--text-caption); color: var(--color-text-caption); }
 .is-spin { animation: cptl-spin 1s linear infinite; }
 @keyframes cptl-spin { to { transform: rotate(360deg); } }
 .ai-cptl-diff-file { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border); }
@@ -189,12 +189,12 @@ function baseName(p: string): string {
 .ai-cptl-diff-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .ai-cptl-diff-path { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-cptl-diff-tabs { display: inline-flex; flex: 0 0 auto; border: 1px solid var(--color-border); border-radius: var(--radius-sm); overflow: hidden; }
-.ai-cptl-diff-tabs button { background: none; border: none; border-right: 1px solid var(--color-border); padding: 1px var(--space-2); font-size: var(--text-xs); color: var(--color-text-muted); cursor: pointer; }
+.ai-cptl-diff-tabs button { background: none; border: none; border-right: 1px solid var(--color-border); padding: 1px var(--space-2); font-size: var(--text-caption); color: var(--color-text-caption); cursor: pointer; }
 .ai-cptl-diff-tabs button:last-child { border-right: none; }
 .ai-cptl-diff-tabs button:hover { color: var(--color-text-primary); }
 .ai-cptl-diff-tabs button.is-on { color: var(--color-accent); background: var(--color-bg-tertiary); }
-.ai-cptl-diff-note { margin: var(--space-1) 0 0; font-size: var(--text-xs); line-height: 1.5; color: var(--color-text-muted); }
+.ai-cptl-diff-note { margin: var(--space-1) 0 0; font-size: var(--text-caption); line-height: 1.5; color: var(--color-text-caption); }
 .ai-cptl-diff-text { margin: var(--space-2) 0 0; max-height: 160px; overflow: auto; padding: var(--space-2); border-radius: var(--radius-xs); background: var(--color-bg-tertiary); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.5; white-space: pre-wrap; word-break: break-all; color: var(--color-text-secondary); }
 .ai-cptl-empty-state { padding: var(--space-4) 0; font-size: var(--text-sm); color: var(--color-text-muted); text-align: center; }
-.ai-cptl-hint { margin: 0; padding: var(--space-3) 10px; border-top: 1px solid var(--color-border); font-size: var(--text-xs); line-height: 1.6; color: var(--color-text-muted); }
+.ai-cptl-hint { margin: 0; padding: var(--space-3) 10px; border-top: 1px solid var(--color-border); font-size: var(--text-caption); line-height: 1.6; color: var(--color-text-caption); }
 </style>

@@ -59,6 +59,7 @@ import '../styles/hljs-theme.css'
 import { logErr } from '../utils/logger'
 import { writeStored } from '../utils/storage'
 import { useFloatMenu } from '../composables/useFloatMenu'
+import { useThemeName } from '../composables/useThemeName'
 import { useSaveAs } from '../composables/useSaveAs'
 import { aiGenerating, aiFinishedUnread, pendingTarget, pendingAskText, pendingNewAiTask } from '../composables/bridge'
 import { resolveConvDir } from '../utils/aiConvDir'
@@ -672,8 +673,10 @@ function scheduleMermaidScan() {
   mermaidScanPending = true
   nextTick(() => {
     mermaidScanPending = false
-    renderMermaidIn(msgListRef.value?.contentEl() || null, { skip: skipStreamTail })
-    enhanceTables(msgListRef.value?.contentEl() || null, {
+    const root = msgListRef.value?.contentEl() || null
+    renderMermaidIn(root, { skip: skipStreamTail })
+    autoEmbedWidgets(root)
+    enhanceTables(root, {
       exportLabel: t('aiExportCsv'),
       onExported: (name) => toast.success(t('aiDownloadOk', { name })),
     })
@@ -955,10 +958,15 @@ const md = new Marked({ breaks: true, gfm: true })
 function mermaidLabels(): MermaidLabels {
   return {
     error: t('aiMermaidError'),
+    loadError: t('aiMermaidLoadError'),
+    retry: t('aiMermaidRetry'),
     source: t('aiMermaidSource'),
     diagram: t('aiMermaidDiagram'),
     fold: t('aiMermaidFold'),
     expand: t('aiMermaidExpand'),
+    zoomIn: t('aiMermaidZoomIn'),
+    zoomOut: t('aiMermaidZoomOut'),
+    zoomReset: t('aiMermaidZoomReset'),
   }
 }
 
@@ -2383,7 +2391,7 @@ function onHeroKey(e: KeyboardEvent) {
 // 产物去向：AI 生成的文件会写到哪。
 //
 // · 空间任务 —— 直接落在空间目录里（AI 能顺手改项目已有的文件，这也是空间的意义）；
-// · 普通任务 —— 后端在首次发送时给它建一个专属目录（数据目录/ai_tasks/<任务 id 短码>），
+// · 普通任务 —— 后端在首次发送时给它建一个专属目录（数据目录/ai/tasks/<任务 id 短码>），
 //   没有目录的话写操作会被白名单直接拒绝，模型只能干瞪眼。
 // 建任务时就说清楚，比等用户发现「AI 不肯写文件」再回头找原因强。
 const newTaskOutHint = computed(() => {
@@ -2394,7 +2402,7 @@ const newTaskOutHint = computed(() => {
     const sp = spaces.value.find((s) => s.id === newTaskSpace.value)
     return sp?.cwd ? t('aiNewTaskOutDir', { dir: sp.cwd }) : t('aiNewTaskOutDirPending')
   }
-  // 普通任务选了目录：产物就落在那里；没选才走 ai_tasks 自动分配。
+  // 普通任务选了目录：产物就落在那里；没选才走 ai/tasks 自动分配。
   if (newTaskDir.value.trim()) return t('aiNewTaskOutDir', { dir: newTaskDir.value.trim() })
   return t('aiNewTaskOutPlain')
 })
@@ -2449,12 +2457,12 @@ async function resolveNewTaskTarget(): Promise<{ spaceId: string; dir: string }>
     // 已有空间：目录以库里为准，不拿前端缓存的路径去设工作目录。
     const sp = spaces.value.find((s) => s.id === newTaskSpace.value)
     // 空间在别处被删了（回收站、另一个窗口）：不能静默退回普通任务 ——
-    // 用户以为任务挂在这个项目下，产物却去了 ai_tasks 里，事后只会觉得「文件找不到」。
+    // 用户以为任务挂在这个项目下，产物却去了 ai/tasks 里，事后只会觉得「文件找不到」。
     if (!sp) throw new Error(t('aiSpaceGone'))
     return { spaceId: sp.id, dir: (sp.cwd || '').trim() }
   }
   // 普通任务：目录可选。选了就用它当这条任务的工作目录（不建空间）；
-  // 没选则空串，由后端在 ai_tasks 下建专属目录。
+  // 没选则空串，由后端在 ai/tasks 下建专属目录。
   return { spaceId: '', dir: newTaskDir.value.trim() }
 }
 
@@ -3425,6 +3433,17 @@ function onMsgClick(e: MouseEvent) {
   // 流程图工具栏：看源码 / 折叠。状态挂在容器属性上（见 utils/mermaidMarkdown.ts），
   // 这里只做事件委托，真正的翻转逻辑与按钮文案都在 utils 里。
   if (handleMermaidToolbarClick(target, mermaidLabels())) return
+  // 渲染失败的提示框：点一下重试。失败态记在容器属性上（同源码不重复尝试），
+  // 而 AI 页在 KeepAlive 里 DOM 不会重建，不给这个入口就只能刷新整个应用。
+  const mmErr = target.closest?.('.md-mermaid-err') as HTMLElement | null
+  if (mmErr) {
+    const wrap = mmErr.closest('.md-mermaid') as HTMLElement | null
+    if (wrap) {
+      delete wrap.dataset.mermaidFailed
+      renderMermaidIn(wrap)
+    }
+    return
+  }
   // 表格表头点击排序（v-html 真实 DOM，原生事件委托）
   const th = target.closest?.('.md-th-sortable') as HTMLElement | null
   if (th) { sortTableByColumn(th); return }
@@ -3471,15 +3490,79 @@ function onMsgClick(e: MouseEvent) {
 // 里面的脚本就能拿到 QuickDock 的 window 与 Wails 运行时。允许 scripts /
 // modals（示例页常用 alert）/ forms 就够了，opaque origin 下它连相对路径都取不到。
 const htmlPreview = ref('')
+// 模型给的原文：全屏预览的 srcdoc 要带主题（见 withEmbedTheme），切主题时得
+// 从原文重拼，否则会把注入的 <style> 一层层叠上去。
+let htmlPreviewRaw = ''
 
 function openHtmlPreview(src: string) {
   // 没有 <!doctype> / <html> 的片段也当成整页渲染：浏览器本来就会补全
-  htmlPreview.value = src
+  htmlPreviewRaw = src
+  htmlPreview.value = withEmbedTheme(src)
 }
 
 function closeHtmlPreview() {
   htmlPreview.value = ''
+  htmlPreviewRaw = ''
 }
+
+// —— 内嵌页面的主题 ——
+//
+// iframe 是 opaque origin 的独立文档（sandbox 里故意不给 allow-same-origin），既读不到
+// 宿主的 CSS 变量，也拿不到任何样式。而模型写的 html 里颜色是字面值——深色主题下
+// 一张 `background:#fff` 的页面铺在消息区里就是一块刺眼的白板。
+//
+// 所以主题只能由宿主「注入」：拼 srcdoc 时把当前主题的关键色以 `--qd-*` 形式前置一段
+// <style>，并让技能文档要求模型一律用这些变量写样式（见
+// services/ai/builtin_skills/visualization/SKILL.md 的 html 段）。
+// 切换主题时按原始源码重拼一次 srcdoc，内嵌页跟着变。
+function embedThemeStyle(): string {
+  const v = (n: string, fb: string) => getComputedStyle(document.documentElement).getPropertyValue(n).trim() || fb
+  const dark = document.documentElement.getAttribute('data-theme') !== 'light'
+  return (
+    '<style>:root{' +
+    `color-scheme:${dark ? 'dark' : 'light'};` +
+    `--qd-bg:${v('--color-bg-primary', dark ? '#0c0e13' : '#ffffff')};` +
+    `--qd-card:${v('--color-bg-secondary', dark ? '#14171f' : '#fafbfc')};` +
+    `--qd-raised:${v('--color-bg-tertiary', dark ? '#1b202a' : '#f1f3f6')};` +
+    `--qd-text:${v('--color-text-primary', dark ? '#e8ecf4' : '#232933')};` +
+    `--qd-sub:${v('--color-text-secondary', dark ? '#bfc9d6' : '#5b6270')};` +
+    `--qd-muted:${v('--color-text-muted', dark ? '#a5b0c1' : '#7b8494')};` +
+    `--qd-line:${v('--color-border', dark ? '#232936' : '#dde1e8')};` +
+    `--qd-accent:${v('--color-accent', '#5b8cff')};` +
+    `--qd-success:${v('--color-success', '#22c55e')};` +
+    `--qd-warning:${v('--color-warning', '#f59e0b')};` +
+    `--qd-danger:${v('--color-danger', '#ef4444')};` +
+    '}' +
+    // 页面垫底：这段插在 </head> 之前，即排在模型自己的 <style> 之后，同特异性
+    // （body = 0,0,1）时后者胜——模型昨天写的 `body{background:#fff}` 也会被扳回来。
+    // 模型用 class / 内联 style 写死的分支救不了，那些只能靠技能文档要求用变量。
+    'html,body{background:var(--qd-bg);color:var(--qd-text);}' +
+    '</style>'
+  )
+}
+
+/** 把主题样式塞进文档，且**不能破坏 DOCTYPE**（跑到 doctype 前面会触发怪异模式） */
+function withEmbedTheme(src: string): string {
+  const style = embedThemeStyle()
+  const headEnd = src.search(/<\/head\s*>/i)
+  if (headEnd >= 0) return src.slice(0, headEnd) + style + src.slice(headEnd)
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(src)
+  if (doctype) return src.slice(0, doctype[0].length) + style + src.slice(doctype[0].length)
+  return style + src
+}
+
+/** 主题切换后让已铺开的内嵌页与全屏预览重新取色（srcdoc 换了才重载） */
+function refreshEmbedTheme() {
+  for (const f of Array.from(document.querySelectorAll<HTMLIFrameElement>('.md-embed-frame'))) {
+    const src = f.dataset.embedSrc
+    if (src) f.setAttribute('srcdoc', withEmbedTheme(src))
+  }
+  if (htmlPreviewRaw) htmlPreview.value = withEmbedTheme(htmlPreviewRaw)
+}
+
+// 主题名是响应式的（useThemeName 自己挂 MutationObserver），这里只跟着重拼 iframe。
+// 重载会丢内嵌页里的交互状态，但切主题是低频动作，换来的是不再有半白半黑的页面。
+watch(useThemeName(), () => refreshEmbedTheme())
 
 // —— 内嵌渲染（画中画 iframe）——
 //
@@ -3494,16 +3577,52 @@ function toggleHtmlEmbed(btn: HTMLElement, src: string) {
   if (existing && existing.classList.contains('md-embed-frame')) {
     existing.remove()
     btn.classList.remove('is-open')
+    delete code.dataset.embedShown
+    // 用户主动收起的块不再自动铺开：自动渲染只能是「省一次点击」，
+    // 不能变成「收不掉的弹窗」。
+    code.dataset.embedClosed = '1'
     return
   }
   const frame = document.createElement('iframe')
   frame.className = 'md-embed-frame'
   // 与全屏预览同一套 sandbox：绝不能给 allow-same-origin
   frame.setAttribute('sandbox', 'allow-scripts allow-modals allow-forms')
-  frame.setAttribute('srcdoc', src)
+  frame.setAttribute('srcdoc', withEmbedTheme(src))
+  // 原文留在 dataset 上：切主题要用它重拼，不能拿带 <style> 的 srcdoc 再拼一次
+  frame.dataset.embedSrc = src
   frame.setAttribute('title', t('aiEmbedRender'))
   code.after(frame)
   btn.classList.add('is-open')
+  // 铺开以后源码默认收起（CSS 里按这个属性隐藏 <pre>）：一个整页 html 动辄
+  // 两百行，图在上面、源码在下面刷屏，等于没有渲染。点按钮收起后源码原样回来。
+  code.dataset.embedShown = '1'
+}
+
+// —— html / svg 代码块自动内嵌渲染 ——
+//
+// 模型的「可视化」交付物本身就是一张画好的图（整页 html 或一段 svg），
+// 再让用户点一次按钮等于把成品藏在代码块里。所以回答一落定就自动铺开。
+//
+// 只认「像整页/整图」的块（见 looksLikeWidget）：三五行示例代码铺成 480px
+// 的空框只是挡路。流式期间的块每帧被 v-html 重建，插进去的 iframe 下一帧就
+// 没了，所以跳过——这一轮结束时会再扫一次。
+function looksLikeWidget(src: string): boolean {
+  if (src.length < 300) return false
+  return /<(?:!doctype|html|body|svg|style)\b/i.test(src)
+}
+
+function autoEmbedWidgets(root: HTMLElement | null) {
+  if (!root) return
+  for (const code of Array.from(root.querySelectorAll<HTMLElement>('.md-code'))) {
+    if (code.dataset.embedShown === '1' || code.dataset.embedClosed === '1') continue
+    const btn = code.querySelector<HTMLElement>('[data-md-embed]')
+    if (!btn) continue
+    const msg = code.closest('.ai-msg')
+    if (!msg || msg.classList.contains('streaming')) continue
+    const src = code.querySelector('code')?.textContent ?? ''
+    if (!looksLikeWidget(src)) continue
+    toggleHtmlEmbed(btn, src)
+  }
 }
 
 // —— 右键：把流程图 / 公式复制成图片 ——
@@ -4365,7 +4484,7 @@ onUnmounted(() => {
           <div class="ai-html-preview-box">
             <div class="ai-html-preview-bar">
               <span class="ai-html-preview-title">{{ t('aiPreviewTitle') }}</span>
-              <button class="qd-btn qd-btn-sm" @click="copy(htmlPreview)">
+              <button class="qd-btn qd-btn-sm" @click="copy(htmlPreviewRaw)">
                 <Copy :size="12" /> {{ t('copyCode') }}
               </button>
               <button class="qd-icon-btn" :title="t('close')" @click="closeHtmlPreview">
@@ -4649,8 +4768,8 @@ onUnmounted(() => {
   margin: 0 auto;
   padding: 0 var(--space-5) var(--space-3);
   text-align: center;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   user-select: none;
   -webkit-user-select: none;
 }
@@ -4806,14 +4925,15 @@ onUnmounted(() => {
 
 .ai-html-preview-title {
   margin-right: auto;
-  font-size: var(--text-xs); letter-spacing: 0.04em; 
-  color: var(--color-text-muted);
+  font-size: var(--text-caption); letter-spacing: 0.04em; 
+  color: var(--color-text-caption);
 }
 
 .ai-html-preview-frame {
   flex: 1; width: 100%; min-height: 0;
-  /* srcdoc 里的 HTML 预览按亮色文档渲染：--color-content-bg 深浅两套同值。 */
-  border: none; background: var(--color-content-bg);
+  /* 文档底色由注入的 --qd-bg 决定（见 withEmbedTheme），这层只是加载前的垫底：
+     用 token 才不会在深色主题下先闪一下白。 */
+  border: none; background: var(--color-bg-primary);
 }
 
 /* 图片查看器（点消息里的缩略图） */
@@ -4849,8 +4969,8 @@ onUnmounted(() => {
   justify-content: center;
   flex-wrap: wrap;
   gap: var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   font-variant-numeric: tabular-nums;
 }
 .ai-status-pill {
@@ -4860,7 +4980,7 @@ onUnmounted(() => {
   padding: 2px var(--space-2);
   font-size: inherit;
   font-variant-numeric: inherit;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   cursor: pointer;
 }
 .ai-status-pill:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }

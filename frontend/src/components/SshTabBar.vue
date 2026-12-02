@@ -414,18 +414,18 @@ function clearDrag() {
 .tabs-font-val {
   min-width: 16px;
   text-align: center;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   user-select: none;
 }
 
 /* 同一主机的多个标签：右上角小序号，便于区分「哪个是跑更新的、哪个是看日志的」 */
 .tab-ord {
   margin-left: var(--space-1);
-  font-size: var(--text-2xs);
+  font-size: var(--text-caption);
   font-weight: 500;
-  color: var(--color-text-muted);
+  color: var(--color-text-caption);
   font-family: var(--font-family);
 }
 

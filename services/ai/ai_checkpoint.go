@@ -13,7 +13,7 @@ package ai
 //  3. 回滚本身可再撤销：恢复前先把当前状态打一个 undo 快照。少了这一步，
 //     用户点错一次就真没了——而「点错」在时间轴上一秒就能发生。
 //
-// 目录布局：<dataDir>/ai_checkpoints/<convID>/<checkpointID>/<base64url(绝对路径)>
+// 目录布局：<dataDir>/ai/checkpoints/<convID>/<checkpointID>/<base64url(绝对路径)>
 //
 // 用 checkpointID 而不是 seq 做目录名：seq 由 DB 的 MAX+1 分配，若先建目录再插行，
 // 就得把「分配编号」拆成两步并自己处理撞车；而 id 在复制文件之前就已经存在了。
@@ -58,7 +58,7 @@ const (
 // 每次现算而不是缓存在字段里：数据目录可以在设置里改（SetDataDir），缓存下来
 // 就会在改完之后继续往旧目录写，而设置页显示的是「已迁移完成」。
 func checkpointRoot() string {
-	return filepath.Join(platform.DefaultDataDir(), "ai_checkpoints")
+	return platform.AICheckpointDir()
 }
 
 // checkpointStore 一次会话的快照写入器，实现 aitools.CheckpointHook。

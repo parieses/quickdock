@@ -320,7 +320,7 @@ function stepTarget(st: RunStep): string {
 /* 折叠条上的组进度：次要色小字，不喧宾夺主，但收起时也一眼能看到进度。 */
 .qd-team-progress {
   display: inline-flex; align-items: center; gap: 3px;
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .qd-team-progress-sep { color: var(--color-text-muted); }
 .qd-team-progress-elapsed { font-family: var(--font-mono); }
@@ -339,7 +339,7 @@ function stepTarget(st: RunStep): string {
 .qd-run-member-task {
   flex: 1 1 auto; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .qd-team .qd-run-member-status { flex-shrink: 0; }
 .qd-team-result {
@@ -352,9 +352,9 @@ function stepTarget(st: RunStep): string {
 /* 进度 / 残本 / 结论提示 / 组进度：从原 AiMessageList 的派活卡样式迁来，
    颜色一律既有 token。 */
 .ai-spawn-progress {
-  font-size: var(--text-xs); font-family: var(--font-mono); color: var(--color-text-muted);
+  font-size: var(--text-caption); font-family: var(--font-mono); color: var(--color-text-caption);
 }
-.ai-spawn-hint { font-size: var(--text-xs); color: var(--color-text-muted); }
+.ai-spawn-hint { font-size: var(--text-caption); color: var(--color-text-caption); }
 .ai-spawn-partial {
   align-self: flex-start;
   font-size: var(--text-xs); padding: 1px var(--space-2);
@@ -377,7 +377,7 @@ function stepTarget(st: RunStep): string {
   padding: 2px var(--space-2); margin-left: -8px;
   border-radius: var(--radius-sm); list-style: none;
   cursor: pointer; user-select: none; outline: none;
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   white-space: nowrap;
 }
 .qd-run-steps > summary::-webkit-details-marker { display: none; }
@@ -409,7 +409,7 @@ function stepTarget(st: RunStep): string {
 .qd-run-step.is-think .qd-run-step-verb,
 .qd-run-step.is-think .qd-run-step-ico { color: var(--color-text-muted); font-style: italic; }
 .qd-run-steps-empty {
-  margin-top: var(--space-1); font-size: var(--text-xs); color: var(--color-text-muted);
+  margin-top: var(--space-1); font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .qd-run-steps-empty.is-err { color: var(--color-danger); }
 </style>

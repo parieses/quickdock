@@ -47,6 +47,9 @@ func registerClarify(d Deps) {
 	r.add(clarify, mcpsrv.LevelRead, "clarify",
 		"向用户提出澄清问题（界面上会渲染成带选项的确认卡，用户点选或补充后回答）。"+
 			"任务存在多种合理解释、选错就要返工时调用：一次列出 2~4 个关键问题，每个问题给 2~4 个互斥选项。"+
+			"凡是需要用户给方向、做选择，一律调本工具出卡，不要在正文里列 1234 让用户挑；"+
+			"哪怕你计划先做只读的侦察步骤，方向卡也要先发——选择是后续一切步骤的前提。"+
+			"你有倾向的方案：在你认为最合适的那个选项末尾加「（推荐）」（每题最多标一个），用户据此快速决策。"+
 			"调用后立即结束本轮回复等待用户回答——不要再调用任何工具，也不要自行假设答案继续执行",
 		[]string{"questions"},
 		map[string]any{
@@ -60,14 +63,15 @@ func registerClarify(d Deps) {
 						"question": str("问题本身，一句话说完"),
 						"options": map[string]any{
 							"type":        "array",
-							"description": "候选方向，2~4 个互斥选项；省略表示自由回答",
+							"description": "候选方向，2~4 个互斥选项；省略表示自由回答。最推荐的选项末尾加「（推荐）」，每题最多一个",
 							"items":       str("选项文字，越短越好"),
 						},
 					},
 					"required": []string{"question"},
 				},
 			},
-		})
+		},
+		withAlwaysOn())
 }
 
 // clarify 校验并归一化问题列表。前端从 args 渲染卡片，这里返回的只是给模型的

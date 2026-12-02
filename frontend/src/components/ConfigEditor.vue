@@ -280,7 +280,7 @@ defineExpose({ markSaved, focus })
 }
 .ce-loading {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  color: var(--color-text-muted); font-size: var(--text-xs);
+  color: var(--color-text-caption); font-size: var(--text-caption);
 }
 
 /* ---- 状态栏 ---- */
@@ -290,7 +290,7 @@ defineExpose({ markSaved, focus })
   padding: 5px 10px;
   border-top: 1px solid var(--color-border);
   background: var(--color-bg-tertiary);
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 .ce-st-sep { color: var(--color-text-muted); }

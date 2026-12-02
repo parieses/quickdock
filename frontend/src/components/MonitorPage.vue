@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { downloadBlob } from '../utils/download'
 import PageHeader from './PageHeader.vue'
+import QdMoreMenu from './QdMoreMenu.vue'
 import QdTabs from './QdTabs.vue'
 import QdSwitch from './QdSwitch.vue'
 import QdSearchBox from './QdSearchBox.vue'
@@ -62,6 +63,7 @@ import {
   // 汇总卡的延迟趋势箭头：向上=变慢（告警色）、向下=变快、持平用一条短横线
   TrendingUp, TrendingDown, Minus, Ellipsis, AlertTriangle, History, Loader2,
 } from '@lucide/vue'
+import EmptyState from './EmptyState.vue'
 
 import { writeStored } from '../utils/storage'
 const { t } = useI18n()
@@ -594,13 +596,8 @@ function openRecycleBin() {
   try { Events.Emit('app:open-settings', 'history:recycle') } catch { toast.error(t('mon_channel_not_ready')) }
 }
 
-// 两项视图的标签；计数不放进 tabs 数据，而是在 #tab 插槽里渲染——
-// .vt-count 带告警色变体，QdTabs 的中性 badge 会把告警弱化成普通小字。
-const viewTabs = computed(() => [
-  { id: 'active', label: t('mon_view_active') },
-  { id: 'status', label: t('monitorViewStatus') },
-])
-
+// 视图切换（活动 / 状态）在内容区的 .qd-viewtabs 里，不走 QdTabs —— 它跟的是
+// 「这份数据怎么看」，和定时任务的「列表 / 日历」是同一套通栏 tab 行。
 async function switchView(v: 'active' | 'status') {
   viewMode.value = v
   clearSelection()
@@ -1136,19 +1133,41 @@ onUnmounted(() => {
           </select>
         </div>
         <div class="qd-action-group">
-          <!-- 回收站全站只有一份（设置 → 历史 → 回收站），这里只留一个跳转入口 -->
-          <button class="qd-btn" :title="t('recycleBin')" @click="openRecycleBin">
-            <Trash2 :size="14" /> {{ t('recycleBin') }}
-          </button>
-          <!-- 机器人地址是全局配置（设置 → 机器人通知），这里只跳转，不再重复弹一份表单 -->
-          <button class="qd-btn" :title="t('notifyGoSettings')" @click="openNotifySettings">
-            <BellIcon :size="14" /> {{ t('mon_nf_title') }}
-          </button>
+          <!-- 两个都是「跳到别处改全局配置」的入口，不是这一页的动作：
+               回收站全站只有一份（设置 → 历史 → 回收站），机器人地址在设置 → 机器人通知。
+               放在页头平铺时，一个危险操作和一个设置项挨着、权重还一样重，
+               现在统一收进 ⋯，页头只留真正的动作（新建监控）。 -->
+          <QdMoreMenu :title="t('moreActions')">
+            <button class="qd-more-item" @click="openRecycleBin">
+              <Trash2 :size="13" />{{ t('recycleBin') }}
+            </button>
+            <button class="qd-more-item" @click="openNotifySettings">
+              <BellIcon :size="13" />{{ t('mon_nf_title') }}
+            </button>
+          </QdMoreMenu>
         </div>
         <span class="qd-action-sep"></span>
         <button class="qd-btn qd-btn-primary" @click="openCreate"><Plus :size="14" /> {{ t('mon_add') }}</button>
       </div>
     </PageHeader>
+
+    <!-- 视图切换：活动列表 / 状态页（回收站在设置 → 历史）。
+         属于内容区、不属于页头骨架，走公共 .qd-viewtabs 独立一行。 -->
+    <div class="qd-viewtabs">
+      <button
+        class="qt-btn"
+        :class="{ active: viewMode === 'active' }"
+        @click="switchView('active')"
+      >
+        {{ t('mon_view_active') }}
+        <span v-if="summary.total" class="qt-count">{{ summary.total }}</span>
+      </button>
+      <button
+        class="qt-btn"
+        :class="{ active: viewMode === 'status' }"
+        @click="switchView('status')"
+      >{{ t('monitorViewStatus') }}</button>
+    </div>
 
     <div v-if="error" class="mon-error">
       <span>{{ error }}</span>
@@ -1186,21 +1205,6 @@ onUnmounted(() => {
           </span>
         </span>
       </div>
-    </div>
-
-    <!-- 视图切换：活动列表 / 状态页（回收站在设置 → 历史） -->
-    <div class="mon-viewtabs">
-      <QdTabs
-        :model-value="viewMode"
-        :tabs="viewTabs"
-        variant="chip"
-        @update:model-value="(v: string) => switchView(v as 'active' | 'status')"
-      >
-        <template #tab="{ tab }">
-          {{ tab.label }}
-          <span v-if="tab.id === 'active' && summary.total" class="vt-count">{{ summary.total }}</span>
-        </template>
-      </QdTabs>
     </div>
 
     <!-- 分组筛选（有命名分组时才出现，否则纯属噪音） -->
@@ -1251,11 +1255,16 @@ onUnmounted(() => {
     <!-- 列表（活动监控） -->
     <div v-else-if="viewMode === 'active'" class="mon-list">
       <div v-if="loading && !monitors.length" class="mon-empty"><Loader2 :size="18" class="spin" /></div>
-      <div v-else-if="!loading && monitors.length === 0" class="mon-empty">
-        <Radio :size="20" class="empty-icon" />
-        <p>{{ t('mon_empty') }}</p>
-        <p class="empty-hint">{{ t('mon_empty_hint') }}</p>
-      </div>
+      <EmptyState
+        v-else-if="!loading && monitors.length === 0"
+        tall
+        :icon="Radio"
+        :title="t('mon_empty')"
+        :desc="t('mon_empty_hint')"
+        :cta="t('mon_add')"
+        :cta-icon="Plus"
+        @action="openCreate"
+      />
 
       <template v-for="g in monitorGroupList" :key="g.name || '__none__'">
         <!-- 分组头：多个组并列时才需要，单独一组时是冗余信息 -->
@@ -1699,7 +1708,7 @@ onUnmounted(() => {
 
 .mon-error {
   display: flex; align-items: center; gap: var(--space-3);
-  margin: var(--space-5) var(--space-7) 0; padding: var(--space-4) var(--space-5); font-size: var(--text-sm);
+  margin: var(--space-5) var(--page-gutter) 0; padding: var(--space-4) var(--space-5); font-size: var(--text-sm);
   color: var(--color-danger-ink); background: var(--color-danger-bg);
   border: 1px solid var(--color-danger-border); border-radius: var(--radius-md); flex-shrink: 0;
 }
@@ -1709,7 +1718,7 @@ onUnmounted(() => {
 @keyframes mon-spin { to { transform: rotate(360deg); } }
 
 .mon-summary {
-  display: flex; gap: var(--space-3); margin: 14px var(--space-7) var(--space-5); flex-shrink: 0;
+  display: flex; gap: var(--space-3); margin: 14px var(--page-gutter) var(--space-5); flex-shrink: 0;
 }
 .sum-item {
   flex: 1; display: flex; flex-direction: column; gap: 2px; padding: 9px 14px 10px;
@@ -1718,7 +1727,7 @@ onUnmounted(() => {
 }
 /* 标签提到数字上方并用 muted（而不是 disabled）：disabled 那档在深底上低于 4.5:1，
    这一行本来就小，再压灰等于读不出来。 */
-.sum-lbl { font-size: var(--text-xs); color: var(--color-text-muted); letter-spacing: 0.02em; }
+.sum-lbl { font-size: var(--text-caption); color: var(--color-text-caption); letter-spacing: 0.02em; }
 /* 数字与单位同一基线、只留 1px 间隙：单位和数字属于同一个读数，不该被拉开成两段 */
 .sum-val { display: flex; align-items: baseline; gap: var(--space-3); min-width: 0; }
 .sum-num {
@@ -1733,17 +1742,17 @@ onUnmounted(() => {
    箭头比纯文字快，百分比补上幅度。 */
 .sum-trend {
   display: inline-flex; align-items: center; gap: 2px; min-width: 0;
-  font-size: var(--text-2xs); color: var(--color-text-muted); white-space: nowrap;
+  font-size: var(--text-caption); color: var(--color-text-caption); white-space: nowrap;
 }
 .sum-trend.up { color: var(--color-danger-ink); }
 .sum-trend.down { color: var(--color-success-ink); }
 .sum-item.up .sum-num { color: var(--color-success-ink); }
 .sum-item.down .sum-num { color: var(--color-danger-ink); }
 
-.mon-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-7) var(--space-6); }
+.mon-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--page-gutter) var(--space-6); }
 
 /* ---- 分组筛选与分组头 ---- */
-.group-filter { display: flex; gap: var(--space-2); flex-wrap: wrap; margin: 0 var(--space-7) 10px; flex-shrink: 0; }
+.group-filter { display: flex; gap: var(--space-2); flex-wrap: wrap; margin: 0 var(--page-gutter) 10px; flex-shrink: 0; }
 .group-chip {
   padding: 3px 10px; border-radius: var(--radius-md);
   border: 1px solid var(--color-border); background: transparent;
@@ -1758,7 +1767,7 @@ onUnmounted(() => {
 .group-head {
   display: flex; align-items: center; gap: var(--space-4);
   margin: var(--space-2) 0 0; flex-shrink: 0;
-  font-size: var(--text-xs); font-weight: 600; color: var(--color-text-muted);
+  font-size: var(--text-caption); font-weight: 600; color: var(--color-text-caption);
 }
 .group-head-name { letter-spacing: 0.06em; }
 .group-head-count {
@@ -1767,8 +1776,8 @@ onUnmounted(() => {
 }
 /* 组头右侧的全选本组：只在组内多于一条时出现 */
 .group-sel {
-  margin-left: auto; padding: 1px var(--space-3); font-size: var(--text-2xs); font-family: inherit;
-  color: var(--color-text-muted); background: none; border: 1px solid var(--color-border);
+  margin-left: auto; padding: 1px var(--space-3); font-size: var(--text-caption); font-family: inherit;
+  color: var(--color-text-caption); background: none; border: 1px solid var(--color-border);
   border-radius: var(--radius-xs); cursor: pointer;
 }
 .group-sel:hover { color: var(--color-accent-ink); border-color: var(--color-accent); }
@@ -1776,7 +1785,7 @@ onUnmounted(() => {
 /* ---- 搜索 + 批量条 ---- */
 .mon-tools {
   display: flex; align-items: center; gap: var(--space-3);
-  padding: 0 var(--space-7) var(--space-2);
+  padding: 0 var(--page-gutter) var(--space-2);
 }
 .mon-selall { display: inline-flex; align-items: center; flex-shrink: 0; cursor: pointer; }
 /* 皮肤由 QdSearchBox 统一提供，这里只定宽。 */
@@ -1801,14 +1810,14 @@ onUnmounted(() => {
   background: var(--color-accent-bg);
   border: 1px solid var(--color-accent-border);
   border-radius: var(--radius-sm);
-  margin: 0 var(--space-7) var(--space-2);
+  margin: 0 var(--page-gutter) var(--space-2);
   padding: 4px var(--space-4);
   flex-wrap: wrap; row-gap: var(--space-3);
 }
 /* 批量条自带左右内缩后，搜索框不再需要外层的 20px padding */
 .mon-tools-batch .mon-search { background: var(--color-bg-secondary); }
 .mon-check { flex-shrink: 0; cursor: pointer; }
-.field-hint { margin: var(--space-2) 0 0; font-size: var(--text-xs); color: var(--color-text-muted); }
+.field-hint { margin: var(--space-2) 0 0; font-size: var(--text-caption); color: var(--color-text-caption); }
 .mon-empty { text-align: center; padding: 72px var(--space-4); color: var(--color-text-muted); }
 /* 空状态图标：一根细线图标直接浮在深底上，容易被读成「没加载出来」。
    给一层方底 + 细边，它才是一个完整的标识。
@@ -1856,16 +1865,8 @@ onUnmounted(() => {
 /* 维护 / 静默已收进第一行的 .item-tag，原来的 .meta-maint / .meta-mute 随之删除 */
 .mon-item .act.active { color: var(--color-warning-ink); }
 
-/* 视图切换 tab：活动列表 / 状态页，像标签页一样一眼分清当前在哪 */
-.mon-viewtabs { display: flex; gap: var(--space-2); padding: 0 var(--space-7) 10px; }
 /* 状态页与列表互斥，继承同一块可滚动内容区，避免多出一截空白。 */
-.mon-status-wrap { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--space-7) var(--space-6); }
-.vt-count {
-  min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--radius-md);
-  display: inline-flex; align-items: center; justify-content: center;
-  background: var(--color-bg-tertiary); color: var(--color-text-muted); font-size: var(--text-xs);
-}
-.vt-count.warn { background: var(--color-danger-bg); color: var(--color-danger-ink); }
+.mon-status-wrap { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--page-gutter) var(--space-6); }
 .mon-state { display: flex; align-items: center; gap: var(--space-4); justify-content: center; padding: var(--space-8); color: var(--color-text-muted); }
 
 .item-head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-5) 14px; cursor: pointer; }
@@ -1912,14 +1913,14 @@ onUnmounted(() => {
    直接给 flex 容器写 text-overflow 对匿名文本节点无效，必须套一层。 */
 .item-url {
   display: flex; align-items: center; gap: 4px; flex: 1 1 auto; min-width: 24px;
-  font-size: var(--text-xs); color: var(--color-text-muted); overflow: hidden;
+  font-size: var(--text-caption); color: var(--color-text-caption); overflow: hidden;
 }
 .item-url-icon { flex-shrink: 0; opacity: 0.75; }
 .item-url-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 指标行：11px 灰字 + 竖线分隔。原来 12px 且和地址同色，整块看起来像一行散落的数字。 */
 .item-meta {
   display: flex; flex-wrap: wrap; align-items: center; row-gap: 2px;
-  margin-top: 3px; font-size: var(--text-xs); color: var(--color-text-muted);
+  margin-top: 3px; font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .meta-cell { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .meta-cell + .meta-cell::before {
@@ -1986,7 +1987,7 @@ onUnmounted(() => {
 }
 .mon-menu-item:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .mon-menu-item.danger:hover { color: var(--color-danger-ink); background: var(--color-danger-bg); }
-.mm-hint { margin-left: auto; font-size: var(--text-2xs); color: var(--color-text-muted); }
+.mm-hint { margin-left: auto; font-size: var(--text-caption); color: var(--color-text-caption); }
 
 /* 故障告警条：淡红底 + 红字，与正常指标行彻底分开。
    错误串可能是整段 Get "https://…" 的报错，必须允许换行，不能截断成省略号。 */
@@ -2057,7 +2058,7 @@ onUnmounted(() => {
 .logs-btn:hover:not(:disabled) { color: var(--color-accent-ink); border-color: var(--color-accent); }
 .logs-btn:disabled { color: var(--color-text-disabled); cursor: not-allowed; }
 .logs-btn.danger:hover:not(:disabled) { color: var(--color-danger-ink); border-color: var(--color-danger); }
-.logs-empty { font-size: var(--text-xs); color: var(--color-text-muted); padding: var(--space-3) 0; }
+.logs-empty { font-size: var(--text-caption); color: var(--color-text-caption); padding: var(--space-3) 0; }
 .logs-load-error { display: inline-flex; align-items: center; gap: var(--space-3); font-size: var(--text-xs); color: var(--color-danger-ink); padding: var(--space-3) 0; }
 
 /* 日志可视化：正常率环（原生 SVG）+ 延迟折线（QdLineChart） */
@@ -2089,8 +2090,8 @@ onUnmounted(() => {
   align-items: center; justify-content: center; gap: 0;
 }
 .ring-pct { font-size: var(--text-lg); font-weight: 600; color: var(--color-text-primary); line-height: 1.1; font-variant-numeric: tabular-nums; }
-.ring-pct i { font-size: var(--text-2xs); font-style: normal; color: var(--color-text-muted); margin-left: 1px; }
-.ring-lbl { font-size: var(--text-xs); color: var(--color-text-muted); }
+.ring-pct i { font-size: var(--text-caption); font-style: normal; color: var(--color-text-caption); margin-left: 1px; }
+.ring-lbl { font-size: var(--text-caption); color: var(--color-text-caption); }
 .ring-legend { display: flex; gap: var(--space-4); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 .ring-legend .ok { color: var(--color-success-ink); }
 .ring-legend .bad { color: var(--color-danger-ink); }
@@ -2099,9 +2100,9 @@ onUnmounted(() => {
 .down-cal { margin-top: 10px; }
 .cal-head {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-4);
-  font-size: var(--text-xs); color: var(--color-text-muted); margin-bottom: var(--space-3);
+  font-size: var(--text-caption); color: var(--color-text-caption); margin-bottom: var(--space-3);
 }
-.cal-legend { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-xs); color: var(--color-text-muted); }
+.cal-legend { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-caption); color: var(--color-text-caption); }
 .cal-legend .cal-cell { margin-left: var(--space-1); }
 /* 一周一列（7 行），列自动流；格子 11px + 3px 间距，12 周约 190px 宽 */
 .cal-grid {

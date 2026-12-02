@@ -21,10 +21,10 @@ package ai
 // **记忆跟着「工作区」走，但工作区不等于每个任务的临时目录**（2026-11-01 修）：
 //
 //   - 属于空间的任务 → 记忆在 <空间目录>/.quickdock，项目事实跟着项目走。
-//   - 不属于空间的任务 → cwd 是系统在 ai_tasks 下新建的空目录，一个任务一个。
+//   - 不属于空间的任务 → cwd 是系统在 ai/tasks 下新建的空目录，一个任务一个。
 //     按 cwd 存的话每条对话都从零开始，MEMORY.md 永远只有自动生成的空画像——
 //     用户看到的就是「记忆全是默认的、跟刚才问的没关系」。所以这类任务共用
-//     数据目录下的 ai_memory/，跨任务、跨天累积。
+//     数据目录下的 ai/memory/，跨任务、跨天累积。
 //
 // 为什么能省 token：原来「优化一下网页」会让模型把整个 index.html 再读一遍，
 // 而且那份内容会留在对话历史里每轮重发。现在每轮开头把记忆块（整体 + 近两日）
@@ -58,10 +58,6 @@ const (
 	// 目录（大小写不敏感）所以问题被掩盖了；Linux/macOS 上它们是两个目录，
 	// 表现为「记忆写在 A、规则从 B 读」，谁都不报错。
 	memoryDirName = ".quickdock"
-	// assistantMemoryDirName 无空间任务共用的助手记忆目录名（在数据目录下）。
-	// 为什么不复用 <数据目录>/.quickDock：那是宿主自己的数据（db、logs、plugins），
-	// 记忆混进去以后「哪些是机器在用的、哪些是 AI 的记忆」就分不清了。
-	assistantMemoryDirName = "ai_memory"
 )
 
 // memoryScope 记忆落在哪儿。
@@ -87,20 +83,20 @@ func resolveMemoryScope(cwd string) memoryScope {
 	return memoryScope{root: filepath.Join(cwd, memoryDirName), project: true}
 }
 
-// assistantMemoryRoot 无空间任务的共享记忆目录（数据目录下）。
+// assistantMemoryRoot 无空间任务的共享记忆目录（数据目录 ai/memory）。
 //
 // 每次调用现算而不是启动时算一次：数据目录可以被用户迁移，缓存下来迁移后
 // 就会写到旧目录去（而旧目录可能已经被删了）。
 func assistantMemoryRoot() string {
-	return filepath.Join(platform.DefaultDataDir(), assistantMemoryDirName)
+	return platform.AIMemoryDir()
 }
 
-// isScratchWorkDir 判断 cwd 是不是 ai_tasks 下那个「每个任务一个」的空目录。
+// isScratchWorkDir 判断 cwd 是不是 ai/tasks 下那个「每个任务一个」的空目录。
 //
 // 用路径关系判断而不是看目录里有没有文件：任务目录里迟早会有 AI 生成的文件，
 // 那时候再「有文件就当项目」会把同一个任务的记忆从共享区搬走，前后不是一份。
 func isScratchWorkDir(cwd string) bool {
-	base, err := filepath.Abs(filepath.Join(platform.DefaultDataDir(), aiTaskDirName))
+	base, err := filepath.Abs(platform.AITaskDir())
 	if err != nil {
 		return false
 	}
@@ -132,7 +128,7 @@ const (
 	memoryCapDailyShared = 5600
 )
 
-// globalMemoryCapOverall / globalMemoryCapDaily 全局层（ai_memory）的注入上限。
+// globalMemoryCapOverall / globalMemoryCapDaily 全局层（ai/memory）的注入上限。
 // 全局层对**每个**任务都生效，比项目层小一档：它是跨项目的偏好与长期规则，
 // 不该靠体积把项目自己的上下文挤出去。
 const (
@@ -815,7 +811,7 @@ func collapseSpaces(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// shortConvID 任务 id 前 8 位（与 ai_tasks 下的目录名同一段），只用于在共享日志里标来源。
+// shortConvID 任务 id 前 8 位（与 ai/tasks 下的目录名同一段），只用于在共享日志里标来源。
 func shortConvID(convID string) string {
 	id := strings.TrimSpace(convID)
 	if len(id) > 8 {
@@ -916,7 +912,7 @@ type projectPackageJSON struct {
 func ensureMemoryProfile(cwd string) {
 	sc := resolveMemoryScope(cwd)
 	// 无空间任务的工作目录是系统新建的空目录：这里没有项目可基线化，
-	// 写出来必然是模板。它们的记忆走共享的 ai_memory/，只由模型自己写。
+	// 写出来必然是模板。它们的记忆走共享的 ai/memory/，只由模型自己写。
 	if sc.root == "" || !sc.project {
 		return
 	}

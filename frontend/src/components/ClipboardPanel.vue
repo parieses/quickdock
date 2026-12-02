@@ -1889,7 +1889,7 @@ onUnmounted(() => {
   gap: var(--space-4);
   row-gap: var(--space-3);
   flex-wrap: wrap;
-  padding: var(--space-4) var(--space-6);
+  padding: var(--space-4) var(--page-gutter);
   border-bottom: 1px solid var(--color-border);
   flex-shrink: 0;
 }
@@ -1904,8 +1904,8 @@ onUnmounted(() => {
   border: 1px solid transparent;
   border-radius: var(--radius-full);
   background: transparent;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
+  color: var(--color-text-caption);
+  font-size: var(--text-caption);
   font-family: inherit;
   cursor: pointer;
   white-space: nowrap;
@@ -1957,8 +1957,8 @@ onUnmounted(() => {
   display: inline-flex; align-items: center; gap: var(--space-2);
   height: 22px; max-width: 200px; padding: 0 8px;
   border: 1px solid var(--color-border); border-radius: var(--radius-full);
-  background: transparent; color: var(--color-text-muted);
-  font-size: var(--text-xs); font-family: inherit; cursor: pointer; flex-shrink: 0;
+  background: transparent; color: var(--color-text-caption);
+  font-size: var(--text-caption); font-family: inherit; cursor: pointer; flex-shrink: 0;
   transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
 .cb-src-btn:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
@@ -2015,7 +2015,7 @@ onUnmounted(() => {
    文本 / 文件通栏（grid-column: 1/-1），图片占一列。
    图片卡固定高度 + object-fit: cover：不再出现「宽度不一、左边一片空白」的锯齿边界。 */
 .clipboard-list {
-  flex: 1; overflow-y: auto; padding: var(--space-4);
+  flex: 1; overflow-y: auto; padding: var(--space-4) var(--page-gutter);
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: var(--space-4);
@@ -2076,8 +2076,8 @@ onUnmounted(() => {
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-4);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
+  color: var(--color-text-caption);
+  font-size: var(--text-caption);
   text-align: center;
 }
 .cb-img-retry {
@@ -2092,7 +2092,7 @@ onUnmounted(() => {
 }
 .cb-img-retry:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
 .cb-img-path {
-  font-size: var(--text-2xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
@@ -2175,7 +2175,7 @@ onUnmounted(() => {
 .cb-meta { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; min-width: 0; }
 .cb-meta-item {
   display: inline-flex; align-items: center; gap: var(--space-2);
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   min-width: 0;
 }
 .cb-meta-src { max-width: 62%; }
@@ -2278,7 +2278,7 @@ onUnmounted(() => {
 .clipboard-empty .empty-text + .qd-btn { margin-top: var(--space-3); }
 /* 机制说明比主提示小一号，且不抢主提示的视觉重量 */
 .clipboard-empty .empty-hint {
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   display: flex; align-items: center; justify-content: center; gap: var(--space-2);
 }
 
@@ -2316,8 +2316,8 @@ onUnmounted(() => {
 .clipboard-pagination .page-btn:hover:not(:disabled) { background: var(--color-bg-active); color: var(--color-text-primary); }
 .clipboard-pagination .page-btn:disabled { color: var(--color-text-disabled); cursor: default; }
 .clipboard-pagination .page-btn.active { background: var(--color-accent); color: var(--color-accent-text); border-color: var(--color-accent); }
-.clipboard-pagination .page-ellipsis { color: var(--color-text-muted); font-size: var(--text-xs); width: 18px; text-align: center; }
-.clipboard-pagination .page-total { margin-left: var(--space-3); font-size: var(--text-xs); color: var(--color-text-muted); }
+.clipboard-pagination .page-ellipsis { color: var(--color-text-caption); font-size: var(--text-caption); width: 18px; text-align: center; }
+.clipboard-pagination .page-total { margin-left: var(--space-3); font-size: var(--text-caption); color: var(--color-text-caption); }
 
 /* 备注编辑弹窗 */
 .note-editor-mask {
@@ -2377,7 +2377,7 @@ onUnmounted(() => {
 /* 备注行 */
 .item-note {
   display: flex; align-items: center; gap: var(--space-2);
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   margin-top: var(--space-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .item-note-icon {
@@ -2413,7 +2413,7 @@ onUnmounted(() => {
   color: var(--color-text-muted); background: var(--color-bg-tertiary);
   border-radius: var(--radius-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.cb-queue-more { font-size: var(--text-2xs); color: var(--color-text-muted); }
+.cb-queue-more { font-size: var(--text-caption); color: var(--color-text-caption); }
 .cb-queue-actions { display: flex; align-items: center; gap: var(--space-1); flex-shrink: 0; }
 .cb-queue-actions .qd-icon-btn { width: 24px; height: 24px; }
 

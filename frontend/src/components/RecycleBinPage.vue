@@ -354,7 +354,7 @@ onMounted(load)
   color: var(--color-text-secondary); background: var(--color-bg-tertiary);
   border: 1px solid var(--color-border);
 }
-.rc-time { font-size: var(--text-xs); color: var(--color-text-muted); }
+.rc-time { font-size: var(--text-caption); color: var(--color-text-caption); }
 .rc-actions { display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; }
 .rc-btn {
   display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs);

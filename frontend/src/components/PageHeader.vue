@@ -2,19 +2,19 @@
 /**
  * 一级页面统一页头 —— docs/conventions/ui.md §3.1 / §4 的组件化落地。
  *
- * 输出与 styles/app.css 的 .qd-page-header 三段式完全一致，只是把此前散在
- * 十几个页面里逐字复制的外壳 DOM 收敛成一个来源。以后调页头高度、内边距、
- * 加返回按钮/面包屑，只改这里，不再逐页翻找。
+ * 固定三段结构（缺省即省略，不占位）：
+ *   ① 标题块   title / subtitle，或 #titles（带图标、计数、问号按钮）
+ *   ② 中间填充 #default（搜索框、标签条、引擎状态；没有就让右侧操作区贴右）
+ *   ③ 右侧操作 #actions（最多 1 主 + 2 次，超出的收进 ⋯ 菜单）
  *
- * 为什么 fill / actions 由调用方原样透传、组件不额外包裹：
+ * 页头里不放视图切换（列表/日历、活动/状态这类）。视图 tab 属于内容区，
+ * 走页头正下方的 .qd-viewtabs 独立一行：它跟的是「这份内容怎么看」，
+ * 不是「这一页是什么」，塞进 46px 的标题行会把页头变成两层工具栏。
+ *
+ * 为什么 fill / actions 仍由调用方透传、组件不强制包装：
  * 每页的中间控件（搜索框、标签条、月份导航、引擎状态）和右侧动作（含
- * v-if、title、事件、scoped 样式）全都不同，包一层只会让 scoped 选择器和
- * 条件渲染变得难以推理。组件只保证「外壳 + 标题区」这两块全应用一致。
- *
- * 为什么保留 #titles 插槽而不只给 title prop：
- * 标题位常带图标、计数 badge、问号按钮，ActivityPage/RecycleBinPage 嵌进设置
- * 时还要由外层塞分段控件。slot 内容属于调用方作用域，父页面的 scoped 样式
- * （如 .clipboard-panel.compact .qd-page-title）照样生效。
+ * v-if、title、事件、scoped 样式）全都不同，强行包一层只会让 scoped 选择器
+ * 和条件渲染变得难以推理。组件保证「外壳 + 标题区」这两块全应用一致。
  *
  * 注意：本组件模板必须直接写 .qd-page-header 这个 div，不能引用自己。
  */
@@ -38,5 +38,8 @@ withDefaults(defineProps<{
       </slot>
     </div>
     <slot />
+    <div v-if="$slots.actions" class="qd-page-actions">
+      <slot name="actions" />
+    </div>
   </div>
 </template>

@@ -227,7 +227,7 @@ onUnmounted(() => { if (copyTimer) clearTimeout(copyTimer) })
 .md-tabs button {
   height: 24px; padding: 0 10px; border: 1px solid var(--color-border);
   border-radius: var(--radius-sm); background: transparent;
-  color: var(--color-text-muted); font-family: inherit; font-size: var(--text-xs); cursor: pointer;
+  color: var(--color-text-caption); font-family: inherit; font-size: var(--text-caption); cursor: pointer;
 }
 .md-tabs button:hover { color: var(--color-text-primary); }
 .md-tabs button.on {
@@ -236,11 +236,11 @@ onUnmounted(() => { if (copyTimer) clearTimeout(copyTimer) })
 }
 .md-remote {
   display: inline-flex; align-items: center; gap: var(--space-2); margin-left: var(--space-3);
-  font-size: var(--text-2xs); color: var(--color-text-muted); cursor: pointer; white-space: nowrap;
+  font-size: var(--text-caption); color: var(--color-text-caption); cursor: pointer; white-space: nowrap;
 }
 /* 勾选框尺寸/勾型由 style.css 的全局自绘规则唯一负责，这里只留布局。 */
 .md-remote input { margin: 0; }
-.md-hint { margin-left: auto; font-size: var(--text-2xs); color: var(--color-text-muted); white-space: nowrap; }
+.md-hint { margin-left: auto; font-size: var(--text-caption); color: var(--color-text-caption); white-space: nowrap; }
 .md-trunc { flex: 0 0 auto; margin: -2px 0 var(--space-3); font-size: var(--text-2xs); color: var(--color-warning-ink); }
 
 .md-body-wrap {

@@ -24,6 +24,7 @@ import {
 import QdModal from './QdModal.vue'
 import QdSearchBox from './QdSearchBox.vue'
 import QdTabs from './QdTabs.vue'
+import EmptyState from './EmptyState.vue'
 import { useToast } from '../composables/useToast'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
@@ -1053,20 +1054,27 @@ onMounted(() => {
 
     <div class="qd-page-body bm-body">
       <!-- 列表接口失败：常驻错误态 + 重试，不能与「还没有书签」共用空态 -->
-      <div v-if="loadFailed" class="qd-empty">
-        <div class="qd-empty-icon"><AlertCircle :size="20" /></div>
-        <p class="qd-empty-title">{{ t('bmLoadFailed') }}</p>
-        <button class="qd-empty-cta" :disabled="loading" @click="load()">
-          <RefreshCw :size="14" />{{ t('retry') }}
-        </button>
-      </div>
+      <EmptyState
+        v-if="loadFailed"
+        tall
+        :icon="AlertCircle"
+        :title="t('bmLoadFailed')"
+        :cta="t('retry')"
+        :cta-icon="RefreshCw"
+        :cta-disabled="loading"
+        @action="load()"
+      />
 
-      <div v-else-if="!loading && !rows.length" class="qd-empty">
-        <div class="qd-empty-icon"><Bookmark :size="20" /></div>
-        <p class="qd-empty-title">{{ t('bmEmpty') }}</p>
-        <p class="qd-empty-hint">{{ t('bmEmptyHint') }}</p>
-        <button class="qd-empty-cta" @click="openImport"><Plus :size="14" />{{ t('bmImport') }}</button>
-      </div>
+      <EmptyState
+        v-else-if="!loading && !rows.length"
+        tall
+        :icon="Bookmark"
+        :title="t('bmEmpty')"
+        :desc="t('bmEmptyHint')"
+        :cta="t('bmImport')"
+        :cta-icon="Plus"
+        @action="openImport"
+      />
 
       <!-- 详情：一个文件夹（或一个站点）里的全部书签 -->
       <template v-else-if="openCard">
@@ -1463,7 +1471,7 @@ onMounted(() => {
 .bm-tab-dot.is-moved,
 .bm-tab-dot.is-changed { background: var(--color-accent); }
 .bm-tab-n {
-  font-size: var(--text-2xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1540,7 +1548,7 @@ onMounted(() => {
   background: var(--color-select-bg);
 }
 .bm-batch-n { font-size: var(--text-sm); font-weight: 600; color: var(--color-accent-ink); }
-.bm-batch-sub { font-size: var(--text-xs); color: var(--color-text-muted); }
+.bm-batch-sub { font-size: var(--text-caption); color: var(--color-text-caption); }
 
 /* ---- 网格 ---- */
 /* minmax(272px)：1280 宽是 4 列，1024 宽是 3 列，窄窗自动落回 2 列。
@@ -1611,7 +1619,7 @@ onMounted(() => {
 
 .bm-card-sub {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
 }
 
 .bm-fav-strip { display: flex; align-items: center; gap: var(--space-1); }
@@ -1619,10 +1627,10 @@ onMounted(() => {
 .bm-card-fav-ph {
   display: flex; align-items: center; justify-content: center;
   width: 14px; height: 14px; border-radius: 2px;
-  background: var(--color-bg-tertiary); color: var(--color-text-muted);
-  font-size: var(--text-2xs); font-weight: 600; text-transform: uppercase;
+  background: var(--color-bg-tertiary); color: var(--color-text-caption);
+  font-size: var(--text-caption); font-weight: 600; text-transform: uppercase;
 }
-.bm-fav-more { font-size: var(--text-2xs); color: var(--color-text-muted); }
+.bm-fav-more { font-size: var(--text-caption); color: var(--color-text-caption); }
 
 .bm-card-names {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -1662,7 +1670,7 @@ onMounted(() => {
   max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary);
 }
-.bm-detail-n { font-size: var(--text-xs); color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+.bm-detail-n { font-size: var(--text-caption); color: var(--color-text-caption); font-variant-numeric: tabular-nums; }
 .bm-detail { flex-shrink: 0; padding: var(--space-2) var(--space-2) var(--space-3); }
 
 .bm-body { display: flex; flex-direction: column; gap: var(--space-3); }
@@ -1681,8 +1689,8 @@ onMounted(() => {
 .bm-fav-ph {
   display: flex; align-items: center; justify-content: center;
   width: 18px; height: 18px; border-radius: var(--radius-xs);
-  background: var(--color-bg-tertiary); color: var(--color-text-muted);
-  font-size: var(--text-2xs); font-weight: 600; text-transform: uppercase;
+  background: var(--color-bg-tertiary); color: var(--color-text-caption);
+  font-size: var(--text-caption); font-weight: 600; text-transform: uppercase;
 }
 
 .bm-badge {
@@ -1706,13 +1714,13 @@ onMounted(() => {
 .bm-src-head { display: flex; align-items: flex-start; gap: var(--space-4); margin-bottom: var(--space-2); }
 .bm-src-titles { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; flex: 1; }
 .bm-src-title { font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary); }
-.bm-src-hint { font-size: var(--text-xs); color: var(--color-text-muted); }
+.bm-src-hint { font-size: var(--text-caption); color: var(--color-text-caption); }
 .bm-src-list { display: flex; flex-direction: column; }
 .bm-src-row { padding-left: var(--space-3); padding-right: var(--space-3); }
 .bm-src-profile {
   margin-left: var(--space-3); padding: 0 var(--space-2);
   border: 1px solid var(--color-border); border-radius: var(--radius-full);
-  font-size: var(--text-2xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .bm-src-empty { margin: var(--space-3) 0; font-size: var(--text-sm); color: var(--color-text-muted); }
 /* 来源读取失败：与「本机没有可读来源」分开，用危险色 + 重试按钮 */
@@ -1728,14 +1736,14 @@ onMounted(() => {
 .bm-or {
   display: flex; align-items: center; gap: var(--space-4);
   margin: var(--space-6) 0 var(--space-5);
-  font-size: var(--text-xs); color: var(--color-text-muted);
+  font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .bm-or::before, .bm-or::after { content: ''; flex: 1; height: 1px; background: var(--color-border); }
 
 .bm-file { display: flex; align-items: center; gap: var(--space-4); }
 .bm-file-main { flex: 1; min-width: 0; }
 .bm-file-title { margin: 0 0 var(--space-1); font-size: var(--text-md); color: var(--color-text-primary); }
-.bm-file-hint { margin: 0; font-size: var(--text-xs); line-height: 1.5; color: var(--color-text-muted); }
+.bm-file-hint { margin: 0; font-size: var(--text-caption); line-height: 1.5; color: var(--color-text-caption); }
 
 .bm-preview-head { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-4); }
 .bm-preview-src {
@@ -1747,11 +1755,11 @@ onMounted(() => {
 .bm-stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-3); margin-bottom: var(--space-4); }
 .bm-stat-grid-4 { grid-template-columns: repeat(4, 1fr); }
 .bm-stat { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3) var(--space-4); border-radius: var(--radius-sm); background: var(--color-bg-tertiary); }
-.bm-stat-label { font-size: var(--text-xs); color: var(--color-text-muted); }
+.bm-stat-label { font-size: var(--text-caption); color: var(--color-text-caption); }
 .bm-stat-value { font-size: var(--text-xl); font-weight: 600; line-height: 1.2; color: var(--color-text-primary); font-variant-numeric: tabular-nums; }
 
 .bm-field { display: flex; flex-direction: column; gap: var(--space-1); margin-bottom: var(--space-4); }
-.bm-field-label { font-size: var(--text-xs); color: var(--color-text-muted); }
+.bm-field-label { font-size: var(--text-caption); color: var(--color-text-caption); }
 
 .bm-sample { display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-3); border-top: 1px solid var(--color-border); }
 .bm-sample-row { display: flex; align-items: baseline; gap: var(--space-3); font-size: var(--text-xs); }
@@ -1763,10 +1771,10 @@ onMounted(() => {
 .bm-dup-group { padding: var(--space-3); border-radius: var(--radius-sm); background: var(--color-bg-tertiary); }
 .bm-dup-head { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-1); }
 .bm-dup-kind { flex-shrink: 0; font-size: var(--text-xs); color: var(--color-accent-ink); }
-.bm-dup-key { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); color: var(--color-text-muted); }
+.bm-dup-key { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-caption); color: var(--color-text-caption); }
 .bm-dup-item { display: flex; align-items: center; gap: var(--space-3); padding: 3px 0; font-size: var(--text-sm); cursor: pointer; }
 .bm-dup-name { color: var(--color-text-primary); }
-.bm-dup-url { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); color: var(--color-text-muted); }
+.bm-dup-url { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-caption); color: var(--color-text-caption); }
 .bm-dup-coll { margin-left: auto; font-size: var(--text-xs); color: var(--color-text-secondary); }
 
 /* ---- 洞察 ---- */

@@ -257,9 +257,10 @@ watch([() => store.loading, () => store.workspaces.length], () => { void tryAppl
     <!-- 常驻共享页头：四档状态共用同一条横栏，下面只替换 body。
          场景标签紧跟标题排在同一行（原来单独占 46px 一条横栏，页头右侧全空），
          引导态只显示标题、不带标签和操作按钮（集合栏折叠按钮在引导态没有对象可切）。 -->
-    <PageHeader>
+    <PageHeader class="is-tight">
       <template #titles>
         <h2 class="qd-page-title">{{ t('navWorkspace') }}</h2>
+        <span class="qd-page-sub">{{ t('wsSubtitle') }}</span>
       </template>
       <SceneTags v-if="showSceneTabs" />
       <div v-if="showHeaderActions" class="qd-page-actions">
@@ -353,6 +354,7 @@ watch([() => store.loading, () => store.workspaces.length], () => { void tryAppl
   min-height: 0;
   display: flex;
   overflow: hidden;
+  padding: 0 var(--page-gutter-tight) var(--page-gutter-tight);
 }
 
 .ws-collections { flex-shrink: 0; }

@@ -122,10 +122,14 @@ watch(() => props.selectedId, () => { void nextTick(revealActive) }, { immediate
 </template>
 
 <style scoped>
+/* 页面级分栏 = 面板：底色 bg-secondary + 一条右缘线，与 Git 左栏、笔记树、
+   知识库左栏同一套（详见 docs/conventions/ui.md §2.1「面板 vs 卡片」）。
+   这里原来是 bg-primary —— 与右侧详情区的页底同色，只剩一条 1px 线，
+   于是左栏读起来像「页面的空白部分」，而右边却浮着卡片，两层分不开。 */
 .env-cats {
   width: 196px; flex-shrink: 0;
   border-right: 1px solid var(--color-border);
-  background: var(--color-bg-primary);
+  background: var(--color-bg-secondary);
   overflow-y: auto; padding: var(--space-5) 10px;
   display: flex; flex-direction: column; gap: var(--space-2);
 }
@@ -140,13 +144,13 @@ watch(() => props.selectedId, () => { void nextTick(revealActive) }, { immediate
 }
 
 .cats-empty {
-  padding: var(--space-6) 10px; font-size: var(--text-xs); text-align: center;
-  color: var(--color-text-muted);
+  padding: var(--space-6) 10px; font-size: var(--text-caption); text-align: center;
+  color: var(--color-text-caption);
 }
 
 .cats-title {
-  font-size: var(--text-xs); letter-spacing: 0.5px;
-  color: var(--color-text-muted); padding: var(--space-1) var(--space-4) var(--space-4);
+  font-size: var(--text-caption); letter-spacing: 0.5px;
+  color: var(--color-text-caption); padding: var(--space-1) var(--space-4) var(--space-4);
 }
 
 .cat-btn {
@@ -179,7 +183,7 @@ watch(() => props.selectedId, () => { void nextTick(revealActive) }, { immediate
   text-overflow: ellipsis;
 }
 
-.cat-id { font-size: var(--text-2xs); color: var(--color-text-muted); }
+.cat-id { font-size: var(--text-caption); color: var(--color-text-caption); }
 
 /* 未安装（数量 0）：图标降透明度、常字重降低一档，让「装了东西的那几项」
    在长列表里先跳出来。不用 display:none 之类的隐藏——入口还得能点进去装。 */
@@ -226,7 +230,7 @@ watch(() => props.selectedId, () => { void nextTick(revealActive) }, { immediate
   color: var(--color-text-primary);
 }
 
-.cats-chevron { margin-left: auto; font-size: var(--text-xs); line-height: 1; color: var(--color-text-muted); transition: transform 120ms ease; }
+.cats-chevron { margin-left: auto; font-size: var(--text-caption); line-height: 1; color: var(--color-text-caption); transition: transform 120ms ease; }
 
 /* 选中项与侧栏 / 三栏同一套：整行淡底 + 左缘竖条。
    原来用 border-color 变蓝，等于给这一行描了个亮蓝框，比页头的主按钮还抢。 */

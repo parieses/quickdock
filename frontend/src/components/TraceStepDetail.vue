@@ -100,8 +100,8 @@ function detailText(text: string): string {
   border-bottom: 2px solid transparent;
   background: transparent;
   padding: var(--space-1) var(--space-2);
-  font-size: var(--text-2xs);
-  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   cursor: pointer;
 }
 

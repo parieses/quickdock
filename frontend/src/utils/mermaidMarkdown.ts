@@ -66,14 +66,22 @@ function sourceHtml(code: string): string {
  * 「复制代码」保持同一种语义 —— 按钮说动作，不说当前状态。
  */
 export interface MermaidLabels {
-  /** 渲染失败的提示 */
+  /** 渲染失败的提示（图本身画不出来：语法错、图表类型不支持） */
   error: string
+  /** 图库没加载上的提示（与 error 分开：这种会自动重试，不是图有问题） */
+  loadError?: string
+  /** 失败框的 title：点一下重新渲染 */
+  retry?: string
   /** 当前在看图 → 按钮「查看源码」 */
   source: string
   /** 当前在看源码 → 按钮「查看图」 */
   diagram: string
   fold: string
   expand: string
+  /** 放大 / 缩小（百分比按钮点一下就是回到这里写的大小） */
+  zoomIn: string
+  zoomOut: string
+  zoomReset: string
 }
 
 /** 图标都放两个，靠容器属性切换显示（JS 只改属性，不改 DOM 结构） */
@@ -90,6 +98,14 @@ const ICONS = {
   down:
     `<svg class="md-mermaid-i-down" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` +
     `<polyline points="6 9 12 15 18 9"></polyline></svg>`,
+  zoomIn:
+    `<svg viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` +
+    `<circle cx="11" cy="11" r="7"></circle><line x1="20" y1="20" x2="16.2" y2="16.2"></line>` +
+    `<line x1="7.5" y1="11" x2="14.5" y2="11"></line><line x1="11" y1="7.5" x2="11" y2="14.5"></line></svg>`,
+  zoomOut:
+    `<svg viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` +
+    `<circle cx="11" cy="11" r="7"></circle><line x1="20" y1="20" x2="16.2" y2="16.2"></line>` +
+    `<line x1="7.5" y1="11" x2="14.5" y2="11"></line></svg>`,
 }
 
 /**
@@ -106,10 +122,25 @@ export function mermaidPlaceholder(code: string, labels: MermaidLabels): string 
   const txt = String(code ?? '').replace(/\n$/, '')
   const add = (v: string) => escapeHtml(v)
   return (
-    `<div class="md-mermaid" data-mermaid="1" data-mermaid-src="1" data-mermaid-err="${add(labels.error)}">` +
+    `<div class="md-mermaid" data-mermaid="1" data-mermaid-src="1" data-mermaid-err="${add(labels.error)}" data-mermaid-load-err="${add(labels.loadError || labels.error)}" data-mermaid-retry="${add(labels.retry || '')}"` +
+      ` data-mermaid-label-src="${add(labels.source)}" data-mermaid-label-diagram="${add(labels.diagram)}"` +
+      ` data-mermaid-label-fold="${add(labels.fold)}" data-mermaid-label-expand="${add(labels.expand)}">` +
       `<div class="md-mermaid-bar">` +
         `<span class="md-mermaid-lang">mermaid</span>` +
         `<span class="md-mermaid-acts">` +
+          // 缩放整组只在「图画出来了」时才露出来（见 AiMessageList 的样式）：
+          // 占位 / 失败 / 源码视图里都没有 SVG，按钮留着点了不会有任何变化。
+          `<span class="md-mermaid-zoom-group">` +
+            `<button type="button" class="md-mermaid-act" data-mermaid-act="zoom-in" title="${add(labels.zoomIn)}" aria-label="${add(labels.zoomIn)}">` +
+              ICONS.zoomIn +
+            `</button>` +
+            `<button type="button" class="md-mermaid-act" data-mermaid-act="zoom-out" title="${add(labels.zoomOut)}" aria-label="${add(labels.zoomOut)}">` +
+              ICONS.zoomOut +
+            `</button>` +
+            // 百分比兼「恢复原始大小」：只在缩放后出现，平时不占位
+            `<button type="button" class="md-mermaid-zoom-lv" data-mermaid-act="zoom-reset" title="${add(labels.zoomReset)}" aria-label="${add(labels.zoomReset)}">100%</button>` +
+            `<span class="md-mermaid-sep" aria-hidden="true"></span>` +
+          `</span>` +
           `<button type="button" class="md-mermaid-act" data-mermaid-act="src" title="${add(labels.diagram)}" aria-label="${add(labels.diagram)}">` +
             ICONS.code + ICONS.eye +
           `</button>` +
@@ -132,14 +163,32 @@ export function mermaidPlaceholder(code: string, labels: MermaidLabels): string 
  * 状态就存在容器的 `data-mermaid-src` 属性上 —— 不改 DOM 结构，所以不必重渲染，
  * v-html 重建之前一直有效；也便于 CSS 用一条选择器接管显示。
  */
+/** 按钮文案的来源：优先用调用方传的（能跟着切语言），没传就退回占位块上存的那份 */
+function labelOf(el: HTMLElement, which: 'src' | 'diagram' | 'fold' | 'expand', labels?: MermaidLabels): string {
+  if (labels) {
+    if (which === 'src') return labels.source
+    if (which === 'diagram') return labels.diagram
+    if (which === 'fold') return labels.fold
+    return labels.expand
+  }
+  const d = el.dataset
+  if (which === 'src') return d.mermaidLabelSrc || ''
+  if (which === 'diagram') return d.mermaidLabelDiagram || ''
+  if (which === 'fold') return d.mermaidLabelFold || ''
+  return d.mermaidLabelExpand || ''
+}
+
 export function setMermaidSourceMode(el: HTMLElement, on: boolean, labels?: MermaidLabels): void {
   if (on) el.setAttribute('data-mermaid-src', '1')
   else el.removeAttribute('data-mermaid-src')
+  // 切回图形视图：此时才量得到「装不装得下」，抓手状态得补一次
+  // （藏起来的时候 clientWidth 是 0，量出来永远是「不溢出」）。
+  if (!on) refreshMermaidPanState(el)
   const btn = el.querySelector<HTMLElement>('[data-mermaid-act="src"]')
-  if (!btn || !labels) return
   // on=true 进入源码视图 → 按钮下一步动作是「查看图」（labels.diagram）；
   // on=false 回到图形视图 → 按钮下一步动作是「查看源码」（labels.source）。
-  const label = on ? labels.diagram : labels.source
+  const label = on ? labelOf(el, 'diagram', labels) : labelOf(el, 'src', labels)
+  if (!btn || !label) return
   btn.setAttribute('title', label)
   btn.setAttribute('aria-label', label)
 }
@@ -153,9 +202,11 @@ export function setMermaidSourceMode(el: HTMLElement, on: boolean, labels?: Merm
 export function setMermaidFolded(el: HTMLElement, folded: boolean, labels?: MermaidLabels): void {
   if (folded) el.setAttribute('data-mermaid-folded', '1')
   else el.removeAttribute('data-mermaid-folded')
+  // 同 setMermaidSourceMode：展开之后才量得到真实尺寸
+  if (!folded) refreshMermaidPanState(el)
   const btn = el.querySelector<HTMLElement>('[data-mermaid-act="fold"]')
-  if (!btn || !labels) return
-  const label = folded ? labels.expand : labels.fold
+  const label = folded ? labelOf(el, 'expand', labels) : labelOf(el, 'fold', labels)
+  if (!btn || !label) return
   btn.setAttribute('title', label)
   btn.setAttribute('aria-label', label)
 }
@@ -172,15 +223,200 @@ export function handleMermaidToolbarClick(target: HTMLElement | null, labels: Me
   if (!btn) return false
   const wrap = btn.closest('.md-mermaid') as HTMLElement | null
   if (!wrap) return false
-  if (btn.dataset.mermaidAct === 'src') {
+  const act = btn.dataset.mermaidAct
+  if (act === 'src') {
     const showingSrc = wrap.hasAttribute('data-mermaid-src')
     // 先展开再切源码：折叠着的时候点这个按钮，两件事都得发生，否则没有任何可见变化
     if (!showingSrc) setMermaidFolded(wrap, false, labels)
     setMermaidSourceMode(wrap, !showingSrc, labels)
+    // 记一笔「是用户自己要看的源码」：主题切换会重画，重画不该把人从源码视图里踢出去
+    if (showingSrc) delete wrap.dataset.mermaidSrcManual
+    else wrap.dataset.mermaidSrcManual = '1'
+  } else if (act === 'zoom-in' || act === 'zoom-out') {
+    stepMermaidZoom(wrap, act === 'zoom-in' ? 1 : -1)
+  } else if (act === 'zoom-reset') {
+    setMermaidZoom(wrap, 1)
   } else {
     setMermaidFolded(wrap, !wrap.hasAttribute('data-mermaid-folded'), labels)
   }
   return true
+}
+
+/**
+ * 缩放档位。
+ *
+ * 为什么不用「每次乘 1.2」：连点几次之后宽度会落到 137% 这种数上，用户看不出
+ * 现在到底多大，想回到原样也只能瞎点。档位是离散的整数比，200% 就是两倍宽，
+ * 每一档都好认，点到头也停得住（不会一路缩到看不见）。
+ */
+const ZOOM_STEPS = [0.5, 0.67, 0.8, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
+
+const ZOOM_MIN = ZOOM_STEPS[0]
+const ZOOM_MAX = ZOOM_STEPS[ZOOM_STEPS.length - 1]
+
+/**
+ * 图的原生宽度：Mermaid 把「不缩水的尺寸」写在 `style="max-width: 1463.5px"` 上，
+ * 没有 style 时退到 viewBox。拿不到就返回 0，调用方按「量多少算多少」处理。
+ */
+function naturalWidthOf(svg: SVGSVGElement): number {
+  const m = /max-width:\s*([\d.]+)px/i.exec(svg.getAttribute('style') || '')
+  if (m) return Number(m[1])
+  const w = Number((svg.getAttribute('viewBox') || '').split(/[\s,]+/)[2])
+  return Number.isFinite(w) && w > 0 ? w : 0
+}
+
+/**
+ * 把图钉在原生宽度上，**不按容器等比缩小**。
+ *
+ * 为什么不做 `max-width: 100%` 的「自适应」：节点一多，Mermaid 横向铺得很开
+ * （一张 30 节点的登录流程图原生 1463px），塞进 700px 的回答列就等于把 13px 的字
+ * 压到 6px —— 整张图变成一排看不懂的细线，比装不下更糟。宁可横向滚动、
+ * 让用户用缩放按钮自己调，也不牺牲字号。
+ */
+export function applyMermaidNaturalWidth(el: HTMLElement): void {
+  const svg = el.querySelector<SVGSVGElement>('.md-mermaid-svg svg')
+  if (!svg) return
+  const nat = naturalWidthOf(svg)
+  if (!nat) return
+  el.dataset.mermaidBaseW = String(nat)
+  svg.style.maxWidth = 'none'
+  svg.style.width = `${Math.round(nat)}px`
+}
+
+/**
+ * 图比可视区大时打上 `data-mermaid-pannable`：光标变抓手，且允许拖动平移。
+ *
+ * 为什么不在拖拽开始时现量：pointerdown 那一刻再量也行，但光标形状必须提前变
+ * （用户是看到抓手才知道能拖），所以这里画完/缩放完就量一次，挂在属性上给 CSS 用。
+ */
+export function refreshMermaidPanState(el: HTMLElement): void {
+  const body = el.querySelector<HTMLElement>('.md-mermaid-body')
+  if (!body) return
+  const over = body.scrollWidth > body.clientWidth + 1 || body.scrollHeight > body.clientHeight + 1
+  if (over) el.setAttribute('data-mermaid-pannable', '1')
+  else el.removeAttribute('data-mermaid-pannable')
+}
+
+/**
+ * 拖动平移（抓住图往左/右/上/下拖，看被挡住的部分）。
+ *
+ * 拖的是 `.md-mermaid-body` 的 scrollLeft / scrollTop，不是 transform：
+ * 图和滚动条始终一致，松手后还能接着用滚轮/滚动条，不会出现「拖完位置变了、
+ * 滚轮又跳回去」这种两份偏移互相打架的状态。
+ *
+ * 绑定一次即可（挂在 body 上，图形区的 innerHTML 怎么换都不影响），
+ * 用 dataset 标记防重复绑定 —— paint() 每换一次主题就会再调一次。
+ */
+export function bindMermaidPan(el: HTMLElement): void {
+  if (el.dataset.mermaidPanBound) return
+  const body = el.querySelector<HTMLElement>('.md-mermaid-body')
+  if (!body) return
+  el.dataset.mermaidPanBound = '1'
+  let active = false
+  let sx = 0
+  let sy = 0
+  let sl = 0
+  let st = 0
+  body.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return
+    // 工具栏按钮、图里的链接照旧点击，别被拖拽吃掉
+    if ((e.target as HTMLElement | null)?.closest?.('button,a')) return
+    // 小图拖不动（本来就没得看）：不打标记硬拖一次只会让人以为卡了
+    if (!el.hasAttribute('data-mermaid-pannable')) return
+    active = true
+    sx = e.clientX
+    sy = e.clientY
+    sl = body.scrollLeft
+    st = body.scrollTop
+    el.setAttribute('data-mermaid-panning', '1')
+    body.setPointerCapture?.(e.pointerId)
+    // 不加这一句，拖动会变成「选中一片文字」，松手后整块图都是蓝的
+    e.preventDefault()
+  })
+  body.addEventListener('pointermove', (e) => {
+    if (!active) return
+    // 反向：手往右拖，内容跟着往右走 → 视口要往左移
+    body.scrollLeft = sl - (e.clientX - sx)
+    body.scrollTop = st - (e.clientY - sy)
+  })
+  const stop = () => {
+    if (!active) return
+    active = false
+    el.removeAttribute('data-mermaid-panning')
+  }
+  body.addEventListener('pointerup', stop)
+  body.addEventListener('pointercancel', stop)
+  body.addEventListener('lostpointercapture', stop)
+}
+
+function currentZoom(el: HTMLElement): number {
+  const v = Number(el.dataset.mermaidZoom || 1)
+  return Number.isFinite(v) && v > 0 ? v : 1
+}
+
+/** 把百分比与两端按钮的可用状态刷成当前档位的样子（纯展示，不影响图） */
+function syncZoomUi(el: HTMLElement, z: number): void {
+  const lv = el.querySelector<HTMLElement>('[data-mermaid-act="zoom-reset"]')
+  if (lv) lv.textContent = `${Math.round(z * 100)}%`
+  const pairs: [string, boolean][] = [
+    ['zoom-in', z < ZOOM_MAX],
+    ['zoom-out', z > ZOOM_MIN],
+  ]
+  for (const [act, enabled] of pairs) {
+    const btn = el.querySelector<HTMLElement>(`[data-mermaid-act="${act}"]`)
+    if (!btn) continue
+    if (enabled) btn.removeAttribute('disabled')
+    else btn.setAttribute('disabled', '')
+  }
+}
+
+/**
+ * 把图缩放到 factor（1 = 原生大小）。
+ *
+ * 为什么改宽度而不是 `transform: scale()`：transform 不参与布局，放大后图会溢出
+ * 容器却被外层 `overflow: hidden` 裁掉，而且 `.md-mermaid-body` 的横向滚动条不会出现
+ * ——用户看到的是「右下角被切了一块」。改宽度是真实撑开滚动区，这正是
+ * 那张宽图（节点多、一行排不下）需要的行为。
+ *
+ * 基准宽度（`dataset.mermaidBaseW`）由 `applyMermaidNaturalWidth` 在画完时就写下；
+ * 主题切换会把 SVG 整个换掉，paint() 会重写一次基准再按档位重设。
+ */
+export function setMermaidZoom(el: HTMLElement, factor: number): void {
+  const svg = el.querySelector<SVGSVGElement>('.md-mermaid-svg svg')
+  if (!svg) return
+  const z = Math.min(Math.max(factor, ZOOM_MIN), ZOOM_MAX)
+  let base = Number(el.dataset.mermaidBaseW || 0)
+  if (!base) {
+    // 兜底：没走过 applyMermaidNaturalWidth（老 DOM / 单测）时自己量一次。
+    // 量不到（折叠着、还没进布局）就先不动：拿 0 当基准会把图算成 0 宽。
+    base = naturalWidthOf(svg) || svg.getBoundingClientRect().width
+    if (!base) return
+    el.dataset.mermaidBaseW = String(base)
+  }
+  svg.style.maxWidth = 'none'
+  svg.style.width = `${Math.round(base * z)}px`
+  // 1x 就是原生大小：属性删掉（工具栏的百分比只在非 100% 时出现），宽度保留不摘——
+  // 摘了就退回 CSS 的 max-width:100%，宽图又被压成细线了。
+  if (z === 1) delete el.dataset.mermaidZoom
+  else el.dataset.mermaidZoom = String(z)
+  syncZoomUi(el, z)
+  // 缩放会改变「装不装得下」：缩到 50% 可能就整张图都能看见了，抓手该收起来
+  refreshMermaidPanState(el)
+}
+
+/** 按档位挪一级（dir=1 放大 / -1 缩小） */
+export function stepMermaidZoom(el: HTMLElement, dir: 1 | -1): void {
+  const cur = currentZoom(el)
+  const at = ZOOM_STEPS.findIndex((s) => Math.abs(s - cur) < 0.001)
+  let next: number
+  if (at >= 0) {
+    next = ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, at + dir))]
+  } else {
+    // 档位表里没有当前值（老版本写过的比例）：往上找第一个更大的，往下找最后一个更小的
+    const pool = dir > 0 ? ZOOM_STEPS.filter((s) => s > cur) : ZOOM_STEPS.filter((s) => s < cur)
+    next = pool.length ? (dir > 0 ? pool[0] : pool[pool.length - 1]) : cur
+  }
+  setMermaidZoom(el, next)
 }
 
 interface MermaidApi {
@@ -189,6 +425,9 @@ interface MermaidApi {
 }
 
 let loading: Promise<MermaidApi> | null = null
+
+/** 上次加载 mermaid 失败的时间戳（0 = 从没失败过）。用来做重试退避，见 draw() */
+let loadFailedAt = 0
 
 function loadMermaid(): Promise<MermaidApi> {
   // 失败不缓存：dev 期首次加载 mermaid 可能撞上 vite 预构建重排拿到 504，
@@ -213,12 +452,54 @@ function themeKey(): string {
   return `${document.documentElement.getAttribute('data-theme') || ''}|${cssVar('--color-bg-primary', '')}`
 }
 
+function isDark(): boolean {
+  if (typeof document === 'undefined') return true
+  // `data-theme` 是主题的唯一真相（App.vue 把 system 解析成具体值后写入），
+  // 与 useThemeName 保持同一判据：非 light 即深色。
+  return document.documentElement.getAttribute('data-theme') !== 'light'
+}
+
 let configuredFor = ''
 
+/**
+ * Mermaid 配置。
+ *
+ * 为什么变量给这么多：base 主题里有一批值是**按浅色写死**的（`altSectionBkgColor:
+ * "white"`、`doneTaskBkgColor: "lightgrey"`、note 的 `#fff5ad`、`edgeLabelBackground`
+ * 派生自 secondaryColor……）。只覆盖 primary/text/line 那几个，深色主题下就会到处露出
+ * 白块——时序图的 note、flowchart 的边标签、甘特图的任务条、多图并排时的 cluster。
+ * 所以这里按「一类图形一组变量」全部映射到宿主的 token，深色浅色同一套代码。
+ *
+ * 同时把 theme 切成 dark/base：`darkMode` 决定 Mermaid 内部对**未覆盖变量**的取值分支，
+ * 只改 themeVariables 而不切 theme 的话，那些 calculated 变量仍走浅色。
+ */
 function buildConfig(): Record<string, unknown> {
+  const dark = isDark()
+  const v = (name: string, fallback: string) => cssVar(name, fallback)
+  const bg = v('--color-bg-primary', dark ? '#0c0e13' : '#ffffff')
+  const card = v('--color-bg-secondary', dark ? '#14171f' : '#fafbfc')
+  const raised = v('--color-bg-tertiary', dark ? '#1b202a' : '#f1f3f6')
+  const text = v('--color-text-primary', dark ? '#e8ecf4' : '#232933')
+  const sub = v('--color-text-secondary', dark ? '#bfc9d6' : '#5b6270')
+  const line = v('--color-border', dark ? '#232936' : '#dde1e8')
+  const accent = v('--color-accent', '#5b8cff')
+  // 饼图 / 象限图这类靠色相区分的图：默认由 primaryColor 旋出色相，而我们的 primary
+  // 是近乎中性的面板底，旋出来是一圈灰。直接给一组品牌色，深浅主题共用。
+  const scale = [
+    accent,
+    v('--color-success', '#22c55e'),
+    v('--color-warning', '#f59e0b'),
+    v('--color-cat-command', '#9b6dff'),
+    v('--color-cat-http', '#e0556b'),
+    v('--color-cat-ai', '#22d3ee'),
+    v('--color-cat-dir', '#f59e0b'),
+    v('--color-danger', '#ef4444'),
+  ]
+  const cScale: Record<string, string> = {}
+  for (let i = 0; i < 12; i++) cScale[`cScale${i}`] = scale[i % scale.length]
   return {
     startOnLoad: false,
-    theme: 'base',
+    theme: dark ? 'dark' : 'base',
     // strict：禁用 click 交互与 label 内的 HTML 标签。
     // 这里的 SVG 是直接 innerHTML 注入的（不经过 DOMPurify），必须让 Mermaid 自己兜住。
     securityLevel: 'strict',
@@ -226,15 +507,83 @@ function buildConfig(): Record<string, unknown> {
     suppressErrorRendering: true,
     fontFamily: cssVar('--font-family', 'system-ui, -apple-system, sans-serif'),
     themeVariables: {
-      background: cssVar('--color-bg-primary', '#ffffff'),
-      primaryColor: cssVar('--color-bg-secondary', '#f5f5f5'),
-      primaryTextColor: cssVar('--color-text-primary', '#1a1a1a'),
-      primaryBorderColor: cssVar('--color-border', '#d8d8d8'),
-      secondaryColor: cssVar('--color-bg-hover', '#eeeeee'),
-      tertiaryColor: cssVar('--color-bg-tertiary', '#ffffff'),
-      lineColor: cssVar('--color-text-secondary', '#6b6b6b'),
-      textColor: cssVar('--color-text-primary', '#1a1a1a'),
+      background: bg,
+      fontFamily: cssVar('--font-family', 'system-ui, -apple-system, sans-serif'),
       fontSize: '13px',
+      // 节点 / 容器
+      primaryColor: card,
+      primaryTextColor: text,
+      primaryBorderColor: line,
+      secondaryColor: raised,
+      secondaryTextColor: text,
+      secondaryBorderColor: line,
+      tertiaryColor: bg,
+      tertiaryTextColor: text,
+      tertiaryBorderColor: line,
+      mainBkg: card,
+      nodeBkg: card,
+      nodeBorder: line,
+      nodeTextColor: text,
+      clusterBkg: card,
+      clusterBorder: line,
+      titleColor: text,
+      // 连线与边标签（edgeLabelBackground 默认派生自 secondaryColor，深色下是亮块）
+      lineColor: sub,
+      defaultLinkColor: sub,
+      arrowheadColor: sub,
+      textColor: text,
+      edgeLabelBackground: bg,
+      // 时序图
+      actorBkg: card,
+      actorBorder: line,
+      actorTextColor: text,
+      actorLineColor: line,
+      signalColor: sub,
+      signalTextColor: text,
+      labelBoxBkgColor: card,
+      labelBoxBorderColor: line,
+      labelTextColor: text,
+      loopTextColor: text,
+      activationBkgColor: raised,
+      activationBorderColor: line,
+      sequenceNumberColor: bg,
+      noteBkgColor: raised,
+      noteTextColor: text,
+      noteBorderColor: line,
+      // 分段框：altSectionBkgColor 在 base 主题里写死 "white"
+      altSectionBkgColor: bg,
+      sectionBkgColor: card,
+      sectionBkgColor2: raised,
+      // 状态图 / 类图
+      labelColor: text,
+      labelBackgroundColor: card,
+      altBackground: bg,
+      compositeBackground: card,
+      compositeTitleBackground: card,
+      compositeBorder: line,
+      stateBkg: card,
+      stateLabelColor: text,
+      transitionColor: sub,
+      transitionLabelColor: text,
+      specialStateColor: sub,
+      classText: text,
+      // 甘特图：done/active/exclude 三档默认是 lightgrey
+      taskBkgColor: card,
+      taskBorderColor: line,
+      taskTextColor: text,
+      taskTextOutsideColor: text,
+      taskTextLightColor: text,
+      taskTextDarkColor: text,
+      gridColor: line,
+      doneTaskBkgColor: raised,
+      doneTaskBorderColor: line,
+      activeTaskBkgColor: raised,
+      activeTaskBorderColor: accent,
+      critBkgColor: v('--color-danger', '#ef4444'),
+      critBorderColor: v('--color-danger', '#ef4444'),
+      todayLineColor: accent,
+      excludeBkgColor: raised,
+      ...cScale,
     },
   }
 }
@@ -272,48 +621,119 @@ function readSource(el: HTMLElement): string {
   return el.dataset.mermaidCode || ''
 }
 
-function showError(el: HTMLElement): void {
-  if (el.querySelector('.md-mermaid-err')) return
+/**
+ * 从 render 抛出的异常里抠一句能定位的摘要。
+ *
+ * mermaid 的语法错统一是 `Parse error on line N: … Expecting 'X', got 'Y'`，
+ * 后面的文法推导对用户没有意义，行号才是有用的——他能据此指着某一行让模型改。
+ * 其它异常（例如图表类型不支持）原样截断，至少比「渲染失败」多一条线索。
+ */
+function errorDetail(e: unknown): string {
+  const msg = String((e as { message?: unknown })?.message ?? e ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!msg) return ''
+  const m = /parse error on line (\d+)/i.exec(msg)
+  if (m) return `line ${m[1]}`
+  return msg.length > 96 ? msg.slice(0, 96) + '…' : msg
+}
+
+function showError(el: HTMLElement, detail = '', text = ''): void {
+  const msg = text || el.dataset.mermaidErr || 'Mermaid'
+  const sig = `${msg}|${detail}`
+  const existing = el.querySelector<HTMLElement>('.md-mermaid-err')
+  if (existing) {
+    // 同一段文案 + 同一个细节就不动 DOM（流式期间会被反复扫到）；
+    // 从「加载失败」升级成「语法错」时要换掉，所以按签名比对而不是只看有没有。
+    if (existing.dataset.sig === sig) return
+    existing.remove()
+  }
   const box = document.createElement('div')
   box.className = 'md-mermaid-err'
-  box.textContent = el.dataset.mermaidErr || 'Mermaid'
+  box.dataset.sig = sig
+  box.textContent = msg
+  // title 里放「点一下重试」：失败态记在容器上（同源码不重复尝试），
+  // 不给入口的话，AI 页在 KeepAlive 里 DOM 不重建，用户只能刷新整个应用。
+  box.title = el.dataset.mermaidRetry || ''
+  if (detail) {
+    const sub = document.createElement('span')
+    sub.className = 'md-mermaid-err-detail'
+    sub.textContent = detail
+    box.appendChild(sub)
+  }
   // 压在图形区（此时是空的）上方，别跑到工具栏上面去
   const body = el.querySelector('.md-mermaid-body')
   if (body) body.prepend(box)
   else el.prepend(box)
 }
 
+/** 把渲染结果画进容器（只动图形区，工具栏与源码 <pre> 保持原样） */
+function paint(el: HTMLElement, out: { svg: string; bindFunctions?: (el: Element) => void }): void {
+  const box = el.querySelector<HTMLElement>('.md-mermaid-svg')
+  if (box) {
+    box.innerHTML = out.svg
+    try {
+      out.bindFunctions?.(box)
+    } catch {
+      // 交互绑定失败不影响图本身
+    }
+  } else {
+    // 兜底：没有图形区（理论上不会发生）时才整块替换
+    el.innerHTML = out.svg
+  }
+  el.setAttribute('data-mermaid-done', '1')
+  // 画出来了就该看图。占位阶段挂 `data-mermaid-src` 是为了流式没写完时先显示源码，
+  // 但成功后**必须摘掉**：CSS 里 `[data-mermaid-src]` 优先级高于 `[data-mermaid-done]`，
+  // 留着它整块就永远停在源码上——用户看到的「默认源码、得自己点眼睛」就是这么来的。
+  // 失败分支不会走到这里，所以语法错时仍然是源码 + 错误提示，这是有意保留的。
+  if (el.hasAttribute('data-mermaid-src') && !el.dataset.mermaidSrcManual) {
+    setMermaidSourceMode(el, false)
+  }
+  delete el.dataset.mermaidFailed
+  // 重试成功：把上一次留下的错误框摘掉，否则图上面会一直挂着「图渲染失败」
+  el.querySelector('.md-mermaid-err')?.remove()
+  // 先钉成原生尺寸（宽图横向滚动，而不是缩成细线），再按记下的档位重设一次：
+  // 主题切换会把图形区换成新 SVG，缩放宽度内联在旧节点上，会一起丢掉。
+  applyMermaidNaturalWidth(el)
+  bindMermaidPan(el)
+  const z = Number(el.dataset.mermaidZoom || 0)
+  if (z && z !== 1) setMermaidZoom(el, z)
+  refreshMermaidPanState(el)
+}
+
 async function draw(el: HTMLElement, code: string): Promise<void> {
   if (!el.isConnected) return
   const id = `qd-mmd-${++seq}`
+  let api: MermaidApi
+  // 加载失败后的退避：不写 failed 标记意味着「下次扫描还会重试」，而扫描是每帧级的，
+  // 图库真挂了的话（网络/预构建失败）会变成每帧一次 import。5 秒一次足够。
+  if (Date.now() - loadFailedAt < 5000) {
+    showError(el, '', el.dataset.mermaidLoadErr || '')
+    el.removeAttribute('data-mermaid-queued')
+    return
+  }
   try {
-    const api = await loadMermaid()
+    api = await loadMermaid()
+  } catch {
+    // 图库本体没加载上（dev 期 vite 二次预构建返回 504 是最常见的）：
+    // 这不是图的问题，**不能**写 failed 标记 —— 源码没变也该在下次扫描时重试。
+    // 生产包里 mermaid 是打进 bundle 的，这条路基本只有开发期会走到。
+    loadFailedAt = Date.now()
+    showError(el, '', el.dataset.mermaidLoadErr || '')
+    el.removeAttribute('data-mermaid-queued')
+    return
+  }
+  try {
     await applyConfig(api)
     if (!el.isConnected) return
-    const { svg, bindFunctions } = await api.render(id, code)
-    if (!el.isConnected) return
-    // 只替换图形区，不动工具栏与源码 <pre>：折叠 / 看源码的状态挂在容器属性上，
-    // 整块 innerHTML 会把它们连同按钮一起抹掉（旧实现就是这么丢状态的）。
-    const box = el.querySelector<HTMLElement>('.md-mermaid-svg')
-    if (box) {
-      box.innerHTML = svg
-      try {
-        bindFunctions?.(box)
-      } catch {
-        // 交互绑定失败不影响图本身
-      }
-    } else {
-      // 兜底：没有图形区（理论上不会发生）时才整块替换
-      el.innerHTML = svg
-    }
-    el.setAttribute('data-mermaid-done', '1')
-    delete el.dataset.mermaidFailed
-  } catch {
+    paint(el, await api.render(id, code))
+  } catch (e) {
     cleanupTemp(id)
-    if (el.isConnected) {
-      el.dataset.mermaidFailed = hash(code)
-      showError(el)
-    }
+    if (!el.isConnected) return
+    el.dataset.mermaidFailed = hash(code)
+    // 语法错会把错误行带出来（`line 12`），比笼统的「定义可能不完整」有用得多：
+    // 用户能指着那一行让模型改。
+    showError(el, errorDetail(e))
   } finally {
     el.removeAttribute('data-mermaid-queued')
   }
@@ -332,10 +752,14 @@ export interface MermaidRenderOptions {
  */
 export function renderMermaidIn(root: ParentNode | null, options: MermaidRenderOptions = {}): void {
   if (!root || typeof document === 'undefined') return
-  const nodes = (root as ParentNode).querySelectorAll?.(PENDING_SELECTOR)
-  if (!nodes || nodes.length === 0) return
+  // querySelectorAll 只找后代，root 自己必须单独判一次——「点失败框重试」就是
+  // 直接把这个容器传进来（见 AIPage.onMsgClick），不判自身会一次都扫不到。
+  const nodes: Element[] = Array.from((root as ParentNode).querySelectorAll?.(PENDING_SELECTOR) || [])
+  const self = root as unknown as Element
+  if (typeof self?.matches === 'function' && self.matches(PENDING_SELECTOR)) nodes.unshift(self)
+  if (nodes.length === 0) return
   watchTheme()
-  for (const node of Array.from(nodes)) {
+  for (const node of nodes) {
     const el = node as HTMLElement
     const code = readSource(el)
     if (!code.trim()) {

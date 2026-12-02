@@ -212,7 +212,9 @@ interface MenuState {
   previous: HTMLElement | null
 }
 const MENU_STATE = '__qdMenuState'
-const MENU_ITEM = '.ctx-item:not([disabled])'
+// .qd-more-item 是页头「更多」菜单项（QdMoreMenu）：与右键菜单共用同一套键盘行为，
+// 但不该为了复用去挂一个语义不对的 .ctx-item。容器契约仍然只有「挂在菜单容器上」。
+const MENU_ITEM = '.ctx-item:not([disabled]), .qd-more-item:not([disabled])'
 
 function menuItems(el: HTMLElement): HTMLElement[] {
   return Array.from(el.querySelectorAll<HTMLElement>(MENU_ITEM)).filter(
