@@ -917,6 +917,9 @@ func main() {
 	// 而浮窗均为懒创建（Run 之后），时序安全。
 	winPosKV = kvStore
 
+	// 独立浮窗底色随主题切换（剪贴板/笔记/窗口管理/SSH；palette 刻意透明不参与）
+	appService.ApplyFloatingThemeFn = ApplyFloatingTheme
+
 	// 创建插件窗口管理器（需要 app 引用，只能放在 New 之后）
 	appService.PluginWindowMgr = plugin.NewPluginWindowManager(app, pluginMgr, uiZoom)
 
@@ -934,7 +937,7 @@ func main() {
 		MinWidth:         windowPx(appMinWidth),
 		MinHeight:        windowPx(appMinHeight),
 		Frameless:        false,
-		BackgroundColour: application.RGBA{Red: 27, Green: 27, Blue: 27, Alpha: 255},
+		BackgroundColour: services.WindowBackground(true), // 首帧默认深色，前端挂载后 ApplyTheme 会按实际主题纠正
 		URL:              "/",
 		// 文件置物架需要真实绝对路径：WebView2 下 HTML5 dataTransfer.files 只给文件名，
 		// 路径只能由宿主的 WindowFilesDropped 事件传回来。只有带

@@ -51,6 +51,30 @@ var winmgrWin *application.WebviewWindow
 var sshWinLock sync.Mutex
 var sshWin *application.WebviewWindow
 
+// currentThemeDark 记录当前 App 主题（默认深色，与 style.css 默认档一致）。
+// ApplyTheme 由前端在挂载与切换主题时调用，经 ApplyFloatingThemeFn 更新这里；
+// 之后懒创建的浮窗直接读它取底色，避免浅色主题下首帧露出写死的深色块。
+var currentThemeDark atomic.Bool
+
+// floatingWindowBackground 返回浮窗建窗时应使用的底色。
+// 必须与 services.WindowBackground / style.css --color-bg-primary 同源。
+func floatingWindowBackground() application.RGBA {
+	return services.WindowBackground(currentThemeDark.Load())
+}
+
+// ApplyFloatingTheme 把主题同步到 main 包持有的全部独立浮窗。
+// 注入到 AppService.ApplyFloatingThemeFn，由 ApplyTheme 调用。
+// palette 窗口刻意用 Alpha=1 透明底（靠系统材质透出），不参与实色底色同步。
+func ApplyFloatingTheme(isDark bool) {
+	currentThemeDark.Store(isDark)
+	bg := services.WindowBackground(isDark)
+	for _, win := range []*application.WebviewWindow{clipboardWin, noteWin, winmgrWin, sshWin} {
+		if win != nil {
+			win.SetBackgroundColour(bg)
+		}
+	}
+}
+
 // ===== WebView2 优化配置（全局，所有窗口共享）=====
 
 // memoryOptimizedArgs 减少 WebView2 内存/进程数量的 Chromium 标志
@@ -448,7 +472,7 @@ func initClipboardWindow(app *application.App) *application.WebviewWindow {
 		Height:           clipWinHeight,
 		Frameless:        true,
 		AlwaysOnTop:      true,
-		BackgroundColour: application.RGBA{Red: 27, Green: 27, Blue: 27, Alpha: 255},
+		BackgroundColour: floatingWindowBackground(),
 		URL:              lockAwareURL("/#/clipboard"),
 		Zoom:             uiZoom,
 
@@ -491,7 +515,7 @@ func initNoteWindow(app *application.App) *application.WebviewWindow {
 		Height:           clipWinHeight,
 		Frameless:        true,
 		AlwaysOnTop:      true,
-		BackgroundColour: application.RGBA{Red: 27, Green: 27, Blue: 27, Alpha: 255},
+		BackgroundColour: floatingWindowBackground(),
 		URL:              lockAwareURL("/#/note"),
 		Zoom:             uiZoom,
 
@@ -552,7 +576,7 @@ func initSshWindow(app *application.App) *application.WebviewWindow {
 		MinHeight:        int(420 * uiZoom),
 		Frameless:        false,
 		AlwaysOnTop:      false,
-		BackgroundColour: application.RGBA{Red: 22, Green: 24, Blue: 29, Alpha: 255},
+		BackgroundColour: floatingWindowBackground(),
 		Windows:          application.WindowsWindow{HiddenOnTaskbar: false},
 		URL:              lockAwareURL("/#/ssh"),
 		Zoom:             uiZoom,
@@ -603,7 +627,7 @@ func initWinmgrWindow(app *application.App) *application.WebviewWindow {
 		Height:           winmgrWinHeight,
 		Frameless:        true,
 		AlwaysOnTop:      true,
-		BackgroundColour: application.RGBA{Red: 27, Green: 27, Blue: 27, Alpha: 255},
+		BackgroundColour: floatingWindowBackground(),
 		URL:              lockAwareURL("/#/window-manager"),
 		Zoom:             uiZoom,
 

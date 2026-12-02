@@ -32,6 +32,11 @@ type AppService struct {
 	// 主窗口引用（由 main.go 在创建窗口后设置）
 	MainWindow *application.WebviewWindow
 
+	// ApplyFloatingThemeFn 把主题同步到 main 包持有的独立浮窗（剪贴板/笔记/窗口管理/SSH/命令面板）。
+	// 由 main.go 注入：浮窗在 windows.go 懒创建、AppService 在 services 包，不能反向 import。
+	// ApplyTheme 会在每次主题切换时调它，新建浮窗则读 currentThemeDark 直接用对应底色。
+	ApplyFloatingThemeFn func(isDark bool)
+
 	// 次要窗口延迟创建（由 main.go 注入工厂函数，避免启动时创建所有 WebView2 实例）
 	GetClipboardWindow func() *application.WebviewWindow
 	GetPaletteWindow   func() *application.WebviewWindow

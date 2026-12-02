@@ -59,7 +59,7 @@ func (m *PluginWindowManager) SetMainWindow(w *application.WebviewWindow) {
 	m.mainWindow = w
 }
 
-// pluginWindowBackground 返回与主题匹配的底色：深 #0c0e13 / 浅 #f6f7f9。
+// pluginWindowBackground 返回与主题匹配的底色：深 #0c0e13 / 浅 #eef0f3。
 // 必须与 style.css 的 --color-bg-primary 同值、也与 plugin.html 的内联首屏底色
 // 同值，否则窗口首帧会在内容渲染前闪出一块色差。只在**未套材质**时可见：
 // 套了材质（Translucent）后 Wails 会把 chromium 底色强制设成 (0,0,0,0)。
@@ -67,7 +67,7 @@ func pluginWindowBackground(dark bool) application.RGBA {
 	if dark {
 		return application.RGBA{Red: 12, Green: 14, Blue: 19, Alpha: 255}
 	}
-	return application.RGBA{Red: 246, Green: 247, Blue: 249, Alpha: 255}
+	return application.RGBA{Red: 238, Green: 240, Blue: 243, Alpha: 255}
 }
 
 // SetDarkMode 记录 App 主题并应用到所有已存在的插件窗口底色。

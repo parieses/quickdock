@@ -34,7 +34,7 @@
       html, body { margin: 0; height: 100%; background-color: #0c0e13; }
       /* 底色必须跟 data-theme 走，不能只靠 prefers-color-scheme：用户手动选的主题
          可能与系统相反，而 localStorage 镜像在上面的脚本里已同步解析成 data-theme。 */
-      html[data-theme="light"], html[data-theme="light"] body { background-color: #f6f7f9; }
+      html[data-theme="light"], html[data-theme="light"] body { background-color: #eef0f3; }
     </style>
   </head>
   <body>
@@ -75,7 +75,7 @@
       @keyframes qd-boot-spin { to { transform: rotate(360deg); } }
       /* 同首屏底色：遮罩颜色也跟 data-theme 走，否则手动选浅色的用户在深色系统上
          会先看到深色遮罩再跳浅，遮罩本来是「防闪」的，反而成了闪源。 */
-      html[data-theme="light"] #qd-boot-mask { background: #f6f7f9; }
+      html[data-theme="light"] #qd-boot-mask { background: #eef0f3; }
       html[data-theme="light"] .qd-boot-spinner {
         border-color: rgba(26, 31, 39, 0.14);
         border-top-color: #5b8cff;

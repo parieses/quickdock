@@ -38,13 +38,14 @@ func windowHWND(win *application.WebviewWindow) uintptr {
 	return uintptr(hwndF.Uint())
 }
 
-// themeBackground 返回与 App 主题匹配的主窗口/插件窗口底色，避免黑底露出。
-// 深：#1b1b1b（--color-bg-primary 深色）；浅：#f7f7f5（--color-bg-primary 浅色）。
-func themeBackground(isDark bool) application.RGBA {
+// WindowBackground 返回与 App 主题匹配的原生窗口底色，避免黑底露出。
+// 必须与 style.css 的 --color-bg-primary 以及 index.html / plugin.html 的首屏底色同源：
+// 深 #0c0e13 (12,14,19)、浅 #eef0f3 (238,240,243)。改任一处都要同步另两处。
+func WindowBackground(isDark bool) application.RGBA {
 	if isDark {
-		return application.RGBA{Red: 23, Green: 24, Blue: 27, Alpha: 255}
+		return application.RGBA{Red: 12, Green: 14, Blue: 19, Alpha: 255}
 	}
-	return application.RGBA{Red: 245, Green: 246, Blue: 248, Alpha: 255}
+	return application.RGBA{Red: 238, Green: 240, Blue: 243, Alpha: 255}
 }
 
 // ApplyTheme 将 App 主题应用到所有原生窗口：
@@ -65,7 +66,7 @@ func (a *AppService) ApplyTheme(isDark bool) *ApiResult {
 			// 额外加 SetWindowPos/RedrawWindow 强制重绘反而会让标题栏「切了不变」，已验证。
 			applyWindowTheme(hwnd, isDark)
 		}
-		colour := themeBackground(isDark)
+		colour := WindowBackground(isDark)
 		// 半透明材质生效时把 Alpha 归零。Wails 在 BackgroundTypeTranslucent 下
 		// 本来就会忽略入参、强制给 WebView2 设 (0,0,0,0)，这里显式写 0 是为了
 		// 「实色」不再从宿主侧传进去 —— 免得以后改框架或加自定义底色时误盖住材质。
@@ -79,6 +80,11 @@ func (a *AppService) ApplyTheme(isDark bool) *ApiResult {
 	// 插件窗口：底色跟随主题（原生标题栏由 PluginPage 自定义、已随宿主主题）
 	if a.PluginWindowMgr != nil {
 		a.PluginWindowMgr.SetDarkMode(isDark)
+	}
+
+	// 独立浮窗：底色跟随主题，同时记录当前档位供之后懒创建的浮窗取用。
+	if a.ApplyFloatingThemeFn != nil {
+		a.ApplyFloatingThemeFn(isDark)
 	}
 
 	return Ok(nil)
