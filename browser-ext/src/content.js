@@ -1008,9 +1008,22 @@
       try {
         const action = String(msg.action || '')
         const selector = String(msg.selector || '')
-        const el = selector ? document.querySelector(selector) : null
+        const text = String(msg.text || '')
+        // 没有 href 的页签用文本定位：省略 selector 时在常见可交互元素里找，
+        // 先精确再包含。子页签常是 div/li，光靠 a[href] 抓不到。
+        const normText = (s) => String(s ?? '').replace(/\s+/g, ' ').trim()
+        const label = (n) => normText(n.innerText ?? n.textContent ?? n.value ?? '')
+        const pick = () => {
+          const CAND = 'a,button,[role="tab"],[role="button"],[tabindex],[class*="tab" i],input[type="button"],input[type="submit"],label,li,summary'
+          const nodes = selector ? Array.from(document.querySelectorAll(selector)) : Array.from(document.querySelectorAll(CAND))
+          const vis = nodes.filter((n) => n.getClientRects().length && !n.hidden)
+          if (!text) return vis[0] || null
+          const t = normText(text)
+          return vis.find((n) => label(n) === t) || vis.find((n) => label(n).includes(t)) || null
+        }
+        const el = pick()
         if (action !== 'scroll' && !el) {
-          sendResponse({ ok: false, error: '未找到元素: ' + selector })
+          sendResponse({ ok: false, error: text ? '未找到文本为「' + text + '」的可交互元素' : '未找到元素: ' + selector })
           return true
         }
         const desc = (n) => {

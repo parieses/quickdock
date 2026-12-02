@@ -25,9 +25,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"quickdock/internal/logger"
@@ -69,7 +71,13 @@ const (
 	// 必须 ≤ memoryCapOverall（注入时 clipRunes 从头截的上限）：文件比注入上限
 	// 还长的话，被截掉的正好是文件末尾，也就是**最新**的那几段——与这里
 	// 「宁可删旧的」的意图完全相反，症状是「刚记住的事下一轮就不见了」。
+	// 全局层另有 memoryAutoFileCapFor 收紧到 globalMemoryCapOverall。
 	memoryAutoFileCap = memoryCapOverall
+
+	// memoryDailyArchiveDays 每日日志保留天数：超过就归档进分册后删除原文件。
+	// 与注入口径对齐——注入只读今明两天，30 天足够覆盖「上次做到哪」的回忆窗口；
+	// 更早的记录进 memory/_distill/（索引自动列出），不在目录里堆死文件。
+	memoryDailyArchiveDays = 30
 )
 
 // memorySectionOrder 分区渲染顺序（也是「新建分区插在哪」的依据）。
@@ -547,7 +555,8 @@ func (d *memoryDoc) setDistillIndex(root string) {
 	d.sortSections()
 }
 
-// updateOverallMemory 读-改-写 MEMORY.md：并入新条目、刷新分册索引、裁回上限。
+// updateOverallMemory 读-改-写 MEMORY.md：并入新条目、归档按日流水账小节、
+// 刷新分册索引、裁回上限。
 //
 // 锁只罩文件读写（不罩那次模型调用）：这一段是 read-modify-write，
 // 两个任务同时结束各自读旧内容再各自覆盖就是丢条目。
@@ -570,12 +579,154 @@ func updateOverallMemory(root string, entries []memoryEntry) error {
 	d := parseMemoryDoc(cur)
 	d.normalizeHead()
 	d.addEntries(entries)
+	archiveDatedSectionsLocked(root, &d)
 	d.setDistillIndex(root)
-	d.trimToCap(memoryAutoFileCap)
+	d.trimToCap(memoryAutoFileCapFor(root))
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
 	return os.WriteFile(p, []byte(d.render()), 0o644)
+}
+
+// memoryDatedSectionRe 匹配「以日期开头的小节标题」——旧版整理调用把
+// `## 2026-11-02 09:05 补充事实` 这类按日流水账直接写进了 MEMORY.md。
+// 分区回答「这是什么」，日期小节回答「什么时候记的」，后者属于 memory/ 的活：
+// 混进来只会把真正该一眼看到的规则挤过注入上限（实机全局 MEMORY.md 曾膨胀到
+// 14KB，注入只取前 4000 字，尾部整段永远看不见）。
+var memoryDatedSectionRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}`)
+
+// memoryArchiveTitle / memoryArchiveFile 自动归档分册的标题与文件名。
+// 归档不删内容：搬到 memory/_distill/，索引会自动列出，需要细节仍可读。
+const (
+	memoryArchiveTitle = "任务记录归档"
+	memoryArchiveFile  = "91-任务记录归档.md"
+)
+
+// memoryAutoFileCapFor 这条记忆根对应的文件体积上限。
+//
+// 全局层（ai_memory）的注入上限只有 4000 字，文件上限也必须是 4000——
+// 写文件用 7000、注入裁到 4000，意味着「文件后半段永远注入不出去」，
+// 用户以为记住了的事模型从来看不到。项目层注入 7000，文件上限同为 7000。
+func memoryAutoFileCapFor(root string) int {
+	if strings.TrimSpace(root) == assistantMemoryRoot() {
+		return globalMemoryCapOverall
+	}
+	return memoryAutoFileCap
+}
+
+// archiveDatedSectionsLocked 把日期开头的流水账小节整体搬到归档分册。
+// 调用方必须已持有 memoryAutoFileMu；幂等——搬走的小节从 MEMORY.md 消失，
+// 下次不再命中。归档文件写失败只记日志（归档是维护动作，不能挡住正常写入）。
+func archiveDatedSectionsLocked(root string, d *memoryDoc) {
+	var moved []memorySection
+	kept := make([]memorySection, 0, len(d.sections))
+	for _, sec := range d.sections {
+		if memoryDatedSectionRe.MatchString(sec.title) {
+			moved = append(moved, sec)
+			continue
+		}
+		kept = append(kept, sec)
+	}
+	if len(moved) == 0 {
+		return
+	}
+	archive := distillDir(root)
+	if err := os.MkdirAll(archive, 0o755); err != nil {
+		logger.W("[ai] 归档目录创建失败 root=%s: %v", root, err)
+		return
+	}
+	archivePath := filepath.Join(archive, memoryArchiveFile)
+	var b strings.Builder
+	if prev, err := os.ReadFile(archivePath); err == nil && strings.TrimSpace(string(prev)) != "" {
+		b.Write(prev)
+	} else {
+		b.WriteString("# " + memoryArchiveTitle + "\n\n" +
+			"> 由系统从 MEMORY.md 自动搬出的按日流水账小节。按日的工作笔记在 `memory/`，" +
+			"这里收的是历史版本的残留；需要细节时按标题检索。\n")
+	}
+	for _, sec := range moved {
+		b.WriteString("\n## " + sec.title + "\n")
+		if len(sec.lines) > 0 {
+			b.WriteString(strings.Join(sec.lines, "\n") + "\n")
+		}
+	}
+	if err := os.WriteFile(archivePath, []byte(strings.TrimRight(b.String(), "\n")+"\n"), 0o644); err != nil {
+		logger.W("[ai] 归档分册写入失败 root=%s: %v", root, err)
+		return
+	}
+	d.sections = kept
+}
+
+// archiveOldDailyMemory 把超过 30 天的每日日志归档进 memory/_distill/ 后删除原文件。
+//
+// 与 WorkBuddy 记忆体系同一口径：每日日志只追加，注入永远只读今明两天，
+// 超过 30 天的日志已由收尾整理把结论抽进了 MEMORY.md，原文留着只是目录里的
+// 死重量——归档进分册（索引自动列出，按需可读）后删掉原文件，保持目录可扫。
+// 内容完整保留在归档分册里，不丢任何一条记录。
+func archiveOldDailyMemory(root string) {
+	if root == "" {
+		return
+	}
+	dir := filepath.Join(root, "memory")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().AddDate(0, 0, -memoryDailyArchiveDays)
+	var stale []string
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
+			continue
+		}
+		day, perr := time.Parse("2006-01-02", strings.TrimSuffix(e.Name(), ".md"))
+		if perr != nil || day.After(cutoff) {
+			continue
+		}
+		stale = append(stale, e.Name())
+	}
+	if len(stale) == 0 {
+		return
+	}
+	archive := distillDir(root)
+	if err := os.MkdirAll(archive, 0o755); err != nil {
+		return
+	}
+	archivePath := filepath.Join(archive, memoryArchiveFile)
+	for _, name := range stale {
+		data, rerr := os.ReadFile(filepath.Join(dir, name))
+		if rerr != nil || strings.TrimSpace(string(data)) == "" {
+			continue
+		}
+		if werr := appendDailyArchiveLocked(archivePath, name, string(data)); werr != nil {
+			logger.W("[ai] 每日日志归档写入失败 root=%s file=%s: %v", root, name, werr)
+			return
+		}
+		if rmErr := os.Remove(filepath.Join(dir, name)); rmErr != nil {
+			logger.W("[ai] 每日日志归档后删除原文件失败 root=%s file=%s: %v", root, name, rmErr)
+			return
+		}
+		logger.I("[ai] 每日日志已归档 root=%s file=%s", root, name)
+	}
+}
+
+// appendDailyArchiveLocked 把一份每日日志追加进归档分册（用单独的锁：与
+// MEMORY.md 的维护互不依赖，但两个并发归档不能互相覆盖）。
+var dailyArchiveMu sync.Mutex
+
+func appendDailyArchiveLocked(archivePath, name, content string) error {
+	dailyArchiveMu.Lock()
+	defer dailyArchiveMu.Unlock()
+	var b strings.Builder
+	if prev, err := os.ReadFile(archivePath); err == nil && strings.TrimSpace(string(prev)) != "" {
+		b.Write(prev)
+	} else {
+		b.WriteString("# " + memoryArchiveTitle + "\n\n" +
+			"> 由系统自动归档的每日日志（超过 30 天的部分）。内容原样保留，按日期检索。\n")
+	}
+	b.WriteString("\n---\n\n")
+	b.WriteString("# " + strings.TrimSuffix(name, ".md") + "（归档）\n")
+	b.WriteString(strings.TrimRight(content, "\n") + "\n")
+	return os.WriteFile(archivePath, []byte(b.String()), 0o644)
 }
 
 // updateMemoryBaseline 写入/更新「项目基线」分区（确定性扫描，不调模型）。
@@ -600,8 +751,9 @@ func updateMemoryBaseline(root string, lines []string) error {
 	d.normalizeHead()
 	// 基线是机器产物：整段替换，避免每次启动都追加一遍。
 	d.setSectionLines(sectionBaseline, prefixBullets(lines))
+	archiveDatedSectionsLocked(root, &d)
 	d.setDistillIndex(root)
-	d.trimToCap(memoryAutoFileCap)
+	d.trimToCap(memoryAutoFileCapFor(root))
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
@@ -642,7 +794,7 @@ func refreshMemoryIndex(cwd string) {
 	d := parseMemoryDoc(string(data))
 	d.normalizeHead()
 	d.setDistillIndex(sc.root)
-	d.trimToCap(memoryAutoFileCap)
+	d.trimToCap(memoryAutoFileCapFor(sc.root))
 	if werr := os.WriteFile(p, []byte(d.render()), 0o644); werr != nil {
 		logger.W("[ai] 刷新分册索引失败 root=%s: %v", sc.root, werr)
 	}

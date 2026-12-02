@@ -13,11 +13,12 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { X } from '@lucide/vue'
-import { AICompactConversation, AIContextStats } from '../../bindings/quickdock/services/ai/aiservice'
+import { AICompactConversation, AIContextStats, AISetContextWindow } from '../../bindings/quickdock/services/ai/aiservice'
 import { useDialogFocus } from '../composables/useDialogFocus'
 import { unwrap } from '../utils/api'
 import { logErr } from '../utils/logger'
 import { useToast } from '../composables/useToast'
+import { fmtTokens } from '../utils/format'
 
 import { reportError } from '../utils/reportError'
 // 返回体嵌在 ApiResult.Data 里，不在绑定模型里（方法签名是 *services.ApiResult），
@@ -38,6 +39,12 @@ interface ContextStats {
   tool_tokens: number
   message_count: number
   history_chars: number
+  system_tokens: number
+  builtin_tool_tokens: number
+  mcp_tool_tokens: number
+  message_tokens: number
+  skill_tokens: number
+  window_override_kb: number
   session_prompt: number
   session_completion: number
   request_count: number
@@ -60,7 +67,7 @@ const emit = defineEmits<{
   (e: 'open-trace'): void
 }>()
 
-const { t, n } = useI18n()
+const { t } = useI18n()
 const toast = useToast()
 
 const dialogEl = ref<HTMLElement | null>(null)
@@ -74,6 +81,9 @@ async function load() {
   loading.value = true
   try {
     stats.value = unwrap<ContextStats>(await AIContextStats(props.convId))
+    // 选择器回显后端落库的覆盖值：打开弹框永远以库里为准，
+    // 不信任本地残留（别的窗口可能改过）。
+    windowKb.value = stats.value?.window_override_kb ?? 0
   } catch (e) {
     stats.value = null
     logErr('AiContextDialog.load', e)
@@ -106,31 +116,76 @@ const used = computed(() => {
 /** 分母用出站上限而不是物理窗口：超过它的那次请求本来就会 400。 */
 const total = computed(() => stats.value?.ceiling || stats.value?.window || 0)
 
-const percent = computed(() => {
+const percentNum = computed(() => {
   if (!total.value) return 0
-  return Math.min(100, Math.round((used.value / total.value) * 100))
+  return Math.min(100, (used.value / total.value) * 100)
 })
 
-const tone = computed(() => (percent.value >= 85 ? 'danger' : percent.value >= 60 ? 'warn' : 'ok'))
+// 一位小数：300K 级窗口下 1% 就好几千 token，整数档位太粗。
+const percent = computed(() => percentNum.value.toFixed(1))
+
+const tone = computed(() => (percentNum.value >= 85 ? 'danger' : percentNum.value >= 60 ? 'warn' : 'ok'))
 
 const isMeasured = computed(() => (stats.value?.measured_tokens ?? 0) > 0)
 
+/** 五行分项：系统提示词 / 工具及子智能体 / 对话消息 / 连接器及MCP / 技能。
+ *  占比分母与顶部一致（出站上限），token 值用全站同一口径 fmtTokens。 */
+const breakdown = computed(() => {
+  const s = stats.value
+  if (!s) return []
+  const rows = [
+    { label: t('aiCtxSystem'), v: s.system_tokens },
+    { label: t('aiCtxToolsAgents', { n: s.tool_count }), v: s.builtin_tool_tokens },
+    { label: t('aiCtxMessages', { n: s.message_count }), v: s.message_tokens },
+    { label: t('aiCtxConnectors'), v: s.mcp_tool_tokens },
+    { label: t('aiCtxSkills'), v: s.skill_tokens },
+  ]
+  return rows.map((r) => ({
+    ...r,
+    pct: total.value ? ((r.v / total.value) * 100).toFixed(1) : '0.0',
+    text: fmtTokens(r.v),
+  }))
+})
+
+/** 会话级窗口覆盖：0 = 跟随档案。选项单位 KB（千 token），与后端 aiConvWindowKey 一致。 */
+const sizeOptions = [8, 32, 64, 128, 200, 300, 500, 1000]
+const windowKb = ref(0)
+const savingSize = ref(false)
+
+function sizeOptionLabel(kb: number): string {
+  return t('aiCtxSizeOption', { n: kb >= 1000 ? `${kb / 1000}M` : `${kb}K` })
+}
+
+async function onSizeChange() {
+  if (!props.convId || savingSize.value) return
+  savingSize.value = true
+  try {
+    unwrap(await AISetContextWindow(props.convId, windowKb.value))
+    // 覆盖影响的是下一轮的预算（压缩阈值、超窗兑底），重拉一次让上限行与
+    // 百分比立即反映新窗口——用户切到 1M 后看到的还是 300K 会以为没生效。
+    await load()
+  } catch (e) {
+    reportError(e, 'AiContextDialog.size')
+  } finally {
+    savingSize.value = false
+  }
+}
 /** 上次压缩的一句话说明（没有就返回空串，整行不渲染）。 */
 const compactSummary = computed(() => {
   const s = stats.value
   if (!s?.last_compact_at) return ''
   if (s.last_compact_by_model) {
     return t('aiCtxCompactByModel', {
-      before: fmt(s.last_compact_before),
-      after: fmt(s.last_compact_after),
+      before: fmtTokens(s.last_compact_before),
+      after: fmtTokens(s.last_compact_after),
       dropped: s.last_compact_summarized,
     })
   }
   return t('aiCtxCompactByFold', {
     folded: s.last_compact_folded,
     summarized: s.last_compact_summarized,
-    before: fmt(s.last_compact_before),
-    after: fmt(s.last_compact_after),
+    before: fmtTokens(s.last_compact_before),
+    after: fmtTokens(s.last_compact_after),
   })
 })
 
@@ -191,13 +246,6 @@ watch(
 )
 
 onBeforeUnmount(() => window.document.removeEventListener('keydown', onKeydown, true))
-
-function fmt(n2: number): string {
-  if (!n2) return '0'
-  return n2 >= 1000 ? (n2 / 1000).toFixed(1) + 'k' : String(n2)
-}
-
-void n // 保留 i18n 的数字格式化入口，后续要按语言显示千分位时用
 </script>
 
 <template>
@@ -219,39 +267,28 @@ void n // 保留 i18n 的数字格式化入口，后续要按语言显示千分�
 
           <template v-else>
             <!-- 进度条：分母是「出站上限」，不是物理窗口 —— 后者超一点不会立刻死，
-                 前者超了就是 400，用户该盯的是这条线。 -->
+                 前者超了就是 400，用户该盯的是这条线。大百分比 + 已用/总量，
+                 五行分项紧随其后（与截图同构）。 -->
             <div class="ctx-meter">
               <div class="ctx-meter-top">
-                <span class="ctx-meter-used" :class="`is-${tone}`">
-                  {{ t('aiCtxUsedOf', { used: fmt(used), total: fmt(total) }) }}
-                </span>
                 <span class="ctx-meter-pct" :class="`is-${tone}`">{{ percent }}%</span>
+                <span class="ctx-meter-used" :class="`is-${tone}`">
+                  {{ t('aiCtxUsedLine', { used: fmtTokens(used), total: fmtTokens(total) }) }}
+                </span>
               </div>
               <div class="ctx-bar">
-                <div class="ctx-bar-fill" :class="`is-${tone}`" :style="{ width: percent + '%' }" />
+                <div class="ctx-bar-fill" :class="`is-${tone}`" :style="{ width: percentNum + '%' }" />
               </div>
             </div>
 
+            <!-- 分项占比：哪一类东西在吃上下文一眼可见；行右侧是「占比 · token 数」。 -->
             <dl class="ctx-rows">
-              <div class="ctx-row">
-                <dt>{{ t('aiCtxTools', { n: stats.tool_count }) }}</dt>
-                <dd>{{ fmt(stats.tool_tokens) }}</dd>
-              </div>
-              <div class="ctx-row">
-                <dt>{{ t('aiCtxHistory', { n: stats.message_count }) }}</dt>
-                <dd>{{ fmt(stats.estimated_tokens - stats.tool_tokens) }}</dd>
-              </div>
-              <div class="ctx-row">
-                <dt>{{ t('aiCtxOutputReserve') }}</dt>
-                <dd>{{ fmt(stats.output) }}</dd>
-              </div>
-              <div class="ctx-row">
-                <dt>{{ t('aiCtxCeiling') }}</dt>
-                <dd>{{ fmt(stats.ceiling) }}</dd>
-              </div>
-              <div class="ctx-row">
-                <dt>{{ t('aiCtxHistoryBudget') }}</dt>
-                <dd>{{ fmt(stats.history_budget) }}</dd>
+              <div v-for="r in breakdown" :key="r.label" class="ctx-row">
+                <dt>{{ r.label }}</dt>
+                <dd>
+                  <span class="ctx-row-pct">{{ r.pct }}%</span>
+                  <span class="ctx-row-val">{{ r.text }}</span>
+                </dd>
               </div>
             </dl>
 
@@ -262,15 +299,27 @@ void n // 保留 i18n 的数字格式化入口，后续要按语言显示千分�
               </div>
               <div class="ctx-meta-line">
                 <span>{{ t('aiCtxWindow') }}</span>
-                <strong>{{ fmt(stats.window) }} · {{ sourceText }}</strong>
+                <strong>{{ fmtTokens(stats.window) }} · {{ sourceText }}</strong>
+              </div>
+              <div class="ctx-meta-line">
+                <span>{{ t('aiCtxOutputReserve') }}</span>
+                <strong>{{ fmtTokens(stats.output) }}</strong>
+              </div>
+              <div class="ctx-meta-line">
+                <span>{{ t('aiCtxCeiling') }}</span>
+                <strong>{{ fmtTokens(stats.ceiling) }}</strong>
+              </div>
+              <div class="ctx-meta-line">
+                <span>{{ t('aiCtxHistoryBudget') }}</span>
+                <strong>{{ fmtTokens(stats.history_budget) }}</strong>
               </div>
               <div class="ctx-meta-line">
                 <span>{{ isMeasured ? t('aiCtxMeasured') : t('aiCtxEstimated') }}</span>
-                <strong>{{ fmt(used) }}</strong>
+                <strong>{{ fmtTokens(used) }}</strong>
               </div>
               <div class="ctx-meta-line">
                 <span>{{ t('aiCtxSession') }}</span>
-                <strong>{{ fmt(stats.session_prompt) }} / {{ fmt(stats.session_completion) }} / {{ stats.request_count }}</strong>
+                <strong>{{ fmtTokens(stats.session_prompt) }} / {{ fmtTokens(stats.session_completion) }} / {{ stats.request_count }}</strong>
               </div>
               <p v-if="!stats.profile_ok" class="ctx-warn">{{ t('aiCtxNoProfile') }}</p>
               <!-- 上次压缩（WP2）：用户第一次遇到「AI 忽然不记得前文」时，
@@ -279,6 +328,22 @@ void n // 保留 i18n 的数字格式化入口，后续要按语言显示千分�
                 <span>{{ t('aiCtxLastCompact') }}</span>
                 <strong>{{ compactSummary }}</strong>
               </p>
+            </div>
+
+            <!-- 会话级窗口覆盖：切换的是「这条任务按多大的窗口算预算」。
+             覆盖只影响预算与压缩阈值，不改模型本身——发出去的还是同一个模型，
+             它不认识的小窗口值只会让我们提前压缩，不会 400。 -->
+            <div class="ctx-size">
+              <span class="ctx-size-label">{{ t('aiCtxSize') }}</span>
+              <select
+                v-model.number="windowKb"
+                class="ctx-size-select"
+                :disabled="savingSize"
+                @change="onSizeChange"
+              >
+                <option :value="0">{{ t('aiCtxSizeDefault') }}</option>
+                <option v-for="kb in sizeOptions" :key="kb" :value="kb">{{ sizeOptionLabel(kb) }}</option>
+              </select>
             </div>
 
             <p class="ctx-note">{{ t('aiCtxHint') }}</p>
@@ -396,14 +461,18 @@ void n // 保留 i18n 的数字格式化入口，后续要按语言显示千分�
   margin-bottom: var(--space-2);
 }
 
+/* 大百分比：这个框的第一信息量就是「还剩多少」，给它最大的字号；
+   右侧的已用/总量退为辅助行。 */
+.ctx-meter-pct {
+  font-size: var(--text-2xl, 28px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
 .ctx-meter-used {
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.ctx-meter-pct {
-  font-size: var(--text-md);
   font-variant-numeric: tabular-nums;
 }
 
@@ -449,7 +518,52 @@ void n // 保留 i18n 的数字格式化入口，后续要按语言显示千分�
   color: var(--color-text-primary);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
 }
+
+/* 分项行右侧两列：占比在前（用户比的是比例），token 数在后（要核对时才看）。 */
+.ctx-row-pct {
+  color: var(--color-text-secondary);
+  min-width: 5.2em;
+  text-align: right;
+}
+
+.ctx-row-val {
+  color: var(--color-text-muted);
+  min-width: 4.5em;
+  text-align: right;
+}
+
+/* 会话级窗口覆盖：一行「标签 + 选择器」，与截图底部那行同构。 */
+.ctx-size {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border-light);
+}
+
+.ctx-size-label {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.ctx-size-select {
+  min-width: 11em;
+  padding: 4px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.ctx-size-select:disabled { cursor: default; opacity: var(--opacity-disabled); }
 
 .ctx-meta { margin-top: var(--space-4); }
 

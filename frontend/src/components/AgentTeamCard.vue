@@ -10,11 +10,14 @@
  * token/步骤/模型）；这里用的是流式/历史 tool_calls 里的 spawn_agent 调用，
  * 流式期就要能看到，数据源和字段都不同，但共用 panels.css 的 qd-run-* 视觉。
  */
-import { computed } from 'vue'
+import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown, ChevronRight } from '@lucide/vue'
-import { fmtElapsed } from '../utils/aiRunTree'
-import { agentRoleLabel, spawnArgs, spawnPartial, spawnResultText, spawnTaskBrief } from '../utils/aiTools'
+import { Brain, Check, ChevronDown, ChevronRight, Loader2 } from '@lucide/vue'
+import { fmtElapsed, eventsToSteps, type RunStep, type RunTree } from '../utils/aiRunTree'
+import { agentRoleLabel, spawnArgs, spawnPartial, spawnResultText, spawnTaskBrief, toolIcon, toolVerb as aiToolVerb } from '../utils/aiTools'
+import { unwrap } from '../utils/api'
+import { reportError } from '../utils/reportError'
+import { AIAgentRunTree } from '../../bindings/quickdock/services/ai/aiservice'
 import type { AIToolCall } from '../types/ai'
 
 const props = defineProps<{ calls: AIToolCall[] }>()
@@ -23,7 +26,13 @@ const { t } = useI18n()
 /** 成员状态：与编排树同口径，expired / 拒绝都归到失败一档。 */
 function statusOf(tc: AIToolCall): { text: string; cls: string } {
   if (tc.error || tc.denied || tc.approval === 'expired') return { text: t('aiRunStatusFailed'), cls: 'failed' }
-  if (tc.running) return { text: t('aiRunStatusRunning'), cls: 'running' }
+  // 运行中优先报轮次（复用 aiSpawnRound「第 {n} 轮」，与主任务同口径）：
+  // 轮次在跳就是活着的证据，比静态「执行中」信息量大；
+  // 还没进第 1 轮（child 快照未到）时回退「执行中」。
+  if (tc.running) {
+    if (tc.child?.round) return { text: t('aiSpawnRound', { n: tc.child.round }), cls: 'running' }
+    return { text: t('aiRunStatusRunning'), cls: 'running' }
+  }
   if (spawnResultText(tc)) return { text: t('aiRunStatusDone'), cls: 'done' }
   return { text: t('aiRunStatusPending'), cls: 'pending' }
 }
@@ -64,14 +73,134 @@ const members = computed(() => props.calls.map((tc, i) => {
  * 后端心跳是按 parallelGroups 分段统计的（一轮最多 agentMaxParallel=5 个并发）：
  * 7 个派活分两波时，帧里是「第二波 0/3 → 1/3」，而这里展示的是整组 7 位成员。
  * 直接用帧会让「4 个已完成」旁边显示「0/3 完成」——分母和成员数都不是一回事。
- * 等待时间仍用心跳帧：它是当前并发段真实在等的秒数，比本地猜的更准。
+ * 等待时间以心跳帧为基准、帧间本地补齐：基准是真实秒数，显示不跳帧。
  */
+// 后端心跳 8s 一帧，帧间用本地时钟补齐，避免「已等 3m20s」几秒才跳一下。
+const elapsedBase = ref(0)
+const baseAt = ref(performance.now())
+const tickNow = ref(performance.now())
+const timer = window.setInterval(() => { tickNow.value = performance.now() }, 250)
+onUnmounted(() => clearInterval(timer))
+watch(() => props.calls[props.calls.length - 1]?.groupElapsedMs || 0, (v) => {
+  elapsedBase.value = v
+  baseAt.value = performance.now()
+}, { immediate: true })
+const liveElapsed = computed(() => {
+  if (!props.calls.some((tc) => tc.running)) return elapsedBase.value
+  return elapsedBase.value + Math.max(0, tickNow.value - baseAt.value)
+})
 const group = computed(() => {
   if (members.value.length < 2) return null
   const done = members.value.filter((m) => m.statusCls === 'done' || m.statusCls === 'failed').length
-  const last = props.calls[props.calls.length - 1]
-  return { done, total: members.value.length, elapsedMs: last?.groupElapsedMs || 0 }
+  return { done, total: members.value.length, elapsedMs: liveElapsed.value }
 })
+
+// ── 成员展开后的「执行步骤」（子 agent 自己的逐轮动作）────────────────
+//
+// 数据源：AIAgentRunTree(tc.run_id) —— spawn_agent 调用上带着子 agent 自己的
+// run id，子 agent 的事件都写在 agent_events 表里，用与轨迹抽屉同一套
+// eventsToSteps 聚合（tool/tool_result 配对成一步、think 单列）。
+// 主过程条（AiMessageList 的子任务小节）只报「到第几轮」的快照；要看
+// 每轮具体干了什么，入口在这里——主/子不混排，展开谁的卡就看谁的细节。
+interface SubSteps {
+  steps: RunStep[]
+  loading: boolean
+  err: string
+  lastSeq: number
+}
+const stepsByCall = reactive(new Map<string, SubSteps>())
+const pollTimers = new Map<string, number>()
+
+function stepsOf(tc: AIToolCall): SubSteps {
+  return stepsByCall.get(tc.id) ?? { steps: [], loading: false, err: '', lastSeq: 0 }
+}
+
+async function loadSteps(tc: AIToolCall) {
+  if (!tc.run_id) return
+  let cur = stepsByCall.get(tc.id)
+  if (!cur) {
+    cur = { steps: [], loading: false, err: '', lastSeq: 0 }
+    stepsByCall.set(tc.id, cur)
+  }
+  if (cur.loading) return
+  cur.loading = true
+  cur.err = ''
+  try {
+    // 全量拉（afterSeq=0）：子 agent 一次任务的步骤几十条，在 ListAgentEvents
+    // 的 200 上限内；增量合并要处理 tool/tool_result 跨批配对，不值得。
+    const tree = unwrap<RunTree | null>(await AIAgentRunTree(tc.run_id, 0))
+    if (!tree) {
+      cur.err = t('aiSubStepsFailed')
+      return
+    }
+    cur.steps = eventsToSteps(tree.events ?? []).steps
+    cur.lastSeq = tree.last_seq ?? 0
+    if (!tc.running) stopPoll(tc.id)
+  } catch (e) {
+    reportError(e, 'AgentTeamCard.loadSteps', { silent: true })
+    cur.err = t('aiSubStepsFailed')
+  } finally {
+    cur.loading = false
+  }
+}
+
+function stopPoll(id: string) {
+  const timer = pollTimers.get(id)
+  if (timer !== undefined) {
+    clearInterval(timer)
+    pollTimers.delete(id)
+  }
+}
+
+function toggleSteps(m: { tc: AIToolCall }, ev: Event) {
+  const tc = m.tc
+  if (!(ev.target as HTMLDetailsElement).open) {
+    stopPoll(tc.id)
+    return
+  }
+  void loadSteps(tc)
+  // 运行中的成员 3s 轮询，跟编排树同一节奏；收尾后自动停。
+  stopPoll(tc.id)
+  if (tc.running && tc.run_id) {
+    pollTimers.set(tc.id, window.setInterval(() => {
+      if (!tc.running) {
+        stopPoll(tc.id)
+        return
+      }
+      void loadSteps(tc)
+    }, 3000))
+  }
+}
+
+// 成员在展开状态下跑完了：拉最后一次全量，把最终步骤补齐。
+watch(() => members.value.map((m) => (m.tc.running ? 1 : 0)).join(''), (now, before) => {
+  if (now === before) return
+  for (const m of members.value) {
+    if (!m.tc.running && pollTimers.has(m.tc.id)) {
+      stopPoll(m.tc.id)
+      void loadSteps(m.tc)
+    }
+  }
+})
+
+onUnmounted(() => {
+  for (const id of [...pollTimers.keys()]) stopPoll(id)
+})
+
+function stepIcon(st: RunStep) {
+  if (st.kind === 'tool') return toolIcon(st.name)
+  if (st.kind === 'think') return Brain
+  return Check
+}
+function stepLabel(st: RunStep): string {
+  if (st.kind === 'tool') return aiToolVerb(st.name, t) || st.name
+  if (st.kind === 'think') return t('aiThought')
+  if (st.kind === 'compact') return t('aiCompactFolded')
+  return st.name
+}
+function stepTarget(st: RunStep): string {
+  return st.path || st.args || st.result.slice(0, 80)
+}
 </script>
 
 <template>
@@ -125,6 +254,33 @@ const group = computed(() => {
           <p v-if="m.task" class="qd-run-task-full">{{ m.task }}</p>
           <div v-if="m.tc.running && progressOf(m.tc)" class="ai-spawn-progress">{{ progressOf(m.tc) }}</div>
           <div v-if="m.partial" class="ai-spawn-partial">{{ t('aiSpawnPartial') }}</div>
+          <!-- 子 agent 自己的执行步骤：展开才拉（懒加载），运行中 3s 轮询。
+               主过程条的子任务小节只报「到第几轮」快照，每轮具体动作在这里看。 -->
+          <details v-if="m.tc.run_id" class="qd-run-steps" @toggle="toggleSteps(m, $event)">
+            <summary class="qd-run-steps-sum">
+              {{ t('aiSubSteps') }}
+              <span v-if="stepsOf(m.tc).steps.length" class="qd-run-steps-n">{{ stepsOf(m.tc).steps.length }}</span>
+              <Loader2 v-if="stepsOf(m.tc).loading" :size="11" class="qd-run-steps-spin" />
+              <ChevronDown :size="12" class="qd-run-steps-chev" />
+            </summary>
+            <div v-if="stepsOf(m.tc).err" class="qd-run-steps-empty is-err">{{ stepsOf(m.tc).err }}</div>
+            <div v-else-if="stepsOf(m.tc).loading && !stepsOf(m.tc).steps.length" class="qd-run-steps-empty">{{ t('aiSubStepsLoading') }}</div>
+            <div v-else-if="!stepsOf(m.tc).steps.length" class="qd-run-steps-empty">{{ t('aiSubStepsEmpty') }}</div>
+            <div v-else class="qd-run-steps-list">
+              <div
+                v-for="st in stepsOf(m.tc).steps"
+                :key="st.key"
+                class="qd-run-step"
+                :class="{ 'is-err': !!st.error, 'is-think': st.kind === 'think' }"
+              >
+                <component :is="stepIcon(st)" :size="12" class="qd-run-step-ico" />
+                <span class="qd-run-step-verb">{{ stepLabel(st) }}</span>
+                <span v-if="stepTarget(st)" class="qd-run-step-target" :title="stepTarget(st)">{{ stepTarget(st) }}</span>
+                <span v-if="st.error" class="qd-run-step-ms is-err">{{ t('aiRunStatusFailed') }}</span>
+                <span v-else-if="st.ms" class="qd-run-step-ms">{{ fmtElapsed(st.ms) }}</span>
+              </div>
+            </div>
+          </details>
           <pre v-if="m.result" class="qd-team-result">{{ m.result }}</pre>
           <div v-else class="ai-spawn-hint">{{ m.tc.running ? t('aiSpawnPending') : t('aiSpawnNoResult') }}</div>
         </div>
@@ -212,4 +368,48 @@ const group = computed(() => {
   font-size: var(--text-xs); color: var(--color-text-secondary);
 }
 .ai-spawn-group-ms { color: var(--color-text-muted); font-family: var(--font-mono); }
+
+/* 子 agent 执行步骤条：成员卡内的懒加载折叠。行结构与主过程条的工具行同款
+   （图标 + 动词 + 目标 + 耗时），但色阶更淡——它是成员卡里的第二层细节。 */
+.qd-run-steps { margin: var(--space-2) 0 0; }
+.qd-run-steps > summary {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px var(--space-2); margin-left: -8px;
+  border-radius: var(--radius-sm); list-style: none;
+  cursor: pointer; user-select: none; outline: none;
+  font-size: var(--text-xs); color: var(--color-text-muted);
+  white-space: nowrap;
+}
+.qd-run-steps > summary::-webkit-details-marker { display: none; }
+.qd-run-steps > summary:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.qd-run-steps-n { color: var(--color-text-muted); }
+.qd-run-steps-spin { color: var(--color-accent); animation: qd-spin 900ms linear infinite; }
+.qd-run-steps-chev { color: var(--color-text-muted); transition: transform var(--transition-fast); }
+.qd-run-steps[open] > summary .qd-run-steps-chev { transform: rotate(180deg); }
+.qd-run-steps-list {
+  margin-top: var(--space-1); padding: var(--space-1) 0 var(--space-1) 10px;
+  border-left: 2px solid var(--color-border);
+  display: flex; flex-direction: column; gap: 2px;
+}
+.qd-run-step {
+  display: flex; align-items: center; gap: 6px;
+  font-size: var(--text-xs); color: var(--color-text-secondary);
+  min-width: 0;
+}
+.qd-run-step-ico { flex: 0 0 auto; color: var(--color-text-muted); }
+.qd-run-step-verb { flex-shrink: 0; }
+.qd-run-step-target {
+  min-width: 0; flex: 1 1 auto;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--color-text-muted);
+}
+.qd-run-step-ms { flex-shrink: 0; color: var(--color-text-muted); font-family: var(--font-mono); }
+.qd-run-step.is-err .qd-run-step-verb,
+.qd-run-step.is-err .qd-run-step-ico { color: var(--color-danger); }
+.qd-run-step.is-think .qd-run-step-verb,
+.qd-run-step.is-think .qd-run-step-ico { color: var(--color-text-muted); font-style: italic; }
+.qd-run-steps-empty {
+  margin-top: var(--space-1); font-size: var(--text-xs); color: var(--color-text-muted);
+}
+.qd-run-steps-empty.is-err { color: var(--color-danger); }
 </style>

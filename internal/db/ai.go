@@ -157,6 +157,11 @@ type AIMessage struct {
 	// ToolRounds 用了几轮工具调用（0 = 纯文本回答）。
 	// 与「调用了几个工具」不同：一轮可以并发调多个，界面上「调了几轮」要看这个。
 	ToolRounds int `json:"tool_rounds"`
+	// Plan 这条回复自己的任务清单（plan_update 产出的完整 JSON，与
+	// ai_conversations.plan 同形）。空串 = 这条回复没建过清单。
+	// 会话级那份只有一份，重启后分不清是哪条回复创建的；消息级落一份，
+	// 清单卡才能跟着创建它的回复走，而不是归到最后一条回答上。
+	Plan string `json:"plan"`
 	// Wire 这次提问里真正发给模型的工具对话原文，JSON 数组：
 	//   [{"role":"assistant","tool_calls":[...]},{"role":"tool","tool_call_id":"...","content":"..."},...]
 	//
@@ -240,6 +245,7 @@ func mapToAIMessage(m map[string]interface{}) AIMessage {
 		Stopped:          integer(m["stopped"]) != 0,
 		ToolCalls:        str(m["tool_calls"]),
 		ToolRounds:       integer(m["tool_rounds"]),
+		Plan:             str(m["plan"]),
 		Wire:             str(m["wire"]),
 		Skills:           str(m["skills"]),
 		CreatedAt:        str(m["created_at"]),
@@ -1168,6 +1174,17 @@ func (d *Database) SetAIMessageWire(messageID, wire string) error {
 		return nil
 	}
 	return d.ExecuteParams(`UPDATE ai_messages SET wire = ? WHERE id = ?`, []interface{}{wire, messageID})
+}
+
+// SetAIMessagePlan 把任务清单 JSON 落到某条助手回复上（见 AIMessage.Plan）。
+// messageID 为空时静默跳过：清单挂在「创建它的那条回复」上，那条没落库
+// （如 Fresh/计划模式）就没有落点，不能因此报错。
+func (d *Database) SetAIMessagePlan(messageID, planJSON string) error {
+	messageID = strings.TrimSpace(messageID)
+	if messageID == "" {
+		return nil
+	}
+	return d.ExecuteParams(`UPDATE ai_messages SET plan = ? WHERE id = ?`, []interface{}{planJSON, messageID})
 }
 
 // ClearAIMessageWires 清空某会话里除 keepID 之外所有消息的 wire。

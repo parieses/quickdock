@@ -333,6 +333,61 @@ func (a *AIService) writeTaskMemory(cfg AIProfile, sc memoryScope, in taskMemory
 			}
 		}
 	}
+	// 记忆维护（都不调模型、失败只记日志）：把按日流水账小节搬出 MEMORY.md，
+	// 把超过 30 天的每日日志归档进分册。项目任务的两个根都要顾——全局层
+	// 没有「任务收尾」以外的写入时机，漏掉它就永远不收敛。
+	archiveDatedMemoryMaintenance(sc, sc.project)
+}
+
+// archiveDatedMemoryMaintenance 收尾时的记忆目录维护：两个根都做「流水账小节
+// 出 MEMORY.md + 旧日志归档」。archiveDatedSectionsLocked 已由 updateOverallMemory
+// 在写入路径里调用；这里补的是「没有新条目、文件长期没人重写」的那部分。
+func archiveDatedMemoryMaintenance(sc memoryScope, includeGlobal bool) {
+	roots := []string{sc.root}
+	if includeGlobal && sc.root != assistantMemoryRoot() {
+		roots = append(roots, assistantMemoryRoot())
+	}
+	for _, root := range roots {
+		// 没有新条目时 updateOverallMemory 不会被调，日期小节靠这里搬。
+		memoryAutoFileMu.Lock()
+		data, err := os.ReadFile(overallMemoryPath(root))
+		if err == nil {
+			d := parseMemoryDoc(string(data))
+			before := memoryDatedSectionCount(string(data))
+			archiveDatedSectionsLocked(root, &d)
+			if after := countDatedSections(d); after < before {
+				d.setDistillIndex(root)
+				d.trimToCap(memoryAutoFileCapFor(root))
+				if werr := os.WriteFile(overallMemoryPath(root), []byte(d.render()), 0o644); werr != nil {
+					logger.W("[ai] 记忆归档重写失败 root=%s: %v", root, werr)
+				}
+			}
+		}
+		memoryAutoFileMu.Unlock()
+		archiveOldDailyMemory(root)
+	}
+}
+
+// memoryDatedSectionCount 数一下内容里日期开头的小节数（写前对比用）。
+func memoryDatedSectionCount(content string) int {
+	n := 0
+	for _, sec := range parseMemoryDoc(content).sections {
+		if memoryDatedSectionRe.MatchString(sec.title) {
+			n++
+		}
+	}
+	return n
+}
+
+// countDatedSections 数归档后还剩几个日期小节（应为 0）。
+func countDatedSections(d memoryDoc) int {
+	n := 0
+	for _, sec := range d.sections {
+		if memoryDatedSectionRe.MatchString(sec.title) {
+			n++
+		}
+	}
+	return n
 }
 
 // recordMemoryUsage 把记忆整理的用量并进那条回复，并推一条事件让前端立刻算进

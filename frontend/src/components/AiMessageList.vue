@@ -34,8 +34,8 @@ import type {
   AIArtifact, AICheckpointView, AIJobRow, AIMessage, AIMsgImage, AIRuleFile, AISource, AIStreamStat, AIToolCall,
 } from '../types/ai'
 import {
-  artifactsFromCalls, artifactsOf, hostOf, jobIdOf, rulesOf, rulesTitle, runIDOf, sourcesFromCalls, sourcesOf,
-  toolIcon, toolList, toolOutput, toolResultLang, toolTarget, toolVerb as aiToolVerb,
+  artifactsFromCalls, artifactsOf, diffHunks, hostOf, jobIdOf, rulesOf, rulesTitle, runIDOf, sourcesFromCalls, sourcesOf,
+  spawnArgs, spawnResultText, toolIcon, toolList, toolOutput, toolResultLang, toolTarget, toolVerb as aiToolVerb,
 } from '../utils/aiTools'
 
 const props = defineProps<{
@@ -113,6 +113,12 @@ const props = defineProps<{
 const NO_TOOLS: AIToolCall[] = []
 const NO_BLOCKS: LiveBlock[] = []
 const NO_RULES: AIRuleFile[] = []
+// 空数组常量：没有分轮信息时返回同一个引用，避免每次渲染都造新数组
+// （v-if 会因此认为依赖变了，把整块重算一遍）。
+// 必须放在所有引用它的 computed 之前——watch 在 setup 顶层就会立即求值一次
+// getter，声明在后面会踩 TDZ（Cannot access before initialization，
+// 2026-12-01 的 watcher/render 双崩溃就是它）。
+const NO_REASON_ROUNDS: ReasonRound[] = []
 const NO_COMPACTS: AICompact[] = []
 
 /** 这一页该画的那条流（多条任务同时跑时只取属于当前会话的那条） */
@@ -126,6 +132,142 @@ const streamReasonRounds = computed(() => activeRun.value?.reasonRounds ?? NO_RE
 const streamTools = computed<AIToolCall[]>(() => activeRun.value?.tools ?? NO_TOOLS)
 /** 流式普通工具：派活交给 AgentTeamCard、澄清交给 AiClarifyCard，不混进工具列表。 */
 const plainStreamTools = computed(() => streamTools.value.filter((tc) => tc.name !== 'spawn_agent' && tc.name !== 'clarify'))
+
+// 执行过程：按 round 把「思考 + 该轮工具」绑成一组。标题是实时进度，
+// 贴底时也能看见轮次/字数/工具数在动，不用猜任务是不是死了。
+const streamProcessGroups = computed(() => {
+  const groups = new Map<number, { round: number; reason: string; live: boolean; tools: AIToolCall[] }>()
+  const ensure = (round: number) => {
+    let g = groups.get(round)
+    if (!g) { g = { round, reason: '', live: false, tools: [] }; groups.set(round, g) }
+    return g
+  }
+  for (const r of streamReasonRounds.value) ensure(Number(r.round) || 1).reason = r.text
+  if (reasoningText.value) {
+    const last = groups.size ? Math.max(...groups.keys()) : 0
+    const g = ensure(last + 1)
+    g.reason = reasoningText.value
+    g.live = true
+  }
+  for (const tc of plainStreamTools.value) ensure(Number(tc.round) || 1).tools.push(tc)
+  return [...groups.values()].sort((a, b) => a.round - b.round)
+})
+const streamProcess = computed(() => {
+  const groups = streamProcessGroups.value
+  return {
+    last: groups.length ? groups[groups.length - 1].round : 0,
+    chars: groups.reduce((n, g) => n + g.reason.length, 0),
+    tools: plainStreamTools.value.length,
+  }
+})
+const hasStreamProcess = computed(() => streamProcessGroups.value.length > 0)
+
+// 子任务轮次行（过程条展开体末尾）：主 agent 等结论时，展开就能看到每位成员
+// 到第几轮、在跑什么工具，不必点开团队卡逐个翻。数据是 child 事件的最新快照，
+// 只有「当前轮次号」；完整逐轮在团队卡成员展开里（AgentTeamCard）。
+const spawnRows = computed(() => spawnsOf(streamTools.value).map((tc, i) => {
+  const role = (spawnArgs(tc.args)?.role || 'agent').trim()
+  const base = role.charAt(0).toUpperCase() + role.slice(1)
+  let cls = 'pending'
+  let statusText = t('aiRunStatusPending')
+  if (tc.error || tc.denied || tc.approval === 'expired') {
+    cls = 'failed'
+    statusText = t('aiRunStatusFailed')
+  } else if (tc.running) {
+    cls = 'running'
+    statusText = t('aiRunStatusRunning')
+  } else if (spawnResultText(tc)) {
+    cls = 'done'
+    statusText = t('aiRunStatusDone')
+  }
+  return {
+    id: tc.id,
+    name: /-\d+$/.test(base) ? base : `${base}-${i + 1}`,
+    round: tc.child?.round ?? 0,
+    // 子任务此刻在跑的工具：亮动词（读/写/搜…），跟主 agent 的活动行同口径
+    tool: tc.child?.phase === 'tool' ? (toolVerb(tc.child.tool || '') || tc.child.tool || '') : '',
+    cls,
+    statusText,
+  }
+}))
+
+// 当前轮（live）思考正文的内滚跟随：正文限高 320px 自滚，内容在涨时盒子要
+// 自动跟到底，不然展开当前轮只能看到开头那段，最新思考沉在盒底——和当初
+// 整条流式区「思考堆在上面看不见」是同一个坑在小盒子里的重现。
+// 用户在盒内上滑即停跟随；进入新一轮时恢复跟随（旧轮定稿了，不用再跟）。
+const liveReasonEls = new Map<number, HTMLElement>()
+const liveFollow = ref(true)
+function setLiveReasonEl(g: { round: number; live: boolean }, el: unknown) {
+  if (!el) {
+    liveReasonEls.delete(g.round)
+    return
+  }
+  const box = el as HTMLElement
+  liveReasonEls.set(g.round, box)
+  // 函数 ref 在每次渲染都会重新执行，这里就是天然的「内容变了」钩子；
+  // live 之外的历史轮是定稿内容，不跟。
+  if (g.live && liveFollow.value) box.scrollTop = box.scrollHeight
+}
+function onLiveReasonScroll(e: Event) {
+  const el = e.target as HTMLElement
+  liveFollow.value = el.scrollHeight - el.scrollTop - el.clientHeight < 32
+}
+watch(() => streamProcess.value.last, () => { liveFollow.value = true })
+
+// 主 agent 等子任务时自己不出字：把派活组的等待状态顶到过程标题上，
+// 否则整条主任务看着像卡住了（数据来自 spawn_progress / child 事件）。
+const streamWait = computed(() => {
+  const spawns = streamTools.value.filter((tc) => tc.name === 'spawn_agent')
+  if (!spawns.length || !spawns.some((tc) => tc.running)) return null
+  const child = spawns.map((tc) => tc.child).filter(Boolean).pop()
+  return {
+    done: spawns.filter((tc) => !tc.running).length,
+    total: spawns.length,
+    round: child?.round ?? 0,
+    tool: child?.phase === 'tool' ? (child.tool || '') : '',
+  }
+})
+
+// 当前活动行：钉在过程条下面的一行实时状态。跑工具就亮工具图标 + 动词（参考
+// 宿主自己的「正在执行/读取/写入」行），流式思考就是「思考中」，开始出正文
+// 就是「生成回复中」——不亮一行字，用户就会盯着那几秒的空白以为任务死了。
+// 这行是常驻指示：等子任务时也不能消失，改报子任务的动静（在跑什么工具）。
+const streamActivity = computed(() => {
+  if (!activeRun.value) return null
+  const running = streamTools.value.filter((tc) => tc.running && tc.name !== 'spawn_agent' && tc.name !== 'clarify')
+  if (running.length) {
+    const target = toolTarget(running[0])
+    let label = toolVerb(running[0].name) + (target ? ' · ' + target : '')
+    // 并行跑好几个工具时只亮第一个，但要用「+N」说明后面还压着几个，
+    // 不然每完成一个这行就换一次字，看着像在乱跳。
+    if (running.length > 1) label += ` +${running.length - 1}`
+    return { icon: toolIcon(running[0].name), label }
+  }
+  // 主 agent 在等子任务：标题报进度（0/3），这行报子任务此刻在干嘛
+  if (streamWait.value) {
+    const verb = streamWait.value.tool ? toolVerb(streamWait.value.tool) : ''
+    return { icon: null, label: t('aiProcessWaitSub') + (verb ? ' · ' + verb : '') }
+  }
+  if (reasoningText.value) return { icon: null, label: t('aiThinking') }
+  return { icon: null, label: t(hasStreamText.value ? 'aiProcessGenerating' : 'aiProcessWaitModel') }
+})
+
+// 历史回复的墙钟耗时：取「这条 assistant 与上一条消息」的 created_at 差。
+// 不用 tool_calls[].ms 求和——并行/等子任务时那个数远大于真实用时。
+const elapsedByMsg = computed(() => {
+  const map = new Map<string, number>()
+  const list = props.messages
+  for (let i = 1; i < list.length; i++) {
+    const cur = list[i], prev = list[i - 1]
+    const a = Date.parse(prev.created_at), b = Date.parse(cur.created_at)
+    if (cur.role === 'assistant' && Number.isFinite(a) && Number.isFinite(b) && b >= a) {
+      map.set(cur.id, b - a)
+    }
+  }
+  return map
+})
+function turnElapsedOf(m: AIMessage): number { return elapsedByMsg.value.get(m.id) ?? 0 }
+
 const streamBlocks = computed<LiveBlock[]>(() => activeRun.value?.blocks ?? NO_BLOCKS)
 const runRules = computed<AIRuleFile[]>(() => activeRun.value?.rules ?? NO_RULES)
 // 这一轮的上下文压缩记录：通常一行都没有，长会话里才会有 1～2 行。
@@ -393,9 +535,6 @@ function trailingReasoning(m: AIMessage): string {
     .join('\n\n')
 }
 
-// 空数组常量：没有分轮信息时返回同一个引用，避免每次渲染都造新数组
-// （v-if 会因此认为依赖变了，把整块重算一遍）。
-const NO_REASON_ROUNDS: ReasonRound[] = []
 
 const artCache = new Map<string, { sig: string; list: AIArtifact[] }>()
 
@@ -459,6 +598,13 @@ async function loadSiteIcons() {
 /** i18n 的 t 由本组件提供，工具动词的翻译在这里接上 */
 function toolVerb(name: string): string {
   return aiToolVerb(name, t)
+}
+
+// openToolDiff 摘要行上「N 处修改」的点击：只把这张工具卡打开，不收拢已展开的
+// （chip 在 <summary> 里，不拦默认行为的话点它会走 details 的开合 toggle）。
+function openToolDiff(e: Event): void {
+  const d = (e.currentTarget as HTMLElement | null)?.closest('details')
+  if (d) d.open = true
 }
 
 // —— 派活 = 团队成员卡片 ——
@@ -868,7 +1014,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
           v-for="m in shownMessages"
           :key="m.id"
           :data-msg-id="m.id"
-          v-memo="[m.content, m.reasoning_content, statMap.get(m.id), costLines.get(m.id), locale, (m.imgList?.length ?? 0), m.attached_files, m.attachedList?.length, m.tool_calls, m.skills, m.plan, m.id !== latestPlanMsgId, mode, jobSeqOf(m), m.id === messages[messages.length - 1]?.id, expandedInMessage(m), schedTimes, m.created_at, cpVersion, faviconSeqOf(m)]"
+          v-memo="[m.content, m.reasoning_content, statMap.get(m.id), costLines.get(m.id), locale, (m.imgList?.length ?? 0), m.attached_files, m.attachedList?.length, m.tool_calls, m.skills, m.plan, m.id !== latestPlanMsgId, mode, jobSeqOf(m), m.id === messages[messages.length - 1]?.id, expandedInMessage(m), schedTimes, m.created_at, elapsedByMsg.get(m.id), cpVersion, faviconSeqOf(m)]"
           :class="['ai-msg', m.role]"
         >
           <div class="ai-msg-role">
@@ -905,16 +1051,19 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
           <!-- 整段思考：只在**没有**分轮信息时显示（旧数据、或模型只在一轮里思考）。
                有分轮信息时，思考已经贴到对应那一轮的工具卡片上方了。 -->
           <details v-if="m.reasoning_content && !reasonRoundsOf(m).length" class="ai-reasoning">
-            <summary>{{ t('aiThought') }} · {{ t('aiThoughtChars', { n: m.reasoning_content.length }) }}</summary>
+            <summary>{{ t('aiThought') }} · {{ t('aiThoughtChars', { n: m.reasoning_content.length }) }}<ChevronDown :size="12" class="ai-reason-chev" /></summary>
             <div class="ai-reasoning-content">{{ m.reasoning_content }}</div>
           </details>
           <!-- 工具调用卡片：放在正文之前，因为调用发生在作答之前。
-               默认折叠——一段回答调了五个工具时，全展开会把正文挤出屏幕；
-               摘要行只说「调了几个」，要看细节自己点开。 -->
-          <details v-if="m.role === 'assistant' && plainToolsOf(m).length" class="ai-tools">
+               默认折叠；摘要行给「已完成 · 墙钟耗时」，比「调用 N 个工具」
+               更能回答「这条回答跑了多久、有没有卡住」。
+               末轮没工具消费的思考也收进这里，不再在块外单独占一行。 -->
+          <details v-if="m.role === 'assistant' && (plainToolsOf(m).length || trailingReasoning(m))" class="ai-tools">
             <summary class="ai-tools-sum">
               <Wrench :size="12" class="ai-tools-ico" />
-              <span>{{ t('aiToolSummary', { n: plainToolsOf(m).length }) }}</span>
+              <span v-if="turnElapsedOf(m)">{{ t('aiRunStatusDone') }} · {{ fmtElapsed(turnElapsedOf(m)) }}</span>
+              <span v-else-if="plainToolsOf(m).length">{{ t('aiToolSummary', { n: plainToolsOf(m).length }) }}</span>
+              <span v-else>{{ t('aiThought') }} · {{ t('aiThoughtChars', { n: trailingReasoning(m)!.length }) }}</span>
               <ChevronDown :size="13" class="ai-tools-chev" />
             </summary>
             <div class="ai-tools-body">
@@ -928,6 +1077,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
                 <summary>
                   {{ t('aiThought') }} ·
                   {{ t('aiThoughtChars', { n: reasoningBefore(m, ti).length }) }}
+                  <ChevronDown :size="12" class="ai-reason-chev" />
                 </summary>
                 <div class="ai-reasoning-content">{{ reasoningBefore(m, ti) }}</div>
               </details>
@@ -942,6 +1092,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
                     <em v-if="tc.added" class="ai-diff-add">+{{ tc.added }}</em>
                     <em v-if="tc.removed" class="ai-diff-del">-{{ tc.removed }}</em>
                   </span>
+                  <span v-if="diffHunks(tc.diff)" class="ai-tool-hunks" @click.stop.prevent="openToolDiff($event)">{{ t('aiToolEdits', { n: diffHunks(tc.diff) }) }}</span>
                   <span v-if="tc.denied" class="ai-tool-ms is-denied">{{ t('aiToolDenied') }}</span>
                   <span v-else-if="tc.dedup" class="ai-tool-ms">{{ t('aiToolDedup') }}</span>
                   <span v-else-if="tc.ms" class="ai-tool-ms">{{ fmtElapsed(tc.ms) }}</span>
@@ -971,6 +1122,13 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
                 </div>
               </details>
               </template>
+              <!-- 末轮没被任何工具卡片消费掉的思考（通常是作答轮的推理），
+                   收在工具列表末尾：块外单独一行会抢一条垂直空间，且视觉上
+                   和「已完成」是同一件事的两个部分。 -->
+              <details v-if="trailingReasoning(m)" class="ai-reasoning">
+                <summary>{{ t('aiThought') }} · {{ t('aiThoughtChars', { n: trailingReasoning(m)!.length }) }}<ChevronDown :size="12" class="ai-reason-chev" /></summary>
+                <div class="ai-reasoning-content">{{ trailingReasoning(m) }}</div>
+              </details>
             </div>
           </details>
           <!-- 团队卡独立于工具列表：普通工具（如「列出」）留在上面的工具列表里，
@@ -984,12 +1142,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
             :answered="clarifyAnswered(m)"
             @answer="(text) => emit('clarify-answer', text)"
           />
-          <!-- 没被任何工具卡片消费掉的思考：通常是最后一轮（作答轮）的推理，
-               它没有对应的工具调用，挂在工具列表之后、正文之前。 -->
-          <details v-if="trailingReasoning(m)" class="ai-reasoning">
-            <summary>{{ t('aiThought') }} · {{ t('aiThoughtChars', { n: trailingReasoning(m).length }) }}</summary>
-            <div class="ai-reasoning-content">{{ trailingReasoning(m) }}</div>
-          </details>
+          <!-- （末轮思考已并入上方「已完成」块，这里不再单独渲染） -->
           <!-- 编排 run 树：这条回复派出去的子 agent。只有带 run_id 的回复才渲染，
                否则每一句普通回答下面都会多一个空面板。展开时才拉数据。 -->
           <AgentRunTree v-if="runIDOf(m)" :run-id="runIDOf(m)" />
@@ -1153,28 +1306,20 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
             v-if="c.phase === 'done' && c.kind === 'history' && c.attempted && !c.summary"
             class="ai-compact-warn"
           >{{ t('aiCompactTruncated') }}</span>
+          <!-- 冷却期内的硬截断：摘要刚失败过，本轮不再重试摘要、直接丢最旧部分。
+               与上一条「摘要失败」并列——同样是删了历史，用户侧必须知道删过、
+               以及为什么没摘要（不是忘了，是刻意不重试）。 -->
+          <span
+            v-if="c.phase === 'done' && c.kind === 'history' && !c.attempted"
+            class="ai-compact-warn"
+          >{{ t('aiCompactCooldown') }}</span>
         </div>
 
-        <!-- 流式思考：与历史消息、工具卡片同一口径，默认收起。
-             长推理动辄几千字，常驻展开会把正文挤到屏幕外；摘要行给出实时字数，
-             首字之前那十几秒仍有「它还在动」的进度可看，想看过程自己点开。
-             已完成的轮次单独成块（后端在轮次边界发 reasoning_round），
-             当前这一轮还在长的部分挂在最后——不然十几轮的思考会实时糊成一个。
-             正文开始输出后文案从「思考中」切成历史消息用的「已思考」。 -->
-        <div v-if="streamReasonRounds.length || reasoningText" class="ai-reasoning">
-          <details v-for="r in streamReasonRounds" :key="'rr' + r.round" class="is-round">
-            <summary>{{ t('aiThought') }} · {{ t('aiThoughtChars', { n: r.text.length }) }}</summary>
-            <div class="ai-reasoning-content">{{ r.text }}</div>
-          </details>
-          <details v-if="reasoningText">
-            <summary>{{ hasStreamText ? t('aiThought') : t('aiThinking') }} · {{ t('aiThoughtChars', { n: reasoningText.length }) }}</summary>
-            <div class="ai-reasoning-content">{{ reasoningText }}</div>
-          </details>
-        </div>
-        <!-- 流式区：模型先调工具时还没有正文，这里的 v-if 必须带上 streamTools，
-             否则「正在查环境」的那几秒界面上什么都没有，看起来像卡死。 -->
-        <div v-if="hasStreamText || streamTools.length" class="ai-msg assistant streaming">
-          <div class="ai-msg-role">AI</div>
+        <!-- 流式区：模型先调工具时还没有正文，这里的 v-if 必须带上 streamTools；
+             只有思考没工具没正文时也要挂出来（hasStreamProcess），否则那一段思考会消失。 -->
+        <div v-if="hasStreamText || streamTools.length || hasStreamProcess" class="ai-msg assistant streaming">
+          <!-- 有执行过程时标题自带 AI 前缀，不再单独占一行 -->
+          <div v-if="!hasStreamProcess" class="ai-msg-role">AI</div>
           <!-- 与历史卡片同款提示：流式期就能看到「这次带上了哪几个规则文件」，
                不然要等回答完才知道，而那时已经照错的约定做完了。 -->
           <div v-if="runRules.length" class="ai-rules" :title="rulesTitle(runRules)">
@@ -1182,18 +1327,42 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
             <span>{{ t('aiRulesActive', { n: runRules.length }) }}</span>
             <span class="ai-rules-name">{{ runRules.map((r) => r.name).join('、') }}</span>
           </div>
-          <!-- 流式期与历史消息同一口径：默认收起。摘要行给出工具数，
-               想看正在跑哪个、看输出，点开一层即可。派活不在这里，见下方团队卡。 -->
-          <details v-if="plainStreamTools.length" class="ai-tools">
-            <summary class="ai-tools-sum">
-              <Wrench :size="12" class="ai-tools-ico" />
-              <span>{{ t('aiToolSummary', { n: plainStreamTools.length }) }}</span>
+          <!-- 执行过程：按轮把「思考 + 该轮工具」绑成一组，默认收起成一行。
+               标题给实时进度（轮次/思考字数/工具数），展开才看逐轮细节。 -->
+          <details v-if="hasStreamProcess" class="ai-process">
+            <summary class="ai-process-sum">
+              <span>{{ t('aiProcess') }}</span>
+              <span v-if="streamProcess.last"> · {{ t('aiProcessRound', { n: streamProcess.last }) }}</span>
+              <span v-if="streamProcess.chars"> · {{ t('aiThoughtChars', { n: streamProcess.chars }) }}</span>
+              <span v-if="streamProcess.tools"> · {{ t('aiToolCount', { n: streamProcess.tools }) }}</span>
+              <!-- 子 agent 在跑、主 agent 不出字时，这里就是「主任务还活着」的证据 -->
+              <span v-if="streamWait" class="ai-process-wait">
+                <span class="ai-process-wait-dot"></span>
+                {{ t('aiProcessWaiting') }} {{ streamWait.done }}/{{ streamWait.total }}
+                <template v-if="streamWait.round"> · {{ t('aiSpawnRound', { n: streamWait.round }) }}</template>
+                <template v-if="streamWait.tool"> · {{ streamWait.tool }}</template>
+              </span>
               <ChevronDown :size="13" class="ai-tools-chev" />
             </summary>
-            <div class="ai-tools-body">
-              <!-- 每条也默认收起，交给原生 details 自己记展开状态。
-                   is-run / is-ask 只改图标与状态文字，不再驱动自动展开。 -->
-              <details v-for="tc in plainStreamTools" :key="tc.id" class="ai-tool" :class="{ 'is-err': !!tc.error, 'is-run': tc.running, 'is-ask': tc.approval === 'pending' }">
+            <div class="ai-process-body">
+              <details v-for="g in streamProcessGroups" :key="g.round" class="ai-round">
+                <summary class="ai-round-sum">
+                  <span>{{ t('aiProcessRound', { n: g.round }) }}</span>
+                  <span v-if="g.reason"> · {{ g.live ? t('aiThinking') : t('aiThought') }} · {{ t('aiThoughtChars', { n: g.reason.length }) }}</span>
+                  <span v-if="g.tools.length"> · {{ t('aiToolSummary', { n: g.tools.length }) }}</span>
+                  <ChevronDown :size="12" class="ai-round-chev" />
+                </summary>
+                <!-- live=true 的当前轮正文限高自滚：流式追加时 ref 回调每帧都会被
+                     调用（函数 ref 随渲染重建），顺势把盒子跟到底，最新思考永远可见；
+                     用户在盒内上滑就停跟随（onLiveReasonScroll），切新一轮恢复跟随。 -->
+                <div
+                  v-if="g.reason"
+                  :ref="(el) => setLiveReasonEl(g, el)"
+                  class="ai-reasoning-content"
+                  @scroll.passive="onLiveReasonScroll"
+                >{{ g.reason }}</div>
+                <!-- 每条工具仍默认收起，交给原生 details 记展开状态 -->
+                <details v-for="tc in g.tools" :key="tc.id" class="ai-tool" :class="{ 'is-err': !!tc.error, 'is-run': tc.running, 'is-ask': tc.approval === 'pending' }">
                 <summary class="ai-tool-line">
                   <component :is="toolIcon(tc.name)" :size="12" class="ai-tool-icon" />
                   <span class="ai-tool-verb">{{ toolVerb(tc.name) }}</span>
@@ -1202,6 +1371,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
                     <em v-if="tc.added" class="ai-diff-add">+{{ tc.added }}</em>
                     <em v-if="tc.removed" class="ai-diff-del">-{{ tc.removed }}</em>
                   </span>
+                  <span v-if="diffHunks(tc.diff)" class="ai-tool-hunks" @click.stop.prevent="openToolDiff($event)">{{ t('aiToolEdits', { n: diffHunks(tc.diff) }) }}</span>
                   <span v-if="tc.approval === 'pending'" class="ai-tool-ms is-ask">{{ t('aiApprovalWaiting') }}</span>
                   <span v-else-if="tc.approval === 'denied'" class="ai-tool-ms is-denied">{{ t('aiToolDenied') }}</span>
                   <span v-else-if="tc.running" class="ai-tool-ms">{{ t('aiToolRunning') }}</span>
@@ -1234,10 +1404,31 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
                   <span class="ai-job-note-text">{{ jobLine(tc, false) }}</span>
                   <button class="ai-job-note-open" @click.stop.prevent="emit('open-jobs', jobIdOf(tc))">{{ t('aiJobBgView') }}</button>
                 </div>
+                </details>
               </details>
+              <!-- 子任务轮次：主 agent 在等结论时，展开过程条就能看到每位成员
+                   到第几轮、在跑什么工具。色点与团队卡同一套全局 .qd-run-dot。 -->
+              <div v-if="spawnRows.length" class="ai-process-sub">
+                <div class="ai-process-sub-head">{{ t('aiTeamMembers', { n: spawnRows.length }) }}</div>
+                <div v-for="s in spawnRows" :key="s.id" class="ai-process-sub-row">
+                  <span class="ai-process-sub-name">{{ s.name }}</span>
+                  <span v-if="s.round" class="ai-process-sub-round">{{ t('aiSpawnRound', { n: s.round }) }}</span>
+                  <span v-if="s.tool" class="ai-process-sub-tool" :title="s.tool">{{ s.tool }}</span>
+                  <span class="ai-process-sub-status" :class="'is-' + s.cls">
+                    <span class="qd-run-dot" :class="'is-' + s.cls"></span>{{ s.statusText }}
+                  </span>
+                </div>
+              </div>
             </div>
           </details>
-          <!-- 团队卡独立于工具列表：派活一人一卡，普通工具留在上面的工具列表里。 -->
+          <!-- 当前活动行：过程条在讲「整轮跑成什么样」，这行只讲「此刻在干什么」。
+               跑工具亮工具图标，其余是转圈的等待/生成——始终只有一行，不抢正文。 -->
+          <div v-if="streamActivity" class="ai-activity">
+            <Loader2 v-if="!streamActivity.icon" :size="12" class="ai-activity-ico is-spin" />
+            <component :is="streamActivity.icon" v-else :size="12" class="ai-activity-ico" />
+            <span class="ai-activity-text">{{ streamActivity.label }}</span>
+          </div>
+          <!-- 团队卡独立于过程块：派活一人一卡，普通工具留在上面的过程块里。 -->
           <AgentTeamCard v-if="spawnsOf(streamTools).length" :calls="spawnsOf(streamTools)" />
           <!-- 流式期的澄清卡：tool 事件带 args，调用一开始就能点选，不等结果回执 -->
           <AiClarifyCard
@@ -1331,6 +1522,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
 .ai-reasoning details { background: none; border-radius: 0; padding: 0; }
 
 .ai-reasoning summary {
+  display: flex; align-items: center; gap: 4px;
   width: fit-content; max-width: 100%;
   /* 负 margin 抵消内边距：hover 底色向外扩，文字仍与正文同一条左边缘 */
   padding: 3px var(--space-3); margin-left: -6px;
@@ -1339,15 +1531,66 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
   /* 同 .ai-tools > summary：fit-content 下不 nowrap 会被挤到第二行 */
   white-space: nowrap;
   user-select: none; outline: none;
+  /* 原生三角藏掉，与其它折叠条同一口径 */
+  list-style: none;
   transition: background-color var(--transition-fast), color var(--transition-fast);
 }
-
+.ai-reasoning > summary::-webkit-details-marker { display: none; }
 .ai-reasoning summary:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
+/* 已思考行的箭头贴行尾，任务清单卡同款旋转。 */
+.ai-reason-chev {
+  margin-left: auto; flex: 0 0 auto;
+  color: var(--color-text-muted);
+  transition: transform var(--transition-fast);
+}
+.ai-reasoning:not([open]) > summary .ai-reason-chev { transform: rotate(-90deg); }
+.ai-reasoning summary:hover .ai-reason-chev { color: var(--color-text-primary); }
 
 .ai-reasoning-content {
   margin-top: var(--space-1); padding: var(--space-1) 0 var(--space-1) 10px; border-left: 2px solid var(--color-border);
   color: var(--color-text-muted); font-size: var(--text-md); line-height: 1.7;
   white-space: pre-wrap; word-break: break-word;
+}
+
+/* 当前活动行：过程条下面那行「此刻在干什么」。转圈图标用主色表达「活着」，
+   目标（路径/命令）过长时省略号收住，不把这一行撑成第二行。 */
+.ai-activity {
+  display: flex; align-items: center; gap: 6px;
+  margin: var(--space-1) 0; padding-left: 2px;
+  color: var(--color-text-muted); font-size: var(--text-sm);
+}
+.ai-activity-ico { flex: 0 0 auto; color: var(--color-accent); }
+.ai-activity-ico.is-spin { animation: ai-compact-spin 900ms linear infinite; }
+.ai-activity-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 「活着」指示是功能性动画：转圈/呼吸一旦静止，用户只会得出「任务死了」。
+   Windows 关掉「动画效果」后 WebView2 上报 prefers-reduced-motion: reduce，
+   style.css 的全局兜底会把动画压到 0.01ms——正好把「还在跑」的信号一起压掉。
+   这里用同等 !important 把这一小撮指示动画豁免回来（只豁免状态指示，
+   装饰性的仍跟随系统降级）。 */
+@media (prefers-reduced-motion: reduce) {
+  .ai-activity-ico.is-spin,
+  .ai-compact-ico.is-spin {
+    animation-duration: 900ms !important;
+    animation-iteration-count: infinite !important;
+  }
+  .ai-process-wait-dot {
+    animation-duration: 1.1s !important;
+    animation-iteration-count: infinite !important;
+  }
+  .ai-job-note-dot {
+    animation-duration: 1.8s !important;
+    animation-iteration-count: infinite !important;
+  }
+}
+/* 单轮思考正文：几千字的推理整段铺开会把正文挤到看不见，展开某轮时
+   在轮内限高滚动。外层逐轮摘要列表保持自然滚（见 .ai-process-body）。
+   contain 防止滚到尽头把消息区带着走。流式与历史同一口径。 */
+.ai-round > .ai-reasoning-content,
+.ai-reasoning.is-round > .ai-reasoning-content {
+  max-height: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* ── 工具调用 ───────────────────────────────────────────────
@@ -1360,6 +1603,74 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
 .ai-tools {
   margin: var(--space-2) 0 var(--space-1);
   max-width: 100%;
+}
+
+/* 执行过程：整体一行进度，展开才按轮列出思考与对应工具。 */
+.ai-process { margin: var(--space-2) 0 var(--space-1); max-width: 100%; }
+.ai-process-sum {
+  display: flex; align-items: center; gap: 1px;
+  color: var(--color-text-muted); font-size: var(--text-sm);
+  cursor: pointer; white-space: nowrap; outline: none;
+  /* 原生 summary 三角藏在行首，和行尾的箭头重复；与任务清单卡同一口径：
+     开合状态只由行尾箭头的朝向表达。 */
+  list-style: none; user-select: none;
+}
+.ai-process > summary::-webkit-details-marker { display: none; }
+.ai-process-sum:hover { color: var(--color-text-primary); }
+/* 外层逐轮列表不设内滚、不出滚动条：轮次摘要每条一行，几十轮也就一屏多一点，
+   交给消息区自然滚；真正的长文是某一轮的思考正文，展开那一条时才在
+   轮内限高滚动（见下方 .ai-reasoning-content 的限高规则）。 */
+.ai-process-body {
+  margin: var(--space-1) 0;
+}
+
+/* 子任务轮次小节：成员名 · 第 N 轮 · 工具动词 · 状态点。
+   色点用全局 .qd-run-dot（与团队卡同源），这里只排这一小节的版。 */
+.ai-process-sub {
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
+}
+.ai-process-sub-head { font-size: var(--text-xs); color: var(--color-text-muted); margin-bottom: var(--space-1); }
+.ai-process-sub-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 2px 0; font-size: var(--text-sm); color: var(--color-text-secondary);
+}
+.ai-process-sub-name { flex-shrink: 0; font-weight: 500; color: var(--color-text-primary); }
+.ai-process-sub-round { flex-shrink: 0; color: var(--color-text-muted); }
+.ai-process-sub-tool {
+  min-width: 0; color: var(--color-text-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ai-process-sub-status {
+  margin-left: auto; flex-shrink: 0;
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: var(--text-xs); color: var(--color-text-muted);
+}
+.ai-process-sub-status.is-running { color: var(--color-accent); }
+.ai-round { margin: var(--space-1) 0; }
+.ai-round-sum {
+  display: flex; align-items: center; gap: 4px;
+  color: var(--color-text-muted); font-size: var(--text-sm);
+  cursor: pointer; outline: none;
+  list-style: none; user-select: none;
+}
+.ai-round > summary::-webkit-details-marker { display: none; }
+.ai-round-sum:hover { color: var(--color-text-primary); }
+/* 逐轮行的箭头贴行尾（任务清单卡同款）：收起朝右、展开朝下，
+   开合状态看一眼箭头就知道。 */
+.ai-round-chev {
+  margin-left: auto; flex: 0 0 auto;
+  color: var(--color-text-muted);
+  transition: transform var(--transition-fast);
+}
+.ai-round:not([open]) > summary .ai-round-chev { transform: rotate(-90deg); }
+.ai-round-sum:hover .ai-round-chev { color: var(--color-text-primary); }
+/* 等待子任务：呼吸点用动画表达「还活着」，不靠定时器重渲染整页。 */
+.ai-process-wait { display: inline-flex; align-items: center; gap: 4px; color: var(--color-accent); }
+.ai-process-wait-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--color-accent); animation: ai-round-pulse 1.1s ease-in-out infinite;
 }
 
 .ai-tools > summary {
@@ -1391,7 +1702,8 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
 
 .ai-tools-ico { flex: 0 0 auto; color: var(--color-text-muted); }
 
-/* 箭头靠右、展开时翻转：这张卡现在是开是合，不必自己看内容判断 */
+/* 箭头靠右、开合旋转（任务清单卡同款）：收起朝右、展开朝下，
+   这张卡现在是开是合，不必自己看内容判断 */
 .ai-tools-chev {
   margin-left: auto;
   flex: 0 0 auto;
@@ -1399,7 +1711,10 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
   transition: transform var(--transition-fast);
 }
 
-.ai-tools[open] > summary .ai-tools-chev { transform: rotate(180deg); }
+/* 深度思考中（.ai-process，整行宽）与已完成（.ai-tools，fit-content）共用这枚箭头：
+   统一收起朝右、展开朝下，两个条的开合方向不再一个转 180° 一个不转。 */
+.ai-process:not([open]) > summary .ai-tools-chev,
+.ai-tools:not([open]) > summary .ai-tools-chev { transform: rotate(-90deg); }
 
 .ai-tools-body { display: flex; flex-direction: column; gap: 0; padding: 1px 0 0; }
 
@@ -1467,6 +1782,17 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
 .ai-diff-add { color: var(--color-success-ink); font-style: normal; }
 
 .ai-diff-del { color: var(--color-danger-ink); font-style: normal; }
+
+/* 「N 处修改」：一次编辑可以带多处不相邻的修改，+/− 行数说不清「动了几刀」。
+   点它只展开不收拢（openToolDiff）；虚线下划线是「这是个能点的计数」。 */
+.ai-tool-hunks {
+  flex: 0 0 auto;
+  font-size: var(--text-xs);
+  color: var(--color-accent-ink);
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
 
 /* 时长/状态跟在增删数后面，用最弱的一档颜色——它只是参考信息，
    用户真正关心的是「动的是哪个文件、改了几行」。不再用胶囊底色：
@@ -1672,7 +1998,12 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
 
 .ai-messages {
   flex: 1;
-  overflow-y: auto;
+  /* scroll 常驻而不是 auto：展开/收起「深度思考中」这类长块会改变内容高度，
+     auto 下滚动条跟着出现/消失，整列文字宽度跟着变 6px——用户实测反馈
+     「点开收起宽度不一致、会跳一下」。改回 auto 等于把那个抖动请回来。
+     轨道是透明的（见 style.css 滚动条段），常驻的 6px 槽位内容不满一屏时
+     完全看不见；macOS overlay 滚动条本就不占宽，不受影响。 */
+  overflow-y: scroll;
   /* 与输入框同一条左右边线。输入框的宽度是 --ai-column-w（min(90vw,1200px,100%)），
      居中在 .ai-dock 的 16px 内边距里，所以它的左边缘恒等于
          max(16px, (主区宽 - --ai-column-max) / 2)
@@ -1686,8 +2017,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
      理论上减掉能对齐，但 scrollbar-gutter: stable 在自定义 ::-webkit-scrollbar 下
      并不预留槽位（实测 offsetWidth == clientWidth），补了反而在「内容不足一屏」时
      向右溢出 6px；macOS 的 overlay 滚动条也根本不占宽。两种偏差里选「始终窄 6px」，
-     左边线（阅读起点）永远精确对齐，右边差半个字宽，看不出。
-     另外不要改成 overflow-y: scroll 去强制占位——那会把滚动条轨道常驻，跨平台不一致。 */
+     左边线（阅读起点）永远精确对齐，右边差半个字宽，看不出。 */
   display: flex;
   flex-direction: column;
   overflow-anchor: none; /* 关掉浏览器自动锚定，避免与我们的贴底逻辑打架 */

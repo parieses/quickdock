@@ -230,8 +230,11 @@ func composeBaseSystem(clean string, rules aiRules, tools []map[string]any, cwd 
 	if hasToolPayload(tools, "plan_update") {
 		out += planHint
 	}
+	// 文本清单协议（[大任务] 段）与 planHint 互斥：挂了清单工具就只讲工具协议。
+	out += bigTaskHintFor(tools)
 	out += workdirHintFor(cwd, tools)
 	out += scaleHintFor(tools)
+	out += finishHintFor(tools)
 	out = withRules(out, rules)
 	if extTrimmed {
 		out += extToolsOverflowHint
@@ -809,7 +812,7 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	// 装配一次，后续执行复用同一个 Surface（见 withToolSurface）：
 	// 模型看到的工具面与「能调什么」必须是同一份对象。
 	sf := a.aiSurface(mode, effPermission, aiConversationLegacyScene(conv), filter)
-	tools, extTrimmed := aiToolsPayload(sf)
+	tools, extTrimmed, _ := aiToolsPayload(sf)
 	// 纯问答档：工具一个都不挂，模型看不到自然不会调，审批闸门也就无从触发。
 	if req.ScheduledNoTools {
 		tools = nil
@@ -1003,6 +1006,10 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	// 求和的，不落到某条消息上，那笔开销就永远不在用户看到的数字里。
 	// 一次提问被插话切成多段时挂最后一段——记忆整理针对的是整次提问。
 	var lastSavedMsgID string
+	// lastPlanJSON 这轮里最近一次 plan_update 的完整 JSON（PlanHook 里更新）。
+	// 收尾时落到「创建清单的那条回复」上（persistPlan）：会话级清单只有一份，
+	// 重启后前端分不清它是哪条回复创建的，卡片就会归到最后一条回答上。
+	var lastPlanJSON string
 	// fullText 是整次提问的完整正文（含被切开的那几段）：通知、记忆、res.Text 要全文，
 	// 而 assistantBuf 每到一段结束就会被清空。
 	var fullText strings.Builder
@@ -1105,6 +1112,30 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 		persistWireTo(lastSavedMsgID, wireTail[segWireStart:])
 		if err := a.App.DB.TrimAIConversationWires(res.ConvID, lastSavedMsgID, aiWireTotalMaxRune); err != nil {
 			logger.W("[ai] 裁剪会话 wire 超量失败 conv=%s: %v", res.ConvID, err)
+		}
+	}
+
+	persistPlan := func() {
+		if req.Fresh || lastPlanJSON == "" || lastSavedMsgID == "" {
+			return
+		}
+		var u aitools.PlanUpdate
+		if err := json.Unmarshal([]byte(lastPlanJSON), &u); err != nil {
+			return // 坏数据不动，会话级那份还在
+		}
+		// 与 settleConversationPlan / 前端 settlePlanCard 同一收口口径：
+		// doing 没被模型打勾就结束了，落库前收成 stopped，别让卡片在重启后还在转。
+		for i := range u.Items {
+			if strings.TrimSpace(u.Items[i].Status) == "doing" {
+				u.Items[i].Status = "stopped"
+			}
+		}
+		raw, merr := json.Marshal(u)
+		if merr != nil {
+			return
+		}
+		if err := a.App.DB.SetAIMessagePlan(lastSavedMsgID, string(raw)); err != nil {
+			logger.W("[ai] 写入消息级清单失败 conv=%s: %v", res.ConvID, err)
 		}
 	}
 
@@ -1827,6 +1858,11 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 			// 而清单要回答的是"中断后接着做"，所以必须持久化——
 			// 双写而不是改成只落库：实时打勾的体验不能再等一次往返。
 			a.saveConversationPlan(res.ConvID, u)
+			// 消息级也要留一份（收尾时写，见 persistPlan）：前端重启后
+			// 靠它把卡片挂回创建它的那条回复，而不是最后一条回答。
+			if raw, merr := json.Marshal(u); merr == nil {
+				lastPlanJSON = string(raw)
+			}
 		})
 		toolMsgs, recs := a.runToolCalls(toolCtx, turn.ToolCalls, turnIdx, turn.Content, seenCalls, cwd)
 		records = append(records, recs...)
@@ -1961,6 +1997,7 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 			// 共用 ConvID，plan_update 同样写进父清单（用户现场就是子 agent 的清单
 			// 卡在 doing）。收口是幂等的 doing→stopped，多个子 agent 并发收口也不冲突。
 			a.settleConversationPlan(res.ConvID)
+			persistPlan()
 			sink.Event("done", withReasoningRounds(withRunID(doneEvent(res.ConvID, firstTokenAt, totalUsage, cfg.Model, rounds, len(records), reasonRounds, reasonChars), res.RunID), finalReasoningRounds))
 			res.Text = allText
 			res.Stopped = true
@@ -1983,6 +2020,7 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 			msg += hint
 		}
 		a.settleConversationPlan(res.ConvID) // 报错路径同样收口，别让清单卡在 doing
+		persistPlan()
 		sink.Event("error", map[string]any{"message": msg})
 		res.Text = allText
 		res.Err = lastErr
@@ -2000,6 +2038,7 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	// 清单收口落库：与前端 settlePlanCard 对齐，避免刷新后 doing 又转起来。
 	// 子 agent 与父会话共用 ConvID、plan_update 也写父清单，所以同样要收口。
 	a.settleConversationPlan(res.ConvID)
+	persistPlan()
 	logger.I("[ai] 流式结束 conv=%s 首字=%dms 轮次=%d 工具=%d in=%d out=%d cached=%d",
 		res.ConvID, firstTokenAt.Milliseconds(), rounds, len(records), totalUsage.Prompt, totalUsage.Completion, totalUsage.Cached)
 	sink.Event("done", withReasoningRounds(withRunID(doneEvent(res.ConvID, firstTokenAt, totalUsage, cfg.Model, rounds, len(records), reasonRounds, reasonChars), res.RunID), finalReasoningRounds))

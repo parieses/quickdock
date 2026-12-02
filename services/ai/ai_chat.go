@@ -127,15 +127,33 @@ func (a *AIService) streamAIChat(ctx context.Context, cfg AIProfile, messages []
 	queue := make([]AIModelEntry, 0, len(candidates)+1)
 	queue = append(queue, AIModelEntry{ID: cfg.Model})
 	queue = append(queue, candidates...)
+	// 整条 fallback 链的首字前预算。不设的话最坏等待是每个候选各自
+	// 180s 看门狗 × 重试退避，再 × 4 个候选串行——十几分钟「假死」，
+	// 用户早就点停止了。预算只在「要不要再试下一个候选」的决策点检查，
+	// 不派生 ctx：已经成功开流的那一路绝不能被预算掐死在半截。
+	chainStart := time.Now()
 	var lastErr error
 	for i, m := range queue {
+		if i > 0 {
+			if elapsed := time.Since(chainStart); elapsed > aiFallbackChainBudget {
+				logger.W("[ai] fallback 链已等待 %v 超预算 %v，不再尝试备选 model=%s conv=%s",
+					elapsed.Round(time.Second), aiFallbackChainBudget, m.ID, convID)
+				break
+			}
+			// 切换尝试本身留一条日志（失败也可能有观察价值），
+			// 但「已切换」的用户通知必须等这一路真的出结果再发——
+			// 先斩后奏的通知（发了 B 又失败切 C）等于没说。
+			logger.W("[ai] 模型 %s 响应头阶段失败，尝试备选 %s conv=%s", queue[i-1].ID, m.ID, convID)
+		}
 		tryCfg := cfg
 		if i > 0 {
 			tryCfg = withModelEntry(cfg, m)
-			notifyFallback(ctx, queue[i-1].ID, m.ID)
 		}
 		turn, err := a.streamAIChatOnce(ctx, tryCfg, messages, convID, tools, wrapToken, onReasoning)
 		if err == nil {
+			if i > 0 {
+				notifyFallback(ctx, queue[i-1].ID, m.ID)
+			}
 			return turn, nil
 		}
 		lastErr = err
@@ -168,6 +186,9 @@ func (a *AIService) streamAIChatOnce(ctx context.Context, cfg AIProfile, message
 	// 块=200 且间隔很小就是输出本身太快，前端没有责任。
 	var chunkN int
 	var lastChunkAt, maxChunkGap time.Duration
+	// 思考字数单列：首字/输出只数可见正文（DSML 吞掉的与 reasoning 都不计），
+	// 纯思考轮会显示「输出=0字」，不补这一维就看不出时间花在哪了。
+	var reasoningLen int
 	logDone := func(outLen, toolCount int) {
 		note := ""
 		// 长文本只收到一两块 = 上游没做增量（中转网关 buffering / 忽略 stream），
@@ -175,9 +196,9 @@ func (a *AIService) streamAIChatOnce(ctx context.Context, cfg AIProfile, message
 		if chunkN <= 2 && outLen > 200 {
 			note = " 上游疑似未分块下发"
 		}
-		logger.I("[ai] 完成 model=%s conv=%s 耗时=%v 首字=%v 输出=%d字 工具=%d 块=%d 块间隔max=%v tokens=%d/%d 缓存=%d%s",
+		logger.I("[ai] 完成 model=%s conv=%s 耗时=%v 首字=%v 输出=%d字 推理=%d字 工具=%d 块=%d 块间隔max=%v tokens=%d/%d 缓存=%d%s",
 			cfg.Model, convID, time.Since(startedAt).Round(time.Millisecond),
-			firstTokenAt.Round(time.Millisecond), outLen, toolCount, chunkN,
+			firstTokenAt.Round(time.Millisecond), outLen, reasoningLen, toolCount, chunkN,
 			maxChunkGap.Round(time.Millisecond), usage.Prompt, usage.Completion, usage.Cached, note)
 	}
 
@@ -433,8 +454,11 @@ func (a *AIService) streamAIChatOnce(ctx context.Context, cfg AIProfile, message
 				}
 			}
 		}
-		if delta.ReasoningContent != "" && onReasoning != nil {
-			onReasoning(delta.ReasoningContent)
+		if delta.ReasoningContent != "" {
+			reasoningLen += len([]rune(delta.ReasoningContent))
+			if onReasoning != nil {
+				onReasoning(delta.ReasoningContent)
+			}
 		}
 		for _, tc := range delta.ToolCalls {
 			cur := pendingTools[tc.Index]
@@ -566,6 +590,12 @@ func compactEvent(kind, phase string, before, after, dropped, kept int, lim aiCo
 // 攒到超窗才被上游拒绝，而高估只是提前压一次）。
 func estimateMessageTokens(m db.AIMessage) int {
 	n := len([]rune(m.Content)) * 10 / 16
+	// wire 重放体积：带工具对话的回复在重建上下文时会把 wire 原文整段接回
+	// （appendHistoryWithWires），这部分能占一条回复体积的九成以上，不算它
+	// 压缩会系统性偏晚——拖到发送前 preflight 才兜底，又多付一次摘要调用。
+	if m.Wire != "" {
+		n += len([]rune(m.Wire)) * 10 / 16
+	}
 	// 图片不按字符估：一张图的 token 与文字量级完全不同，
 	// 漏掉会让摘要压缩在“其实已经超窗”的会话上迟迟不触发。
 	return n + countStoredImages(m.Images)*aiImageTokenEstimate

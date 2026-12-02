@@ -193,6 +193,8 @@ var validColumns = map[string]bool{
 	// 漏一个就是写入时「非法列名」——而 structToMap 会把零值字段也转成列。
 	"tool_calls":  true,
 	"tool_rounds": true,
+	// ai_messages：这条回复自己的任务清单（JSON，见 AIMessage.Plan）——
+	// "plan" 列已在上面的 ai_conversations 白名单里，无需重复。
 	// wire：这次提问发给模型的工具对话原文（见 AIMessage.Wire）。
 	"wire":          true,
 	"image_hash":    true,

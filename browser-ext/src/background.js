@@ -839,12 +839,14 @@ async function cmdDom(args) {
     throw new Error('action 必须是 click/fill/read/scroll')
   }
   const selector = String(args.selector || '')
-  if (action !== 'scroll' && !selector) throw new Error('缺少 selector')
+  const text = String(args.text || '')
+  if (action !== 'scroll' && !selector && !text) throw new Error('缺少 selector 或 text')
   if (action === 'fill' && args.value === undefined) throw new Error('fill 缺少 value')
   const r = await pageCommand(args, {
     type: 'QD_DOM',
     action,
     selector,
+    text,
     value: args.value === undefined ? '' : String(args.value),
     deltaY: Number(args.deltaY || 0),
   }, '操作页面元素')

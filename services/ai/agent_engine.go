@@ -68,6 +68,13 @@ func (a *AIService) aiAgentEngine() AIAgentEngine {
 }
 
 // aiAgentEngineSettingKey 引擎名的落库键。
+//
+// 现状（2026-12-01 盘点）：这是一条**预留的死缝**——有接口（aiAgentEngine /
+// runAgent 三个调用点都经它）、有落库键，但没有任何设置入口能写入非 builtin
+// 的引擎名，DSH 适配器也尚未实现。读到空或 builtin 时行为与没有这层接口
+// 完全一样。保留它的意义见文件头注释：换引擎不再意味着改调用点。
+// 在第一个替代引擎落地之前，不要在设置页给它加开关——那只会让用户选一个
+// 永远回落到内置的选项。
 const aiAgentEngineSettingKey = "ai_agent_engine"
 
 // loadAgentEngineName 读引擎名；读不到时返回内置。

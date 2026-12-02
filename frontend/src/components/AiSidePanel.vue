@@ -23,6 +23,7 @@ import type { AIArtifact } from '../types/ai'
 import type { ToastAPI } from '../types'
 
 import { reportError } from '../utils/reportError'
+import { renderDocxInto, renderPdfInto, renderXlsxInto } from '../utils/aiOfficePreview'
 const props = defineProps<{
   // 面板开合。状态留在父组件：工具栏按钮的 is-active 与 Ctrl+Shift+B 都要读它
   open: boolean
@@ -35,9 +36,13 @@ const { t } = useI18n()
 const toast = inject<ToastAPI>('toast')!
 
 // 一次预览读取的结果（后端 AIReadPreviewFile 的 JSON）。
+// pdf / office：后端回传 base64 原始字节，渲染在前端（pdf.js / mammoth / SheetJS）。
 interface AIFilePreview {
-  path: string; name: string; size: number; kind: 'text' | 'image' | 'html' | 'binary'
+  path: string; name: string; size: number
+  kind: 'text' | 'image' | 'html' | 'binary' | 'pdf' | 'office'
   content?: string; dataUrl?: string; truncated?: boolean; modTime?: string
+  // office 时的具体格式（docx / xlsx），决定用哪个库渲染
+  officeExt?: string
 }
 
 interface SideTab {
@@ -59,6 +64,8 @@ interface SideTab {
   stale?: boolean
   // CodeMirror 重建计数：CM 只在挂载时读 value，外部改写后靠它重挂
   rev?: number
+  // office/pdf 渲染失败（加密/损坏文件）：回落到「无法直接预览」的提示
+  officeFailed?: boolean
 }
 
 // 面板每次启动都收起：开合是「这次会话要不要边看边聊」的临时决定，
@@ -379,6 +386,39 @@ watch([frameKey, frameContent], ([key, content]) => {
 
 onUnmounted(() => { if (frameTimer !== null) clearTimeout(frameTimer) })
 
+// —— PDF / office（docx、xlsx）渲染 ——
+// 后端只回传 base64 字节，转换在这里做（三个库都动态加载，见 utils/aiOfficePreview）。
+// watch 的 key 带上 dataUrl：AI 重写文件后 reloadTab 换了 data，这里要跟着重渲染。
+const officeHostEl = ref<HTMLElement | null>(null)
+watch(
+  () => {
+    const d = activeTab.value
+    const kind = d?.data?.kind
+    return d && d.kind === 'file' && (kind === 'pdf' || kind === 'office')
+      ? `${d.id}:${d.data?.dataUrl ?? ''}`
+      : ''
+  },
+  async (key) => {
+    if (!key) return
+    const tab = tabs.value.find((x) => x.id === Number(key.split(':')[0]))
+    if (!tab || !tab.data) return
+    await nextTick()
+    const el = officeHostEl.value
+    // await 期间用户可能已切走：挂载前再验一遍，别把内容画到别的标签页上
+    if (!el || activeTab.value?.id !== tab.id) return
+    tab.officeFailed = false
+    try {
+      if (tab.data.kind === 'pdf') await renderPdfInto(el, tab.data.dataUrl!)
+      else if (tab.data.officeExt === 'docx') await renderDocxInto(el, tab.data.dataUrl!)
+      else await renderXlsxInto(el, tab.data.dataUrl!)
+    } catch (e) {
+      // 加密文档 / 损坏文件：回落到「无法直接预览」，整页不至于白屏
+      tab.officeFailed = true
+      reportError(e, 'AiSidePanel.renderOffice', { silent: true })
+    }
+  },
+)
+
 // HTML 标签页：渲染视图 ↔ 源码视图。切回渲染前先把未保存的改动存掉，
 // 否则 iframe 读的还是 data.content（旧内容），用户会以为改动丢了。
 async function toggleHtmlSource() {
@@ -515,6 +555,14 @@ defineExpose({ ensureTab, openArtifact })
           <div v-else-if="activeTab.data.kind === 'image'" class="ai-side-imgwrap">
             <img class="ai-side-img" :src="activeTab.data.dataUrl" :alt="activeTab.data.name" />
           </div>
+          <!-- PDF / docx / xlsx：容器在 watch 里由对应库渲染；失败回落二进制提示 -->
+          <div
+            v-else-if="activeTab.data.kind === 'pdf' || activeTab.data.kind === 'office'"
+            class="ai-office-wrap"
+          >
+            <div v-if="activeTab.officeFailed" class="ai-file-binary">{{ t('aiPreviewBinary') }}</div>
+            <div v-else ref="officeHostEl" class="ai-office-host"></div>
+          </div>
           <div v-else-if="activeTab.data.kind === 'binary'" class="ai-file-binary">{{ t('aiPreviewBinary') }}</div>
           <!-- 其余（文本 / HTML 源码）一律 CodeMirror，打开即编辑：
                行号/高亮/undo/搜索都由 CM 提供，见 utils/aiCodeEditor.ts -->
@@ -630,6 +678,26 @@ defineExpose({ ensureTab, openArtifact })
 .ai-code-cm .cm-editor { flex: 1; }
 /* 产物预览统一在本面板，弹层已删；这里只剩面板文件栏也在用的公共小件 */
 .ai-file-binary { flex: 1; display: flex; align-items: center; justify-content: center; padding: var(--space-8); color: var(--color-text-secondary); font-size: var(--text-md); }
+
+/* PDF / office 渲染区：整块滚动。文档内容（docx 转出的 HTML、PDF 的白底页面）
+   用白底渲染——文档本身是白纸黑字的印刷品，跟随深色主题反而看不清。 */
+.ai-office-wrap { flex: 1; min-height: 0; overflow-y: auto; background: var(--color-bg-secondary); }
+.ai-office-host { min-height: 100%; padding: var(--space-3); }
+.ai-office-host :deep(canvas.ai-office-page) {
+  display: block; margin: 0 auto var(--space-2);
+  background: #fff; border-radius: var(--radius-sm);
+}
+/* docx / xlsx 转出的 HTML：文档排版（白底 + 深字），与宿主主题解耦 */
+.ai-office-host.ai-office-doc {
+  background: #fff; color: #1f2328; font-size: var(--text-md); line-height: 1.7;
+  max-width: 860px; margin: 0 auto;
+}
+.ai-office-host :deep(h1), .ai-office-host :deep(h2), .ai-office-host :deep(h3) { color: #1f2328; margin: 0.8em 0 0.4em; }
+.ai-office-host :deep(table) { border-collapse: collapse; margin: 0.6em 0; }
+.ai-office-host :deep(td), .ai-office-host :deep(th) { border: 1px solid #d0d7de; padding: 4px 10px; }
+.ai-office-host :deep(th) { background: #f6f8fa; }
+.ai-office-sheet-name { color: var(--color-text-secondary); font-size: var(--text-sm); margin: var(--space-3) 0 var(--space-1); }
+.ai-office-sheet { overflow-x: auto; background: #fff; color: #1f2328; }
 .ai-file-act {
   display: inline-flex; align-items: center; gap: 5px; padding: var(--space-2) 10px;
   border: 1px solid var(--color-border); border-radius: var(--radius-sm);

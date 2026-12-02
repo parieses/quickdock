@@ -8,7 +8,7 @@ import type { Component } from 'vue'
 import {
   Bell, Bot, Braces, Bug, Camera, Clock, FilePlus, FileSearch, FileText, FolderTree, GitBranch, Globe, HelpCircle,
   LayoutList, Link as LinkIcon, ListChecks, MousePointerClick, Network, PackagePlus, PenLine, Play, Plus, Search, Square,
-  Terminal, Wrench,
+  StickyNote, Terminal, Wrench,
 } from '@lucide/vue'
 import type { AIArtifact, AIMessage, AIRuleFile, AISource, AIToolCall } from '../types/ai'
 import { compactPastedBlocks } from './aiPaste'
@@ -233,6 +233,8 @@ const TOOL_ICON: Record<string, Component> = {
   browser_eval: Terminal, browser_dom: MousePointerClick, browser_close: Square, browser_tabs: LayoutList,
   // 澄清卡：有自己的专属卡片，图标/动词只在摘要等场景兜底用。
   clarify: HelpCircle,
+  // 工作日志：便签本比扳手/文件更能说明「这是记事，不是改代码」。
+  memory_log: StickyNote,
 }
 
 // toolIcon 按工具名挑图标；未登记的新工具按名字前缀兜底，
@@ -283,6 +285,7 @@ const TOOL_VERB: Record<string, string> = {
   // 等于什么都没说。plan（事件）与 plan_update（工具）在下面各自有中文名。
   plan_update: 'aiToolVerbPlan',
   clarify: 'aiToolVerbClarify',
+  memory_log: 'aiToolVerbLog',
 }
 
 // toolVerb 按工具名前缀兜底：新工具没登记时至少能看出它是读、改、跑还是查。
@@ -467,4 +470,16 @@ export function jobIdOf(tc: AIToolCall): string {
   if (tc.name !== 'run_command' || !tc.result) return ''
   const m = /"jobId"\s*:\s*"([^"]+)"/.exec(tc.result)
   return m ? m[1] : ''
+}
+
+// diffHunks 数 unified diff 的 hunk（@@ 行）：一次 file_edit 可以带多处不相邻的
+// 修改，+/− 行数回答的是「改了多少行」，回答不了「动了几刀」。摘要行上的
+// 「N 处修改」用它。
+export function diffHunks(diff: string | undefined): number {
+  if (!diff) return 0
+  let n = 0
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('@@')) n++
+  }
+  return n
 }

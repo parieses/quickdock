@@ -22,6 +22,13 @@ func aiCheapProfile(cfg AIProfile) AIProfile {
 	}
 	out := cfg
 	out.Model = cheap
+	// ModelID 必须一起改：activeModelEntry 按 ModelID 精确匹配 Models 里的条目，
+	// 只换 Model 的话，主模型条目上声明的推理档位（reasoning_effort 之类）会
+	// 原样发给廉价模型——轻则 400 未知参数，重则白付思考 token，恰好是换廉价
+	// 模型想省的那笔钱（修完档案字段落库后这里从潜伏问题变成了必现路径）。
+	// 改成廉价模型名后：Models 里恰好也有它就用它自己的能力声明；
+	// 没有则合成空条目，档位按自动处理，不会误用主模型的。
+	out.ModelID = cheap
 	// 廉价模型通常不支持 extended thinking：不关掉的话，请求可能直接被拒
 	// （400 未知参数），或者白付一轮思考 token——而这两件事都不会有明确提示。
 	out.ThinkingEnabled = false

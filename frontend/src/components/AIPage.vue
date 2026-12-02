@@ -106,6 +106,7 @@ import {
   AISetConversationMode,
   AISetConversationPermission,
   AISetConversationProfile,
+  AISetProfileModel,
   AIGetHooks,
   AISetHooksApproved,
   AIGetGitBranch,
@@ -1308,12 +1309,22 @@ async function loadMessages(convID: string, full = false) {
     const list = msgs ?? []
     await resolveMessageImages(list)
     if (gen !== messagesGen) return // 等待图片加载期间用户已切换会话，丢弃过期响应
-    // 清单跟着「生成它的回复」走：本会话内由 SSE 固化时写到 m.plan，
-    // 刷新后库里没有这个字段，就把会话清单挂到最后一条 assistant 消息上——
-    // 至少它还是在某条具体回复里、跟着消息滚，不会浮在输入框上方。
+    // 清单跟着「生成它的回复」走：后端把清单 JSON 落在每条回复上（ai_messages.plan），
+    // 这里逐条解析成卡片对象；老会话没有消息级清单时才回落到旧口径——
+    // 把会话级 plan 挂到最后一条 assistant 消息上（它分不清创建者是谁）。
+    let sawMsgPlan = false
+    for (const m of list) {
+      if (m.role !== 'assistant') continue
+      const raw = (m as unknown as { plan?: unknown }).plan
+      if (typeof raw !== 'string' || !raw) continue
+      const card = parsePlanCard(raw)
+      ;(m as unknown as { plan_raw?: string }).plan_raw = raw
+      m.plan = card ?? undefined
+      if (card) sawMsgPlan = true
+    }
     const convForPlan = conversations.value.find((c) => c.id === convID)
     const restored = parsePlanCard(convForPlan?.plan)
-    if (restored) {
+    if (restored && !sawMsgPlan) {
       for (let i = list.length - 1; i >= 0; i--) {
         const m = list[i]
         if (m.role === 'assistant') {
@@ -2799,6 +2810,26 @@ async function onModelChange() {
   }
 }
 
+// 档案内二级切模型：设置页勾选的多个模型在胶囊里展开成 optgroup，
+// 选中某项落库为该档案的当前模型（AISetProfileModel，全局口径同切档案）。
+// 本地同步改 modelId/model，胶囊选中态与 streamModelOf 显示立刻跟上；
+// 失败时后端没落库，本地不动即可（select 的 value 由 props 派生，自动弹回）。
+async function onModelPick(modelId: string) {
+  const pid = aiActive.value
+  if (!pid || !modelId) return
+  const p = aiProfiles.value.find((x) => x.id === pid)
+  if (!p || (p.models?.length ?? 0) < 2) return
+  if ((p.modelId || '') === modelId) return
+  try {
+    unwrap(await AISetProfileModel(pid, modelId))
+    p.modelId = modelId
+    p.model = modelId
+    lastActiveProfile = pid
+  } catch (e) {
+    reportError(e, 'AIPage.onModelPick')
+  }
+}
+
 // ---- 失败重试 ----
 // 后端在调模型之前就把用户消息落库了（所以失败后历史不会丢），
 // 但没有重试入口时用户只能手动重打一遍问题——图片还得重新贴。
@@ -4144,6 +4175,7 @@ onUnmounted(() => {
         @pick-worktree-branch="pickWorktreeBranch"
         @remove-worktree="removeWorktree"
         @model-change="onModelChange"
+        @pick-model="onModelPick"
         @change-permission="onChangePermission"
         @key="onHeroKey"
         @send="heroSend"
@@ -4415,6 +4447,7 @@ onUnmounted(() => {
         @remove-worktree="removeWorktree"
         @change-permission="onChangePermission"
         @model-change="onModelChange"
+        @pick-model="onModelPick"
         @approve-hooks="approveHooks"
         @edit-hooks="hooksEditorOpen = true"
         @remove-attachment="removeAttachment"

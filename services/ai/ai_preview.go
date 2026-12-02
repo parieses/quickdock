@@ -49,6 +49,12 @@ var aiPreviewImageMime = map[string]string{
 // 后放进沙箱 iframe 渲染，源码视图只是可切换的备选。
 var aiPreviewHTMLExts = map[string]bool{".html": true, ".htm": true}
 
+// aiPreviewOfficeExts 前端有渲染能力的 office 容器（docx → mammoth、
+// xlsx → SheetJS）。它们是 zip 容器，必然落进 NUL 探测的二进制分支，
+// 所以必须在探测之前按扩展名接走：回传 base64 原始字节，渲染交给前端。
+// pptx 没有成熟的浏览器端渲染库，仍走 binary 引导去系统里打开。
+var aiPreviewOfficeExts = map[string]bool{".docx": true, ".xlsx": true}
+
 // AIReadPreviewFile 读一个文件供前端预览（bound）。
 //
 // 返回值按 kind 分三路：
@@ -102,6 +108,24 @@ func (a *AIService) AIReadPreviewFile(path string) *services.ApiResult {
 		out["kind"] = "image"
 		out["mime"] = mime
 		out["dataUrl"] = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
+		return services.Ok(out)
+	}
+
+	// PDF / docx / xlsx：zip 容器或二进制格式，按扩展名接走（NUL 探测之前），
+	// 回传 base64 原始字节，渲染交给前端（pdf.js / mammoth / SheetJS）。
+	// 与图片同一套路：kind 只告诉前端「用什么渲染」，字节本身就是内容。
+	if ext == ".pdf" || aiPreviewOfficeExts[ext] {
+		data, err := os.ReadFile(abs)
+		if err != nil {
+			return services.Fail(fmt.Errorf("读取失败：%v", err))
+		}
+		if ext == ".pdf" {
+			out["kind"] = "pdf"
+		} else {
+			out["kind"] = "office"
+			out["officeExt"] = strings.TrimPrefix(ext, ".")
+		}
+		out["dataUrl"] = "data:application/octet-stream;base64," + base64.StdEncoding.EncodeToString(data)
 		return services.Ok(out)
 	}
 

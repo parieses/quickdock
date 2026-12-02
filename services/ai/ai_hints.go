@@ -62,6 +62,53 @@ var scaleHint = fmt.Sprintf("\n\n[任务规模]\n"+
 	"- 不派：需要你来判断的取舍、需要跟用户确认的事、一句话就能答完的问题。\n",
 	agentMaxParallel, agentMaxNodes-1)
 
+// bigTaskHint 「大任务」的文本清单协议（原 aiStyleHint 的 [大任务] 段）。
+//
+// 放在风格段而不是单开「计划」模式：用户要的是「AI 自己把活儿拆开、
+// 一件件做完」，不是一个只能读不能写的模式——后者拿到清单后还得再点
+// 一次「开始执行」，等于把同一件事问两遍。
+//
+// 只在 plan_update **未挂载**时注入（bigTaskHintFor）：挂了清单工具就该用
+// plan_update（实时勾选、落库、续跑），planHint 也明说「不要用正文里的
+// `- [ ]` 代替它」——两段同时在场等于两套协议打架，模型每轮既维护正文
+// 清单又调工具，两份还经常不同步。
+const bigTaskHint = "\n\n[大任务]\n" +
+	"- 一件事需要三步以上动作（改多个文件、按顺序跑几条命令、分几个阶段）时，先在开头用 `- [ ]` 列出步骤，再按顺序做。\n" +
+	"- 每完成一步就在清单里标成 `- [x]`，接着做下一步，不要在中间反复请示；只有遇到与清单不符、或不可逆动作时才停下来说明。\n" +
+	"- 一次对话里同一份清单不要重复贴。后续轮次只贴变化的那几行（或一句「已完成第 2 步，接着做第 3 步」）。\n" +
+	"- 两步以内就能做完的事不要列清单，直接做完给结果。\n"
+
+// bigTaskHintFor 挂了 plan_update 就闭嘴，让位给 planHint 的工具清单协议。
+func bigTaskHintFor(tools []map[string]any) string {
+	if hasToolPayload(tools, "plan_update") {
+		return ""
+	}
+	return bigTaskHint
+}
+
+// finishHint 「收尾口径」的行为约束（实机反馈 2026-12-01）。
+//
+// 问题：一个故事任务跑了 6 轮 8 分半，收尾还写了一大段「我做了哪些步骤」的
+// 过程解说；合并多个子任务结论时还专门写了个 merge.js 跑一遍——合并文本
+// 本来一步就能做完，为它写脚本等于白付两轮。
+//
+// 只在带工具的 agent 运行里追加（finishHintFor）：纯问答没有「收尾交付物」
+// 的语境，讲这些是纯噪音。
+const finishHint = "\n\n[收尾口径]\n" +
+	"- 最终回复只交结果：结论、交付物、关键数据在前；不要复述「我做了哪些步骤」的过程解说" +
+	"（过程界面上的过程条已经展示了）。\n" +
+	"- 合并/汇总各子任务的结论时直接自己拼好交付，**不要为合并写一次性脚本再跑一遍**" +
+	"（merge.js 这类）；只有真的需要计算/转换才用脚本。\n" +
+	"- 收尾不引入新工作：不再派子任务、不开新的排查方向。没做完的部分如实说没做，别含糊也别抢答。\n"
+
+// finishHintFor 带工具的 agent 运行才追加收尾口径。
+func finishHintFor(tools []map[string]any) string {
+	if len(tools) == 0 {
+		return ""
+	}
+	return finishHint
+}
+
 // writeToolNames 会写盘的 agent 工具名。用来判断「这条对话准不准动文件」。
 var writeToolNames = []string{"file_write", "file_edit", "run_command"}
 

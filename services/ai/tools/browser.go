@@ -414,13 +414,14 @@ type domResult struct {
 }
 
 // domExpr 把结构化动作拼成固定 JS。字符串参数一律 json.Marshal 后嵌入，
-// 选择器/输入值里的引号、反斜杠、换行都不会 escaping 出界。
-func domExpr(action, selector, value string, deltaY int) string {
+// 选择器/定位文本/输入值里的引号、反斜杠、换行都不会 escaping 出界。
+func domExpr(action, selector, text, value string, deltaY int) string {
 	sel, _ := json.Marshal(selector)
+	txt, _ := json.Marshal(text)
 	val, _ := json.Marshal(value)
 	act, _ := json.Marshal(action)
 	needEl := "true"
-	if action == "scroll" && selector == "" {
+	if action == "scroll" && selector == "" && text == "" {
 		needEl = "false"
 	}
 	dy := fmt.Sprintf("%d", deltaY)
@@ -441,8 +442,19 @@ func domExpr(action, selector, value string, deltaY int) string {
 	}
 	return `(() => {` +
 		` const sel = ` + string(sel) + `;` +
-		` const el = sel ? document.querySelector(sel) : null;` +
-		` if (` + needEl + ` && !el) return { ok: false, error: '未找到元素: ' + sel };` +
+		` const txt = ` + string(txt) + `;` +
+		` const CAND = 'a,button,[role="tab"],[role="button"],[tabindex],[class*="tab" i],input[type="button"],input[type="submit"],label,li,summary';` +
+		` const normText = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();` +
+		` const label = (n) => normText(n.innerText ?? n.textContent ?? n.value ?? '');` +
+		` const pick = () => {` +
+		`   const nodes = sel ? Array.from(document.querySelectorAll(sel)) : Array.from(document.querySelectorAll(CAND));` +
+		`   const vis = nodes.filter((n) => n.getClientRects().length && !n.hidden);` +
+		`   if (!txt) return vis[0] || null;` +
+		`   const t = normText(txt);` +
+		`   return vis.find((n) => label(n) === t) || vis.find((n) => label(n).includes(t)) || null;` +
+		` };` +
+		` const el = pick();` +
+		` if (` + needEl + ` && !el) return { ok: false, error: txt ? '未找到文本为「' + txt + '」的可交互元素' : '未找到元素: ' + sel };` +
 		` const desc = (n) => n ? String(n.tagName || '').toLowerCase() + (n.id ? '#' + n.id : '') : '';` +
 		` const setNative = (el, v) => {` +
 		`   if (el.tagName === 'SELECT') { el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); return; }` +
@@ -459,11 +471,13 @@ func domExpr(action, selector, value string, deltaY int) string {
 		` })()`
 }
 
-// browserDom 用 CSS 选择器精确操作页面元素：点击、填表、读内容、滚动。
+// browserDom 用 CSS 选择器或可见文本操作页面元素：点击、填表、读内容、滚动。
 //
 // 这是操作网页的首选路径：协作模式的 content script 受扩展 MV3 的 CSP 限制，
 // eval / new Function 根本执行不了（不是站点的 CSP，换站点也一样）。固定动作
 // 两边都能做——live 走扩展的 dom 命令，headless 走 CDP 执行等价 JS。
+// 没有 href 的页签/按钮用 text 定位：省略 selector 时在常见可交互元素里按文本
+// 先精确再包含匹配，不必再靠截图坐标去点。
 func browserDom(ctx context.Context, _ Deps, args map[string]any) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -475,8 +489,9 @@ func browserDom(ctx context.Context, _ Deps, args map[string]any) (any, error) {
 		return nil, fmt.Errorf("action 必须是 click / fill / read / scroll 之一，收到 %q", action)
 	}
 	selector := strings.TrimSpace(mcpsrv.Arg(args, "selector"))
-	if action != "scroll" && selector == "" {
-		return nil, fmt.Errorf("缺少必填参数 selector（%s 需要定位元素）", action)
+	text := strings.TrimSpace(mcpsrv.Arg(args, "text"))
+	if action != "scroll" && selector == "" && text == "" {
+		return nil, fmt.Errorf("缺少 selector 或 text（%s 需要定位元素）", action)
 	}
 	if action == "fill" {
 		if _, ok := args["value"]; !ok {
@@ -498,7 +513,7 @@ func browserDom(ctx context.Context, _ Deps, args map[string]any) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		r, err := evalOnce(ctx, b, domExpr(action, selector, mcpsrv.Arg(args, "value"), mcpsrv.ArgInt(args, "deltaY", 0)))
+		r, err := evalOnce(ctx, b, domExpr(action, selector, text, mcpsrv.Arg(args, "value"), mcpsrv.ArgInt(args, "deltaY", 0)))
 		if err != nil {
 			return nil, err
 		}
@@ -663,21 +678,23 @@ func registerBrowser(_ Deps) {
 		}))
 
 	r.addCtx(browserDom, mcpsrv.LevelWrite, "browser_dom",
-		"用 CSS 选择器精确操作当前页面元素：点击、填表、读元素内容、滚动。这是操作网页的首选，"+
+		"用 CSS 选择器或可见文本操作当前页面元素：点击、填表、读元素内容、滚动。这是操作网页的首选，"+
 			"两种模式都能用（协作模式也不受扩展 CSP 限制）。"+
+			"没有 href 的页签/按钮（Java/Node/HTML 那种子页签）用 text=Java 定位，不用截图坐标；"+
 			"典型流程：browser_tabs 定位标签 → browser_content 或 action=read 找选择器 → "+
 			"action=fill 填账号密码 → action=click 提交 → browser_screenshot 确认结果。"+
 			"fill 会自动派发 input/change 事件，兼容 React/Vue 受控输入；不要再用 screen_capture + computer_click 点网页",
 		[]string{"action"}, map[string]any{
 			"action":   str("必填。click=点击 / fill=填值 / read=读文本与值 / scroll=滚动"),
-			"selector": str("CSS 选择器，如 #username、input[name=email]、button[type=submit]。scroll 可省略（滚动整个页面）"),
+			"selector": str("CSS 选择器，如 #username、input[name=email]、button[type=submit]；与 text 二选一，也可同时给（在 selector 范围内再按文本筛）。scroll 可省略"),
+			"text":     str("可选。按可见文本定位，如 Java、提交：优先精确匹配、再包含匹配；省略 selector 时在 a/button/[role=tab]/含 tab 的 class 等常见可交互元素里找"),
 			"value":    str("fill 必填：要填入的值"),
-			"deltaY":   mcpsrv.Int("scroll 可选：滚动像素，正数向下、负数向上；给了 selector 则滚动到该元素"),
+			"deltaY":   mcpsrv.Int("scroll 可选：滚动像素，正数向下、负数向上；给了 selector 或 text 则滚动到该元素"),
 		},
 		withReady(ready), withNotReadyNote(notReady),
 		withGrantKey(browserGrantKey), withRiskNote(riskEval),
 		withArgBrief(func(args map[string]any) string {
-			return mcpsrv.TruncateRunes(mcpsrv.Arg(args, "action")+" "+mcpsrv.Arg(args, "selector"), 60)
+			return mcpsrv.TruncateRunes(mcpsrv.Arg(args, "action")+" "+mcpsrv.Arg(args, "selector")+" "+mcpsrv.Arg(args, "text"), 60)
 		}))
 
 	r.addCtx(browserContent, mcpsrv.LevelRead, "browser_content",

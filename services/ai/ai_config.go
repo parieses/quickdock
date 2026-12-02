@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -332,6 +333,16 @@ func (a *AIService) buildAIProfile(s AIProfile) (AIProfile, bool) {
 		PresencePenalty:  s.PresencePenalty,
 		ThinkingEnabled:  s.ThinkingEnabled,
 		ImageInput:       normalizeImageInput(s.ImageInput),
+		// 与 AISaveProfiles 同一组字段：落库了什么就要读回什么，
+		// 漏一个字段 = 该能力静默失效（历史教训见 AISaveProfiles 内注释）。
+		ContextWindow:   s.ContextWindow,
+		ModelID:         s.ModelID,
+		Models:          s.Models,
+		CheapModel:      s.CheapModel,
+		ContextSoftCap:  s.ContextSoftCap,
+		PreflightMargin: s.PreflightMargin,
+		KeepRecentMin:   s.KeepRecentMin,
+		KeepRecentMax:   s.KeepRecentMax,
 	}
 	if s.APIKey != "" {
 		dec, e := platform.DecryptSecret(s.APIKey)
@@ -347,7 +358,7 @@ func (a *AIService) buildAIProfile(s AIProfile) (AIProfile, bool) {
 	// 认不出来的模型仍回落到 aiDefaultMax（见 ai_model_caps.go）。
 	// 这里只覆盖「配置来源」，不影响运行期的预算预留 / 截断抬高——那些改的是
 	// 本次调用手上的 cfg 副本，不回写档案。
-	cfg.MaxTokens = autoMaxTokensOf(cfg.Model, contextWindowOf(cfg))
+	cfg.MaxTokens = autoMaxTokensOf(modelNameOf(cfg), contextWindowOf(cfg))
 	if cfg.Temperature == 0 {
 		cfg.Temperature = aiDefaultTemp
 	}
@@ -461,10 +472,72 @@ func (a *AIService) aiProfileForRun(profileID, convID string) (AIProfile, bool) 
 			id = strings.TrimSpace(c.ProfileID)
 		}
 	}
+	var cfg AIProfile
+	var ok bool
 	if id == "" {
-		return a.getActiveAIProfile()
+		cfg, ok = a.getActiveAIProfile()
+	} else {
+		cfg, ok = a.getAIProfileByID(id)
 	}
-	return a.getAIProfileByID(id)
+	if !ok {
+		return cfg, ok
+	}
+	return a.withConvWindowOverride(cfg, convID), true
+}
+
+// aiConvWindowKeyPrefix 会话级上下文窗口覆盖的设置键前缀（值 = 千 token 单位的 KB 数，
+// "0"/空 = 跟随档案）。上下文用量弹框里那个「300K 上下文」选择器的落库点。
+// 前缀必须带 qd_：IsPublicSettingKey 只放行这个前缀，前端 SetValue 才写得进去。
+const aiConvWindowKeyPrefix = "qd_ai_ctxwin_"
+
+func aiConvWindowKey(convID string) string { return aiConvWindowKeyPrefix + strings.TrimSpace(convID) }
+
+// aiConvWindowMaxKB 覆盖值的上限（2M token）。弹框的选项最大 1M，
+// 留一倍余量给未来的超大窗口模型；非法值一律忽略，绝不半懂地猜。
+const aiConvWindowMaxKB = 2000
+
+// withConvWindowOverride 应用会话级窗口覆盖。只改 ContextWindow 一个字段：
+// 压缩预算、软上限、超窗兜底全部从窗口推导（contextLimitsOf 一条链），改一处
+// 整条预算口径跟着走。GetSetting 走进程内缓存（SetValue 写穿），每轮读没有 IO。
+func (a *AIService) withConvWindowOverride(cfg AIProfile, convID string) AIProfile {
+	if a == nil || a.App == nil || a.App.DB == nil || strings.TrimSpace(convID) == "" {
+		return cfg
+	}
+	raw, err := a.App.DB.GetSetting(aiConvWindowKey(convID))
+	if err != nil {
+		return cfg
+	}
+	kb, perr := strconv.Atoi(strings.TrimSpace(raw))
+	if perr != nil || kb <= 0 || kb > aiConvWindowMaxKB {
+		return cfg
+	}
+	cfg.ContextWindow = kb * 1000
+	return cfg
+}
+
+// AISetContextWindow 设置/清除一条会话的上下文窗口覆盖（kb<=0 = 恢复默认）。
+//
+// 为什么绑会话而不是档案：窗口大小是「这条任务想跑多大上下文」的决定——
+// 同一个档案下的长摘要任务想开大窗口，随手问答想省预算，互相不该牵连。
+func (a *AIService) AISetContextWindow(convID string, kb int) *services.ApiResult {
+	if r := a.dbOK(); r != nil {
+		return r
+	}
+	convID = strings.TrimSpace(convID)
+	if convID == "" {
+		return services.FailMsg("缺少会话 id")
+	}
+	if kb < 0 || kb > aiConvWindowMaxKB {
+		return services.FailMsg("窗口大小超出可选范围")
+	}
+	v := ""
+	if kb > 0 {
+		v = strconv.Itoa(kb)
+	}
+	if err := a.App.DB.SetSetting(aiConvWindowKey(convID), v); err != nil {
+		return services.Fail(err)
+	}
+	return services.Ok(kb)
 }
 
 // invalidateAICache 使激活档案缓存失效（保存/删除/切换档案后调用）。
@@ -515,6 +588,16 @@ func (a *AIService) AIListProfiles() *services.ApiResult {
 			PresencePenalty:  s.PresencePenalty,
 			ThinkingEnabled:  s.ThinkingEnabled,
 			ImageInput:       normalizeImageInput(s.ImageInput),
+			// 回显也要带全：前端保存时 `...p` 全量 spread 回传，这里漏一个
+			// 字段，用户重开设置页就会看到该项被清空（保存又把清空值落库）。
+			ContextWindow:   s.ContextWindow,
+			ModelID:         s.ModelID,
+			Models:          s.Models,
+			CheapModel:      s.CheapModel,
+			ContextSoftCap:  s.ContextSoftCap,
+			PreflightMargin: s.PreflightMargin,
+			KeepRecentMin:   s.KeepRecentMin,
+			KeepRecentMax:   s.KeepRecentMax,
 		}
 		if s.APIKey != "" {
 			if dec, e := platform.DecryptSecret(s.APIKey); e == nil {
@@ -590,6 +673,17 @@ func (a *AIService) AISaveProfiles(req AISaveProfilesRequest) *services.ApiResul
 			PresencePenalty:  p.PresencePenalty,
 			ThinkingEnabled:  p.ThinkingEnabled,
 			ImageInput:       normalizeImageInput(p.ImageInput),
+			// 多模型 / 廉价模型 / 上下文与压缩阈值（WP4c/WP11）：这三条能力全靠
+			// 这些字段落库。漏掉任何一组，设置页保存「成功」后下次读取全部归零
+			// ——fallback 链、廉价模型、阈值下放就成了永远走默认值的摆设。
+			ContextWindow:   p.ContextWindow,
+			ModelID:         p.ModelID,
+			Models:          p.Models,
+			CheapModel:      strings.TrimSpace(p.CheapModel),
+			ContextSoftCap:  p.ContextSoftCap,
+			PreflightMargin: p.PreflightMargin,
+			KeepRecentMin:   p.KeepRecentMin,
+			KeepRecentMax:   p.KeepRecentMax,
 		}
 		if p.APIKey == "" {
 			if e, ok := existing[id]; ok {
@@ -630,6 +724,62 @@ func (a *AIService) AISaveProfiles(req AISaveProfilesRequest) *services.ApiResul
 		return services.Fail(err)
 	}
 	_ = a.App.DB.SetSetting(aiLegacyKey, "")
+	a.invalidateAICache()
+	return services.Ok(nil)
+}
+
+// AISetProfileModel 切换一条接入内当前使用的模型（多模型档案「二级下拉」的落点）。
+//
+// 设置页勾选多个模型后，聊天页/落地页的模型胶囊会把这条接入展开成二级列表，
+// 选中某项即调本方法落库。Model 与 ModelID 一起写（同 fallback 的 withModelEntry
+// 先例）：activeModelEntry 按 ModelID 精确匹配条目，两者一致才能让条目自身的
+// 能力声明生效；Model 同步写是为了让直接读旧字段的调用点（AIActiveEndpoint、
+// testConnection）不拿到过时的模型名。
+//
+// 生效层级是全局而非会话级：与 AISetActiveProfile 同一语义——聊天页切档案本来
+// 就写「最后选过」的全局值，档案内切模型沿用同一口径，不另造一份会话级存储。
+func (a *AIService) AISetProfileModel(profileID, modelID string) *services.ApiResult {
+	if r := a.dbOK(); r != nil {
+		return r
+	}
+	profileID = strings.TrimSpace(profileID)
+	modelID = strings.TrimSpace(modelID)
+	if profileID == "" {
+		return services.FailMsg("缺少档案 id")
+	}
+	list, err := a.loadAIProfilesE()
+	if err != nil {
+		return services.Fail(err)
+	}
+	idx := -1
+	for i := range list {
+		if list[i].ID == profileID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return services.FailMsg("档案不存在: " + profileID)
+	}
+	// 只允许切到「这条接入里勾选过的模型」；空串 = 清除，回落 Model/Models[0]。
+	if modelID != "" {
+		found := false
+		for _, m := range list[idx].Models {
+			if m.ID == modelID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return services.FailMsg("模型未在该接入中启用: " + modelID)
+		}
+	}
+	list[idx].ModelID = modelID
+	list[idx].Model = modelID
+	b, _ := json.Marshal(list)
+	if err := a.App.DB.SetSetting(aiProfilesKey, string(b)); err != nil {
+		return services.Fail(err)
+	}
 	a.invalidateAICache()
 	return services.Ok(nil)
 }
@@ -783,25 +933,19 @@ const aiStyleHint = "\n\n[回答风格]\n" +
 	"- 列表只用于真正的并列项（步骤、选项、清单）。一段连贯的解释不要拆成三条列表。\n" +
 	"- 加粗只给关键词，不整句加粗；不用 emoji 装饰。\n" +
 	"- 代码块标语言，只贴必要片段，不要贴整个文件再逐段解释。\n" +
-	"- 用中文回答，专有名词与命令保留原文。\n" +
-	// 大任务的拆解方式。放在风格段而不是单开「计划」模式：用户要的是
-	// 「AI 自己把活儿拆开、一件件做完」，不是一个只能读不能写的模式——
-	// 后者拿到清单后还得再点一次「开始执行」，等于把同一件事问两遍。
-	"\n[大任务]\n" +
-	"- 一件事需要三步以上动作（改多个文件、按顺序跑几条命令、分几个阶段）时，先在开头用 `- [ ]` 列出步骤，再按顺序做。\n" +
-	"- 每完成一步就在清单里标成 `- [x]`，接着做下一步，不要在中间反复请示；只有遇到与清单不符、或不可逆动作时才停下来说明。\n" +
-	"- 一次对话里同一份清单不要重复贴。后续轮次只贴变化的那几行（或一句「已完成第 2 步，接着做第 3 步」）。\n" +
-	"- 两步以内就能做完的事不要列清单，直接做完给结果。\n"
+	"- 用中文回答，专有名词与命令保留原文。\n"
+	// 「大任务」段（- [ ] 文本清单协议）已挪到 ai_hints.go 的 bigTaskHint：
+	// 挂了 plan_update 时它必须消失，否则两套清单协议互相打架
+	//（planHint 明说「不要用正文清单代替」，风格段却让模型列 - [ ]）。
+	// 挪走后由 composeBaseSystem 按「这次挂没挂清单工具」条件注入。
 
 // aiModePrompts 各模式的 system prompt（仅切换提示，不另写接口）
 // chat 只做通用助手；功能清单与操作入口在 tutorial（「使用教程」模式）中注入。
 //
 // plan 已经不是「可新建」的模式了：前端不再给出这个选项，AI 改为自己拆解大任务
-// （规则在 aiStyleHint 的「大任务」段）。这一项保留只为回放——库里已有的
+// （规则在 ai_hints.go 的 bigTaskHint，挂 plan_update 时自动让位）。这一项保留只为回放——库里已有的
 // mode='plan' 旧会话重新打开时，工具面收窄（aiToolsPayloadFor）与提示词
 // 都得还认得它，否则那条会话会突然变成能直接改文件的普通对话。
-// aiModePrompts 各模式的 system prompt（仅切换提示，不另写接口）
-// chat 只做通用助手；功能清单与操作入口在 tutorial（「使用教程」模式）中注入。
 //
 // WP9：正文搬到 `prompts/modes/*.md`，用 //go:embed 打包。
 // 为什么值得搬：这些字符串动辄几千字，藏在 Go 源码里既不能高亮也不能 diff；
@@ -809,7 +953,7 @@ const aiStyleHint = "\n\n[回答风格]\n" +
 // 搬出来之后，改提示词是一次纯文本 diff，review 成本从「读一段 Go」降到「读一段话」。
 //
 // plan 已经不是「可新建」的模式了：前端不再给出这个选项，AI 改为自己拆解大任务
-// （规则在 aiStyleHint 的「大任务」段）。这一项保留只为回放——库里已有的
+// （规则在 ai_hints.go 的 bigTaskHint，挂 plan_update 时自动让位）。这一项保留只为回放——库里已有的
 // mode='plan' 旧会话重新打开时，工具面收窄（aiToolsPayloadFor）与提示词
 // 都得还认得它，否则那条会话会突然变成能直接改文件的普通对话。
 var aiModePrompts = map[string]string{

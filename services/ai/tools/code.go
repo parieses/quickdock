@@ -215,6 +215,8 @@ func registerCode(d Deps) {
 		"**但秒级命令不要后台**（`node -v`、`git status`、`ls`、装机检查这类）：同步跑完就是最快的方式。" +
 		"**不要自己造一个 detached 启动脚本绕过后台任务机制**（`child_process.spawn` + `unref`、`nohup`、" +
 		"`start /b` 这类）：这样起的进程不进后台任务面板，用户既看不到也没法停，应用退出时也不会被清理。" +
+		"**生成 Word / Excel / PPT / PDF / 脑图不要写脚本**（python-docx、openpyxl、reportlab、pandoc 等）："+
+		"那要装依赖、编码还容易翻车，直接用 doc_write，格式由文件后缀决定。" +
 		"**高危命令会被拒绝执行**（删除根目录、git reset --hard、强推、发版等），此时请把命令交给用户自己运行"
 	// WP9：平台注记走 build-tag 分片（prompts/platform/*.md），不再在运行期
 	// 判 GOOS——那样 Linux 那段永远没有测试能覆盖到。

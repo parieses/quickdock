@@ -63,6 +63,13 @@ type Deps struct {
 	// 索引由扫描 memory/_distill/ 得出，那条逻辑在 services/ai；工具不去复刻一份
 	// （两份实现迟早对不上），只回调宿主刷新。
 	MemoryRefresh func(cwd string)
+	// DailyNote 把 AI 主动写的「本轮做了什么」追加到当天工作日志。
+	//
+	// 每轮结束系统已经自动记流水账（诉求/文件/轮次，见 ai_memory.go 的
+	// appendDailyMemory）；这个回调补 AI 视角的总结，落进当天该会话的小节。
+	// 会话小节与每日文件格式都在宿主那侧，工具不该复刻——和 MemoryRefresh
+	// 同一个理由。未注入时 memory_log 工具明确报错，不静默丢内容。
+	DailyNote func(convID, cwd, content string)
 }
 
 // db 取数据库：手给的那份优先，否则问宿主（见 Deps.DB 的说明）。

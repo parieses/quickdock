@@ -80,33 +80,42 @@ func TestNormalizeURL(t *testing.T) {
 	}
 }
 
-// TestDomExpr 四种动作都生成对应 JS；选择器与输入值走 JSON 转义，
+// TestDomExpr 四种动作都生成对应 JS；选择器/定位文本/输入值走 JSON 转义，
 // 带引号/反斜杠的值不能把脚本字符串撑破。
 func TestDomExpr(t *testing.T) {
 	cases := []struct {
-		action, selector, value, want string
-		dy                            int
+		action, selector, text, value, want string
+		dy                                  int
 	}{
-		{"click", "#submit", "", "el.click();", 0},
-		{"fill", "input[name=email]", `a"b\c`, `setNative(el, "a\"b\\c");`, 0},
-		{"read", "#user", "", "action: 'read'", 0},
-		{"scroll", "", "", "window.scrollTo(0, 0);", 0},
-		{"scroll", "#target", "", "el.scrollIntoView({ block: 'center' });", 0},
-		{"scroll", "", "", "window.scrollBy(0, 300);", 300},
+		{"click", "#submit", "", "", "el.click();", 0},
+		{"fill", "input[name=email]", "", `a"b\c`, `setNative(el, "a\"b\\c");`, 0},
+		{"read", "#user", "", "", "action: 'read'", 0},
+		{"scroll", "", "", "", "window.scrollTo(0, 0);", 0},
+		{"scroll", "#target", "", "", "el.scrollIntoView({ block: 'center' });", 0},
+		{"scroll", "", "", "", "window.scrollBy(0, 300);", 300},
+		// 子页签没有 href：省略 selector 时用可见文本定位。
+		{"click", "", "Java", "", `label(n) === t`, 0},
+		{"click", ".tab", "Node", "", `未找到文本为「`, 0},
+		{"scroll", "", "HTML", "", "el.scrollIntoView({ block: 'center' });", 0},
 	}
 	for _, c := range cases {
-		js := domExpr(c.action, c.selector, c.value, c.dy)
+		js := domExpr(c.action, c.selector, c.text, c.value, c.dy)
 		if !strings.Contains(js, c.want) {
 			t.Errorf("%s 生成的 JS 缺 %q:\n%s", c.action, c.want, js)
 		}
 	}
-	js := domExpr("fill", "#x", `"; alert(1); //`, 0)
+	js := domExpr("fill", "#x", "", `"; alert(1); //`, 0)
 	if !strings.Contains(js, `setNative(el, "\"; alert(1); //");`) {
 		t.Fatalf("输入值的引号未转义，可能撑破脚本字符串:\n%s", js)
 	}
-	// 整页滚动没有选择器，不能套「未找到元素」的硬失败。
-	if strings.Contains(domExpr("scroll", "", "", 0), "if (true && !el)") {
-		t.Fatal("整页滚动不应要求选择器")
+	// 定位文本也走 JSON 转义，不能靠拼字符串注入脚本。
+	js = domExpr("click", "", `"; alert(1); //`, "", 0)
+	if !strings.Contains(js, `const txt = "\"; alert(1); //";`) {
+		t.Fatalf("定位文本的引号未转义:\n%s", js)
+	}
+	// 整页滚动既没有选择器也没有文本，不能套「未找到元素」的硬失败。
+	if strings.Contains(domExpr("scroll", "", "", "", 0), "if (true && !el)") {
+		t.Fatal("整页滚动不应要求选择器或文本")
 	}
 }
 
@@ -119,6 +128,7 @@ func TestBrowserDomArgs(t *testing.T) {
 		{map[string]any{}, "action"},
 		{map[string]any{"action": "bad"}, "action"},
 		{map[string]any{"action": "click"}, "selector"},
+		{map[string]any{"action": "read", "text": ""}, "selector"},
 		{map[string]any{"action": "fill", "selector": "#x"}, "value"},
 	}
 	for _, c := range cases {

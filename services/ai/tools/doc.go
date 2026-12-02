@@ -29,8 +29,12 @@ const docWriteMaxDescRunes = 60000
 func registerDoc(d Deps) {
 	r := registrar{d, mcpsrv.CategoryCode}
 	r.addCtx(docWrite, mcpsrv.LevelWrite, "doc_write",
-		"按统一描述生成办公文档或脑图。输出格式由 path 后缀决定："+
+		"生成 Office / PDF / 脑图文件的唯一入口。输出格式由 path 后缀决定："+
 			".xlsx（表格）/ .docx（Word）/ .pptx（演示）/ .pdf / .xmind（脑图）。"+
+			"要产出这几类文件时必须用本工具，禁止用 run_command 跑 python-docx / openpyxl / "+
+			"reportlab / pandoc 之类的脚本拼装——本机未必装了那些依赖，且脚本生成的文件没有"+
+			"写前快照与统一主题。长文（几千字的小说/报告）也直接把整段内容放进 blocks 的 p 段落，"+
+			"不要因为「内容长」就绕去写脚本。"+
 			"描述是 JSON：{\""+
 			"title\":\"标题\",\"subject\":\"主题\",\"author\":\"作者\","+
 			"\"blocks\":[{\"type\":\"h1|h2|h3|p|ul|ol|table|quote|code|pagebreak\",\"text\":\"段落文本\",\"items\":[\"列表项\"],\"header\":[\"表头\"],\"rows\":[[\"单元格\"]]}],"+

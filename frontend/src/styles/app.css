@@ -623,6 +623,21 @@
 .ai-tool-btn:disabled { color: var(--color-text-disabled); cursor: default; }
 .ai-tool-btn:disabled:hover { color: var(--color-text-muted); border-color: var(--color-border); }
 
+/* 增强提示词按钮的转圈态：跑一次增强是一发真实模型调用（几秒），
+   用 spinner 占住图标位，避免按钮内容跳动。 */
+.ai-enhance-spin { animation: qd-spin 0.9s linear infinite; }
+
+/* 转圈是「还在跑」的功能性信号，不是装饰：Windows 关掉「动画效果」后
+   WebView2 上报 prefers-reduced-motion，style.css 的全局兜底会把动画压到
+   0.01ms——增强本来就要等几秒，静止的图标只会让人以为点了没反应。
+   这里用同等 !important 豁免回来（同 AiMessageList 的 .ai-activity-ico）。 */
+@media (prefers-reduced-motion: reduce) {
+  .ai-enhance-spin {
+    animation-duration: 0.9s !important;
+    animation-iteration-count: infinite !important;
+  }
+}
+
 .ai-attach-preview { display: flex; flex-wrap: wrap; gap: var(--space-4); }
 
 .ai-attach-thumb {

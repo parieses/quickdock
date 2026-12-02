@@ -37,9 +37,13 @@ const (
 	// 而超预算的后果是"用户的问题被悄悄砍掉"，很难复现也很难排查。
 	AskMaxUserRune = askMaxUserRune
 
-	// askMaxTokens 兜底上限。注意这是下限保护：档案里配的 MaxTokens 更小时
-	// 沿用档案值（用户可能故意调小省钱），只有未配置或异常时才用这个值。
-	askMaxTokens = 2048
+	// askMaxTokens 输出上限（下限保护 + 兜底）：档案里配的 MaxTokens 更小时
+	// 沿用档案值（用户可能故意调小省钱），配得更大时压到这里。
+	// 之前是 2048——返回裁剪上限是 32000 字，两边严重失配：长回答在 token
+	// 层就被腰斩，32000 的裁剪永远轮不到出场，且档案里配 8192 也会被静默
+	// 压回 2048（实机反馈 2026-12-01）。抬到 16384 与返回裁剪同一量级；
+	// 实际输出仍受 askTimeout（30s，最多 120s）约束，不会真的跑飞。
+	askMaxTokens = 16384
 
 	// askTimeout 一次性调用超时。非流式没有理由跑几分钟——超过 30s 基本是
 	// 端点配错了或网络黑洞，再等下去只会让 UI 卡住。
@@ -113,24 +117,35 @@ func (a *AIService) AIAvailable() *services.ApiResult {
 	})
 }
 
-// AIAsk 一次性（非流式）调用当前激活档案。
+// askPrepared 一次性问答两条入口（AIAsk / AIAskStreamReason）的公共前置产物。
 //
-// 与流式链路的区别，也是它存在的理由：
-//   - 不落库。不建会话、不写消息表。SSH 面板和插件问的都是一次性问题，
-//     存进 AI 对话列表只会污染用户的聊天历史。
-//   - 不占用 convId。不会打断前端正在进行的流式对话。
-//   - 有超时。流式靠 ctx 控制生命周期，这里必须自带兜底。
-//
-// 这条路径同时服务三个调用方：SSH 面板（services/sshx）、插件宿主 API
-// （services/plugin 的 host.ai.ask）、以及任何未来的内部调用方。
-func (a *AIService) AIAsk(req AIAskRequest) *services.ApiResult {
+// 为什么抽出来：两个入口的入参校验、全局设定拼装、截断、超时、maxTokens
+// 折算逐字相同，改一处忘另一处就是两条路径行为分叉（askMaxTokens 曾经
+// 只在一边生效过）。origCfg 保存未折算的原档案：返回值里的 Model/Profile
+// 要报「用户配的那个」，不是副本上折算过的值。
+type askPrepared struct {
+	// cfg 带最终 MaxTokens 与思考口径的档案副本。绝不能用缓存里的原件：
+	// MaxTokens 折算、withoutThinking 都只该作用于这一次调用。
+	cfg     AIProfile
+	origCfg AIProfile
+	// system / question 截断后的系统提示词与问题。
+	system   string
+	question string
+	// ctx 带超时的调用上下文；cancel 必须由调用方 defer。
+	ctx    context.Context
+	cancel func()
+}
+
+// prepareAsk 一次性问答的公共前置：校验、拼 system、截断、超时与 maxTokens。
+// 返回 fail 非 nil 时调用方直接透传，其余字段不可用。
+func (a *AIService) prepareAsk(req AIAskRequest) (*askPrepared, *services.ApiResult) {
 	question := strings.TrimSpace(req.Question)
 	if question == "" {
-		return services.FailMsg("问题不能为空")
+		return nil, services.FailMsg("问题不能为空")
 	}
 	cfg, ok := a.askProfile()
 	if !ok {
-		return services.FailMsg("未配置可用的 AI 档案")
+		return nil, services.FailMsg("未配置可用的 AI 档案")
 	}
 
 	system := strings.TrimSpace(req.System)
@@ -157,7 +172,6 @@ func (a *AIService) AIAsk(req AIAskRequest) *services.ApiResult {
 		timeout = time.Duration(req.TimeoutSec) * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
 
 	maxTok := cfg.MaxTokens
 	if maxTok <= 0 {
@@ -169,27 +183,47 @@ func (a *AIService) AIAsk(req AIAskRequest) *services.ApiResult {
 	if maxTok > askMaxTokens {
 		maxTok = askMaxTokens
 	}
-	// 必须把结果挂到这次调用真正读的那份配置上：callAIOnce 只认 cfg.MaxTokens，
-	// 算出来却不用等于这两个上限（req.MaxTokens 的收紧、askMaxTokens 的兜底）
-	// 形同虚设——用户把上限调到 200 想省钱，请求里发的仍是档案里的 8192。
-	// 用局部副本而不是改 a 的缓存：一次性问答不该污染对话流用的档案。
+	// 必须把结果挂到这次调用真正读的那份配置上：callAIOnce / streamAIChat
+	// 只认 cfg.MaxTokens，算出来却不用等于这两个上限（req.MaxTokens 的收紧、
+	// askMaxTokens 的兜底）形同虚设——用户把上限调到 200 想省钱，请求里发的
+	// 仍是档案里的 8192。用局部副本而不是改 a 的缓存：一次性问答不该污染
+	// 对话流用的档案。
 	askCfg := cfg
 	askCfg.MaxTokens = maxTok
 	if req.DisableThinking {
 		askCfg = withoutThinking(askCfg)
 	}
+	return &askPrepared{cfg: askCfg, origCfg: cfg, system: system, question: question, ctx: ctx, cancel: cancel}, nil
+}
+
+// AIAsk 一次性（非流式）调用当前激活档案。
+//
+// 与流式链路的区别，也是它存在的理由：
+//   - 不落库。不建会话、不写消息表。SSH 面板和插件问的都是一次性问题，
+//     存进 AI 对话列表只会污染用户的聊天历史。
+//   - 不占用 convId。不会打断前端正在进行的流式对话。
+//   - 有超时。流式靠 ctx 控制生命周期，这里必须自带兜底。
+//
+// 这条路径同时服务三个调用方：SSH 面板（services/sshx）、插件宿主 API
+// （services/plugin 的 host.ai.ask）、以及任何未来的内部调用方。
+func (a *AIService) AIAsk(req AIAskRequest) *services.ApiResult {
+	p, fail := a.prepareAsk(req)
+	if fail != nil {
+		return fail
+	}
+	defer p.cancel()
 
 	start := time.Now()
-	text, usage, err := a.callAIOnce(ctx, askCfg, []map[string]string{
-		{"role": "system", "content": system},
-		{"role": "user", "content": question},
+	text, usage, err := a.callAIOnce(p.ctx, p.cfg, []map[string]string{
+		{"role": "system", "content": p.system},
+		{"role": "user", "content": p.question},
 	})
 	if err != nil {
 		return services.Fail(err)
 	}
 	// 一次性调用同样花钱，必须记进统计：这条路径服务 SSH 面板、剪贴板 AI、
 	// 笔记 AI 与插件 host.ai.ask。早期只记对话流，这几处消耗在统计里完全是空白。
-	a.recordAIUsage(req.ConvID, usageKindAsk, askCfg, usage)
+	a.recordAIUsage(req.ConvID, usageKindAsk, p.cfg, usage)
 
 	truncated := false
 	if n := len([]rune(text)); n > askMaxReturnRune {
@@ -199,8 +233,8 @@ func (a *AIService) AIAsk(req AIAskRequest) *services.ApiResult {
 
 	return services.Ok(AIAskResult{
 		Text:      text,
-		Model:     cfg.Model,
-		Profile:   cfg.Name,
+		Model:     p.origCfg.Model,
+		Profile:   p.origCfg.Name,
 		Truncated: truncated,
 		ElapsedMs: time.Since(start).Milliseconds(),
 	})
@@ -231,78 +265,34 @@ func (a *AIService) AIAskStream(req AIAskRequest, onToken func(text string)) *se
 //
 //wails:ignore
 func (a *AIService) AIAskStreamReason(req AIAskRequest, onToken, onReason func(text string)) *services.ApiResult {
-	question := strings.TrimSpace(req.Question)
-	if question == "" {
-		return services.FailMsg("问题不能为空")
+	p, fail := a.prepareAsk(req)
+	if fail != nil {
+		return fail
 	}
-	cfg, ok := a.askProfile()
-	if !ok {
-		return services.FailMsg("未配置可用的 AI 档案")
-	}
-
-	system := strings.TrimSpace(req.System)
-	if system == "" {
-		system = cfg.SystemPrompt
-	}
-	// 全局设定对所有一次性问答入口（SSH/剪贴板/笔记/插件/知识库）同样生效。
-	// 先拼再截断：设定在最前，超长时砍的是尾部场景提示，不会把用户要求截掉。
-	if g := a.globalInstructionBlock(); g != "" {
-		system = g + "\n\n" + system
-	}
-	if n := len([]rune(system)); n > askMaxSystemRune {
-		system = string([]rune(system)[:askMaxSystemRune])
-	}
-	if n := len([]rune(question)); n > askMaxUserRune {
-		question = string([]rune(question)[:askMaxUserRune])
-	}
-
-	timeout := askTimeout
-	if req.TimeoutSec > 0 {
-		if req.TimeoutSec > 120 {
-			req.TimeoutSec = 120
-		}
-		timeout = time.Duration(req.TimeoutSec) * time.Second
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-
-	maxTok := cfg.MaxTokens
-	if maxTok <= 0 {
-		maxTok = aiDefaultMax
-	}
-	if req.MaxTokens > 0 && req.MaxTokens < maxTok {
-		maxTok = req.MaxTokens
-	}
-	if maxTok > askMaxTokens {
-		maxTok = askMaxTokens
-	}
-	// 同上：streamAIChat 也只读 cfg.MaxTokens，不挂上去这两个上限就白算了。
-	askCfg := cfg
-	askCfg.MaxTokens = maxTok
+	defer p.cancel()
+	// 关思考时顺手把思考回调摘掉：即使上游根本关不掉（固定推理模型），也不该让
+	// 面板继续显示思考流——用户点的是「关闭思考」，看到思考过程只会以为
+	// 开关没生效。落库同理：这一轮不算思考内容。
 	if req.DisableThinking {
-		askCfg = withoutThinking(askCfg)
-		// 顺手把思考回调摘掉：即使上游根本关不掉（固定推理模型），也不该让
-		// 面板继续显示思考流——用户点的是「关闭思考」，看到思考过程只会以为
-		// 开关没生效。落库同理：这一轮不算思考内容。
 		onReason = nil
 	}
 
 	// streamAIChat 收 []map[string]interface{}（与 buildAIMessages 同构），
 	// 这里手搓两条消息即可，不必再走一次会话/摘要逻辑。
 	messages := []map[string]interface{}{
-		{"role": "system", "content": system},
-		{"role": "user", "content": question},
+		{"role": "system", "content": p.system},
+		{"role": "user", "content": p.question},
 	}
 
 	start := time.Now()
 	// 一次性问答不带工具：它的调用方（SSH 面板 / 剪贴板 AI / 笔记 AI / 插件
 	// host.ai.ask）都在等一句短回答，没有展示工具调用卡片的位置，
 	// 也没有让它连调几轮的预算。工具只对 AI 页的对话流开放。
-	turn, err := a.streamAIChat(ctx, askCfg, messages, "ai-ask", nil, onToken, onReason)
+	turn, err := a.streamAIChat(p.ctx, p.cfg, messages, "ai-ask", nil, onToken, onReason)
 	if err != nil {
 		return services.Fail(err)
 	}
-	a.recordAIUsage(req.ConvID, usageKindAsk, askCfg, turn.Usage)
+	a.recordAIUsage(req.ConvID, usageKindAsk, p.cfg, turn.Usage)
 
 	text := turn.Content
 	truncated := false
@@ -313,8 +303,8 @@ func (a *AIService) AIAskStreamReason(req AIAskRequest, onToken, onReason func(t
 
 	return services.Ok(AIAskResult{
 		Text:      text,
-		Model:     cfg.Model,
-		Profile:   cfg.Name,
+		Model:     p.origCfg.Model,
+		Profile:   p.origCfg.Name,
 		Truncated: truncated,
 		ElapsedMs: time.Since(start).Milliseconds(),
 	})

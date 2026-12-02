@@ -51,7 +51,7 @@ import type {
 import type { ToastAPI } from '../types'
 
 import { reportError } from '../utils/reportError'
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const toast = inject<ToastAPI>('toast')!
 // 单条费用显示开关：与消息列表共享同一份偏好（见 useAiCostPreference），
 // 关掉只收起气泡尾部那一行，设置页的用量总量照常显示。
@@ -165,7 +165,14 @@ function onModelFocus() {
 }
 
 function pickModel(name: string) {
-  if (aiEditDraft.value) aiEditDraft.value.model = name
+  const d = aiEditDraft.value
+  if (!d) return
+  d.model = name
+  // 多模型档案里 modelId 优先于 model 解析（activeModelEntry）：顶部下拉选中
+  // 的名字若在勾选列表里就同步 modelId，否则清掉，免得运行期还在用旧勾选。
+  if ((d.models?.length ?? 0) > 0) {
+    d.modelId = (d.models || []).some((m) => m.id === name) ? name : ''
+  }
   modelOptionsOpen.value = false
 }
 
@@ -206,11 +213,19 @@ function toggleModel(id: string, ev: Event) {
   const list = [...(d.models || [])]
   if (on) {
     if (!list.some((m) => m.id === id)) list.push({ id } as (typeof list)[number])
-    if (!d.modelId) d.modelId = id
+    if (!d.modelId) {
+      d.modelId = id
+      // Model 与 ModelID 同步写：testConnection / AIActiveEndpoint / maxTokens
+      // 推导都直接读 Model，不同步就会拿旧默认名（如 gpt-4o-mini）去测、去推。
+      d.model = id
+    }
   } else {
     const i = list.findIndex((m) => m.id === id)
     if (i >= 0) list.splice(i, 1)
-    if (d.modelId === id) d.modelId = list[0]?.id || ''
+    if (d.modelId === id) {
+      d.modelId = list[0]?.id || ''
+      if (d.modelId) d.model = d.modelId
+    }
   }
   d.models = list
 }
@@ -730,28 +745,30 @@ const globalStyle = ref('')
 const globalSaving = ref(false)
 
 // 回复风格预设：选择后把对应指令填进「回复风格」，仍可手动改写。
-// 中英各存一份指令，切换界面语言后预设文字跟界面一致；system 里只读最终文本。
+// 指令文本也放 i18n（textKey）而不是这里内联 zh/en 两份：曾经双源漂移
+//（desc 改了句号、指令没改），stylePresetId 的精确匹配就退化成 custom，
+// 用户存的预设看起来像丢了。匹配与回填都读同一个 key，单一来源。
 const stylePresets = [
-  { id: 'default', nameKey: 'aiStyleDefault', descKey: 'aiStyleDefaultDesc', zh: '', en: '' },
-  { id: 'professional', nameKey: 'aiStyleProfessional', descKey: 'aiStyleProfessionalDesc', zh: '清晰、准确、值得信赖。', en: 'Clear, accurate and trustworthy.' },
-  { id: 'friendly', nameKey: 'aiStyleFriendly', descKey: 'aiStyleFriendlyDesc', zh: '温暖、平易近人、鼓励支持。', en: 'Warm, approachable and encouraging.' },
-  { id: 'blunt', nameKey: 'aiStyleBlunt', descKey: 'aiStyleBluntDesc', zh: '简明扼要、不废话、直击要点。', en: 'Blunt and to the point, no filler.' },
-  { id: 'creative', nameKey: 'aiStyleCreative', descKey: 'aiStyleCreativeDesc', zh: '富有想象力、善用比喻类比。', en: 'Imaginative, with vivid metaphors and analogies.' },
-  { id: 'efficient', nameKey: 'aiStyleEfficient', descKey: 'aiStyleEfficientDesc', zh: '最少文字、最大信息量。', en: 'Fewest words, most information.' },
-  { id: 'snarky', nameKey: 'aiStyleSnarky', descKey: 'aiStyleSnarkyDesc', zh: '犀利吐槽、绝不伤人。', en: 'Sharp and witty, never cruel.' },
-  { id: 'socratic', nameKey: 'aiStyleSocratic', descKey: 'aiStyleSocraticDesc', zh: '用提问引导思考、授人以渔。', en: 'Guide with questions, teach how to fish.' },
+  { id: 'default', nameKey: 'aiStyleDefault', descKey: 'aiStyleDefaultDesc', textKey: '' },
+  { id: 'professional', nameKey: 'aiStyleProfessional', descKey: 'aiStyleProfessionalDesc', textKey: 'aiStyleProfessionalText' },
+  { id: 'friendly', nameKey: 'aiStyleFriendly', descKey: 'aiStyleFriendlyDesc', textKey: 'aiStyleFriendlyText' },
+  { id: 'blunt', nameKey: 'aiStyleBlunt', descKey: 'aiStyleBluntDesc', textKey: 'aiStyleBluntText' },
+  { id: 'creative', nameKey: 'aiStyleCreative', descKey: 'aiStyleCreativeDesc', textKey: 'aiStyleCreativeText' },
+  { id: 'efficient', nameKey: 'aiStyleEfficient', descKey: 'aiStyleEfficientDesc', textKey: 'aiStyleEfficientText' },
+  { id: 'snarky', nameKey: 'aiStyleSnarky', descKey: 'aiStyleSnarkyDesc', textKey: 'aiStyleSnarkyText' },
+  { id: 'socratic', nameKey: 'aiStyleSocratic', descKey: 'aiStyleSocraticDesc', textKey: 'aiStyleSocraticText' },
 ] as const
 
 const stylePresetId = computed<string>({
   get() {
     const text = globalStyle.value.trim()
     if (!text) return 'default'
-    return stylePresets.find(p => p[locale.value === 'en-US' ? 'en' : 'zh'] === text)?.id ?? 'custom'
+    return stylePresets.find((p) => p.textKey && t(p.textKey) === text)?.id ?? 'custom'
   },
   set(id) {
     if (id === 'custom') return
-    const preset = stylePresets.find(p => p.id === id)
-    if (preset) globalStyle.value = preset[locale.value === 'en-US' ? 'en' : 'zh']
+    const preset = stylePresets.find((p) => p.id === id)
+    if (preset) globalStyle.value = preset.textKey ? t(preset.textKey) : ''
   },
 })
 
@@ -1253,7 +1270,7 @@ watch(() => props.visible, (v) => {
                 @mousedown.prevent="pickModel(m)"
               >{{ m }}</div>
               <div v-if="!filteredModelOptions.length" class="model-option-empty">
-                {{ t('aiNoModelsFound') }}
+                {{ t('aiNoMatchingModel') }}
               </div>
             </div>
           </div>

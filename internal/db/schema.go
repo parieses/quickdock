@@ -473,6 +473,7 @@ var baseTables = []string{
 		stopped INTEGER NOT NULL DEFAULT 0,
 		tool_calls TEXT NOT NULL DEFAULT '',
 		tool_rounds INTEGER NOT NULL DEFAULT 0,
+		plan TEXT DEFAULT '',
 		wire TEXT NOT NULL DEFAULT '',
 		reasoning_content TEXT NOT NULL DEFAULT '',
 		reasoning_rounds TEXT NOT NULL DEFAULT '',
@@ -1252,6 +1253,10 @@ func (d *Database) migrate() error {
 		// ai_messages: 工具调用记录与轮次（内置 agent 的审计面）
 		{"ai_messages", "tool_calls", "TEXT NOT NULL DEFAULT ''"},
 		{"ai_messages", "tool_rounds", "INTEGER NOT NULL DEFAULT 0"},
+		// ai_messages: 这条回复自己的任务清单（plan_update 产出的完整 JSON）。
+		// 会话级的 ai_conversations.plan 只有一份，重启后分不清是哪条回复创建的，
+		// 卡片就会「归到最后一条回答」；消息级落一份才能跟着创建它的回复走。
+		{"ai_messages", "plan", "TEXT DEFAULT ''"},
 		// ai_messages: 这条用户消息发出时真正挂上的技能名（JSON 数组）。
 		// 只为了在聊天里标出来：技能本身是提示词里的「名字 + 路径」，模型读了
 		// SKILL.md 也只留一条普通工具行，用户看不出自己选的技能生效了没有。

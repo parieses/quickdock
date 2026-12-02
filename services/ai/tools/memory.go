@@ -13,6 +13,7 @@ package aitools
 // 三年踩坑全史」这种长文。分册不参与注入，模型需要细节时按索引去 file_read。
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -53,6 +54,41 @@ func registerMemory(d Deps) {
 			"content": str("write/append 时提供的文本内容"),
 			"topic":   str("可选：分册名（如「插件系统」）；给了就写 memory/_distill/，不给就写 MEMORY.md"),
 		})
+	r.addCtx(memoryLog, mcpsrv.LevelRead, "memory_log",
+		"更新工作日志：把本轮做了什么（做了哪些事、关键结论、踩坑）追加到当天的工作日志 "+
+			"（memory/YYYY-MM-DD.md 里本任务的小节）。每轮结束系统会自动记流水账 "+
+			"（用户诉求、改动文件、轮次），这个工具补 AI 视角的总结——用户明确要求记录、"+
+			"任务收尾有值得沉淀的结论、或方向出现重要转折时调用；别每轮都调。"+
+			"content 用简洁要点，一行一条，不要写客套话。",
+		[]string{"content"},
+		map[string]any{
+			"content": str("本轮做了什么的汇总，多行时每行一条要点"),
+		},
+		withArgBrief(func(args map[string]any) string {
+			return mcpsrv.TruncateRunes(mcpsrv.Arg(args, "content"), 60)
+		}))
+}
+
+// memoryLog 把 AI 写的总结交给宿主落进当天工作日志（ai_memory.go 的 appendDailyNote）。
+// 会话 id 从 ctx 取：小节标题按会话分，工具自己猜不如宿主定。
+func memoryLog(ctx context.Context, d Deps, args map[string]any) (any, error) {
+	content := strings.TrimSpace(mcpsrv.Arg(args, "content"))
+	if content == "" {
+		return nil, errors.New("content 不能为空（写本轮做了什么，一行一条要点）")
+	}
+	convID := ConvIDFrom(ctx)
+	if convID == "" {
+		return nil, errors.New("取不到当前会话 id，无法定位工作日志小节")
+	}
+	cwd := strings.TrimSpace(mcpsrv.Cwd(args))
+	if cwd == "" {
+		return nil, errors.New("当前对话没有绑定工作目录，无法写工作日志")
+	}
+	if d.DailyNote == nil {
+		return nil, errors.New("宿主未接入工作日志写入，内容没有落盘")
+	}
+	d.DailyNote(convID, cwd, content)
+	return map[string]any{"ok": true, "note": "已追加到当天工作日志"}, nil
 }
 
 func projectMemory(d Deps, args map[string]any) (any, error) {

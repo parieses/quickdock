@@ -288,7 +288,9 @@ export interface AIMessage {
   tool_rounds?: number
   // 这一轮产生的任务清单快照（本会话内固化时挂上）。清单按会话存一份，
   // 但显示要跟着「生成它的那条回复」走，否则下一轮回答下面会挂着上一轮的清单。
-  // 刷新后由父组件按会话的 plan 回填到最后一条 assistant 消息上。
+  // 后端把清单 JSON 落在这条消息上（ai_messages.plan，字符串），
+  // 加载时解析成对象；老会话没有消息级清单时才按会话的 plan 回填到最后一条。
+  plan_raw?: string
   plan?: { items: Array<{ text: string; status: string }>; note: string }
 }
 

@@ -10,7 +10,10 @@
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Events } from '@wailsio/runtime'
-import { Image as ImageIcon, Link2, ArrowUp, Plus, Square, X } from '@lucide/vue'
+import { Image as ImageIcon, Link2, ArrowUp, Plus, Sparkles, Loader2, Square, X } from '@lucide/vue'
+import { AIAsk } from '../../bindings/quickdock/services/ai/aiservice'
+import { unwrap } from '../utils/api'
+import { reportError } from '../utils/reportError'
 import type { AIConnector, AIHooksInfo, AIMentionItem, AIPrompt, AISkill } from '../types/ai'
 import type { PendingImage } from '../types'
 import type { AttachedFile } from '../composables/useAiAttachedFiles'
@@ -93,6 +96,8 @@ const emit = defineEmits<{
   (e: 'pick-mention', it: AIMentionItem): void
   (e: 'composer-key', ev: KeyboardEvent): void
   (e: 'model-change'): void
+  // 档案内二级切模型（多模型接入的 optgroup 选项）：值为勾选的模型 id，空串=回落档案默认
+  (e: 'pick-model', v: string): void
   (e: 'send'): void
   (e: 'stop'): void
   (e: 'paste', ev: ClipboardEvent): void
@@ -126,6 +131,35 @@ function openAiSettings() {
 // 从 + 面板点技能后要把焦点还给输入框，否则光标停在面板按钮上，
 // 用户得先点一下输入框才能接着打正文。
 const inputEl = ref<InstanceType<typeof AiRichInput> | null>(null)
+
+// ── 增强提示词 ─────────────────────────────────────────────────────────
+// 发送键旁的 ✨ 按钮：把输入框里那句话一次性改写成清晰、可执行的任务描述，
+// 结果直接回填输入框（用户仍可改）。走一次性问答（AIAsk）：不建会话、不写
+// 历史，与 SSH 面板同一条路径；关思考——增强要的是快，不需要推理链。
+const enhancing = ref(false)
+
+async function enhancePrompt() {
+  const text = props.input.trim()
+  if (!text || props.streaming || enhancing.value) return
+  enhancing.value = true
+  try {
+    const r = unwrap<{ text: string }>(await AIAsk({
+      system: t('aiEnhanceSystem'),
+      question: text,
+      timeoutSec: 60,
+      maxTokens: 0,
+      disableThinking: true,
+      convId: '',
+    }))
+    const out = (r?.text ?? '').trim()
+    // 空结果不动原输入：用户点了个寂寞总比被清空了强。
+    if (out) emit('update:input', out)
+  } catch (e) {
+    reportError(e, 'AiComposer.enhancePrompt')
+  } finally {
+    enhancing.value = false
+  }
+}
 defineExpose({
   focus: () => inputEl.value?.focus(),
   // 技能胶囊在输入框内部（行内），所以「插入技能」这件事只能由富输入框自己做
@@ -239,6 +273,7 @@ defineExpose({
           :active="props.aiActive"
           :title="t('aiSwitchModel')"
           @update:active="emit('update:aiActive', $event)"
+          @pick-model="emit('pick-model', $event)"
           @model-change="emit('model-change')"
         />
         <AiGitBranchChip v-if="props.gitRepo" :branch="props.gitBranch" :tip="t('aiGitBranchTip')" />
@@ -279,6 +314,18 @@ defineExpose({
         </button>
         <button v-if="props.allowUrlImage" class="ai-tool-btn" :disabled="props.streaming" :title="t('aiAddImageUrl')" @click="emit('toggle-url')">
           <Link2 :size="17" />
+        </button>
+        <!-- 增强提示词：把输入框内容改写成清晰可执行的任务描述，结果回填输入框。
+             空输入不给点（没东西可增强）；跑的过程中换成转圈并禁用，
+             防止连点发起多次增强调用。 -->
+        <button
+          class="ai-tool-btn"
+          :disabled="props.streaming || enhancing || !props.input.trim()"
+          :title="t('aiEnhanceTip')"
+          @click="enhancePrompt"
+        >
+          <Loader2 v-if="enhancing" :size="17" class="ai-enhance-spin" />
+          <Sparkles v-else :size="17" />
         </button>
         <!-- 生成中：红色的停止按钮 + （有字时）一枚插入按钮。
              两个按钮并排而不是把发送换成停止：以前只有停止，用户想补一句就得先

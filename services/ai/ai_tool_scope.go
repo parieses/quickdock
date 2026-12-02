@@ -110,7 +110,9 @@ func (a *AIService) aiSurface(mode, permission, legacyScene string, filter *Tool
 //
 // 第二个返回值表示外部 MCP 工具因名额被截：调用方据此在 system 里补一句说明——
 // 不说明的话，模型会拿着一轮里根本不存在的工具名去调，然后对着「未知工具」反复重试。
-func aiToolsPayload(sf mcpsrv.Surface) ([]map[string]any, bool) {
+// 第三个返回值是实际挂上的外部（MCP）工具的体积（字节），给上下文用量弹框
+// 拆「工具及子智能体 / 连接器及 MCP」两行用；内置部分 = 总体积 - 这个值。
+func aiToolsPayload(sf mcpsrv.Surface) ([]map[string]any, bool, int) {
 	out := make([]map[string]any, 0, len(sf.Tools))
 	// 外部工具按 server 分组收集：名额与体积都按**整组**判（见下面的说明）。
 	var extGroups []*extToolGroup
@@ -180,7 +182,7 @@ func aiToolsPayload(sf mcpsrv.Surface) ([]map[string]any, bool) {
 		extTrimmed = true
 	}
 	if len(out) == 0 {
-		return nil, false
+		return nil, false, 0
 	}
 	// 按工具名排序后发给模型。
 	//
@@ -194,7 +196,7 @@ func aiToolsPayload(sf mcpsrv.Surface) ([]map[string]any, bool) {
 		nj, _ := out[j]["function"].(map[string]any)["name"].(string)
 		return ni < nj
 	})
-	return out, extTrimmed
+	return out, extTrimmed, bytes
 }
 
 // ---- 提示词 ----

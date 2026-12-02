@@ -96,6 +96,8 @@ const emit = defineEmits<{
   (e: 'update:newTaskSpace', v: string): void
   (e: 'update:aiActive', v: string): void
   (e: 'model-change'): void
+  // 档案内二级切模型（多模型接入的 optgroup 选项）：值为勾选的模型 id，空串=回落档案默认
+  (e: 'pick-model', v: string): void
   (e: 'key', ev: KeyboardEvent): void
   (e: 'send'): void
   (e: 'paste', ev: ClipboardEvent): void
@@ -380,6 +382,7 @@ onBeforeUnmount(() => {
               :active="props.aiActive"
               :title="t('aiSwitchModel')"
               @update:active="emit('update:aiActive', $event)"
+              @pick-model="emit('pick-model', $event)"
               @model-change="emit('model-change')"
             />
           </div>

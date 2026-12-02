@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -44,11 +45,22 @@ type AIContextStatsView struct {
 
 	// —— 已用 ——
 	MeasuredTokens  int `json:"measured_tokens"`  // 上一发请求的实测输入，0 = 还没有
-	EstimatedTokens int `json:"estimated_tokens"` // 按库里的历史 + 工具 schema 估算
+	EstimatedTokens int `json:"estimated_tokens"` // 按库里的历史 + 工具 schema + system 估算
 	ToolCount       int `json:"tool_count"`
 	ToolTokens      int `json:"tool_tokens"`
 	MessageCount    int `json:"message_count"`
 	HistoryChars    int `json:"history_chars"`
+
+	// —— 分项（弹框的五行，全部按同一比 10/16 字符/token 估算）——
+	// 与实测的差落在 hints（工具纪律/工作目录/收尾口径）这类随工具面与 cwd
+	// 变化的段上，弹框口径注明「估算」。
+	SystemTokens      int `json:"system_tokens"`      // 模式/档案/全局设定/摘要/记忆
+	BuiltinToolTokens int `json:"builtin_tool_tokens"` // 内置工具 + 子智能体
+	McpToolTokens     int `json:"mcp_tool_tokens"`     // 连接器及 MCP
+	MessageTokens     int `json:"message_tokens"`      // 对话消息（含 wire 重放与图片）
+	SkillTokens       int `json:"skill_tokens"`        // 技能块
+	// WindowOverrideKB 会话级窗口覆盖（0 = 跟随档案/检测链）。
+	WindowOverrideKB int `json:"window_override_kb"`
 
 	// —— 会话累计 ——
 	SessionPrompt     int `json:"session_prompt"`
@@ -92,7 +104,7 @@ func (a *AIService) AIContextStats(convID string) *services.ApiResult {
 	// 用会话自己的权限档装配工具面：弹框里的「工具定义开销」必须与这一轮
 	// 真正会发出去的 tools[] 一致，否则用户会看到「只读档也说有 81 个工具」。
 	sf := a.aiSurface(mode, aiConversationPermission(conv), aiConversationLegacyScene(conv), nil)
-	tools, _ := aiToolsPayload(sf)
+	tools, _, extBytes := aiToolsPayload(sf)
 	toolTokens := 0
 	if len(tools) > 0 {
 		// 与 aiPayloadTokens 用同一个换算比（10/16 字符/token），
@@ -101,11 +113,55 @@ func (a *AIService) AIContextStats(convID string) *services.ApiResult {
 			toolTokens = len([]rune(string(b))) * 10 / 16
 		}
 	}
+	// MCP 工具的体积在 aiToolsPayload 内部按实际挂上的那部分计（字节），
+	// 内置 = 总 - 外部，负数（换算口径差异）夹到 0。
+	mcpTokens := extBytes * 10 / 16
+	builtinTokens := toolTokens - mcpTokens
+	if builtinTokens < 0 {
+		builtinTokens = 0
+	}
+
+	// 会话级窗口覆盖：aiProfileForRun 已把它应用进 cfg（contextLimitsOf 已经
+	// 按覆盖后的窗口算），这里读原始值给前端回显选择器。
+	windowOverrideKB := 0
+	if a.App.DB != nil {
+		if raw, gerr := a.App.DB.GetSetting(aiConvWindowKey(convID)); gerr == nil {
+			windowOverrideKB, _ = strconv.Atoi(strings.TrimSpace(raw))
+		}
+	}
+
+	// 系统提示词分项：拼出与一轮请求同一来源的各段（模式提示、档案提示、
+	// 全局设定、会话摘要、记忆块）；技能块单列。不含 hints（随工具面与 cwd
+	// 变化），与实测的差落在这部分。
+	var sysB strings.Builder
+	sysB.WriteString(aiPromptFor(mode))
+	if s := strings.TrimSpace(cfg.SystemPrompt); s != "" {
+		sysB.WriteString("\n\n" + s)
+	}
+	if g := a.globalInstructionBlock(); g != "" {
+		sysB.WriteString("\n\n" + g)
+	}
+	if s := strings.TrimSpace(conv.Summary); s != "" {
+		sysB.WriteString("\n\n[历史对话摘要]\n" + s)
+	}
+	if m := memoryBlockForConversation(convID, conv.Cwd); m != "" {
+		sysB.WriteString("\n\n" + m)
+	}
+	sysTokens := len([]rune(sysB.String())) * 10 / 16
+	skillTokens := len([]rune(convSkillsPrompt(conv.Skills))) * 10 / 16
 
 	count, chars, terr := a.App.DB.AIMessageTextStats(convID)
 	if terr != nil {
 		// 明细读不出来不该让整个弹框失败：上限与实测值仍然有价值。
 		count, chars = 0, 0
+	}
+	// 对话消息与预算同一条口径（estimateMessageTokens：正文 + wire 重放 + 图片）：
+	// 长工具对话的 wire 能占九成，纯字符折算会系统性低估。
+	msgTokens := 0
+	if hist, herr := a.App.DB.ListAIMessages(convID); herr == nil {
+		for _, m := range hist {
+			msgTokens += estimateMessageTokens(m)
+		}
 	}
 
 	last, _ := lastCompactionOf(convID)
@@ -120,11 +176,17 @@ func (a *AIService) AIContextStats(convID string) *services.ApiResult {
 		LoopBudget:            aiLoopBudget(cfg),
 		WindowSource:          contextWindowSource(cfg),
 		MeasuredTokens:        lastRequestSize(convID),
-		EstimatedTokens:       chars*10/16 + toolTokens,
+		EstimatedTokens:       sysTokens + toolTokens + skillTokens + msgTokens,
 		ToolCount:             len(tools),
 		ToolTokens:            toolTokens,
 		MessageCount:          count,
 		HistoryChars:          chars,
+		SystemTokens:          sysTokens,
+		BuiltinToolTokens:     builtinTokens,
+		McpToolTokens:         mcpTokens,
+		MessageTokens:         msgTokens,
+		SkillTokens:           skillTokens,
+		WindowOverrideKB:      windowOverrideKB,
 		SessionPrompt:         conv.PromptTokens,
 		SessionCompletion:     conv.CompletionTokens,
 		RequestCount:          conv.RequestCount,
