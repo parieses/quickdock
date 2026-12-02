@@ -383,8 +383,11 @@
         <p class="card-sub">OpenAI、DeepSeek、Kimi、通义千问、Ollama、Azure，以及任意兼容接口。</p>
         <ul>
           <li>填好地址和 Key 可以一键拉取该接口的模型列表，不用手抄模型名</li>
+          <li>一条接入能勾选多个模型，输入框的胶囊按「接入 → 模型」二级展开，随选随切</li>
+          <li>输入框的「增强提示词」把半句话补成目标、步骤、产出都明确的任务，不会替你加需求</li>
           <li>SSE 流式输出，思考过程默认折叠</li>
           <li>公式走 KaTeX，流程图走 Mermaid，代码块带高亮；图和公式可以右键复制成图片</li>
+          <li>AI 写过的 PDF、Word、Excel 在侧栏直接渲染预览，不用另开应用</li>
           <li>切到别的页面，回答继续生成，回来还在原位置</li>
           <li>用量统计覆盖全部入口，按模型和场景拆开算，并注明是估算不是账单</li>
           <li>API Key 用 Windows DPAPI 加密，前端拿不到密文</li>
@@ -400,6 +403,7 @@
           <li>改文件按 hunk 勾选，跳过的段落不落盘；项目钩子扩到会话与工具前后六个事件</li>
           <li><code>code_symbols</code> 查定义与引用，<code>html</code> / <code>svg</code> 代码块可内嵌渲染</li>
           <li>浏览器扩展连着就操作你的浏览器，否则用无头浏览器；电脑操作工具可截图与键鼠（Windows）</li>
+          <li>过程条按轮把思考与工具绑成一组，实时报轮次、字数与「此刻在干什么」；上下文弹框分项看谁在吃预算</li>
         </ul>
       </div>
       <div class="card">
@@ -456,6 +460,25 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">一条接入挂多个模型，AI 干的活能逐轮看清了</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>设置里一条接入可以勾选多个模型，输入框的模型胶囊变成二级下拉，勾中的随选随切；主模型临时不可用时仍按勾选顺序自动兜底。</li>
+          <li>输入框新增「增强提示词」：把半句话改写成目标、步骤、产出都明确的任务，原意和细节保留，不会替你加需求。</li>
+          <li>回答的过程条按轮把思考与当轮工具绑成一组，标题实时报轮次、字数、工具数，另有一行「此刻在干什么」；等子任务时显示成员到第几轮、在跑什么。工具摘要上的「N 处修改」点开就是 diff，历史回答标出实际耗时。</li>
+          <li>上下文弹框开始分项：系统提示词、工具与子智能体、对话消息、连接器与技能各占多少一眼可见；这条任务还能单独选上下文大小，默认跟随档案。</li>
+          <li>AI 写过的 PDF、Word、Excel 在右侧直接渲染预览，不用另开应用；加密或损坏的文件回落到「无法直接预览」，不会白屏。</li>
+          <li>「人物设定 / 常驻要求 / 回复风格」各算各的预算，写长一段不再把后面整段挤掉；回复风格给了专业、友好、直白、创意、高效、犀利、苏格拉底几套预设，也能自己写。</li>
+          <li>记忆维护挪到后台自动做：按日流水账搬出 MEMORY.md，超过 30 天的每日日志归档进分册；AI 也能主动把这轮做了什么写进当天工作日志。</li>
+          <li>任务清单跟着创建它的那条回复走，重启后不再归到最后一条回答；团队卡里展开某个成员，能看它自己的执行步骤。</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.61</span>
+          <span class="log-date">2026-12-01</span>
           <span class="log-title">AI 先把方向问清楚再动手，浏览器和桌面都能交给它操作</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -503,20 +526,6 @@
         </ul>
       </details>
 
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.58</span>
-          <span class="log-date">2026-11-25</span>
-          <span class="log-title">书签能直接读浏览器了，工作空间归为一个，数据可按功能打包迁移</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>新增书签页：直接读本机 Chrome / Edge / Brave / Chromium / Vivaldi / Firefox 的书签（Chrome 系读 Bookmarks 文件，包括账号书签；Firefox 复制数据库只读打开），也能导入浏览器导出的 HTML。文件夹映射成集合、多级路径写进组名，书签落成网页项目，归一化 URL 去重，重复导入不会多出副本。导入落在默认工作空间：场景类型「书签」、集合类型「网页集合」，分组按场景名显示，不再单独建一个「书签」空间。导入后可按需补图标、查死链（404 / 反爬 / 地址已变 / 内容已变）、合并重复、看收藏画像（从未打开、积压 30 天、本周新增）。</li>
-          <li>工作空间收敛为唯一的默认空间：侧栏去掉新建和切换入口，升级时旧空间的数据自动并入，同名场景合并、条目不丢。工作空间、场景、集合、项目都能单独勾选「不参与 Ctrl+K 搜索」，资源树、命令面板、AI 工具和 MCP 结果一并隐藏；设置 → 搜索范围里可临时打开「显示隐藏项」把东西找回来编辑。</li>
-          <li>整机迁移支持按功能打包：导出时可以整机带走，也可以只勾导航菜单里需要的几项，只把对应的数据表和数据目录写进 zip；导入前会先展示包里的范围，导入仍按原来的合并语义。密码库只在勾选且填了口令时才封成加密便携包。</li>
-          <li>修掉命令面板的一条崩溃：条目里 working_directory 为 NULL 时整批搜索会失败，现在所有可空列都做了兜底；README 补了中英双语版，默认中文。</li>
-        </ul>
-      </details>
 
     </div>
 

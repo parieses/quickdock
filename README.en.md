@@ -5,7 +5,7 @@
 `Resource tree` · `Global hotkeys` · `Runtimes` · `AI agent` · `Plugin ecosystem`
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-4a9eff?style=flat-square)
-![Version](https://img.shields.io/badge/Version-v0.0.61-4a9eff?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v0.0.62-4a9eff?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-4a9eff?style=flat-square)
 ![Built with](https://img.shields.io/badge/Built%20with-Go%20%2B%20Vue-4a9eff?style=flat-square)
 ![Framework](https://img.shields.io/badge/Framework-Wails%20v3-4a9eff?style=flat-square)
@@ -117,7 +117,7 @@ Find it by these terms:
 
 | Feature | Notes |
 |---------|-------|
-| AI assistant | OpenAI / DeepSeek / Kimi / Qwen / Ollama / Azure / custom compatible APIs; SSE streaming, thinking and tool calls collapsed by default, multiple sessions with rename / search / star / summarize / Markdown export, segmented history and continuation; keys encrypted with DPAPI, plaintext viewable and copyable while editing |
+| AI assistant | OpenAI / DeepSeek / Kimi / Qwen / Ollama / Azure / custom compatible APIs; one endpoint can carry several models with a two-level model chip; SSE streaming, thinking and tool calls collapsed by default, multiple sessions with rename / search / star / summarize / Markdown export, segmented history and continuation; keys encrypted with DPAPI, plaintext viewable and copyable while editing |
 | Prompt library | 13 built-in prompts, editable under Settings → AI Assistant; the `+` panel expands by category, variables like `{{date}}` are substituted on insert, and current conversation output or workspace files can be attached as reference chips |
 | AI agent | Edits files and runs commands: per-step approval (remember by command family; chained commands do not false-match), pre-write snapshots and stepwise rollback, line-level diff, project rule files and hooks, `@` file references and history, external MCP servers; three permission tiers (read-only / default / full access) — read-only does not even mount write tools, full access requires risk confirmation; selected skills expose their `SKILL.md` without extra confirmation and are marked on the message bubble; long commands go to background with a log panel and terminate button; you can interject while an answer streams; every answer ends with "AI-generated content — verify important information" |
 | Run traces | The "Traces" drawer splits an answer into a run tree: which tool each step ran, its duration, lines changed and what subagents were assigned, layered by depth. Replayable after completion; 1s refresh while running, auto-stop at terminal state. "Subtasks" summarizes delegated agents and their steps. Context compression is recorded in both traces and the answer, with before/after sizes |
@@ -250,6 +250,14 @@ All of these can be changed under Settings → Hotkeys and Settings → Window M
 - Manual scheduler runs are asynchronous, with progress events and cancellation from the task list
 - **Clarify before guessing**: at a fork the assistant shows up to four questions, each with two to four mutually exclusive options plus a free-text line; a finished card is locked
 - **Model fallback**: candidates in one profile are tried on zero output or temporary upstream errors only; auth failures, a user stop and errors after output has begun never switch. The reply notes which model took over
+- **Several models per endpoint**: tick more than one model under the same base URL and key and the composer chip expands as endpoint → model; the ticked order doubles as the fallback chain, and a single tick behaves exactly as before
+- **Enhance prompt**: the button beside the composer rewrites half a sentence into a complete task — goals, steps and expected output made explicit, intent and details kept, nothing invented; the result stays in the box so you can edit before sending
+- **Global instructions split into sections**: persona, standing rules and reply style each get their own budget, so a long persona no longer swallows the sections after it. Reply style ships with professional, friendly, blunt, creative, efficient, snarky and Socratic presets, or you can write your own
+- **Round-by-round progress**: each round's thinking is grouped with the tools it called, the title reports round, characters and tool count live, and a second line says what it is doing right now — switching to subtask progress while waiting on members. "N edits" on a tool summary opens that diff, and finished answers show wall-clock time
+- **Context broken down**: the context dialog splits usage into system prompt, tools and sub-agents, messages, connectors and skills, and a task can pick its own context size without changing the profile for other conversations
+- **Artifacts you can read**: PDF, Word and Excel files render in the side panel alongside text, images and Markdown; config files stay editable in place
+- **Memory upkeep**: dated running notes move out of MEMORY.md and daily logs older than 30 days are archived into topic files, all in the background; the AI can also append what a round did to the day's work log
+- **Task lists follow their reply**: a plan produced while breaking down a task is stored on the reply that created it instead of piling onto the last answer, and expanding a member in the team card shows that sub-agent's own steps
 - **Fork a reply**: "Fork" on a past answer copies messages up to that point into a new conversation, keeping directory, mode, skills and permissions; the original is untouched
 - **Checkpoints with before / after**: every timeline step offers diff, before and after; "after" is the next snapshot touching the same file, or the current disk. A rollback restores files only and can itself be undone
 - **Per-hunk approval**: edits touching several places list each hunk in the approval card; unticked hunks are skipped, skipping all rejects the edit, and a 90-second timeout rejects too

@@ -383,8 +383,11 @@
         <p class="card-sub">OpenAI, DeepSeek, Kimi, Qwen, Ollama, Azure, and any compatible endpoint.</p>
         <ul>
           <li>Enter the base URL and key, then pull that endpoint's model list in one click instead of copying names by hand</li>
+          <li>One endpoint can enable several models; the composer chip expands as endpoint → model and switches on the spot</li>
+          <li>"Enhance prompt" turns half a sentence into a task with clear goals, steps and output — without inventing requirements</li>
           <li>SSE streaming, with the reasoning trace collapsed by default</li>
           <li>Math renders through KaTeX, diagrams through Mermaid, code blocks get highlighting; right-click a diagram or formula to copy it as an image</li>
+          <li>PDF, Word and Excel files the AI wrote render right in the side panel, no extra app needed</li>
           <li>Switch to another page while an answer is generating; it keeps going and is waiting where you left it</li>
           <li>Usage stats cover every entry point, split by model and surface, and are labelled as an estimate rather than a bill</li>
           <li>API keys are encrypted with Windows DPAPI; the front end never sees the ciphertext</li>
@@ -400,6 +403,7 @@
           <li>File edits are approved per hunk — unticked hunks are skipped; project hooks now cover six events around sessions and tools</li>
           <li><code>code_symbols</code> finds definitions and references; <code>html</code> / <code>svg</code> blocks render inline</li>
           <li>With the browser extension connected it drives your browser, otherwise a headless one; computer-use tools add screenshot and keyboard/mouse control (Windows)</li>
+          <li>The progress strip ties each round's thinking to its tools and reports rounds, characters and what it is doing right now; the context dialog shows which source eats the budget</li>
         </ul>
       </div>
       <div class="card">
@@ -456,6 +460,25 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">One endpoint can carry several models, and you can watch the AI work round by round</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>An endpoint in settings can now enable several models. The model chip in the composer becomes a two-level picker: switch between the checked models on the spot, and fallback still walks the checked list when the main model is temporarily unavailable.</li>
+          <li>The composer gained "Enhance prompt": half a sentence is rewritten into a task with clear goals, steps and output, keeping your intent and details without inventing requirements.</li>
+          <li>The progress strip binds each round's thinking to the tools it called, and its title reports rounds, characters and tool count as they happen, plus a live "what is it doing now" line; while waiting on subtasks it shows each member's round and tool. "N edits" on a tool summary opens the diff, and finished answers show wall-clock time.</li>
+          <li>The context dialog now breaks usage down by source — system prompt, tools and sub-agents, messages, connectors and skills — and each task can pick its own context size, defaulting to the profile's.</li>
+          <li>PDF, Word and Excel files the AI wrote render right in the side panel; encrypted or broken files fall back to the "cannot preview" notice instead of a blank page.</li>
+          <li>"Persona / standing rules / reply style" now have separate budgets, so writing a long persona no longer swallows the sections after it. Reply style ships with professional, friendly, blunt, creative, efficient, snarky and Socratic presets, and you can write your own.</li>
+          <li>Memory upkeep moved to the background: dated running notes are moved out of MEMORY.md and daily logs older than 30 days are archived into topic files. The AI can also append "what this round did" to the day's work log.</li>
+          <li>A task list now follows the reply that created it instead of piling onto the last answer after a restart, and expanding a member in the team card shows that sub-agent's own steps.</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.61</span>
+          <span class="log-date">2026-12-01</span>
           <span class="log-title">AI asks before it guesses, and can drive a browser or the desktop</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -503,20 +526,6 @@
         </ul>
       </details>
 
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.58</span>
-          <span class="log-date">2026-11-25</span>
-          <span class="log-title">Import bookmarks straight from your browser, one default workspace, feature-scoped data migration</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>New Bookmarks page: read local Chrome / Edge / Brave / Chromium / Vivaldi / Firefox bookmarks directly (Chromium Bookmarks JSON, including account bookmarks; Firefox copies its database read-only), or import a browser-exported HTML file. Folders become collections and multi-level paths become group names; bookmarks become web-page items with normalized URL dedupe, so re-importing adds no duplicates. Everything lands in the default workspace — scenes of type "Bookmark", collections of type "Web page collection", groups labeled with the scene name — with no separate bookmarks workspace. Then fill in icons, check dead links (404 / blocked / moved / content changed), merge duplicates and review curation insights (never opened, stale over 30 days, added this week).</li>
-          <li>There is now a single default workspace: no new-workspace or switcher controls in the sidebar, and data from older workspaces is merged in on upgrade (same-named scenes merge, no items lost). Workspaces, scenes, collections and items can each be marked "exclude from Ctrl+K search" — hidden from the resource tree, command palette, AI tools and MCP results alike. Settings → Search scope has a "show hidden items" toggle to reveal them for editing.</li>
-          <li>Machine migration can be scoped by feature: export everything, or tick only the navigation entries you need so just their tables and data directories go into the zip. The import preview shows the scope before merging, and the password vault is only sealed into an encrypted portable file when selected and a passphrase is provided.</li>
-          <li>Fixed a palette crash: a NULL working_directory made the whole item search fail; all nullable columns are now handled. The README is available in Chinese (default) and English.</li>
-        </ul>
-      </details>
 
     </div>
 

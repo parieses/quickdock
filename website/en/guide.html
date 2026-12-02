@@ -81,6 +81,7 @@
         <a href="#s26">26 DeepSeek Harness</a>
         <a href="#s27">27 How an AI answer flows</a>
         <a href="#s28">28 Browser &amp; computer control</a>
+        <a href="#s29">29 Models, prompts &amp; context</a>
       </aside>
 
       <div class="doc-main">
@@ -260,6 +261,7 @@
           <p>Start under Settings → AI Assistant: pick a provider, fill in the base URL and key, pull the model list and choose one.</p>
           <ul>
             <li>Once the profile exists, the chat page, the SSH sidebar, the clipboard's Ask AI and the notes window all share it. You configure it once, not four times.</li>
+            <li>One endpoint can enable several models: the composer's model chip then expands as endpoint → model and you can switch at any time; with several checked, an unavailable main model falls back down the checked list.</li>
             <li>The chat page has multiple sessions, automatic titles and modes (chat, explain code, translate, summarize, tutorial), and your own system prompt can be layered on top.</li>
             <li>Formulas, diagrams and code blocks render. Diagrams, formulas and code blocks can be copied as images from the context menu, and <code>html</code> blocks open in a full-screen sandbox preview.</li>
             <li>Switch to another page and the answer keeps generating; come back and it's where you left it.</li>
@@ -476,6 +478,20 @@
             <li><b>Computer use</b>: <code>screen_capture</code> / <code>window_list</code> / <code>computer_click</code> / <code>computer_type</code> / <code>computer_key</code> / <code>computer_scroll</code>. Coordinates must come from the width and height of the latest screenshot.</li>
             <li><code>web_search</code> searches the web and <code>web_fetch</code> resumes long pages with <code>offset</code>; <code>html</code> / <code>svg</code> blocks offer inline rendering and a full-screen preview, in a sandbox without <code>allow-same-origin</code>.</li>
             <li>The delegation drawer has a board view with in-progress / done / failed-or-cancelled columns and a stop button per subtask. Browser and computer tools are available only to the main agent, not sub-agents.</li>
+          </ul>
+        </section>
+
+        <section class="doc-sec" id="s29">
+          <h2><span>29</span>Models, prompts &amp; context</h2>
+          <p>Everything here lives under Settings → AI Assistant and around the composer, and applies to every round after you set it.</p>
+          <ul>
+            <li><b>Several models per endpoint</b>: after pulling the model list, tick the ones you want — a single tick keeps the old behaviour. With several ticked, the composer chip expands as endpoint → model, and switching applies immediately; if the main model is temporarily unavailable, fallback walks the ticked list.</li>
+            <li><b>Enhance prompt</b>: the button next to the composer rewrites the current half-sentence or scattered notes into one complete task — goals, steps and expected output made explicit, your intent and details kept, and no requirements you didn't mention added. The result stays in the box so you can edit before sending.</li>
+            <li><b>Global instructions in three sections</b>: persona, standing rules and reply style each get their own budget, so a long persona only trims its own overflow instead of wiping out the sections after it.</li>
+            <li><b>Reply style</b>: professional, friendly, blunt, creative, efficient, snarky and Socratic presets, or write your own. Both paths store a single copy, so a chosen preset and edited text never drift apart.</li>
+            <li><b>Context made visible</b>: the context dialog breaks usage into system prompt, tools and sub-agents, messages, connectors and skills, so you can see what eats the budget. Each task can also pick its own context size — default follows the profile, and the next round's budget follows the new window immediately.</li>
+            <li><b>Artifact preview</b>: besides text, images and HTML, PDF, Word and Excel files render right in the side panel, and config files stay editable in place; formats without a browser-side renderer, such as PowerPoint, are handed to the system app.</li>
+            <li><b>Memory and work log</b>: every round is logged automatically, and the AI can append what the round did to the day's work log when wrapping up. Dated running notes move out of MEMORY.md and daily logs older than 30 days are archived into topic files under <code>memory/_distill</code>.</li>
           </ul>
         </section>
 
