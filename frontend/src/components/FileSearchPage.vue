@@ -652,11 +652,11 @@ function onKeydown(e: KeyboardEvent) {
                   <span class="fs-mock-file">main.go</span>
                 </div>
                 <div class="fs-mock-body">
-                  <div class="fs-mock-line" style="width: 78%"><span class="fs-mock-kw" /></div>
-                  <div class="fs-mock-line" style="width: 56%"><span class="fs-mock-str" /></div>
-                  <div class="fs-mock-line" style="width: 88%" />
-                  <div class="fs-mock-line" style="width: 64%" />
-                  <div class="fs-mock-line" style="width: 42%" />
+                  <div class="fs-mock-line is-w78"><span class="fs-mock-kw" /></div>
+                  <div class="fs-mock-line is-w56"><span class="fs-mock-str" /></div>
+                  <div class="fs-mock-line is-w88" />
+                  <div class="fs-mock-line is-w64" />
+                  <div class="fs-mock-line is-w42" />
                 </div>
                 <div class="fs-mock-foot">
                   <span class="fs-mock-thumb" />
@@ -866,9 +866,19 @@ function onKeydown(e: KeyboardEvent) {
      是为了让窄窗媒体查询能整条覆盖 flex 而不被内联样式压住。 */
   flex: 0 0 var(--fs-list-basis, 55%);
   min-width: 0;
+  /* column 让空态能 flex:1 撑满剩余高度，和右侧预览区 .fs-prev-empty 的
+     height:100% 对齐——否则左边空态贴顶、右边居中，两栏一高一低。
+     有结果时 qd-row 作为普通块级子项照常纵向堆叠。 */
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
   padding: var(--space-3) var(--space-4);
 }
+/* 左侧三个空态（检索中 / 未开始 / 无命中）的根都是 .qd-empty，
+   一起撑高，靠 .qd-empty 已有的 justify-content:center 落到垂直中央。 */
+.fs-list > .qd-empty { flex: 1 0 auto; }
+/* 非空态子项（快捷搜索 / 索引提示 / 结果行）同样不缩，避免长列表被压扁。 */
+.fs-list > * { flex-shrink: 0; }
 .fs-splitter {
   /* 纵向拖动条（范式同 GitPage 的横向 .splitter）：占 7px 但只有中间 1px 画线，
      命中区比可见线宽，不用精确瞄准。 */
@@ -994,6 +1004,12 @@ function onKeydown(e: KeyboardEvent) {
   background: var(--color-border-light);
   opacity: 0.5;
 }
+/* 五行的参差宽度做成类而不是内联 style（R7）：样式归样式，模板只描述结构。 */
+.fs-mock-line.is-w78 { width: 78%; }
+.fs-mock-line.is-w56 { width: 56%; }
+.fs-mock-line.is-w88 { width: 88%; }
+.fs-mock-line.is-w64 { width: 64%; }
+.fs-mock-line.is-w42 { width: 42%; }
 .fs-mock-kw,
 .fs-mock-str { display: block; height: 100%; border-radius: var(--radius-2xs); }
 .fs-mock-kw { width: 30%; background: var(--color-accent); opacity: 0.55; }

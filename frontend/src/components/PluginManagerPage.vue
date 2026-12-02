@@ -1297,6 +1297,8 @@ onUnmounted(() => {
   overflow: hidden;
   padding: var(--space-5) var(--page-gutter) var(--space-6);
 }
+/* flex column 化后列表行/分类头默认 flex-shrink:1，插件一多就被压扁。 */
+.plugin-local > * { flex-shrink: 0; }
 
 .plugin-page {
   flex: 1; display: flex; flex-direction: column;
@@ -1315,6 +1317,9 @@ onUnmounted(() => {
   align-items: center; justify-content: center;
   gap: 10px; color: var(--color-text-muted);
 }
+/* 空态撑满 .plugin-local 剩余高度并垂直居中。没有插件时分类栏
+   （v-if plugins.length>0）一并隐藏，空态是唯一主体，flex:1 不会推走任何东西。 */
+.plugin-local > .qd-empty { flex: 1 0 auto; }
 /* 静默刷新失败的内联条：不占满屏，也不遮挡下面的旧列表 */
 .plugin-reload-fail {
   display: flex; align-items: center; gap: var(--space-3);

@@ -797,9 +797,12 @@ html.qd-backdrop .app-content .qd-page-header {
    旧版这些层各自铺一份半透明 bg-*，和 .app-content 连乘后左栏只剩 25% 透过
    （浅色 7.8%），右侧却是 50%（浅色 28%）—— 截图里就是「左边像实色、右边透壁纸」。
    统一让开后左右共用 .app-content 那一层；这些层本身不是文字承载区，
-   里面的输入框 / 行 / 卡片由反转后的实色 bg-* 自己兜底。 */
+   里面的输入框 / 行 / 卡片由反转后的实色 bg-* 自己兜底。
+   Git 的工作区改动列（.git-wt）在 .git-body 下是 L4，和 .git-side 同型：
+   它自己铺的 bg-secondary 会切断窗口底，整列成一块死黑板。 */
 html.qd-backdrop .app-content .notes-tree,
 html.qd-backdrop .app-content .git-side,
+html.qd-backdrop .app-content .git-wt,
 html.qd-backdrop .app-content .env-cats,
 html.qd-backdrop .app-content .ai-sidebar,
 html.qd-backdrop .app-content .kb-side,
@@ -813,7 +816,9 @@ html.qd-backdrop .app-content .onboarding {
    这些层不是文字承载控件：行头、选中态、输入框、卡片都由自己的实色 bg-* 兜底，
    让开后统一透出 .app-content 那一层，全页只剩一层底，材质连贯。
    ⚠️ 不要顺手让开 .qd-page-header / .qd-panel-header（通栏结构条）和
-   .ne-editor / 各类 overlay（文字承载 / 需盖住底下的浮层），它们是刻意的实色。 */
+   .ne-editor / 各类 overlay（文字承载 / 需盖住底下的浮层），它们是刻意的实色。
+   Git 提交详情的文件列表列（.detail-files）与文件搜索的右侧预览列（.fs-preview）
+   同属这一类：L4 的实色底必须让开，否则半屏死黑。 */
 html.qd-backdrop .app-content .scene-rail,
 html.qd-backdrop .app-content .collection-list,
 html.qd-backdrop .app-content .item-list,
@@ -823,7 +828,17 @@ html.qd-backdrop .app-content .ne-preview,
 html.qd-backdrop .app-content .nh-preview,
 html.qd-backdrop .app-content .kb-preview,
 html.qd-backdrop .app-content .nd-list,
-html.qd-backdrop .app-content .nd-jobs {
+html.qd-backdrop .app-content .nd-jobs,
+html.qd-backdrop .app-content .detail-files,
+html.qd-backdrop .app-content .fs-preview {
+  background: transparent;
+}
+
+/* 下载器空态排版已换成全局 .qd-empty 裸风格，不再铺 .qd-card 实色底；
+   但投放区 .is-drop 自己还有一层 bg-secondary，材质档下仍是一条通栏
+   色块。继续让开，只留虚线边框；拖拽命中态 .is-over 的 accent 底要
+   提示「松手就添加」，故排除。 */
+html.qd-backdrop .app-content .dl-empty:not(.is-over) {
   background: transparent;
 }
 

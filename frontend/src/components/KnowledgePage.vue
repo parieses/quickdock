@@ -2013,9 +2013,19 @@ onScopeDispose(() => {
 .kb-scroll {
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
   padding: var(--space-4) var(--space-6) var(--space-6);
 }
+/* 检索/问答/预览三个滚动区的整块空态撑满剩余高度并垂直居中。
+   .kb-ask-list 已自带 flex column；这里给它的直接空态也一视同仁。
+   basis:auto + shrink:0：内容比窗口高时不压扁，交给滚动区自己滚。 */
+.kb-scroll > .kb-empty,
+.kb-scroll > .kb-pane-inner { flex: 1 0 auto; }
+.kb-scroll > .kb-pane-inner > .kb-empty { flex: 1 0 auto; }
+/* 其余直接子项（消息行 / 输入盒 / 引用区）不缩，长对话才不会被 flex 压扁。 */
+.kb-scroll > * { flex-shrink: 0; }
 
 /* ---- 检索 ----
    盒子皮肤交给 QdSearchBox（无边框 / 28px / bg-tertiary），这里只留外层留白。 */
@@ -2689,6 +2699,7 @@ onScopeDispose(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: var(--space-3);
   padding: var(--space-10) var(--space-6);
   color: var(--color-text-muted);

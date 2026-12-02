@@ -168,6 +168,9 @@
 
 /* ---- 行：三栏统一「图标 + 两行文字 + 行尾操作」 ---- */
 .qd-row {
+  /* 书签/监控/定时/文件搜索/插件等列表已改成 flex column 容器，行是 flex 子项；
+     默认 flex-shrink:1 会在内容超高时把每行按比例压扁（字被裁半行）。复位不缩。 */
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: var(--space-4);
@@ -335,8 +338,11 @@
    整页档（默认）与栏内档（side）只有尺寸差，结构完全一致。
    side 用于双栏页左右两栏的局部空位：栏里只有 200 来像素宽，44px 图标
    + 16px 标题会把侧栏塞满、看起来像报错。 */
-/* 整页空态：内容区越大，上下留白越要撑开，否则空态浮在顶部像没加载完 */
-.qd-empty--tall { padding: 72px var(--space-4); }
+/* 整页空态：在 flex column 的内容区里撑满剩余高度，靠 .qd-empty 已有的
+   justify-content:center 落到垂直中央。basis:auto + shrink:0 保证内容比
+   窗口高时不被压扁（父容器 overflow-y:auto 自己滚），也不会被兄弟节点的
+   flex-shrink 规则误伤。basis 不写 0：内容多时宁可撑开滚动，也不裁字。 */
+.qd-empty--tall { flex: 1 0 auto; padding: 72px var(--space-4); }
 .qd-empty--side { padding: 24px var(--space-4); }
 .qd-empty--side .qd-empty-icon {
   width: 32px;
