@@ -2569,7 +2569,7 @@ onUnmounted(() => {
   background: var(--color-accent-bg); color: var(--color-accent-ink);
   cursor: pointer; transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-fast), box-shadow var(--transition-fast);
 }
-.tag-chip:hover { filter: brightness(1.15); }
+.tag-chip:hover { background: var(--color-accent-border-strong); }
 .rec-pill { color: var(--color-text-secondary); }
 .todo-actions { display: flex; gap: var(--space-1); opacity: 0; transition: opacity var(--transition-fast); }
 .todo-item:hover .todo-actions { opacity: 1; }

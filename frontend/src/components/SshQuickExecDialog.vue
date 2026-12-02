@@ -722,14 +722,15 @@ onBeforeUnmount(() => {
   border: 1px solid var(--color-accent);
   border-radius: var(--radius-xs);
   cursor: pointer;
-  transition: filter var(--transition-fast);
+  transition: background var(--transition-fast), border-color var(--transition-fast);
 }
-.qex-run:hover:not(:disabled) { filter: brightness(1.06); }
+.qex-run:hover:not(:disabled) { background: var(--color-accent-hover); border-color: var(--color-accent-hover); }
 .qex-run.danger {
   color: var(--color-danger-text);
   background: var(--color-danger-bg);
   border-color: var(--color-danger-border);
 }
+.qex-run.danger:hover:not(:disabled) { background: var(--color-danger-hover); border-color: var(--color-danger-hover); }
 .qex-run:disabled { cursor: default; background: var(--color-bg-tertiary); color: var(--color-text-disabled); border-color: var(--color-border); }
 
 .qex-spin { animation: qex-spin 900ms linear infinite; }

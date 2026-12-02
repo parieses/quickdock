@@ -1406,7 +1406,8 @@ onBeforeUnmount(() => {
 }
 
 .batch-run:hover:not(:disabled) {
-  filter: brightness(1.06);
+  background: var(--color-accent-hover);
+  border-color: var(--color-accent-hover);
 }
 
 .batch-run.danger {
@@ -1414,6 +1415,7 @@ onBeforeUnmount(() => {
   background: var(--color-danger-bg);
   border-color: var(--color-danger-border);
 }
+.batch-run.danger:hover:not(:disabled) { background: var(--color-danger-hover); border-color: var(--color-danger-hover); }
 
 .batch-run:disabled {
   cursor: default;

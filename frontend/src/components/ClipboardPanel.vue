@@ -2372,7 +2372,7 @@ onUnmounted(() => {
 .save-btn {
   background: var(--color-accent); color: var(--color-accent-text); border-color: var(--color-accent);
 }
-.save-btn:hover { filter: brightness(1.1); }
+.save-btn:hover { background: var(--color-accent-hover); border-color: var(--color-accent-hover); }
 
 /* 备注行 */
 .item-note {
