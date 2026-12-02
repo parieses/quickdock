@@ -143,15 +143,15 @@ func TestUserAgentInjected(t *testing.T) {
 
 	client := &http.Client{Transport: &userAgentTransport{
 		base: http.DefaultTransport,
-		ua:   func() string { return "QuickDock/9.9.9" },
+		ua:   func() string { return "quickdock/9.9.9" },
 	}}
 	resp, err := client.Get(srv.URL)
 	if err != nil {
 		t.Fatalf("请求失败: %v", err)
 	}
 	_ = resp.Body.Close()
-	if gotUA != "QuickDock/9.9.9" {
-		t.Errorf("User-Agent = %q，期望 %q", gotUA, "QuickDock/9.9.9")
+	if gotUA != "quickdock/9.9.9" {
+		t.Errorf("User-Agent = %q，期望 %q", gotUA, "quickdock/9.9.9")
 	}
 }
 
@@ -166,7 +166,7 @@ func TestUserAgentRespectsExplicit(t *testing.T) {
 
 	client := &http.Client{Transport: &userAgentTransport{
 		base: http.DefaultTransport,
-		ua:   func() string { return "QuickDock/9.9.9" },
+		ua:   func() string { return "quickdock/9.9.9" },
 	}}
 	req, err := http.NewRequest(http.MethodGet, srv.URL, nil)
 	if err != nil {
@@ -183,12 +183,10 @@ func TestUserAgentRespectsExplicit(t *testing.T) {
 	}
 }
 
-// 版本号为空时（单测 / 早期初始化）仍要产出一个可用的 UA，不能变成 "QuickDock/"。
-func TestUserAgentFallbackVersion(t *testing.T) {
-	if got := aiUserAgentFor(nil); got != "QuickDock/0.0.0" {
-		t.Errorf("nil App 时 UA = %q，期望 QuickDock/0.0.0", got)
-	}
-	if got := aiUserAgentFor(&services.AppService{AppVersion: "1.2.3"}); got != "QuickDock/1.2.3" {
-		t.Errorf("带版本时 UA = %q，期望 QuickDock/1.2.3", got)
+// UA 固定为纯 quickdock：不带版本、不带 OS/架构，避免网关按 product token
+// 归 agent 时因大小写或版本差异裂成多条。
+func TestUserAgentFixed(t *testing.T) {
+	if got := aiUserAgentFor(); got != "quickdock" {
+		t.Errorf("UA = %q，期望 quickdock", got)
 	}
 }

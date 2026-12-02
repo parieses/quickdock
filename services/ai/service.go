@@ -94,9 +94,7 @@ func NewAIService(app *services.AppService) *AIService {
 					TLSHandshakeTimeout:   10 * time.Second,
 					ResponseHeaderTimeout: 60 * time.Second,
 				},
-				// 版本号在 main 里是稍后才写进 AppService 的（-ldflags 注入），
-				// 所以这里传闭包：每次请求现取，构造时取只会拿到空串。
-				ua: func() string { return aiUserAgentFor(app) },
+				ua: aiUserAgentFor,
 			},
 		},
 	}
@@ -181,27 +179,21 @@ func recoverPanic(context string) {
 	logger.RecoverPanic(context)
 }
 
-// aiUserAgentFor 生成发给模型服务商的 User-Agent。
+// aiUserAgentFor 返回发给模型服务商的 User-Agent：固定全小写 quickdock，不带版本。
 //
 // 为什么必须自己设：Go 的 net/http 默认发 "Go-http-client/1.1"。多数网关会把它
 // 归成「脚本流量」——日志里分不清是谁在调，部分厂商还会按客户端维度做限流与
 // 风控，症状是「同样的请求，浏览器/curl 能过，我们这边偶发 403/429」。
 //
-// 格式只保留产品名与版本：这是各家网关最容易接受、也最便于排查的形状。
-// 不带 OS/架构——同一份代码在两台机器上不该产生两种 UA。
-func aiUserAgentFor(app *services.AppService) string {
-	v := ""
-	if app != nil {
-		v = app.AppVersion
-	}
-	if v == "" {
-		// 单测、早期初始化路径都会走到这里（版本号由 main 的 ldflags 注入）。
-		v = "0.0.0"
-	}
-	return "QuickDock/" + v
+// 为什么不带版本：网关按 UA 的 product token 归 agent，大小写敏感。之前同时存在
+// 小写的 "quickdock/3"（写死）与大写的 "QuickDock/<打包版本>"（ldflags 注入），
+// 看板上裂成两条 agent，统计被拆成两份。统一成固定串后连版本漂移也没有了——
+// agent 身份由 X-Agent-Name 表达，排查具体版本看打包产物即可。
+func aiUserAgentFor() string {
+	return "quickdock"
 }
 
-// userAgentTransport 给「调用方没自己设 UA」的请求补上 QuickDock UA。
+// userAgentTransport 给「调用方没自己设 UA」的请求补上 quickdock UA。
 //
 // 放在 Transport 而不是逐个请求点设置：AI 侧有四处发请求（流式对话、
 // 通道握手、连通性测试、模型列表），任何一处漏设都会退回 Go 默认 UA，

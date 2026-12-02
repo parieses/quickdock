@@ -35,10 +35,14 @@ type sessionInfo struct {
 	// 看板上才能显示「项目名 + 目录」而不是一串裸 session id。
 	// 空 = 未绑定，请求里就不带该 header。
 	Cwd string
+	// Task 一次性任务的来源名（如「提示词优化」），只用于网关按来源区分请求。
+	// 不建会话、不写历史：没有 convId 的请求也能在网关上看出是谁发的。
+	// 空 = 普通请求，不带该 header。
+	Task string
 }
 
-// usable 两样都空时说明调用方没提供（测试连接等），请求里就不带。
-func (s sessionInfo) usable() bool { return s.Name != "" || s.ID != "" }
+// usable 三样都空时说明调用方没提供（测试连接等），请求里就不带。
+func (s sessionInfo) usable() bool { return s.Name != "" || s.ID != "" || s.Task != "" }
 
 type sessionInfoKey struct{}
 
@@ -66,7 +70,11 @@ func sessionInfoOf(ctx context.Context) sessionInfo {
 // 的黑户。身份 header 必须两条路径一字不差，所以收口到一个函数。
 //
 // header 取值参考主流 coding agent 的网关惯例（Claude Code / Codex CLI / OpenCode）：
-//   - User-Agent + X-Agent-Name：agent 身份，网关据此识别来源、套用对应的文件解析规则
+//   - X-Agent-Name：agent 身份，网关据此识别来源、套用对应的文件解析规则。
+//     User-Agent 不在这里设：全项目由 userAgentTransport 统一补小写 quickdock/<版本>，
+//     避免两处各写一份、大小写或版本不一致时在网关看板上裂成两条 agent。
+//   - X-Agent-Task：一次性任务的来源名（「提示词优化」这类），让没有会话的请求
+//     也能在网关看板上与 SSH / 剪贴板 / 插件等来源区分开。不建会话、不写历史。
 //   - X-Agent-Session-Id：会话归属，与会话详情里的 id 一致
 //   - X-Magpie-Session / X-Session-Id：magpie 按它归组（兼容旧名）
 //   - X-Workspace-ID：工作目录，网关靠它把会话归属到项目、显示「项目名 + 目录」
@@ -76,8 +84,12 @@ func applyGatewayIdentity(req *http.Request, si sessionInfo) {
 	if req == nil {
 		return
 	}
-	req.Header.Set("User-Agent", gatewayUserAgent)
 	req.Header.Set("X-Agent-Name", gatewayAgentName)
+	// 任务名与会话 id 无关：提示词优化这类一次性请求没有 convId，
+	// 但照样要在网关上标出来源，不能因为「没会话」就变成匿名流量。
+	if task := strings.TrimSpace(si.Task); task != "" {
+		req.Header.Set("X-Agent-Task", task)
+	}
 	if si.ID == "" {
 		return
 	}
@@ -89,10 +101,7 @@ func applyGatewayIdentity(req *http.Request, si sessionInfo) {
 	}
 }
 
-const (
-	gatewayUserAgent = "quickdock/3"
-	gatewayAgentName = "quickdock"
-)
+const gatewayAgentName = "quickdock"
 
 // sessionNames 会话 id → 可读名（进程内缓存）。
 //

@@ -81,6 +81,12 @@ type AIAskRequest struct {
 	// 不把用量挂上去的话，那条任务的花费永远是 0，统计面板按会话看就是错的。
 	// 空串 = 确实没有归属（笔记 / 剪贴板 / 插件），只进全量明细。
 	ConvID string `json:"convId"`
+	// Task 可选的任务来源名，仅用于网关按来源区分请求（如「提示词优化」）。
+	//
+	// 与 ConvID 的区别：ConvID 是会话归属（会记用量、会出现在会话详情），
+	// Task 只是一个 header 标签，不建会话、不写历史、不记到任何会话下。
+	// 增强提示词这类一次性调用没有 convId，但网关看板仍要能看出来源。
+	Task string `json:"task"`
 }
 
 // AIAskResult 一次性问答的返回。
@@ -171,7 +177,13 @@ func (a *AIService) prepareAsk(req AIAskRequest) (*askPrepared, *services.ApiRes
 		}
 		timeout = time.Duration(req.TimeoutSec) * time.Second
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	// 任务来源名挂到 ctx，由 applyGatewayIdentity 转成 X-Agent-Task。
+	// 必须在 WithTimeout 之前挂：cancel 要与最终 ctx 配对，不能挂完再换一层。
+	baseCtx := context.Background()
+	if task := strings.TrimSpace(req.Task); task != "" {
+		baseCtx = withSessionInfo(baseCtx, sessionInfo{Task: task})
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, timeout)
 
 	maxTok := cfg.MaxTokens
 	if maxTok <= 0 {

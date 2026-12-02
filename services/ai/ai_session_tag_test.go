@@ -74,10 +74,11 @@ func TestApplyGatewayIdentity(t *testing.T) {
 		Name: "缓存命中原因为何",
 		ID:   "2923d858-5f52-4e31-a06c-27e14046b081",
 		Cwd:  `D:\project\quickdock-v3`,
+		Task: "prompt-enhance",
 	})
 	want := map[string]string{
-		"User-Agent":         gatewayUserAgent,
 		"X-Agent-Name":       gatewayAgentName,
+		"X-Agent-Task":       "prompt-enhance",
 		"X-Agent-Session-Id": "2923d858-5f52-4e31-a06c-27e14046b081",
 		"X-Magpie-Session":   "2923d858-5f52-4e31-a06c-27e14046b081",
 		"X-Session-Id":       "2923d858-5f52-4e31-a06c-27e14046b081",
@@ -87,6 +88,10 @@ func TestApplyGatewayIdentity(t *testing.T) {
 		if got := req.Header.Get(k); got != v {
 			t.Errorf("header %s = %q, want %q", k, got, v)
 		}
+	}
+	// UA 由 transport 统一补，这里不能抢先写死第二份（否则两处值会漂移）。
+	if got := req.Header.Get("User-Agent"); got != "" {
+		t.Errorf("applyGatewayIdentity 不该设 User-Agent，got %q", got)
 	}
 	// 可读名不能出现在任何 header 值里：网关列表标题由它自己从记录推。
 	for k, v := range req.Header {
@@ -98,17 +103,29 @@ func TestApplyGatewayIdentity(t *testing.T) {
 
 // 没绑目录时不带 X-Workspace-ID；没有会话 id 时也不带任何 id header，
 // 但 agent 身份头照发——测试连接这类无会话请求也要能识别来源。
+// 任务名与会话无关：提示词优化没有 convId，也要靠 X-Agent-Task 标出来源。
 func TestApplyGatewayIdentityNoSession(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat", strings.NewReader("{}"))
-	applyGatewayIdentity(req, sessionInfo{})
-	if got := req.Header.Get("User-Agent"); got != gatewayUserAgent {
-		t.Errorf("User-Agent = %q, want %q", got, gatewayUserAgent)
+	applyGatewayIdentity(req, sessionInfo{Task: "  prompt-enhance  "})
+	if got := req.Header.Get("X-Agent-Task"); got != "prompt-enhance" {
+		t.Errorf("X-Agent-Task = %q，期望去空白后的 prompt-enhance", got)
 	}
 	if got := req.Header.Get("X-Workspace-ID"); got != "" {
 		t.Errorf("没绑目录不该带 X-Workspace-ID, got %q", got)
 	}
 	if got := req.Header.Get("X-Session-Id"); got != "" {
 		t.Errorf("没会话 id 不该带 X-Session-Id, got %q", got)
+	}
+}
+
+// 网关按 UA 的 product token 归 agent，大小写敏感。全项目只允许一个 UA 来源
+// （userAgentTransport → aiUserAgentFor），否则看板上会裂成 quickdock / QuickDock 两条。
+func TestGatewayIdentityProductTokenConsistent(t *testing.T) {
+	if gatewayAgentName != "quickdock" {
+		t.Errorf("X-Agent-Name = %q，期望全小写 quickdock", gatewayAgentName)
+	}
+	if got := aiUserAgentFor(); got != "quickdock" {
+		t.Errorf("aiUserAgentFor = %q，期望纯 quickdock（不带版本）", got)
 	}
 }
 

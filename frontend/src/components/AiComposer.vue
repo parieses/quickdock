@@ -150,6 +150,8 @@ async function enhancePrompt() {
       maxTokens: 0,
       disableThinking: true,
       convId: '',
+      // 一次性调用没有会话 id，给网关一个可辨认的来源标签（header 值只能用 ASCII）。
+      task: 'prompt-enhance',
     }))
     const out = (r?.text ?? '').trim()
     // 空结果不动原输入：用户点了个寂寞总比被清空了强。
