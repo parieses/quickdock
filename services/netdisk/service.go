@@ -68,11 +68,26 @@ func NewNetdiskService(app *services.AppService) *NetdiskService {
 	return &NetdiskService{App: app, transferCtx: ctx, transferCancel: cancel}
 }
 
-// Close 取消所有在途网盘传输。由宿主退出流程调用（接线点在 App 关闭处）。
+// Close 取消所有在途网盘传输。宿主退出流程调用（接线点在 App 关闭处）；
+// 前端「取消全部传输」也复用这个已生成的 binding——不必为运行时取消单独造一个方法。
+// 取消后重建 ctx：退出时无害，运行时则保证下一次上传/下载还能正常开跑。
 func (s *NetdiskService) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.transferCancel != nil {
 		s.transferCancel()
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.transferCtx = ctx
+	s.transferCancel = cancel
+}
+
+// transferContext 取当前传输父 ctx 的快照。Close 会在运行时重建它，
+// 所有读点必须走这里持锁读，否则与 Close 的写构成数据竞争。
+func (s *NetdiskService) transferContext() context.Context {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.transferCtx
 }
 
 // GatewayInfo 网关连接概览，前端据此决定是「引导安装」还是「直接列目录」。
@@ -393,7 +408,7 @@ func (s *NetdiskService) runDownload(c *netdisk.Client, remotePath, destPath str
 		}
 	}
 
-	ctx := s.transferCtx
+	ctx := s.transferContext()
 	if ctx == nil {
 		ctx = context.Background() // 兼容直接构造结构体的调用方
 	}
@@ -794,7 +809,7 @@ func (s *NetdiskService) runUploads(c *netdisk.Client, locals []string, remoteDi
 		s.App.App().Event.Emit("quickdock:netdisk:upload", p)
 	}
 	count := len(locals)
-	ctx := s.transferCtx
+	ctx := s.transferContext()
 	if ctx == nil {
 		ctx = context.Background()
 	}
