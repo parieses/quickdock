@@ -21,7 +21,15 @@ export async function renderPdfInto(el: HTMLElement, dataUrl: string): Promise<v
   // worker 必须显式指定：不指定时 pdf.js 会尝试从 CDN 拉，离线环境直接挂。
   const workerUrl = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
-  const doc = await pdfjs.getDocument({ data: await dataUrlToBytes(dataUrl) }).promise
+  const doc = await pdfjs.getDocument({
+    data: await dataUrlToBytes(dataUrl),
+    // 这三份资源同样必须走本地：不配时 pdf.js 会去 CDN 找，离线桌面端表现为
+    // CJK 字形缺失（cmaps/standard_fonts）或 JPEG2000/JBIG2 图像解码失败（wasm）。
+    cMapUrl: '/pdfjs/cmaps/',
+    cMapPacked: true,
+    standardFontDataUrl: '/pdfjs/standard_fonts/',
+    wasmUrl: '/pdfjs/wasm/',
+  }).promise
   el.replaceChildren()
   for (let i = 1; i <= doc.numPages; i++) {
     const page = await doc.getPage(i)

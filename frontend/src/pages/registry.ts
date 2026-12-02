@@ -156,8 +156,9 @@ export interface NavEntry {
   dot?: NavDotKind
 }
 
-// 顺序即侧边栏导航顺序（dashboard → workspace → notes → todo → schedule → monitor →
-// clipboard → filesearch → environments → ssh → ai → dsh → plugins）。dashboard 放第一位：
+// 顺序即侧边栏导航顺序（dashboard → workspace → notes → todo → schedule → script →
+// monitor → clipboard → filesearch → knowledge → bookmarks → environments → download →
+// netdisk → git → credentials → ssh → ai → dsh → plugins）。dashboard 放第一位：
 // 它是「今天要处理什么」的入口，而工作空间回答的是「打开哪个项目」，先看全局再看具体。
 export const navEntries: NavEntry[] = [
   // 总览：待办/服务健康/常驻环境/端口占用四块聚合。进 KeepAlive 白名单：
