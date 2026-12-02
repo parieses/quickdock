@@ -1781,7 +1781,7 @@ func (m *DSHProcessManager) waitTokenURL(timeout time.Duration) string {
 // 生命周期——关窗后 dsh 继续后台运行，下次点击秒开。真正的停止只发生在手动停止或
 // QuickDock 退出（ServiceShutdown）。
 func (m *DSHProcessManager) createDSHWindow(url string) string {
-	win := m.app.Window.NewWithOptions(application.WebviewWindowOptions{
+	opts := application.WebviewWindowOptions{
 		Title:            "快启坞 - DeepSeek Harness",
 		Width:            1200,
 		Height:           800,
@@ -1794,7 +1794,13 @@ func (m *DSHProcessManager) createDSHWindow(url string) string {
 		// DSH 窗口加载的是外部前端页，不走 index.html，页面侧注入覆盖不到，
 		// 只能靠这个框架级开关关掉 WebView2 原生右键菜单（正式包生效）。
 		DefaultContextMenuDisabled: true,
-	})
+	}
+	// 跟随全局「窗口材质」：主窗口 / SSH 窗口都走 ApplyWindowBackdrop，
+	// 这里不能例外——否则设置里选了 Mica/Acrylic，Harness 独立窗口还是实色原生标题栏。
+	// 档位是启动时固定的，改设置后需重启应用才生效（与设置页提示一致）。
+	// BackgroundColour 保留作为材质关 / 系统不支持时的兜底实色。
+	platform.ApplyWindowBackdrop(&opts)
+	win := m.app.Window.NewWithOptions(opts)
 	logger.I("[窗口] 已创建 name=%s source=dsh", "快启坞 - DeepSeek Harness")
 	// 关闭窗口（Wails 内部 handler 负责真正销毁）时只清窗口引用，不停 dsh 服务：
 	// dsh web 进程独立于窗口运行（自动启动/设置里手动启停负责生命周期）。
