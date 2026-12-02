@@ -9,13 +9,9 @@
          背景被强制设成 (0,0,0,0)），那一帧就是透明窗口 + 材质，看起来像「白闪」。
          内联样式让第一帧就是主题色，Vue 挂载后由 plugin-entry.ts 的 .qd-backdrop
          把根背景转透明，材质才透出来。取值必须与 style.css 的 --color-bg-primary
-         一致（#0c0e13 / #f6f7f9），否则首帧与页面底色会有色差。 -->
-    <style>
-      html, body { margin: 0; height: 100%; background-color: #0c0e13; }
-      @media (prefers-color-scheme: light) {
-        html, body { background-color: #f6f7f9; }
-      }
-    </style>
+         一致（#0c0e13 / #f6f7f9），否则首帧与页面底色会有色差。
+         插件独立窗口没有启动遮罩，主题跳变比主窗口更明显，所以首帧就读 localStorage
+         镜像（App.vue / plugin-entry.ts 都会写），后端值随后异步纠正。 -->
     <script>
       // 同 index.html：关掉 WebView2 原生右键菜单（返回 / 刷新 / 另存为 / 打印）。
       // 插件独立窗口走 plugin.html 这个入口，不加载主 SPA，所以必须自己装一次；
@@ -26,13 +22,20 @@
                   t.tagName === 'SELECT' || t.isContentEditable)) return
         e.preventDefault()
       }, true)
-      // 同 index.html：保存的主题要等 GetValue('theme') 异步返回才定稿，
-      // 先按系统偏好同步落一个 data-theme，避免浅色系统看到「浅 → 深 → 浅」。
+      // 脚本放在 <style> 之前：让 CSS 一应用时 data-theme 就已经是用户选定的主题。
       try {
-        document.documentElement.setAttribute('data-theme',
-          window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+        var savedTheme = ''
+        try { savedTheme = localStorage.getItem('qd.theme') || '' } catch (e) {}
+        if (savedTheme !== 'dark' && savedTheme !== 'light' && savedTheme !== 'system') savedTheme = 'system'
+        var isDark = savedTheme === 'dark' ||
+          (savedTheme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+        document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light')
       } catch (e) {}
     </script>
+    <style>
+      html, body { margin: 0; height: 100%; background-color: #0c0e13; }
+      html[data-theme="light"], html[data-theme="light"] body { background-color: #f6f7f9; }
+    </style>
   </head>
   <body>
     <div id="app"></div>

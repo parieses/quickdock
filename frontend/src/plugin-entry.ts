@@ -51,12 +51,22 @@ function applyThemeName(theme: 'dark' | 'light' | 'system') {
   try { ApplyTheme(isDark) } catch (e) { logErr('plugin-entry', e) }
 }
 
-// 启动即对齐：先按系统偏好落一版（避免默认浅色闪一下），再读持久化偏好纠正。
-applyThemeName('system')
+// 启动即对齐：先读 localStorage 镜像同步落一版（plugin.html 的首帧脚本已用它定过
+// 底色，这里把 data-theme 与原生标题栏一起对齐），再读后端权威值纠正并回写镜像。
+// 镜像缺失时按 system 兜底。
+function applyStoredTheme() {
+  let saved = ''
+  try { saved = localStorage.getItem('qd.theme') || '' } catch (e) {}
+  applyThemeName(saved === 'dark' || saved === 'light' || saved === 'system' ? saved : 'system')
+}
+applyStoredTheme()
 GetValue('theme')
   .then((r) => {
     const saved = unwrap<string>(r)
-    if (saved === 'dark' || saved === 'light' || saved === 'system') applyThemeName(saved)
+    if (saved === 'dark' || saved === 'light' || saved === 'system') {
+      applyThemeName(saved)
+      try { localStorage.setItem('qd.theme', saved) } catch (e) {}
+    }
   })
   .catch(() => {})
 

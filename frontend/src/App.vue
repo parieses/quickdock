@@ -307,6 +307,9 @@ async function setTheme(theme: Theme) {
   currentTheme.value = theme
   applyTheme(theme)
   try { await SetValue('theme', theme) } catch (e) { logErr('App', e) }
+  // 首帧镜像：index.html / plugin.html 的内联脚本在 GetValue 返回前就要用它定色。
+  // 后端仍是权威值，这份只解决「手动选了与系统相反主题，每次启动跳一帧」。
+  try { localStorage.setItem('qd.theme', theme) } catch (e) { logErr('App', e) }
   // 广播到所有 WebView 窗口（主窗口 + 各浮窗），让它们各自的 document 同步切换主题
   try { Events.Emit('quickdock:theme-changed', theme) } catch (e) { logErr('App', e) }
 }
@@ -337,6 +340,9 @@ onMounted(async () => {
     const saved = unwrap<string>(await GetValue('theme'))
     if (saved === 'dark' || saved === 'light' || saved === 'system') {
       currentTheme.value = saved as Theme
+      // 后端是权威值：用它纠正本地镜像，下次启动首帧就不会再用旧主题
+      // （跨设备首次启动、后端被重置等场景）。后端无值时不覆盖，保留首帧已用的镜像。
+      try { localStorage.setItem('qd.theme', saved) } catch (e) { logErr('App', e) }
     }
   } catch (e) { logErr('App', e) }
   applyTheme(currentTheme.value)

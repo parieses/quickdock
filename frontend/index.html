@@ -9,14 +9,9 @@
          (0,0,0,0)，那一帧就变成透明窗口 + Acrylic —— 也就是浮窗「先闪一下空白」。
          内联样式让第一帧就是主题色，不依赖任何 JS/CSS 加载；Vue 挂载后由
          style.css 接管（.qd-backdrop 下再转透明把材质放出来）。
-         主题存在后端需异步读取，这里只能按系统偏好兜底；手动选浅色但系统是深色
-         的用户会先看到一瞬深底再切浅，仍远好过透明/白闪。 -->
-    <style>
-      html, body { margin: 0; height: 100%; background-color: #0c0e13; }
-      @media (prefers-color-scheme: light) {
-        html, body { background-color: #f6f7f9; }
-      }
-    </style>
+         真实主题存在后端，要等 onMounted → GetValue('theme') 才定稿；这里先同步读
+         localStorage 镜像（App.vue 的 setTheme 与后端读取都会写它），手动选了与系统
+         相反主题的用户第一帧也不会跳。镜像缺失时才按系统偏好兜底。 -->
     <script>
       // 主窗口刻意不拦 contextmenu。
       // 之前为关掉「独立窗口」的 WebView2 原生菜单，在所有入口页统一装了捕获监听，
@@ -25,14 +20,22 @@
       // 那正是留给开发调试的通道，不该由页面脚本抹掉。
       // 正式包由 main.go 的 DefaultContextMenuDisabled 在窗口级关掉原生菜单；
       // 插件 / DSH 等独立窗口仍由 plugin.html 与插件桥脚本兜底（刷新会丢编辑状态）。
-      // 保存的主题要等 GetValue('theme') 异步返回才由 App.vue 定稿。先按系统偏好
-      // 同步落一个 data-theme，否则 style.css 一到就先套 :root 的深色变量，
-      // 浅色系统用户会看到「浅 → 深 → 浅」两次跳变。
+      // 脚本放在 <style> 之前：让 CSS 一应用时 data-theme 就已经是用户选定的主题。
       try {
-        document.documentElement.setAttribute('data-theme',
-          window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+        var savedTheme = ''
+        try { savedTheme = localStorage.getItem('qd.theme') || '' } catch (e) {}
+        if (savedTheme !== 'dark' && savedTheme !== 'light' && savedTheme !== 'system') savedTheme = 'system'
+        var isDark = savedTheme === 'dark' ||
+          (savedTheme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+        document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light')
       } catch (e) {}
     </script>
+    <style>
+      html, body { margin: 0; height: 100%; background-color: #0c0e13; }
+      /* 底色必须跟 data-theme 走，不能只靠 prefers-color-scheme：用户手动选的主题
+         可能与系统相反，而 localStorage 镜像在上面的脚本里已同步解析成 data-theme。 */
+      html[data-theme="light"], html[data-theme="light"] body { background-color: #f6f7f9; }
+    </style>
   </head>
   <body>
     <div id="app"></div>
@@ -70,12 +73,12 @@
         animation: qd-boot-spin 720ms linear infinite;
       }
       @keyframes qd-boot-spin { to { transform: rotate(360deg); } }
-      @media (prefers-color-scheme: light) {
-        #qd-boot-mask { background: #f6f7f9; }
-        .qd-boot-spinner {
-          border-color: rgba(26, 31, 39, 0.14);
-          border-top-color: #5b8cff;
-        }
+      /* 同首屏底色：遮罩颜色也跟 data-theme 走，否则手动选浅色的用户在深色系统上
+         会先看到深色遮罩再跳浅，遮罩本来是「防闪」的，反而成了闪源。 */
+      html[data-theme="light"] #qd-boot-mask { background: #f6f7f9; }
+      html[data-theme="light"] .qd-boot-spinner {
+        border-color: rgba(26, 31, 39, 0.14);
+        border-top-color: #5b8cff;
       }
     </style>
     <script>
