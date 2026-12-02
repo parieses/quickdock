@@ -4079,10 +4079,14 @@ const dialogCtx = reactive({
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
-.spin { animation: git-spin 900ms linear infinite; }
-/* 转圈态挂在容器上，内部图标自动跟着转（换图标不用改 class）；用 :deep 是因为
-   图标是子组件根节点，普通后代选择器在部分打包路径下拿不到它的作用域属性。 */
-.is-spinning :deep(svg) { animation: git-spin 900ms linear infinite; }
+/* SVG 在 WebView2 下 transform-origin 不总是 50% 50%（规范里非根 svg 默认 0 0），
+   缺省会绕 viewBox 左上角转，图标看着「不居中、来回跳」。center 落到 viewBox 中心。 */
+.spin { transform-origin: center; animation: git-spin 900ms linear infinite; }
+/* 转圈只作用于容器的直接 svg 子元素。必须是「直接」：Pull 按钮里还有 badge
+   （按钮 > span.btn-badge > svg），用后代选择器会把 badge 里的 9px 下箭头也转起来——
+   箭头不是中心对称图形，在小徽章里 360° 转看着就是「来回跳、不居中」。
+   用 :deep 是因为图标是子组件根节点，普通选择器拿不到它的作用域属性。 */
+.is-spinning > :deep(svg) { transform-origin: center; animation: git-spin 900ms linear infinite; }
 @keyframes git-spin { to { transform: rotate(360deg); } }
 
 /* ---- 右键菜单 & 弹窗 ---- */

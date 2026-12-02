@@ -624,8 +624,11 @@
 .ai-tool-btn:disabled:hover { color: var(--color-text-muted); border-color: var(--color-border); }
 
 /* 增强提示词按钮的转圈态：跑一次增强是一发真实模型调用（几秒），
-   用 spinner 占住图标位，避免按钮内容跳动。 */
-.ai-enhance-spin { animation: qd-spin 0.9s linear infinite; }
+   用 spinner 占住图标位，避免按钮内容跳动。
+   显式 transform-origin：SVG（含内联在 HTML 里的根 svg）在 WebView2 下
+   transform-origin 不总是 50% 50%，缺省时绕 viewBox 左上角转，图标看着
+   「不居中、来回跳」。center 让旋转原点落在 viewBox 中心。 */
+.ai-enhance-spin { transform-origin: center; animation: qd-spin 0.9s linear infinite; }
 
 /* 转圈是「还在跑」的功能性信号，不是装饰：Windows 关掉「动画效果」后
    WebView2 上报 prefers-reduced-motion，style.css 的全局兜底会把动画压到
