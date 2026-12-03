@@ -59,6 +59,7 @@ import {
   GitSSHStatus, GitSSHGenerate, GitSSHTest, GitRemoteInfo, GitRemoteToSSH,
   GitRemotes, GitRemoteSet, GitRemoteRemove,
   GitCompare, GitSubmodules, GitSubmoduleUpdate, GitSubmoduleSync, GitSubmoduleAdd,
+  GitConflictState, GitResolveConflict, GitConflictContinue, GitConflictAbort,
 } from '../../bindings/quickdock/services/git/gitservice'
 import { EnvGitStatus } from '../../bindings/quickdock/services/env/environmentservice'
 import { RevealInExplorer } from '../../bindings/quickdock/services/system/systemservice'
@@ -135,6 +136,74 @@ const detailFailed = ref(false)
 
 const loading = ref(false)
 const busy = ref('')      // 正在跑的网络/切换动作（按钮转圈用）
+
+// ---- 冲突解决 ----
+// 冲突是「仓库停在中间态」：不处理就什么都干不了，所以 panel 常驻在概览区顶部，
+// 用 GitConflictState 与 loadRepo 同一批拉取，避免另开轮询。
+interface ConflictFileView {
+  path: string
+  status: string
+  base: string
+  ours: string
+  theirs: string
+  work: string
+}
+interface ConflictStateView {
+  active: boolean
+  op: string
+  opLabel: string
+  files: ConflictFileView[]
+  canAbort: boolean
+  canContinue: boolean
+}
+const conflict = ref<ConflictStateView | null>(null)
+const conflictEdit = ref<Record<string, string>>({})
+const conflictBusy = ref(false)
+const showAbortConfirm = ref(false)
+// 打开某个文件的解决编辑器：默认带工作区当前内容（保留用户手工改过的部分）
+function openConflictFile(f: ConflictFileView) {
+  conflictEdit.value = { ...conflictEdit.value, [f.path]: f.work || f.theirs || f.ours }
+}
+async function resolveOne(f: ConflictFileView, take: 'ours' | 'theirs' | 'edit') {
+  conflictBusy.value = true
+  try {
+    const content = take === 'edit' ? (conflictEdit.value[f.path] ?? f.work) : take === 'ours' ? f.ours : f.theirs
+    unwrap(await GitResolveConflict(activePath.value, f.path, content))
+    delete conflictEdit.value[f.path]
+    toast.success(t('gitConflictResolved', { file: f.path }))
+    await loadRepo(true)
+  } catch (e) {
+    reportError(e, 'GitPage.resolveConflict')
+  } finally {
+    conflictBusy.value = false
+  }
+}
+async function continueConflict() {
+  conflictBusy.value = true
+  try {
+    unwrap(await GitConflictContinue(activePath.value))
+    toast.success(t('gitConflictContinued'))
+    await loadRepo(true)
+  } catch (e) {
+    reportError(e, 'GitPage.continueConflict')
+  } finally {
+    conflictBusy.value = false
+  }
+}
+async function abortConflict() {
+  showAbortConfirm.value = false
+  conflictBusy.value = true
+  try {
+    unwrap(await GitConflictAbort(activePath.value))
+    conflictEdit.value = {}
+    toast.success(t('gitConflictAborted'))
+    await loadRepo(true)
+  } catch (e) {
+    reportError(e, 'GitPage.abortConflict')
+  } finally {
+    conflictBusy.value = false
+  }
+}
 const checkoutName = ref('') // 正在切换的分支名：只让被点的那一行转圈
 const error = ref('')
 // 定时同步（每 5 分钟一次 fetch）失败态。失败时 ahead/behind 仍是上一次的快照，
@@ -615,13 +684,14 @@ async function loadRepo(silent = false) {
   }
   error.value = ''
   try {
-    const [st, br, lg, tree, wd, sl] = await Promise.all([
+    const [st, br, lg, tree, wd, sl, cf] = await Promise.all([
       GitRepoStatus(path),
       GitBranches(path),
       GitLog(path, 200),
       GitWorkingTree(path),
       GitWorkingDiff(path),
       GitStashList(path),
+      GitConflictState(path),
     ])
     // 期间切了仓库：这批数据已经不属于当前页面。没有这道判断时，
     // 慢的那次请求回来会盖掉新仓库的数据——表现就是「切到 A 却看到 B 的改动数」。
@@ -632,6 +702,8 @@ async function loadRepo(silent = false) {
     worktree.value = unwrap<WorkingTree>(tree) || null
     worktreeDiff.value = (unwrap<{ diff: string }>(wd) || { diff: '' }).diff || ''
     stashes.value = (unwrap<StashEntry[]>(sl) as StashEntry[] | null) || []
+    conflict.value = unwrap<ConflictStateView>(cf) || { active: false, op: 'none', opLabel: '', files: [], canAbort: false, canContinue: false }
+    if (conflict.value?.active && !silent) worktreeMode.value = true
     if (status.value?.gitMissing) error.value = status.value.error
     // 刷新后选中项可能已不在列表里（切了分支/被 prune），清掉避免详情张冠李戴
     if (selectedHash.value && !commits.value.some(c => c.hash === selectedHash.value)) {
@@ -3115,6 +3187,51 @@ const dialogCtx = reactive({
       <!-- 右栏：提交表 + 详情。 -->
       <section ref="mainEl" class="git-main">
 
+        <!-- 冲突解决面板：仓库卡在 merge/rebase/cherry-pick/revert 中间态时置顶，
+             三路内容都能看、可选「用我的 / 用对方的 / 手工编辑」，解决完再继续或退出。 -->
+        <div v-if="conflict?.active" class="cf-panel">
+          <div class="cf-head">
+            <AlertTriangle :size="14" />
+            <strong>{{ t('gitConflictTitle', { op: conflict.opLabel }) }}</strong>
+            <span class="cf-count">{{ t('gitConflictCount', { n: conflict.files.length }) }}</span>
+            <span class="cf-spacer"></span>
+            <button v-if="conflict.canContinue" class="qd-btn qd-btn-sm qd-btn-primary"
+              :disabled="conflictBusy || conflict.files.length > 0" @click="continueConflict">
+              {{ t('gitConflictContinue', { op: conflict.opLabel }) }}
+            </button>
+            <button v-if="conflict.canAbort" class="qd-btn qd-btn-sm qd-btn-danger"
+              :disabled="conflictBusy" @click="showAbortConfirm = true">
+              {{ t('gitConflictAbort') }}
+            </button>
+          </div>
+          <p v-if="!conflict.canContinue" class="cf-hint">{{ t('gitConflictManualHint') }}</p>
+          <div v-for="f in conflict.files" :key="f.path" class="cf-file">
+            <div class="cf-file-head">
+              <span class="cf-file-path" :title="f.path">{{ f.path }}</span>
+              <span class="cf-file-status">{{ f.status }}</span>
+              <span class="cf-spacer"></span>
+              <button class="qd-btn qd-btn-sm" :disabled="conflictBusy || !f.ours" @click="resolveOne(f, 'ours')">{{ t('gitConflictTakeOurs') }}</button>
+              <button class="qd-btn qd-btn-sm" :disabled="conflictBusy || !f.theirs" @click="resolveOne(f, 'theirs')">{{ t('gitConflictTakeTheirs') }}</button>
+              <button class="qd-btn qd-btn-sm" :disabled="conflictBusy" @click="openConflictFile(f)">{{ t('gitConflictEdit') }}</button>
+            </div>
+            <div v-if="f.path in conflictEdit" class="cf-editor">
+              <textarea v-model="conflictEdit[f.path]" spellcheck="false" :aria-label="f.path"></textarea>
+              <div class="cf-editor-actions">
+                <button class="qd-btn qd-btn-sm qd-btn-primary" :disabled="conflictBusy" @click="resolveOne(f, 'edit')">{{ t('gitConflictSaveResolved') }}</button>
+                <button class="qd-btn qd-btn-sm" @click="delete conflictEdit[f.path]">{{ t('cancel') }}</button>
+              </div>
+            </div>
+            <details v-else class="cf-details">
+              <summary>{{ t('gitConflictThreeWay') }}</summary>
+              <div class="cf-three">
+                <div><label>{{ t('gitConflictBase') }}</label><pre>{{ f.base || t('gitConflictNone') }}</pre></div>
+                <div><label>{{ t('gitConflictOurs') }}</label><pre>{{ f.ours || t('gitConflictNone') }}</pre></div>
+                <div><label>{{ t('gitConflictTheirs') }}</label><pre>{{ f.theirs || t('gitConflictNone') }}</pre></div>
+              </div>
+            </details>
+          </div>
+        </div>
+
         <!-- 文件历史横幅：列表内容被换成了「这个文件的提交」，必须有个明确出口 -->
         <div v-if="fileHist" class="fh-bar">
           <History :size="12" class="fh-ic" />
@@ -3374,6 +3491,8 @@ const dialogCtx = reactive({
     </Teleport>
 
     <!-- 危险操作确认：丢弃 / 删除分支 / 回滚 / 检出提交 -->
+    <ConfirmDialog :visible="showAbortConfirm" :message="t('gitConflictAbortConfirm')"
+                   @confirm="abortConflict" @cancel="showAbortConfirm = false" />
     <ConfirmDialog :visible="!!confirmState" :message="confirmState?.message || ''"
                    :details="confirmState?.details"
                    @confirm="onConfirmYes" @cancel="confirmState = null" />
@@ -4104,6 +4223,25 @@ const dialogCtx = reactive({
 .rm-add .qd-btn { flex-shrink: 0; height: 26px; }
 
 /* ---- 文件历史横幅 ---- */
+/* 冲突解决面板：仓库卡在中间态时置顶，三路内容分栏对比 */
+.cf-panel { margin: 0 0 var(--space-3); border: 1px solid var(--color-danger-border, var(--color-border)); border-radius: var(--radius-sm); background: var(--color-bg-tertiary); overflow: hidden; }
+.cf-head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3); background: color-mix(in srgb, var(--color-danger) 10%, transparent); color: var(--color-text-primary); font-size: var(--text-sm); }
+.cf-count { color: var(--color-text-secondary); font-size: var(--text-xs); }
+.cf-spacer { flex: 1; }
+.cf-hint { margin: 0; padding: var(--space-2) var(--space-3); font-size: var(--text-xs); color: var(--color-text-secondary); }
+.cf-file { border-top: 1px solid var(--color-border); }
+.cf-file-head { display: flex; align-items: center; gap: var(--space-2); padding: 6px var(--space-3); font-size: var(--text-xs); }
+.cf-file-path { font-family: var(--font-mono); color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-file-status { color: var(--color-danger-ink); font-family: var(--font-mono); }
+.cf-editor { padding: 0 var(--space-3) var(--space-3); }
+.cf-editor textarea { width: 100%; min-height: 160px; font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.5; background: var(--color-bg-primary); color: var(--color-text-primary); border: 1px solid var(--color-border); border-radius: var(--radius-xs); padding: var(--space-2); resize: vertical; }
+.cf-editor-actions { display: flex; gap: var(--space-2); margin-top: var(--space-2); }
+.cf-details { padding: 0 var(--space-3) var(--space-2); }
+.cf-details summary { cursor: pointer; font-size: var(--text-xs); color: var(--color-text-secondary); }
+.cf-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); margin-top: var(--space-2); }
+.cf-three label { display: block; font-size: var(--text-xs); color: var(--color-text-secondary); margin-bottom: 4px; }
+.cf-three pre { margin: 0; padding: var(--space-2); max-height: 200px; overflow: auto; font-family: var(--font-mono); font-size: var(--text-xs); background: var(--color-bg-primary); color: var(--color-text-primary); border-radius: var(--radius-xs); white-space: pre-wrap; word-break: break-word; }
+
 .fh-bar {
   display: flex; align-items: center; gap: var(--space-3); height: 28px; flex-shrink: 0;
   padding: 0 var(--space-5); background: var(--color-accent-bg);
