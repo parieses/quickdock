@@ -2,46 +2,65 @@
 /**
  * 澄清确认卡（clarify 工具产生）。
  *
- * AI 方向不确定时不瞎猜：把关键分叉列成问题，这里渲染成带选项 chip 与
- * 补充输入框的卡片。用户点选/输入后点「回答并发送」，答案文本经父组件
- * 作为新的 user 消息发回对话——与普通追问同一条链路，模型按确认的方向继续。
+ * 形态对齐宿主的多选提问卡：一次显示一题（多题时右上角 ‹ 1/3 › 翻页），
+ * 选项是整行勾选框 + 灰色说明；「其他补充…」固定在最后一行，点开变输入框；
+ * 底部左侧「已选择 N 个」，右侧圆形提交按钮。提交后答案经父组件作为新的
+ * user 消息发回对话——与普通追问同一条链路，模型按确认的方向继续。
  *
  * 渲染数据全部来自工具调用的 args（后端 clarify 工具校验过），落库后
  * tool_calls 里仍带着它，刷新/重启后卡片照常显示。已答状态由父组件给
- * （本条消息之后有没有 user 消息）， answered 时整卡禁用、显示回执。
+ * （本条消息之后有没有 user 消息），answered 时整卡禁用、显示回执。
  */
-import { computed, onBeforeUnmount, reactive, watch } from 'vue'
+import { computed, nextTick, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { HelpCircle, Send } from '@lucide/vue'
+import { ArrowUp, Check, ChevronLeft, ChevronRight, Plus, X } from '@lucide/vue'
 import type { AIToolCall } from '../types/ai'
 
 const props = defineProps<{
   /** 本条消息里的 clarify 调用（可能一次回答里有多张卡，逐卡渲染） */
   calls: AIToolCall[]
-  /** 本条消息之后是否已有用户回复（有 = 已回答过，禁用整卡） */
+  /** 本条消息之后是否已有用户回复（旧会话的兜底：那时答案是一条新的 user 消息） */
   answered: boolean
-  /** 流式卡才有超时：历史卡早已落地，不该在打开旧会话时又跳一次「超时」 */
-  live?: boolean
 }>()
 
 const emit = defineEmits<{
-  (e: 'answer', text: string): void
+  /** 回答：id 用来找那张卡持有的 clarifyKey，后端据此唤醒挂起的那一轮 */
+  (e: 'answer', id: string, text: string): void
   /** 跳过这张卡；timedOut=true 表示是自动超时而不是用户主动点 */
   (e: 'skip', id: string, timedOut: boolean): void
 }>()
 
 const { t } = useI18n()
 
-interface ClarifyQ { question: string; options: string[] }
+interface ClarifyOpt { label: string; desc: string }
+interface ClarifyQ { question: string; multi: boolean; options: ClarifyOpt[] }
 interface ClarifyData { intro: string; questions: ClarifyQ[] }
 
 // 推荐标记：模型按约定在选项文字末尾加「（推荐）」（全/半角括号、中英文都收；
-// 没匹配上就当普通文字显示，宁可多一个后缀也不能把选项吞掉）。
+// 没匹配上就当普通文字显示，宁可多一个后缀也不能把选项吞掉）。渲染时剥成
+// 小徽标，回传仍用原始串——模型认得自己写的标记。
 const recSuffixRe = /\s*[（(]\s*(?:推荐|Recommended)\s*[)）]\s*$/i
 
-/** 是否带推荐标记（渲染成徽标；选中/回传仍用原始串，模型认得自己的标记） */
-function recOf(opt: string): boolean {
-  return recSuffixRe.test(opt)
+function isRec(label: string): boolean {
+  return recSuffixRe.test(label)
+}
+function baseLabel(label: string): string {
+  return label.replace(recSuffixRe, '')
+}
+
+/** 选项两种形状都收：纯字符串（旧写法）与 {label, description} 对象 */
+function parseOption(o: unknown): ClarifyOpt | null {
+  if (typeof o === 'string') {
+    const label = o.trim()
+    return label ? { label, desc: '' } : null
+  }
+  if (o && typeof o === 'object') {
+    const rec = o as Record<string, unknown>
+    const label = String(rec.label ?? '').trim()
+    if (!label) return null
+    return { label, desc: String(rec.description ?? '').trim() }
+  }
+  return null
 }
 
 /** args 是模型写的 JSON，坏数据不能把整条消息拖崩：解析失败就跳过这张卡 */
@@ -55,10 +74,17 @@ function parseArgs(tc: AIToolCall): ClarifyData | null {
       if (!q || typeof q !== 'object') continue
       const question = String((q as any).question || '').trim()
       if (!question) continue
-      const opts = Array.isArray((q as any).options)
-        ? (q as any).options.map((o: unknown) => String(o ?? '').trim()).filter(Boolean)
-        : []
-      questions.push({ question, options: opts })
+      const rawOpts = Array.isArray((q as any).options) ? (q as any).options : []
+      const options = rawOpts
+        .map((o: unknown) => parseOption(o))
+        .filter((o: ClarifyOpt | null): o is ClarifyOpt => o !== null)
+        .slice(0, 4)
+      questions.push({
+        question,
+        multi: (q as any).multi === true || (q as any).multi === 'true',
+        // 只剩一个选项没有选择的意义，等同于自由回答
+        options: options.length >= 2 ? options : [],
+      })
     }
     if (!questions.length) return null
     return { intro: String(raw.intro || '').trim(), questions }
@@ -70,57 +96,154 @@ function parseArgs(tc: AIToolCall): ClarifyData | null {
 const cards = computed(() =>
   props.calls
     .map((tc) => ({ tc, data: parseArgs(tc) }))
-    .filter((c) => c.data !== null),
+    .filter((c): c is { tc: AIToolCall; data: ClarifyData } => c.data !== null),
 )
 
 /** 每张卡自己的选择状态：key 用调用 id，互不串扰 */
-const picks = reactive(new Map<string, Record<number, string>>())
-const notes = reactive(new Map<string, string>())
+interface PickState {
+  /** 已勾选的选项文字（多选题会有多个；单选最多一个） */
+  sel: Record<number, string[]>
+  /** 「其他补充」的输入内容 */
+  other: Record<number, string>
+  /** 「其他补充」是否已展开成输入框 */
+  open: Record<number, boolean>
+}
 
-function pickOf(id: string, qi: number): string {
-  return picks.get(id)?.[qi] ?? ''
+const states = reactive(new Map<string, PickState>())
+/** 每张卡当前看到第几题（多题分页） */
+const pages = reactive(new Map<string, number>())
+/** 输入框元素表：展开「其他」后要自动聚焦 */
+const inputEls = new Map<string, HTMLInputElement>()
+
+function stateOf(id: string): PickState {
+  return states.get(id) || { sel: {}, other: {}, open: {} }
 }
-function choose(id: string, qi: number, opt: string) {
-  if (props.answered || skippedIds.has(id)) return
-  picks.set(id, { ...(picks.get(id) || {}), [qi]: opt })
+
+/** 整体换一份状态再 set：reactive Map 里塞新对象，模板依赖才会重算 */
+function patch(id: string, fn: (st: PickState) => void) {
+  const cur = stateOf(id)
+  const next: PickState = { sel: { ...cur.sel }, other: { ...cur.other }, open: { ...cur.open } }
+  fn(next)
+  states.set(id, next)
 }
-function noteOf(id: string): string {
-  return notes.get(id) ?? ''
+
+function pageOf(id: string): number {
+  return pages.get(id) ?? 0
 }
-function setNote(id: string, v: string) {
-  notes.set(id, v)
+
+function qIndexOf(id: string, data: ClarifyData): number {
+  return Math.min(Math.max(pageOf(id), 0), Math.max(data.questions.length - 1, 0))
+}
+
+function curQ(id: string, data: ClarifyData): ClarifyQ {
+  return data.questions[qIndexOf(id, data)]
+}
+
+function goPage(id: string, delta: number, total: number) {
+  pages.set(id, Math.min(Math.max(pageOf(id) + delta, 0), Math.max(total - 1, 0)))
+}
+
+function selectedOf(id: string, qi: number): string[] {
+  return stateOf(id).sel[qi] || []
+}
+function isOn(id: string, qi: number, label: string): boolean {
+  return selectedOf(id, qi).includes(label)
+}
+
+function toggle(id: string, qi: number, label: string, multi: boolean) {
+  patch(id, (st) => {
+    const cur = st.sel[qi] || []
+    if (multi) {
+      st.sel[qi] = cur.includes(label) ? cur.filter((x) => x !== label) : [...cur, label]
+      return
+    }
+    // 单选：再点一次取消；选中选项时收起并清掉「其他补充」，两者互斥
+    st.sel[qi] = cur.includes(label) ? [] : [label]
+    if (st.sel[qi].length) {
+      st.other[qi] = ''
+      st.open[qi] = false
+    }
+  })
+}
+
+function otherOf(id: string, qi: number): string {
+  return stateOf(id).other[qi] ?? ''
+}
+function otherOpen(id: string, qi: number): boolean {
+  return !!stateOf(id).open[qi]
+}
+
+function setOther(id: string, qi: number, v: string, multi: boolean) {
+  patch(id, (st) => {
+    st.other[qi] = v
+    // 单选时自由输入与选项互斥：一旦开口，勾选让位
+    if (!multi && v.trim()) st.sel[qi] = []
+  })
+}
+
+function bindInput(key: string, el: unknown) {
+  if (el instanceof HTMLInputElement) inputEls.set(key, el)
+  else inputEls.delete(key)
+}
+
+async function openOther(id: string, qi: number) {
+  patch(id, (st) => {
+    st.open[qi] = true
+  })
+  await nextTick()
+  inputEls.get(`${id}:${qi}`)?.focus()
+}
+
+/** 已选计数：选项按个数算，自由输入按「填了一题」算一项 */
+function countOf(id: string, data: ClarifyData): number {
+  const st = stateOf(id)
+  let n = 0
+  data.questions.forEach((_, i) => {
+    n += (st.sel[i] || []).length
+    if ((st.other[i] || '').trim()) n += 1
+  })
+  return n
 }
 
 /** 组装回传文本：和普通追问一样的 user 消息，模型拿到的是自然语言 */
-function compose(data: ClarifyQ[], picksOf: Record<number, string>, note: string): string {
+function compose(data: ClarifyData, st: PickState): string {
   const lines: string[] = []
-  data.forEach((q, i) => {
-    const a = picksOf[i]
-    if (a) lines.push(`${i + 1}. ${q.question} → ${a}`)
+  data.questions.forEach((q, i) => {
+    const ans = [...(st.sel[i] || [])]
+    const other = (st.other[i] || '').trim()
+    if (other) ans.push(other)
+    if (ans.length) lines.push(`${i + 1}. ${q.question} → ${ans.join('、')}`)
   })
-  if (note.trim()) lines.push(`补充：${note.trim()}`)
   return lines.join('\n')
 }
 
-function hasAnswer(id: string, data: ClarifyQ[]): boolean {
-  const p = picks.get(id) || {}
-  return data.some((_, i) => !!p[i]) || !!noteOf(id).trim()
-}
-
 function isDone(tc: AIToolCall): boolean {
-  return props.answered || !!tc.clarifySkipped || !!tc.clarifyTimedOut || skippedIds.has(tc.id)
+  return (
+    props.answered ||
+    !!tc.clarifyAnswered ||
+    !!tc.clarifySkipped ||
+    !!tc.clarifyTimedOut ||
+    skippedIds.has(tc.id)
+  )
 }
 
-function send(tc: AIToolCall, data: ClarifyQ[]) {
-  if (isDone(tc) || !hasAnswer(tc.id, data)) return
-  const text = compose(data, picks.get(tc.id) || {}, noteOf(tc.id))
-  picks.delete(tc.id)
-  notes.delete(tc.id)
-  emit('answer', text)
+function tagOf(tc: AIToolCall): string {
+  if (tc.clarifyTimedOut) return t('aiClarifyTimeout')
+  if (tc.clarifyAnswered || (props.answered && !tc.clarifySkipped)) return t('aiClarifyAnswered')
+  return t('aiClarifySkipped')
 }
 
-// 跳过：澄清不占后端等待槽（工具立即返回），所以「跳过」只是把卡置终态，
-// 不会自动发消息替模型往下走——那会变成用户没说过的回答。
+function send(tc: AIToolCall, data: ClarifyData) {
+  if (isDone(tc) || !countOf(tc.id, data)) return
+  const text = compose(data, stateOf(tc.id))
+  states.delete(tc.id)
+  pages.delete(tc.id)
+  emit('answer', tc.id, text)
+}
+
+// 跳过：告诉后端「用户没答」，模型按自己判断的方向继续同一轮。
+// 没有任何本地定时器——等待上限在宿主侧（ai_clarify.go 的 4 分钟），
+// 超时后工具返回「用户没答」，卡片由 tool_result 收敛成终态。
 const skippedIds = reactive(new Set<string>())
 function skip(tc: AIToolCall, timedOut: boolean) {
   if (isDone(tc)) return
@@ -128,155 +251,258 @@ function skip(tc: AIToolCall, timedOut: boolean) {
   emit('skip', tc.id, timedOut)
 }
 
-// 流式卡 60 秒未回答自动跳过：用户离开后卡片不该永远停在「等你选」。
-// 后端没有 clarify 计时器（工具早已返回），所以这 purely 是 UI 侧终态。
-const clarifyTimeoutMs = 60_000
-const timers = new Map<string, number>()
-watch(
-  () => props.calls.map((c) => `${c.id}:${props.live ? 1 : 0}`).join('|'),
-  () => {
-    for (const [id, timer] of timers) {
-      clearTimeout(timer)
-      timers.delete(id)
+/** 模板用的视图：当前题、已选数、是否终态一次取齐，模板里不再重复算 */
+const views = computed(() =>
+  cards.value.map((c) => {
+    const idx = qIndexOf(c.tc.id, c.data)
+    return {
+      tc: c.tc,
+      data: c.data,
+      idx,
+      q: c.data.questions[idx],
+      page: pageOf(c.tc.id),
+      total: c.data.questions.length,
+      count: countOf(c.tc.id, c.data),
+      done: isDone(c.tc),
     }
-    if (!props.live) return
-    for (const tc of props.calls) {
-      if (isDone(tc) || timers.has(tc.id)) continue
-      timers.set(tc.id, window.setTimeout(() => {
-        timers.delete(tc.id)
-        skip(tc, true)
-      }, clarifyTimeoutMs))
-    }
-  },
-  { immediate: true },
+  }),
 )
-onBeforeUnmount(() => {
-  for (const timer of timers.values()) clearTimeout(timer)
-  timers.clear()
-})
 </script>
 
 <template>
-  <template v-for="c in cards" :key="c.tc.id">
-    <div class="ai-clarify" :class="{ 'is-answered': isDone(c.tc) }">
-      <div class="ai-clarify-head">
-        <HelpCircle :size="13" class="ai-clarify-ico" />
-        <span class="ai-clarify-title">{{ t('aiClarifyTitle') }}</span>
-        <span v-if="isDone(c.tc)" class="ai-clarify-done">
-          {{ c.tc.clarifyTimedOut ? t('aiClarifyTimeout') : t('aiClarifySkipped') }}
-        </span>
-        <button
-          v-if="!isDone(c.tc)"
-          type="button"
-          class="ai-clarify-skip"
-          :title="t('aiClarifySkipHint')"
-          @click="skip(c.tc, false)"
-        >{{ t('aiClarifySkip') }}</button>
-      </div>
-      <div v-if="c.data!.intro" class="ai-clarify-intro">{{ c.data!.intro }}</div>
-      <div v-for="(q, qi) in c.data!.questions" :key="qi" class="ai-clarify-q">
-        <div class="ai-clarify-qt">{{ qi + 1 }}. {{ q.question }}</div>
-        <div v-if="q.options.length" class="ai-clarify-opts">
+  <template v-for="v in views" :key="v.tc.id">
+    <div class="qc" :class="{ 'is-done': v.done }">
+      <div v-if="v.data.intro" class="qc-intro">{{ v.data.intro }}</div>
+
+      <div class="qc-head">
+        <div class="qc-question">{{ v.q.question }}</div>
+        <div class="qc-nav">
+          <template v-if="v.total > 1">
+            <button
+              type="button"
+              class="qc-iconbtn"
+              :disabled="v.page <= 0"
+              @click="goPage(v.tc.id, -1, v.total)"
+            ><ChevronLeft :size="13" /></button>
+            <span class="qc-pager">{{ v.page + 1 }}/{{ v.total }}</span>
+            <button
+              type="button"
+              class="qc-iconbtn"
+              :disabled="v.page >= v.total - 1"
+              @click="goPage(v.tc.id, 1, v.total)"
+            ><ChevronRight :size="13" /></button>
+          </template>
+          <span v-if="v.done" class="qc-tag">{{ tagOf(v.tc) }}</span>
           <button
-            v-for="opt in q.options"
-            :key="opt"
-            class="ai-clarify-opt"
-            :class="{ 'is-pick': pickOf(c.tc.id, qi) === opt }"
-            :disabled="isDone(c.tc)"
-            @click="choose(c.tc.id, qi, opt)"
-          >{{ opt.replace(recSuffixRe, '') }}<span v-if="recOf(opt)" class="ai-clarify-rec">{{ t('aiClarifyRecommended') }}</span></button>
+            v-else
+            type="button"
+            class="qc-iconbtn qc-close"
+            :title="t('aiClarifySkipHint')"
+            @click="skip(v.tc, false)"
+          ><X :size="14" /></button>
         </div>
       </div>
-      <div class="ai-clarify-input-row">
-        <input
-          class="ai-clarify-input"
-          :placeholder="t('aiClarifyPh')"
-          :value="noteOf(c.tc.id)"
-          :disabled="isDone(c.tc)"
-          @input="setNote(c.tc.id, ($event.target as HTMLInputElement).value)"
-          @keydown.enter.prevent="send(c.tc, c.data!.questions)"
-        />
+
+      <div class="qc-opts">
         <button
-          class="ai-clarify-send"
-          :disabled="isDone(c.tc) || !hasAnswer(c.tc.id, c.data!.questions)"
-          @click="send(c.tc, c.data!.questions)"
+          v-for="opt in v.q.options"
+          :key="opt.label"
+          type="button"
+          class="qc-opt"
+          :class="{ 'is-on': isOn(v.tc.id, v.idx, opt.label) }"
+          :disabled="v.done"
+          @click="toggle(v.tc.id, v.idx, opt.label, v.q.multi)"
         >
-          <Send :size="12" />
-          <span>{{ t('aiClarifySend') }}</span>
+          <span class="qc-box">
+            <Check v-if="isOn(v.tc.id, v.idx, opt.label)" :size="10" :stroke-width="3.2" />
+          </span>
+          <span class="qc-line">
+            <span class="qc-label">{{ baseLabel(opt.label) }}</span>
+            <span v-if="isRec(opt.label)" class="qc-rec">{{ t('aiClarifyRecommended') }}</span>
+            <span v-if="opt.desc" class="qc-desc">{{ opt.desc }}</span>
+          </span>
         </button>
+
+        <template v-if="v.q.options.length">
+          <button
+            v-if="!otherOpen(v.tc.id, v.idx)"
+            type="button"
+            class="qc-opt qc-other"
+            :disabled="v.done"
+            @click="openOther(v.tc.id, v.idx)"
+          >
+            <span class="qc-box qc-box-plus"><Plus :size="11" /></span>
+            <span class="qc-line"><span class="qc-label qc-dim">{{ t('aiClarifyOther') }}</span></span>
+          </button>
+          <div v-else class="qc-input-wrap">
+            <input
+              :ref="(el) => bindInput(`${v.tc.id}:${v.idx}`, el)"
+              class="qc-input"
+              :placeholder="t('aiClarifyPh')"
+              :value="otherOf(v.tc.id, v.idx)"
+              :disabled="v.done"
+              @input="setOther(v.tc.id, v.idx, ($event.target as HTMLInputElement).value, v.q.multi)"
+              @keydown.enter.prevent="send(v.tc, v.data)"
+            />
+          </div>
+        </template>
+        <div v-else class="qc-input-wrap">
+          <input
+            :ref="(el) => bindInput(`${v.tc.id}:${v.idx}`, el)"
+            class="qc-input"
+            :placeholder="t('aiClarifyPh')"
+            :value="otherOf(v.tc.id, v.idx)"
+            :disabled="v.done"
+            @input="setOther(v.tc.id, v.idx, ($event.target as HTMLInputElement).value, v.q.multi)"
+            @keydown.enter.prevent="send(v.tc, v.data)"
+          />
+        </div>
+      </div>
+
+      <div v-if="!v.done" class="qc-foot">
+        <span class="qc-count" :class="{ 'is-empty': v.count === 0 }">
+          {{ v.count ? t('aiClarifySelected', { n: v.count }) : t('aiClarifyPickHint') }}
+        </span>
+        <button
+          type="button"
+          class="qc-submit"
+          :disabled="v.count === 0"
+          :title="t('aiClarifySend')"
+          @click="send(v.tc, v.data)"
+        ><ArrowUp :size="14" :stroke-width="2.6" /></button>
       </div>
     </div>
   </template>
 </template>
 
 <style scoped>
-.ai-clarify {
+/* 浮层用 popover-bg：它比卡片层亮一级（面层三级），在输入框上方浮起才对。 */
+.qc {
   width: 100%;
-  padding: var(--space-4) var(--space-5) 10px;
-  border: 1px solid var(--card-border-color);
-  border-left: 2px solid var(--color-accent);
-  border-radius: var(--radius-md);
-  background: var(--color-card-bg);
-  font-size: var(--text-sm);
-}
-.ai-clarify.is-answered { opacity: var(--opacity-disabled-soft, 0.6); }
-.ai-clarify-head { display: flex; align-items: center; gap: var(--space-4); color: var(--color-text-secondary); }
-.ai-clarify-ico { flex-shrink: 0; color: var(--color-accent-text); }
-.ai-clarify-title { font-weight: 600; color: var(--color-text-primary); }
-.ai-clarify-done {
-  margin-left: auto;
-  padding: 0 5px; border-radius: var(--radius-sm);
-  background: var(--color-bg-tertiary); color: var(--color-text-caption);
-  font-size: var(--text-caption);
-}
-.ai-clarify-intro { margin-top: 6px; color: var(--color-text-secondary); }
-.ai-clarify-q { margin-top: 9px; display: flex; flex-direction: column; gap: 6px; }
-.ai-clarify-qt { color: var(--color-text-primary); }
-.ai-clarify-opts { display: flex; flex-wrap: wrap; gap: 6px; }
-.ai-clarify-opt {
-  padding: 3px 12px; border-radius: 999px;
+  padding: var(--space-4) var(--space-4) var(--space-3);
   border: 1px solid var(--color-border);
-  background: transparent; color: var(--color-text-secondary);
-  font-size: var(--text-sm); cursor: pointer;
-  transition: border-color var(--transition-fast), background var(--transition-fast), color var(--transition-fast);
+  border-radius: var(--radius-lg);
+  background: var(--color-popover-bg);
+  box-shadow: var(--shadow-md);
+  font-size: var(--text-sm);
+  color: var(--color-text-primary);
 }
-.ai-clarify-opt:hover:not(:disabled) { border-color: var(--color-accent); color: var(--color-accent); }
-.ai-clarify-opt.is-pick {
+.qc.is-done { box-shadow: none; opacity: var(--opacity-disabled-soft); }
+
+.qc-intro {
+  margin-bottom: var(--space-3);
+  font-size: var(--text-caption);
+  color: var(--color-text-secondary);
+}
+
+.qc-head { display: flex; align-items: flex-start; gap: var(--space-4); }
+.qc-question {
+  flex: 1; min-width: 0;
+  font-size: var(--text-md); font-weight: 600; line-height: 1.5;
+  color: var(--color-text-primary);
+}
+.qc-nav {
+  flex-shrink: 0; display: flex; align-items: center; gap: var(--space-1);
+  margin-top: -1px;
+}
+.qc-iconbtn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; padding: 0;
+  border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.qc-iconbtn:hover:not(:disabled) { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.qc-iconbtn:disabled { color: var(--color-text-disabled); cursor: default; }
+.qc-close { color: var(--color-text-muted); }
+.qc-pager {
+  padding: 0 2px;
+  font-size: var(--text-caption); color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.qc-tag {
+  padding: 1px 6px; border-radius: var(--radius-full);
+  background: var(--color-bg-tertiary); color: var(--color-text-caption);
+  font-size: var(--text-caption); white-space: nowrap;
+}
+
+.qc-opts { display: flex; flex-direction: column; gap: 2px; margin-top: var(--space-3); }
+.qc-opt {
+  display: flex; align-items: flex-start; gap: var(--space-4);
+  width: 100%; margin: 0; padding: 7px var(--space-3);
+  border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--color-text-primary);
+  font-size: var(--text-sm); line-height: 1.45; text-align: left;
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+.qc-opt:hover:not(:disabled) { background: var(--color-bg-hover); }
+.qc-opt.is-on { background: var(--color-accent-bg); }
+.qc-opt.is-on:hover { background: var(--color-accent-bg); }
+.qc-opt:disabled { cursor: default; }
+
+.qc-box {
+  flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; margin-top: 1px;
+  border: 1.5px solid var(--color-border-light); border-radius: var(--radius-xs);
+  background: transparent; color: transparent;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+.qc-opt.is-on .qc-box {
   border-color: var(--color-accent);
   background: var(--color-accent);
   color: var(--color-accent-text);
-  font-weight: 600;
 }
-.ai-clarify-opt:disabled { cursor: default; }
-/* 推荐徽标：AI 自己标注的倾向方案，视觉上是「这个可以闭眼选」的提示 */
-.ai-clarify-rec {
-  margin-left: 5px;
-  padding: 0 6px; border-radius: 999px;
-  border: 1px solid var(--color-accent);
-  color: var(--color-accent-text);
-  background: var(--color-accent);
-  font-size: var(--text-caption);
-  font-weight: 600;
-}
-.ai-clarify-opt:not(.is-pick) .ai-clarify-rec {
-  background: transparent;
-  color: var(--color-accent);
-}
-.ai-clarify-input-row { display: flex; gap: 6px; margin-top: 10px; min-width: 0; }
-.ai-clarify-input {
+.qc-box-plus { border-style: dashed; color: var(--color-text-muted); }
+
+.qc-line {
   flex: 1; min-width: 0;
-  padding: 5px 10px; border-radius: var(--radius-md);
-  border: 1px solid var(--color-border);
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-1) var(--space-3);
+}
+.qc-label { color: var(--color-text-primary); }
+.qc-dim { color: var(--color-text-muted); }
+/* 推荐徽标：AI 自己标注的倾向方案，视觉上是「这个可以闭眼选」的提示 */
+.qc-rec {
+  padding: 0 5px; border-radius: var(--radius-full);
+  border: 1px solid var(--color-accent-border);
+  background: var(--color-accent-bg);
+  color: var(--color-accent-light);
+  font-size: var(--text-2xs); font-style: normal; font-weight: 600;
+}
+.qc-desc {
+  flex: 1 1 auto; min-width: 0;
+  font-size: var(--text-caption); color: var(--color-text-muted);
+}
+
+.qc-input-wrap { padding: 2px var(--space-3) 2px; }
+.qc-input {
+  box-sizing: border-box; width: 100%;
+  padding: 6px var(--space-4);
+  border: 1px solid var(--color-border-light); border-radius: var(--radius-sm);
   background: var(--color-bg-secondary); color: var(--color-text-primary);
   font-size: var(--text-sm);
 }
-.ai-clarify-send {
-  flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px;
-  padding: 5px 12px; border-radius: var(--radius-md);
-  border: 1px solid var(--color-border);
-  background: transparent; color: var(--color-text-secondary);
-  font-size: var(--text-sm); cursor: pointer;
+.qc-input:focus { outline: none; border-color: var(--color-border-focus); }
+
+.qc-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: var(--space-4);
+  margin-top: var(--space-4); padding: 0 2px;
 }
-.ai-clarify-send:hover:not(:disabled) { border-color: var(--color-accent); color: var(--color-accent-text); }
-.ai-clarify-send:disabled { opacity: var(--opacity-disabled, 0.45); cursor: default; }
+.qc-count { font-size: var(--text-caption); color: var(--color-text-secondary); }
+.qc-count.is-empty { color: var(--color-text-muted); }
+.qc-submit {
+  flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; padding: 0;
+  border: 0; border-radius: var(--radius-full);
+  background: var(--color-accent); color: var(--color-accent-text);
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+.qc-submit:hover:not(:disabled) { background: var(--color-accent-hover); }
+.qc-submit:disabled {
+  background: var(--color-bg-active); color: var(--color-text-disabled);
+  cursor: default;
+}
 </style>

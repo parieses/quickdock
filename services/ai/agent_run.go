@@ -761,6 +761,13 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 		defer a.unregisterGate(res.ConvID, gate)
 		ctx = withApprovalGate(ctx, gate)
 
+		// 澄清卡同样需要一个「停下来等人」的通道：解答经 RPC 回到这里，
+		// 作为工具结果送回模型，同一轮继续跑（见 ai_clarify.go）。
+		cgate := newClarifyGate(sink, res.ConvID)
+		a.registerClarifyGate(res.ConvID, cgate)
+		defer a.unregisterClarifyGate(res.ConvID, cgate)
+		ctx = aitools.WithClarifyAsker(ctx, cgate)
+
 		injects = a.registerInjectQueue(res.ConvID)
 		defer a.unregisterInjectQueue(res.ConvID, injects)
 	}

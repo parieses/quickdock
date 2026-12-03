@@ -43,6 +43,12 @@ type AIService struct {
 	gatesMu sync.Mutex
 	gates   map[string]*approvalGate
 
+	// 会话 → 澄清通道索引（见 ai_clarify.go）。
+	//
+	// 与 gates 共用 gatesMu：两者都是「会话 → 通道」的一对一索引，
+	// 生命周期也一样（runAgent 注册、退出注销），拆两把锁只是多一份容易漏的代码。
+	clarifyGates map[string]*clarifyGate
+
 	// 会话 → 运行中待插入的消息队列（见 ai_inject.go）。
 	//
 	// 与审批闸门同构：一条会话同时只跑一轮，而用户可能在这一轮跑着的时候又发一句，

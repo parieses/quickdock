@@ -736,6 +736,21 @@ export function useAiRuns(deps: AiRunsDeps) {
             }
             break
           }
+          case 'clarify_ask': {
+            // 澄清卡已经挂起等回答（见 ai_clarify.go）：键由宿主生成，
+            // 回传时用它而不是 tc.id——模型的 fn_call_id 会重复（同 approvalKey）。
+            //
+            // 事件不带 callId（工具层拿不到），按「还没有键的那张 clarify 卡」匹配：
+            // 澄清通道是串行的，同一时刻最多一张卡在等。
+            const ct = run.tools.find(
+              (x) => x.name === 'clarify' && !x.clarifyKey && !x.clarifyAnswered && !x.clarifySkipped,
+            )
+            if (ct) {
+              ct.clarifyKey = String(data.clarifyKey || '')
+              ct.clarifyConvId = String(data.convId || '')
+            }
+            break
+          }
           case 'approval': {
             // 写类 / 高危工具在宿主侧停下来等确认（见 ai_approval.go）。
             // 后端保证「先发 tool 再发 approval」，所以这里一定能找到卡片。
@@ -791,6 +806,26 @@ export function useAiRuns(deps: AiRunsDeps) {
               // dedup：与本次提问里之前某次调用完全相同，宿主没真执行。
               // 不标出来的话，两张一模一样的卡片看起来就是「工具跑了两遍」。
               tc.dedup = !!data.dedup
+              // 澄清卡收敛：挂起式的答案进了工具结果，不再靠「后面有没有 user 消息」。
+              // answered=true 表示用户答了，status=timeout/skipped 表示没答。
+              // 出错（用户点了停止 / 工具超时）同样要把键清掉：后端已经不等了，
+              // 留着一张可点的卡只会让用户对着死卡反复点。
+              if (tc.name === 'clarify') {
+                tc.clarifyKey = ''
+                if (tc.error) {
+                  tc.clarifySkipped = true
+                } else {
+                  try {
+                    const cl = JSON.parse(tc.result) as { answered?: boolean; status?: string }
+                    if (cl?.answered === true) tc.clarifyAnswered = true
+                    else if (cl?.status === 'timeout') tc.clarifyTimedOut = true
+                    else tc.clarifySkipped = true
+                  } catch {
+                    // 结果不是 JSON（旧会话 / 无通道分支）：按未答处理，卡片不再悬着
+                    tc.clarifySkipped = true
+                  }
+                }
+              }
               // 审批终态要在结果回填时收敛：此前只有卡片凭空消失，历史刷新后
               // 又被当成「等待确认」——用户以为那次操作还在等他点。
               if (data.denied === true) {

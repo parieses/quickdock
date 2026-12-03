@@ -1150,6 +1150,12 @@ func toolTimeoutFor(name string) time.Duration {
 	if name == spawnAgentToolName {
 		return agentSpawnTimeout
 	}
+	if name == "clarify" {
+		// 澄清卡在等人：通道自己 4 分钟超时。工具超时必须比它宽，
+		// 否则用户还在读题，工具先被砍成「执行超时」错误，
+		// 模型拿到的是一句失败而不是「用户没答」。
+		return aiClarifyTimeout + time.Minute
+	}
 	return aiToolTimeout
 }
 

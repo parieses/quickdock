@@ -105,6 +105,15 @@ const props = defineProps<{
   loadingEarlier: boolean
   loadEarlier: () => Promise<void>
   /**
+   * 已经被输入框上方的 dock 接管的待答澄清调用 id。
+   *
+   * 待答的澄清卡归 AIPage 的 .ai-dock 渲染（悬浮在输入框上方，见那边的注释），
+   * 消息流里必须跳过这些 id——否则同一个问题两处各一份按钮，
+   * 一处点了另一处不会立刻变，用户会以为没点上。
+   * 回答/跳过后 id 从父组件的集合里消失，卡片自动回到消息流里变成已答态。
+   */
+  dockClarifyIds?: string[]
+  /**
    * 会话切换中：整块消息区淡出（见 .ai-messages.is-switching）。
    * 父组件在 activeId 变化时先置 true，数据 + 视口都就绪后再置 false，
    * 让「加载 + 200 条 markdown 渲染」这段卡顿发生在不可见期。
@@ -342,6 +351,11 @@ const streamActivity = computed(() => {
     const verb = streamWait.value.tool ? toolVerb(streamWait.value.tool) : ''
     return { icon: null, label: t('aiProcessWaitSub') + (verb ? ' · ' + verb : '') }
   }
+  // 澄清卡挂起等回答：这一轮真的停住了。活动行必须说「在等你」，
+  // 继续显示「等待模型」会让用户以为它还在跑，根本不会去看输入框上方那张卡。
+  if (streamTools.value.some((tc) => tc.name === 'clarify' && tc.clarifyKey)) {
+    return { icon: null, label: t('aiClarifyWaiting') }
+  }
   if (reasoningText.value) return { icon: null, label: t('aiThinking') }
   return { icon: null, label: t(hasStreamText.value ? 'aiProcessGenerating' : 'aiProcessWaitModel') }
 })
@@ -404,9 +418,9 @@ const emit = defineEmits<{
   (e: 'plan-approve', m: AIMessage | null): void
   (e: 'plan-revise', m: AIMessage | null, item: { id?: string; text: string }): void
   (e: 'plan-skip', m: AIMessage | null, item: { id?: string; text: string }): void
-  /** 澄清卡上点「回答并发送」：文本作为新的 user 消息发出 */
-  (e: 'clarify-answer', text: string): void
-  /** 澄清卡跳过 / 60 秒超时：按调用 id 置终态，不替用户编回答 */
+  /** 澄清卡上点提交：id 指定哪张卡（卡片持有后端的 clarifyKey），文本交给挂起的那一轮 */
+  (e: 'clarify-answer', id: string, text: string): void
+  /** 澄清卡跳过：告诉后端「用户没答」，模型自己选方向继续同一轮 */
   (e: 'clarify-skip', id: string, timedOut: boolean): void
   /** 点某条回复末尾的「本轮用量」：打开这条消息自己的 token 明细弹框 */
   (e: 'open-usage', m: AIMessage): void
@@ -726,6 +740,18 @@ function clarifiesOf(list: AIToolCall[]): AIToolCall[] {
   return list.filter((tc) => tc.name === 'clarify')
 }
 
+/**
+ * 消息流里该画的澄清卡 = 全部澄清调用 − dock 正在等回答的那些。
+ *
+ * dock 接管的是「还没人回答」的那几张（悬浮在输入框上方）；跳过它们是为了
+ * 避免同一张卡在两处各有按钮。已答/已跳过的卡不在 dock 集合里，照旧留在
+ * 原消息位置作为历史记录。
+ */
+const dockClarifySet = computed(() => new Set(props.dockClarifyIds || []))
+function visibleClarifies(list: AIToolCall[]): AIToolCall[] {
+  return clarifiesOf(list).filter((tc) => !dockClarifySet.value.has(tc.id))
+}
+
 /** 普通工具子集：工具列表只显示这些，派活与澄清卡不混在里面。 */
 function plainToolsOf(m: AIMessage): AIToolCall[] {
   return toolsOf(m).filter((tc) => tc.name !== 'spawn_agent' && tc.name !== 'clarify')
@@ -1012,6 +1038,19 @@ function jumpToBottom() {
 }
 
 /**
+ * 流式「思考中」过程块 / 当前轮思考被点开时，把视线带回最新。
+ *
+ * 根因：用户若上滑过（stickToBottom=false），ResizeObserver 就停止跟随；
+ * 展开 details 会让内容高度突增，视口停在半截，右下角还挂着「回到底部」箭头——
+ * 点开正是要看当前进度，此时显式复位贴底，展开后的高度变化由 ResizeObserver 继续跟。
+ * 只对 live 轮生效：归档轮是定稿内容，点开它属于查看历史，不该抢滚动。
+ */
+function onProcessToggle(e: Event) {
+  if (!(e.target as HTMLDetailsElement)?.open) return
+  scrollToBottom()
+}
+
+/**
  * 跳到某条消息。返回是否真的跳了——父组件只在跳成功时才收起大纲面板，
  * 找不到该条（比如消息已被截断）就停在原地，面板也该留着。
  */
@@ -1258,12 +1297,13 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
                派活单独成卡放下面，不把普通工具卷进团队分组。 -->
           <AgentTeamCard v-if="spawnsOf(toolsOf(m)).length" :calls="spawnsOf(toolsOf(m))" />
           <!-- 澄清卡独立于工具列表：方向分叉要「一眼可见、可点选」，塞进默认折叠
-               的工具列表里等于没有。已答状态看这条消息后面有没有 user 消息。 -->
+               的工具列表里等于没有。已答状态优先看卡片自己的标记（挂起式链路把
+               答案写进了工具结果），旧会话再退回「后面有没有 user 消息」。 -->
           <AiClarifyCard
-            v-if="clarifiesOf(toolsOf(m)).length"
-            :calls="clarifiesOf(toolsOf(m))"
+            v-if="visibleClarifies(toolsOf(m)).length"
+            :calls="visibleClarifies(toolsOf(m))"
             :answered="clarifyAnswered(m)"
-            @answer="(text) => emit('clarify-answer', text)"
+            @answer="(id, text) => emit('clarify-answer', id, text)"
             @skip="(id, timedOut) => emit('clarify-skip', id, timedOut)"
           />
           <!-- （末轮思考与编排 run 树都已并入上方「已完成」块，这里不再单独渲染） -->
@@ -1459,7 +1499,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
           </div>
           <!-- 执行过程：按轮把「思考 + 该轮工具」绑成一组，默认收起成一行。
                标题给实时进度（轮次/思考字数/工具数），展开才看逐轮细节。 -->
-          <details v-if="hasStreamProcess" class="ai-process">
+          <details v-if="hasStreamProcess" class="ai-process" @toggle="onProcessToggle">
             <summary class="ai-process-sum">
               <span>{{ t('aiProcess') }}</span>
               <span v-if="streamProcess.last"> · {{ t('aiProcessRound', { n: streamProcess.last }) }}</span>
@@ -1491,7 +1531,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
                        顺势把盒子跟到底，最新思考永远可见；用户上滑就停跟随
                        （onLiveReasonScroll），切新一轮恢复跟随。归档轮（流式里
                        live=false 的历史轮）是定稿内容，不挂 ref 不跟随。 -->
-                  <details v-if="item.reason" class="ai-reasoning is-round">
+                  <details v-if="item.reason" class="ai-reasoning is-round" @toggle="item.live ? onProcessToggle : undefined">
                     <summary>{{ item.live ? t('aiThinking') : t('aiThought') }} · {{ t('aiThoughtChars', { n: item.reason.length }) }}<ChevronDown :size="12" class="ai-reason-chev" /></summary>
                     <div
                       :ref="item.live ? (el) => setLiveReasonEl(item, el) : undefined"
@@ -1527,13 +1567,13 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
           </div>
           <!-- 团队卡独立于过程块：派活一人一卡，普通工具留在上面的过程块里。 -->
           <AgentTeamCard v-if="spawnsOf(streamTools).length" :calls="spawnsOf(streamTools)" />
-          <!-- 流式期的澄清卡：tool 事件带 args，调用一开始就能点选，不等结果回执 -->
+          <!-- 流式期的澄清卡：tool 事件带 args，调用一开始就能点选，
+               宿主此刻已经挂起在等这一轮的回答（见 ai_clarify.go）。 -->
           <AiClarifyCard
-            v-if="clarifiesOf(streamTools).length"
-            :calls="clarifiesOf(streamTools)"
+            v-if="visibleClarifies(streamTools).length"
+            :calls="visibleClarifies(streamTools)"
             :answered="false"
-            :live="true"
-            @answer="(text) => emit('clarify-answer', text)"
+            @answer="(id, text) => emit('clarify-answer', id, text)"
             @skip="(id, timedOut) => emit('clarify-skip', id, timedOut)"
           />
           <div v-if="hasStreamText" class="ai-msg-content ai-md">

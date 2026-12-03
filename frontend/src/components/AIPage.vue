@@ -27,6 +27,7 @@ import AiSchedRunBar from './AiSchedRunBar.vue'
 import ScheduleRunHistoryDialog from './ScheduleRunHistoryDialog.vue'
 import AiJobsBar from './AiJobsBar.vue'
 import AiApprovalBar from './AiApprovalBar.vue'
+import AiClarifyCard from './AiClarifyCard.vue'
 import { SetAIPageVisible, RunScheduledTaskNow, ListScheduledTasks } from '../../bindings/quickdock/services/appservice'
 import type { ScheduledTask } from '../../bindings/quickdock/internal/db/models'
 import { copyToClipboard } from '../utils/clipboard'
@@ -97,6 +98,7 @@ import {
   AIRenameSpace,
   AIDeleteSpace,
   AIApproveToolCallEx,
+  AIAnswerClarify,
   AILatestRun,
   AIAddApprovalGrant,
   AIListApprovalGrants,
@@ -406,6 +408,26 @@ const liveArtifacts = computed(() => artifactsFromCalls(liveTools.value))
 const pendingApproval = computed(() => liveTools.value.find((tc) => tc.approval === 'pending') || null)
 const pendingApprovalCount = computed(() => liveTools.value.filter((tc) => tc.approval === 'pending').length)
 
+// —— 待答澄清卡：悬浮在输入框上方，而不是留在消息流里 ——
+//
+// clarify 工具在顶层对话里会挂起这一轮（见 services/ai/ai_clarify.go）：
+// 用户在卡上提交后，答案作为工具结果回到模型，同一轮继续跑。
+//
+// 所以「待答」不再靠「最后一条 assistant 消息后面有没有 user 消息」判断——
+// 挂起式不会产生那条 user 消息。待答 = run 里那张卡还持有 clarifyKey
+// （后端在等）；一旦答过/跳过，键被清掉，卡片自动回到消息流里变终态。
+const dockClarifyCalls = computed<AIToolCall[]>(() =>
+  liveTools.value.filter(
+    (tc) => tc.name === 'clarify' && !!tc.clarifyKey && !tc.clarifyAnswered && !tc.clarifySkipped,
+  ),
+)
+// 真正挂出来才算「被接管」：审批待决期间让位的那张仍回到消息流里，
+// 否则会出现「dock 没画、消息里也没有」的凭空消失。
+const clarifyDockVisible = computed(
+  () => dockClarifyCalls.value.length > 0 && !(pendingApproval.value && streamingHere.value),
+)
+const dockClarifyIds = computed(() => (clarifyDockVisible.value ? dockClarifyCalls.value.map((tc) => tc.id) : []))
+
 // —— 产物预览 / 右侧面板 ——
 // 面板本体（标签页、CodeMirror、文件读写）已收进 AiSidePanel；页面只留开合状态，
 // 因为工具栏按钮的 is-active 与 Ctrl+Shift+B 都要读它。
@@ -699,29 +721,71 @@ async function planDecision(m: AIMessage | null, action: 'approve' | 'revise' | 
   await send()
 }
 
-// 澄清卡的「回答并发送」：把卡上选中的答案拼成一条 user 消息发回去。
-// 与被中断回复的 continueGeneration 同一道闸——那条会话还在生成时不插话；
-// send() 沿用既有路径（草稿快照、建会话、流式），答案文本走正文通道，
-// 模型拿到的是自然语言，与用户手打没有区别。
-async function answerClarify(text: string) {
-  const t2 = text.trim()
-  if (!t2) return
-  if (runOf(activeId.value)) {
-    toast.error(t('aiSameConvRunning'))
-    return
+/** 按 id 找澄清调用：流式期在 run 里，历史卡在消息的 tool_calls 里。 */
+function findClarifyCall(id: string): AIToolCall | undefined {
+  const fromRun = runs.value.find((r) => r.convId === activeId.value)?.tools.find((t) => t.id === id)
+  if (fromRun) return fromRun
+  for (const m of messages.value) {
+    const hit = toolList(m).find((t) => t.id === id)
+    if (hit) return hit
   }
-  input.value = t2
-  await send()
+  return undefined
 }
 
-/** 澄清卡跳过 / 超时：把状态写回流式工具记录，done 固化进 tool_calls 后刷新仍在。 */
-function onClarifySkip(id: string, timedOut: boolean) {
+/** 本地收敛：两条来源都写（run 与消息里的 tool_calls），刷新后状态仍在。 */
+function markClarifyLocal(id: string, patch: Partial<AIToolCall>) {
   const run = runs.value.find((r) => r.convId === activeId.value)
-  const tc = run?.tools.find((t) => t.id === id)
-  if (tc) {
-    tc.clarifySkipped = true
-    if (timedOut) tc.clarifyTimedOut = true
+  const targets: AIToolCall[] = []
+  const fromRun = run?.tools.find((t) => t.id === id)
+  if (fromRun) targets.push(fromRun)
+  for (const m of messages.value) {
+    const hit = toolList(m).find((t) => t.id === id)
+    if (hit) targets.push(hit)
   }
+  for (const tc of targets) Object.assign(tc, patch)
+}
+
+// 澄清卡的「回答」：把答案交回后端正在等的那一轮（见 services/ai/ai_clarify.go）。
+//
+// 不再拼成一条 user 消息发出去——那样模型会把答案当成新的用户诉求重新理解
+// 一遍上下文，而它其实只是这一轮里一个工具的参数。交回去之后模型在同一轮里
+// 接着执行，卡片收敛成已回答，输入框不参与。
+async function answerClarify(id: string, text: string) {
+  const payload = text.trim()
+  if (!payload) return
+  const tc = findClarifyCall(id)
+  if (!tc?.clarifyKey) {
+    // 已经答过 / 已超时（卡片残留）：别让用户对着死卡反复点。
+    toast.error(t('aiClarifyExpired'))
+    return
+  }
+  try {
+    unwrap(await AIAnswerClarify(tc.clarifyConvId || activeId.value, tc.clarifyKey, payload, false))
+    markClarifyLocal(id, { clarifyAnswered: true, clarifyKey: '' })
+  } catch (e) {
+    reportError(e, 'AIPage.answerClarify')
+  }
+}
+
+/**
+ * 澄清卡跳过：告诉后端「用户没答」，让模型自己选方向继续同一轮。
+ *
+ * 与回答同一条 binding，只把 skipped 置真——后端据此给模型一句
+ * 「用户跳过了，按你认为合理的方向继续」，而不是把空白当成答案。
+ */
+function onClarifySkip(id: string, timedOut: boolean) {
+  const tc = findClarifyCall(id)
+  if (tc?.clarifyKey) {
+    void AIAnswerClarify(tc.clarifyConvId || activeId.value, tc.clarifyKey, '', true).catch((e) =>
+      reportError(e, 'AIPage.onClarifySkip'),
+    )
+  }
+  markClarifyLocal(
+    id,
+    timedOut
+      ? { clarifySkipped: true, clarifyTimedOut: true, clarifyKey: '' }
+      : { clarifySkipped: true, clarifyKey: '' },
+  )
   if (timedOut) toast.success(t('aiClarifyTimeout'))
 }
 
@@ -4567,6 +4631,7 @@ onUnmounted(() => {
         :sched-times="activeIsScheduled"
         :can-load-earlier="hasMoreEarlier"
         :loading-earlier="loadingEarlier"
+        :dock-clarify-ids="dockClarifyIds"
         :load-earlier="loadEarlierMessages"
         @continue="continueGeneration"
         @open-settings="emit('open-settings', 'ai:model')"
@@ -4722,6 +4787,21 @@ onUnmounted(() => {
               @click="rushInject(p)"
             >{{ p.rushed ? t('aiInjectRushing') : t('aiInjectSendNow') }}</button>
           </div>
+        </div>
+
+        <!-- 待答澄清卡：浮在输入框正上方，等用户点选/补充。
+             它悬在这里的理由现在更硬：这一轮真的停住了（工具在等回答），
+             卡片就是「怎么继续」的唯一入口，不该跟着历史被滚走。
+             审批待决时让位（那期间会话整体停住，两套按钮同时出现分不清先点哪个）。 -->
+        <!-- 外面这层 div 不是多余：AiClarifyCard 的根是 v-for 的 fragment，
+             父组件的 scoped 类挂不到它的各个根节点上，宽度/间距必须由这层兜住。 -->
+        <div v-if="clarifyDockVisible" class="ai-dock-clarify">
+          <AiClarifyCard
+            :calls="dockClarifyCalls"
+            :answered="false"
+            @answer="answerClarify"
+            @skip="onClarifySkip"
+          />
         </div>
 
         <!-- 输入区 -->
@@ -4941,6 +5021,17 @@ onUnmounted(() => {
 .ai-dock {
   position: relative; flex-shrink: 0; display: flex; flex-direction: column;
   padding: 0 var(--space-6);
+}
+
+/* 待答澄清卡：与输入框同宽同轴（--ai-column-w + margin auto），
+   否则会从窗口一边拉到另一边，看起来像另一个区域的东西。
+   四问的卡在矮窗口上可能比消息区还高，留一条上限并允许内部滚动——
+   卡片是「等你回答」的提示，不能把对话本身挤没。 */
+.ai-dock-clarify {
+  width: var(--ai-column-w);
+  margin: 0 auto var(--space-3);
+  max-height: 46vh;
+  overflow: auto;
 }
 
 /* 输入区最下方的固定免责声明：与输入框同宽居中、次级文字色、比正文小一号。

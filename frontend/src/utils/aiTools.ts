@@ -90,6 +90,13 @@ export function serializeTools(list: AIToolCall[]): string {
     ...(t.output ? { output: t.output } : {}),
     // run/node 必须一起落库：刷新后 run 树面板靠它才知道该拉哪棵树。
     ...(t.run_id ? { run_id: t.run_id, node_id: t.node_id || '' } : {}),
+    // 澄清卡的「跳过 / 超时」是用户的结论，不是瞬时态：待答卡会悬在输入框上方，
+    // 不落库的话刷新一次被跳过的问题又冒回来，用户以为点了没用。
+    ...(t.clarifySkipped ? { clarifySkipped: true } : {}),
+    ...(t.clarifyTimedOut ? { clarifyTimedOut: true } : {}),
+    // 已回答：挂起式链路里答案写在工具结果里，但卡片要靠这个标记才画成终态
+    // ——刷新后「后面有没有 user 消息」已经不再是判据。
+    ...(t.clarifyAnswered ? { clarifyAnswered: true } : {}),
   })))
 }
 

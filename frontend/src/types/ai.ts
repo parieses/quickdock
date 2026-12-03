@@ -342,6 +342,14 @@ export interface AIToolCall {
   // clarify 卡：跳过 / 超时按跳过处理。按 tc.id 粒度存，一批多张卡互不影响。
   clarifySkipped?: boolean
   clarifyTimedOut?: boolean
+  // 待答澄清卡的键与归属会话（clarify_ask 事件下发）。
+  //
+  // 不能拿 tc.id 当键：模型给的 fn_call_id 会重复，而这张表要按下标回传后端
+  // 唤醒那个 goroutine，键必须唯一（与 approvalKey 是同一个理由）。
+  clarifyKey?: string
+  clarifyConvId?: string
+  // 用户答过（挂起式链路里答案进了工具结果，不再靠「后面有没有 user 消息」判断）。
+  clarifyAnswered?: boolean
   // 改动行数（file_edit 有值）：卡片摘要行右侧显示 +N / -M。
   added?: number; removed?: number
   // 行级 diff（file_edit / file_write）：数字说明「改了多少」，它说明「改成了什么」。

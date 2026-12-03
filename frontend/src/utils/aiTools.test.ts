@@ -65,6 +65,13 @@ describe('serializeTools', () => {
     expect('output' in JSON.parse(serializeTools([call({})]))[0]).toBe(false)
   })
 
+  it('澄清卡的跳过 / 超时要落库，否则刷新后被跳过的问题又冒回输入框上方', () => {
+    const out = JSON.parse(serializeTools([call({ name: 'clarify', clarifySkipped: true, clarifyTimedOut: true })]))[0]
+    expect(out.clarifySkipped).toBe(true)
+    expect(out.clarifyTimedOut).toBe(true)
+    expect('clarifySkipped' in JSON.parse(serializeTools([call({ name: 'clarify' })]))[0]).toBe(false)
+  })
+
   it('denied / diff / added / run_id 等只在有值时出现', () => {
     const out = JSON.parse(serializeTools([call({ denied: true, diff: '@@', added: 2, removed: 1, run_id: 'r', node_id: 'n' })]))[0]
     expect(out.denied).toBe(true)
