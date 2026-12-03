@@ -9,7 +9,7 @@ import { logErr, logWarn } from '../utils/logger'
 import { ref, computed, onMounted, onUnmounted, onActivated, onDeactivated, watch, inject } from 'vue'
 import type { Component } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Puzzle, Power, PowerOff, Trash2, RefreshCw, RotateCcw, Upload, ExternalLink, History, ChevronDown, ChevronRight, CheckCircle2, XCircle, Globe, Square, Loader2, Search, DownloadCloud, Play, Terminal, Plus } from '@lucide/vue'
+import { Puzzle, Power, PowerOff, Trash2, RefreshCw, RotateCcw, Upload, ExternalLink, History, ChevronDown, ChevronRight, CheckCircle2, XCircle, Globe, Square, Loader2, Search, DownloadCloud, Play, Terminal, Plus, ShieldCheck } from '@lucide/vue'
 
 import {
   ListPlugins,
@@ -28,6 +28,7 @@ import {
   GetPluginNewFlags,
   MarkPluginSeen,
   GetPluginMarket,
+  GetPluginPermState, SetPluginPermRevoked,
 } from '../../bindings/quickdock/services/plugin/pluginservice'
 import { setPluginUpdateBadge } from '../composables/usePluginUpdateBadge'
 // 多选文件对话框：宿主级能力（services/dialog.go），不放在插件域里
@@ -49,6 +50,39 @@ import type { ToastAPI, PluginInfo, PluginExecLog, PluginCommand } from '../type
 import { reportError } from '../utils/reportError'
 const { t, locale } = useI18n()
 const toast = inject<ToastAPI>('toast')!
+
+// ---- 运行期权限（装后查看/撤销，不能扩权）----
+// 声明是 manifest 的上限，撤销只在 checkPermission 里往下收；面板隐藏未声明的类别。
+interface PluginPermState {
+  pluginId: string
+  declared: string[]
+  revoked: string[]
+}
+const permPanel = ref<PluginPermState | null>(null)
+const permBusy = ref('')
+async function openPermPanel(p: PluginInfo) {
+  try {
+    permPanel.value = unwrap<PluginPermState>(await GetPluginPermState(p.id)) || null
+  } catch (e) {
+    reportError(e, 'PluginManagerPage.openPermPanel')
+  }
+}
+async function togglePerm(category: string, revoked: boolean) {
+  const id = permPanel.value?.pluginId
+  if (!id) return
+  permBusy.value = category
+  try {
+    unwrap(await SetPluginPermRevoked(id, category, !revoked))
+    permPanel.value = unwrap<PluginPermState>(await GetPluginPermState(id)) || permPanel.value
+    // 传翻译后的类别名，别把 i18n 键（如 pluginPerm_processKill）甩到 toast 里
+    const label = t('pluginPerm_' + category)
+    toast.success(revoked ? t('pluginPermRestored', { name: label }) : t('pluginPermRevoked', { name: label }))
+  } catch (e) {
+    reportError(e, 'PluginManagerPage.togglePerm')
+  } finally {
+    permBusy.value = ''
+  }
+}
 
 // 命令目录 / 权限确认 / 市场源三块共享状态：权限确认框只有一个实例，
 // 市场页作为子组件也调 confirmPermissions，两处安装入口共用它。
@@ -1014,6 +1048,14 @@ onUnmounted(() => {
             <ExternalLink :size="12" />
           </button>
           <button
+            class="action-top-btn btn-perm-top"
+            :disabled="operating.has(p.id)"
+            @click.stop="openPermPanel(p)"
+            :title="t('pluginPermPanelTitle')"
+          >
+            <ShieldCheck :size="12" />
+          </button>
+          <button
             class="action-top-btn btn-reinstall-top"
             :disabled="operating.has(p.id)"
             @click.stop="onReinstall(p)"
@@ -1266,6 +1308,24 @@ onUnmounted(() => {
       </template>
     </QdModal>
 
+    <!-- 运行期权限面板：声明是安装期上限，这里只能撤销/恢复，不能扩权 -->
+    <QdModal v-if="permPanel" :model-value="true" :title="t('pluginPermPanelTitle')"
+      width="min(480px, 92vw)" @update:model-value="permPanel = null">
+      <p class="perm-panel-hint">{{ t('pluginPermPanelHint') }}</p>
+      <div v-if="!permPanel.declared.length" class="perm-panel-empty">{{ t('pluginPermNone') }}</div>
+      <div v-for="c in permPanel.declared" :key="c" class="perm-panel-row">
+        <div>
+          <strong>{{ t('pluginPerm_' + c) }}</strong>
+          <small>{{ t('pluginPermDesc_' + c) }}</small>
+        </div>
+        <button class="qd-btn qd-btn-sm" :disabled="permBusy === c"
+          :class="permPanel.revoked.includes(c) ? 'qd-btn-primary' : ''"
+          @click="togglePerm(c, permPanel.revoked.includes(c))">
+          {{ permPanel.revoked.includes(c) ? t('pluginPermRestore') : t('pluginPermRevoke') }}
+        </button>
+      </div>
+    </QdModal>
+
     <!-- zip 安装遮罩动画：覆盖「选择 zip → 安装完成」全过程 -->
     <div v-if="operating.has('_install_')" class="install-overlay">
       <div class="install-overlay-box">
@@ -1451,6 +1511,13 @@ onUnmounted(() => {
 .action-top-btn.btn-kill-top:hover { color: var(--color-danger-ink); }
 .action-top-btn.btn-open-top:hover { color: var(--color-accent-ink); }
 .action-top-btn.btn-reinstall-top:hover { color: var(--color-accent-ink); }
+.action-top-btn.btn-perm-top:hover { color: var(--color-accent-ink); }
+.perm-panel-hint { margin: 0 0 var(--space-3); font-size: var(--text-xs); color: var(--color-text-secondary); }
+.perm-panel-empty { padding: var(--space-6); text-align: center; color: var(--color-text-muted); font-size: var(--text-sm); }
+.perm-panel-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) 0; border-top: 1px solid var(--color-border); }
+.perm-panel-row > div { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.perm-panel-row strong { font-size: var(--text-sm); color: var(--color-text-primary); }
+.perm-panel-row small { font-size: var(--text-xs); color: var(--color-text-secondary); }
 .action-top-btn.btn-uninstall-top:hover { color: var(--color-danger-ink); }
 
 /* ---- 第一层：头 ---- */

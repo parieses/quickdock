@@ -15,8 +15,9 @@ import (
 // 本包测试与被测代码同包，直接装配所需字段即可。
 func newTestManager() *Manager {
 	return &Manager{
-		plugins:     make(map[string]*PluginInstance),
-		hostMethods: make(map[string]HostMethod),
+		plugins:      make(map[string]*PluginInstance),
+		hostMethods:  make(map[string]HostMethod),
+		revokedPerms: make(map[string]map[string]bool),
 	}
 }
 

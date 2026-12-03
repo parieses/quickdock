@@ -56,6 +56,12 @@ type Manager struct {
 	pidFilePath string
 	pidMu       sync.Mutex
 
+	// revokedPerms 用户装后撤销的能力类别：pluginID → category → true。
+	// 只能撤销 manifest 已声明的能力（services 层校验），不能凭空授权——
+	// 撤销在 checkPermission 统一生效，连 native 插件也绕不过。
+	// 与 Disabled（整个插件停用）区分：这里只关某类能力，插件其余功能照常可用。
+	revokedPerms map[string]map[string]bool
+
 	// loadLocks 按 pluginID 串行化 LoadPlugin：崩溃自动重启(watchPlugin 退避 2-6s)与
 	// 用户手动触发(EnsureLoaded / ReloadPlugin 启用)可能并发加载同 ID——旧实现 Start
 	// 子进程与登记 map 之间无锁，后登记覆盖先登记，先启动的进程脱管泄漏。
@@ -106,11 +112,12 @@ func (m *Manager) SetAIStreamFn(fn func(system, question string, timeoutSec int,
 // NewManager 创建插件管理器
 func NewManager(pluginsDir string) *Manager {
 	m := &Manager{
-		plugins:     make(map[string]*PluginInstance),
-		pluginsDir:  pluginsDir,
-		hostMethods: make(map[string]HostMethod),
-		pidFilePath: filepath.Join(filepath.Dir(pluginsDir), "plugin_pids.json"),
-		loadLocks:   make(map[string]*sync.Mutex),
+		plugins:      make(map[string]*PluginInstance),
+		pluginsDir:   pluginsDir,
+		hostMethods:  make(map[string]HostMethod),
+		pidFilePath:  filepath.Join(filepath.Dir(pluginsDir), "plugin_pids.json"),
+		loadLocks:    make(map[string]*sync.Mutex),
+		revokedPerms: make(map[string]map[string]bool),
 
 		EnableLazyPluginLoad: true,
 

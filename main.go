@@ -531,7 +531,12 @@ func main() {
 
 	// 插件服务：领域逻辑下沉到 services/plugin 子包，单独绑定为独立 Wails service
 	pluginSvc := pluginsvc.NewPluginService(appService)
-	appService.RegisterPluginHostFn = func() { pluginSvc.RegisterPluginHostMethods() }
+	appService.RegisterPluginHostFn = func() {
+		pluginSvc.RegisterPluginHostMethods()
+		// 撤销表必须在插件加载前灌回 Manager：否则先跑起来的插件
+		// 会在恢复前那段时间里仍能调用用户已经关掉的能力。
+		pluginSvc.RestorePermRevocations()
+	}
 
 	// 环境管理服务门面：承载 Env 领域方法（引擎在 internal/env），单独绑定为独立 Wails service
 	envSvc := envsvc.NewEnvironmentService(appService)

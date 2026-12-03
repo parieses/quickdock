@@ -47,6 +47,12 @@ func (m *Manager) checkPermission(pluginID string, method string, params json.Ra
 		return ErrPluginNotFound
 	}
 
+	// 用户装后撤销的能力：在 manifest 判定之前统一拦，native/web/goja 三条通路
+	// 都经过这里，撤销对它们一视同仁；categoryOfMethod 漏映射某方法就是 fail-open。
+	if m.isPermRevoked(pluginID, method) {
+		return fmt.Errorf("%w: 用户已撤销插件 %q 的 %s 能力", ErrPermissionDenied, pluginID, categoryOfMethod(method))
+	}
+
 	// log.* / host.ping / db.* 无需额外权限（db.* 已按 plugin_id 强隔离）
 	// clipboard / network / filesystem 三类能力由 plugin.json 的 permissions 显式授权，
 	// 实现体由 services.RegisterPluginHostMethods 在启动时注入。
