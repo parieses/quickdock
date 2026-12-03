@@ -4,15 +4,17 @@ import { useI18n } from 'vue-i18n'
 import { useWorkspaceStore } from '../stores/workspace'
 import TypeIcon from './TypeIcon.vue'
 import CreateDialog from './CreateDialog.vue'
-import { getErrorMessage } from '../utils/error'
+import { pickImportScene } from '../utils/sceneIO'
+import { getErrorMessage, isDialogCanceled } from '../utils/error'
 import { pluginUpdateBadge } from '../composables/usePluginUpdateBadge'
 import { useSceneFields } from '../composables/useSceneFields'
 import { useDragSort } from '../composables/useDragSort'
 import type { Scene, ToastAPI } from '../types'
 import {
-  Plus, Pencil, Trash2, ChevronRight,
+  Plus, Pencil, Trash2, ChevronRight, FileUp,
 } from '@lucide/vue'
 import QdSearchBox from './QdSearchBox.vue'
+import { reportError } from '../utils/reportError'
 
 const store = useWorkspaceStore()
 const { t } = useI18n()
@@ -143,12 +145,34 @@ async function handleDeleteScene(sceneId: string) {
   try { await store.removeScene(sceneId) } catch (e) { toast?.error(t('deleteFailed') + ': ' + getErrorMessage(e)) }
 }
 
+// 场景导入：后端 SceneImport 只做「新建」不做合并（见 services/scene/portable.go），
+// 入口放在场景栏头部，与「新建」并排；导入后刷新列表并选中刚建的场景。
+async function openImport() {
+  const ws = store.activeWorkspaceId
+  if (!ws) { toast.error(t('sceneImportNoWorkspace')); return }
+  try {
+    const r = await pickImportScene(ws, t('sceneImportTitle'), t('sceneFileFilter'))
+    if (!r) return
+    await store.fetchScenes(ws)
+    store.selectScene(r.sceneId)
+    const skipped = r.skippedEnv?.length
+      ? ' ' + t('sceneImportSkipped', { envs: r.skippedEnv.join('、') })
+      : ''
+    toast.success(t('sceneImportDone', { name: r.sceneName, collections: r.collections, items: r.items }) + skipped)
+  } catch (e) {
+    // 打开对话框点取消不是失败；其余按统一错误口径上报
+    if (isDialogCanceled(e)) return
+    reportError(e, 'SceneRail.import')
+  }
+}
+
 // 新建场景的唯一入口（头部 + 与空状态按钮都走这里）
 function openCreate() {
   showSceneDialog.value = true
 }
 
-// 场景导入入口已移除（产品决定不做导入，只保留导出）：面板头只剩「新建」。
+
+
 </script>
 
 <template>
@@ -161,6 +185,9 @@ function openCreate() {
       <div class="qd-panel-actions">
         <button class="qd-icon-btn" @click="openCreate" :title="t('addScene')">
           <Plus :size="16" />
+        </button>
+        <button class="qd-icon-btn" @click="openImport" :title="t('sceneImport')">
+          <FileUp :size="16" />
         </button>
       </div>
     </div>

@@ -30,7 +30,7 @@ async function menuExport() {
   }
 }
 
-// 导入入口已移除（产品决定不做导入，只保留导出）。
+// 导入入口在场景栏头部（SceneRail），与标签右键菜单无关——导入是新建场景，不作用于某个标签。
 
 // 已打开的场景标签页列表
 const openedTabs = computed(() => {
