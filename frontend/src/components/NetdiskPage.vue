@@ -57,6 +57,7 @@ import {
 import { EnvInstall, EnvInstallCancel, EnvRestart, EnvStart } from '../../bindings/quickdock/services/env/environmentservice'
 import {
   Close as NetdiskCancelTransfers,
+  CancelTransfer as NetdiskCancelTransfer,
   NetdiskConnectExternal,
   NetdiskDelete,
   NetdiskDisconnectExternal,
@@ -855,6 +856,18 @@ async function cancelTransfers() {
   }
 }
 
+/** 单任务取消：key 为 "down:"/"up:" + 远端路径，与后端 beginTransfer 的登记键一致。
+ *  取消后本行会收到一条 context canceled 进度事件，由 upsertJob 标成 canceled。 */
+async function cancelJob(j: { key: string; phase: string; err: string }) {
+  try {
+    await NetdiskCancelTransfer(j.key)
+    j.phase = 'canceled'
+    j.err = t('netdiskCanceled')
+  } catch (e) {
+    reportError(e, 'NetdiskPage.cancelJob', { fallback: t('netdiskCancelJobFailed') })
+  }
+}
+
 /** 写操作完成后的刷新：在搜索模式里就重搜一次，别把用户甩回目录。 */
 async function refreshAfterChange() {
   if (searchMode.value) await runSearch()
@@ -1245,6 +1258,10 @@ function shortTime(s: string): string {
           <span class="nd-job-state">
             {{ j.phase === 'done' ? t('netdiskDone') : j.phase === 'error' ? t('netdiskFailed') : j.phase === 'canceled' ? t('netdiskCanceled') : j.percent + '%' }}
           </span>
+          <button v-if="j.phase !== 'done' && j.phase !== 'error' && j.phase !== 'canceled'"
+            class="nd-job-cancel" :title="t('netdiskCancelJob')" @click="cancelJob(j)">
+            <X :size="12" />
+          </button>
         </div>
       </section>
     </template>
@@ -1823,6 +1840,20 @@ function shortTime(s: string): string {
   text-align: right;
   color: var(--color-text-secondary);
 }
+.nd-job-cancel {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+.nd-job-cancel:hover { background: var(--color-bg-hover); color: var(--color-danger-ink); }
 
 /* ---- 预览浮层 ---- */
 .nd-pv-mask {

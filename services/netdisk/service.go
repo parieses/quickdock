@@ -54,6 +54,12 @@ type NetdiskService struct {
 	transferCtx    context.Context
 	transferCancel context.CancelFunc
 
+	// transfers 单任务取消表：key 与前端进度行一致（"down:"+远端路径 / "up:"+远端路径）。
+	// 每条传输在父 ctx 上再套一层 WithCancel；CancelTransfer 只取消这一条，
+	// Close 仍取消父 ctx 一次收走全部。独立锁，别和 proxy 的 mu 混用。
+	transfersMu sync.Mutex
+	transfers   map[string]*transferHandle
+
 	// 网关状态探测的短缓存：首屏不再同步等 2s 的 PROPFIND，
 	// 后台单飞刷新，后续调用读缓存值（结构不变）。
 	setupMu         sync.Mutex
@@ -62,10 +68,17 @@ type NetdiskService struct {
 	setupRefreshing bool
 }
 
+// transferHandle 单任务取消句柄。用指针而非直接存 func：Go 的 func 只能与 nil 比较，
+// 同名 key 被后来的传输覆盖时，旧传输的 end 不能把新句柄误删。
+type transferHandle struct {
+	cancel context.CancelFunc
+}
+
 // NewNetdiskService 创建服务实例。
 func NewNetdiskService(app *services.AppService) *NetdiskService {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &NetdiskService{App: app, transferCtx: ctx, transferCancel: cancel}
+	return &NetdiskService{App: app, transferCtx: ctx, transferCancel: cancel,
+		transfers: map[string]*transferHandle{}}
 }
 
 // Close 取消所有在途网盘传输。宿主退出流程调用（接线点在 App 关闭处）；
@@ -77,9 +90,51 @@ func (s *NetdiskService) Close() {
 	if s.transferCancel != nil {
 		s.transferCancel()
 	}
+	// 单任务表随父 ctx 一起作废：里面的 cancel 已经随父取消生效，留着只会误报。
+	s.transfersMu.Lock()
+	s.transfers = map[string]*transferHandle{}
+	s.transfersMu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	s.transferCtx = ctx
 	s.transferCancel = cancel
+}
+
+// beginTransfer 给一条传输建独立 ctx 并登记到取消表；end 必须在传输收尾时调用。
+// 与前端 progress key 一致：dir:"down"/"up" + ":" + 远端路径。
+func (s *NetdiskService) beginTransfer(key string) (context.Context, func()) {
+	parent := s.transferContext()
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	s.transfersMu.Lock()
+	if s.transfers == nil {
+		s.transfers = map[string]*transferHandle{}
+	}
+	h := &transferHandle{cancel: cancel}
+	s.transfers[key] = h
+	s.transfersMu.Unlock()
+	return ctx, func() {
+		s.transfersMu.Lock()
+		if s.transfers[key] == h {
+			delete(s.transfers, key)
+		}
+		s.transfersMu.Unlock()
+		cancel() // 释放 WithCancel 的父引用，避免长生命周期父 ctx 持有已完成的子 ctx
+	}
+}
+
+// CancelTransfer 取消一条在途传输（带 ".part" 清理，由各 runXxx 的 fail 路径负责）。
+// 找不到 key（已完成或从未开始）返回失败，让前端能立刻收掉按钮，而不是静默无反应。
+func (s *NetdiskService) CancelTransfer(key string) *services.ApiResult {
+	s.transfersMu.Lock()
+	h, ok := s.transfers[key]
+	s.transfersMu.Unlock()
+	if !ok {
+		return services.FailMsg("这条传输已完成或不存在")
+	}
+	h.cancel()
+	return services.Ok(nil)
 }
 
 // transferContext 取当前传输父 ctx 的快照。Close 会在运行时重建它，
@@ -408,10 +463,9 @@ func (s *NetdiskService) runDownload(c *netdisk.Client, remotePath, destPath str
 		}
 	}
 
-	ctx := s.transferContext()
-	if ctx == nil {
-		ctx = context.Background() // 兼容直接构造结构体的调用方
-	}
+	// 父 ctx 上挂一层单任务 ctx：每条传输可被 CancelTransfer 单独取消。
+	ctx, end := s.beginTransfer("down:" + remotePath)
+	defer end()
 	total, err := c.Download(ctx, remotePath, f, onProgress)
 	if err != nil {
 		fail(err.Error()) // 只删 .part，用户已有的同名文件保持原样
@@ -809,36 +863,38 @@ func (s *NetdiskService) runUploads(c *netdisk.Client, locals []string, remoteDi
 		s.App.App().Event.Emit("quickdock:netdisk:upload", p)
 	}
 	count := len(locals)
-	ctx := s.transferContext()
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	for i, lp := range locals {
 		name := filepath.Base(lp)
+		remote := joinRemote(remoteDir, name)
+		// 每条上传独立可取消（批量里也能只停其中一个）；end 必须在每个分支收尾调用。
+		itemCtx, end := s.beginTransfer("up:" + remote)
 		row := uploadProgress{
-			Name: name, Path: joinRemote(remoteDir, name),
+			Name: name, Path: remote,
 			Index: i + 1, Count: count, Phase: "uploading", Total: -1,
 		}
 		st, err := os.Stat(lp)
 		if err != nil {
+			end()
 			row.Phase, row.Err = "error", "找不到本地文件："+err.Error()
 			emit(row)
 			continue
 		}
 		if st.IsDir() {
+			end()
 			row.Phase, row.Err = "error", "暂不支持上传文件夹"
 			emit(row)
 			continue
 		}
 		f, err := os.Open(lp)
 		if err != nil {
+			end()
 			row.Phase, row.Err = "error", "无法读取本地文件："+err.Error()
 			emit(row)
 			continue
 		}
 		row.Total = st.Size()
 		emit(row)
-		uerr := c.UploadGuarded(ctx, row.Path, f, st.Size(), func(done, total int64) {
+		uerr := c.UploadGuarded(itemCtx, row.Path, f, st.Size(), func(done, total int64) {
 			pct := 0
 			if total > 0 {
 				pct = int(done * 100 / total)
@@ -849,6 +905,7 @@ func (s *NetdiskService) runUploads(c *netdisk.Client, locals []string, remoteDi
 			})
 		})
 		f.Close()
+		end()
 		if uerr != nil {
 			row.Phase, row.Err = "error", s.hint(uerr)
 			emit(row)
