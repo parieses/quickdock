@@ -247,10 +247,12 @@ function selSaveAs(e: MouseEvent) {
 @keyframes note-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 /* 编辑区：CodeMirror 撑满剩余高度。内边距落在 .cm-content 上，
    与原 textarea 的留白观感一致 */
-.note-editor { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--color-bg-primary); }
+.note-editor { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--color-editor-bg); }
 /* 加载失败蒙层的定位上下文：不用写死页头高度，蒙层正好盖住编辑区 */
 .note-editor-wrap { position: relative; flex: 1; min-height: 0; display: flex; }
 .note-editor :deep(.cm-editor) { flex: 1; min-height: 0; }
+/* 同 NoteManagerPage：行号栏的 bg-tertiary 在材质档下会割出一条更黑的竖边 */
+html.qd-backdrop .note-editor :deep(.cm-gutters) { background-color: transparent; }
 .note-editor :deep(.cm-content) { padding: var(--space-6); }
 .note-load-error {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;

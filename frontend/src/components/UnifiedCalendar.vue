@@ -307,13 +307,40 @@ function showAllOfDay(ds: string) {
    几乎看不见，整片格子会糊成一块；提亮一档后边界才立得住。 */
 .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--color-border-light); border: 1px solid var(--color-border-light); border-radius: var(--radius-sm); overflow: hidden; }
 .cal-weekday { padding: var(--space-2); text-align: center; font-size: var(--text-caption); color: var(--color-text-caption); background: var(--color-bg-secondary); }
-.cal-cell { display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-height: 5.6em; padding: var(--space-2); background: var(--color-bg-primary); border: none; text-align: left; font-family: inherit; cursor: pointer; overflow: hidden; }
+/* 格子底用卡片色而不是 bg-primary：后者是全项目最深的一档（#0c0e13），
+   一屏 42 个格子铺上去就是一整块黑板，比周围卡片还暗 —— 日历页因此永远
+   看起来"没进材质档"。非当月格子不再另换一个色号（原来换 bg-secondary，
+   同样是实色），改成同底色降不透明，与待办日历的 .out-month 同一手法。 */
+.cal-cell { display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-height: 5.6em; padding: var(--space-2); background: var(--color-card-bg); border: none; text-align: left; font-family: inherit; cursor: pointer; overflow: hidden; }
 .cal-cell:hover { background: var(--color-bg-hover); }
-.cal-cell.other { background: var(--color-bg-secondary); }
+.cal-cell.other { background: var(--color-card-bg); opacity: 0.5; }
 .cal-cell.selected { background: var(--color-accent-bg); box-shadow: inset 0 0 0 1px var(--color-accent-border); }
 .cal-day { font-size: var(--text-xs); color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
 .cal-cell.other .cal-day { color: var(--color-text-muted); }
 .cal-cell.today .cal-day { color: var(--color-accent-ink); font-weight: 700; }
+
+/* ---- 材质档下的日历：一屏 42 个格子，底色一深整页就是一块黑板 ----
+   1) 格子底走卡片色（见 .cal-cell 上方注释），非当月只降不透明；
+   2) 表头行让开 —— 它铺实色会在日历顶部压出一条比格子更暗的横带；
+   3) 格线改由格子自画：原来在 .cal-grid 上铺一层 border-light 当底色、用 1px gap
+      漏出来。格子变半透后（card-bg 只有 32% 不透明），那层格线色会以 68% 的权重
+      透进每一格，整片日历被洗成灰板 —— 比改之前还糟。所以材质档下 grid 底透明、
+      gap 归零，格子右/下各画 1px 内描边，外框仍由 .cal-grid 的 border 兜住；
+   4) 「‹ / 今天」用同一档底，别再冒出比格子更暗的实色小方块。 */
+html.qd-backdrop .cal-grid { background: transparent; gap: 0; }
+html.qd-backdrop .cal-weekday {
+  background: transparent;
+  box-shadow: inset 0 -1px 0 var(--color-border-light);
+}
+html.qd-backdrop .cal-cell {
+  box-shadow: inset -1px 0 0 var(--color-border-light), inset 0 -1px 0 var(--color-border-light);
+}
+/* 选中格要保住那圈强调边：上面那条内描边权重更高，会盖掉基础样式里的 selected */
+html.qd-backdrop .cal-cell.selected {
+  box-shadow: inset 0 0 0 1px var(--color-accent-border);
+}
+html.qd-backdrop .cal-nav-btn,
+html.qd-backdrop .cal-today { background: var(--color-card-bg); }
 
 /* 事件条：色点 + 时间 + 标题。色点取类型身份色，和列表图标同一套 */
 .cal-ev {

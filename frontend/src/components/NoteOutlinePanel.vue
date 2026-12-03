@@ -161,7 +161,7 @@ function indentStyle(level: number): { paddingLeft: string } {
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  background: var(--color-bg-secondary);
+  background: var(--color-editor-bg);
   border-left: 1px solid var(--color-border);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);

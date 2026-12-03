@@ -2324,14 +2324,18 @@ onActivated(() => {
 /* 编辑区宿主：CodeMirror 撑满左栏（行号/高亮/undo 都在实例里，见 utils/aiCodeEditor.ts）。
    原来这里是 textarea，padding/border 直接写在控件上；现在要给宿主定边框，内边距落到
    CM 的 .cm-content 上——否则右边框会贴在文字上 */
-.ne-editor { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--color-bg-secondary); border-right: 1px solid var(--color-border); }
+.ne-editor { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--color-editor-bg); border-right: 1px solid var(--color-border); }
 .ne-editor.ne-editor-only { border-right: none; }
 .ne-editor :deep(.cm-editor) { flex: 1; min-height: 0; }
+/* 行号栏在主题里被写成 bg-tertiary（比编辑区再深一档），实色窄条压在 0.70 透的
+   纸面上会割出一条更黑的竖边，像编辑器被切了两半。材质档下让它跟着纸面走，
+   只保留右侧 1px 分隔线——行号仍读得清，边界也在。 */
+html.qd-backdrop .ne-editor :deep(.cm-gutters) { background-color: transparent; }
 .ne-editor :deep(.cm-content) { padding: var(--space-4) var(--space-6) var(--space-8) var(--space-2); }
 /* 预览区必须显式放开划选：全局 body/html 是 user-select:none，继承下来后
    选区根本建立不起来（程序化 addRange 也会被立刻清空），
    表现为「预览没办法复制」。 */
-.ne-preview { flex: 1; min-width: 0; overflow: auto; padding: var(--space-5) var(--space-6); background: var(--color-bg-primary); user-select: text; }
+.ne-preview { flex: 1; min-width: 0; overflow: auto; padding: var(--space-5) var(--space-6); background: var(--color-editor-bg); user-select: text; }
 .ne-load-error {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: var(--z-modal);
   display: flex; align-items: center; gap: var(--space-4); padding: var(--space-5) var(--space-6);
