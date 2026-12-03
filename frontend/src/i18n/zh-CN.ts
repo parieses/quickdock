@@ -399,6 +399,8 @@ export default {
   windowBackdropAcrylic: 'Acrylic 亚克力',
   windowBackdropTabbed: 'Mica Alt',
   windowBackdropHint: '系统关闭透明效果、开启高对比度或省电模式、以及窗口失焦时，材质会自动退回纯色，属正常现象。',
+  windowBackdropEffective: '本次启动已生效：{mode}',
+  windowBackdropPendingRestart: '重启后才切换',
   windowBackdropRestartHint: '已保存，重启后生效',
   windowBackdropRestart: '立即重启',
   windowBackdropRestarting: '正在重启…',

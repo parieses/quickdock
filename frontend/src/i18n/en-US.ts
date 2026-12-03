@@ -398,6 +398,8 @@ export default {
   windowBackdropAcrylic: 'Acrylic',
   windowBackdropTabbed: 'Mica Alt',
   windowBackdropHint: 'Windows may fall back to a solid color when transparency effects, high contrast or power saving are on, or when the window loses focus.',
+  windowBackdropEffective: 'Active this session: {mode}',
+  windowBackdropPendingRestart: 'switches on restart',
   windowBackdropRestartHint: 'Saved — takes effect after restart',
   windowBackdropRestart: 'Restart now',
   windowBackdropRestarting: 'Restarting…',

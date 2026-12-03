@@ -105,6 +105,8 @@ const hotkeyRef = ref<InstanceType<typeof HotkeySettings> | null>(null)
 // 引用一个尚未初始化的 ref。
 const backdropSupported = ref(false)
 const backdropValue = ref('off')
+/** 本次启动真正套上的材质（与配置值可能不同，差异只在「改完没重启」时出现） */
+const backdropEffective = ref('off')
 const backdropMsg = ref('')
 const backdropBusy = ref(false)
 
@@ -1095,10 +1097,15 @@ const backdropLevels = computed(() => [
 
 async function loadWindowBackdrop() {
   try {
-    const st = unwrap<{ supported?: boolean; current?: string }>(await GetWindowBackdrop())
+    const st = unwrap<{ supported?: boolean; current?: string; effective?: string }>(await GetWindowBackdrop())
     // 探测失败或字段缺失时保持 false：宁可不显示，也不能给一个点了没反应的开关。
     backdropSupported.value = st?.supported === true
     if (typeof st?.current === 'string') backdropValue.value = st.current
+    // effective 是本次启动真正套上的档位，和 current（已保存的配置）会不一致：
+    // 材质在建窗时固定，改完不重启就只有配置变了。设置页只回显 current 的话，
+    // 用户会以为「选了 Acrylic 却没玻璃」是功能坏了，其实是没重启 —— 所以这里
+    // 把生效档位也显示出来，两者不相等时直接写「重启后生效」。
+    if (typeof st?.effective === 'string') backdropEffective.value = st.effective
   } catch (e) {
     logErr('Settings.windowBackdrop', e)
   }
@@ -1188,6 +1195,11 @@ const uiZoomTabs = computed(() => uiZoomLevels.value.map((lv) => ({
 const backdropTabs = computed(() => backdropLevels.value.map((lv) => ({
   id: lv.value, label: lv.label, disabled: backdropBusy.value,
 })))
+/** 生效档位的中文/英文标签：没匹配上时按「关」显示，不会出现空值 */
+const backdropEffectiveLabel = computed(() =>
+  backdropLevels.value.find((lv) => lv.value === backdropEffective.value)?.label ?? t('windowBackdropOff'))
+/** 已保存但还没重启：材质在建窗时固定，这个差值就是「改了没生效」的完整解释 */
+const backdropRestartPending = computed(() => backdropValue.value !== backdropEffective.value)
 function onUiZoomTab(v: string) { selectUiZoom(Number(v)) }
 
 // 打开设置页时如有初始页面则导航，不再全局挂起热键
@@ -1642,7 +1654,15 @@ async function toggleAutoStart() {
                 :aria-label="t('windowBackdrop')"
                 @update:model-value="selectWindowBackdrop"
               />
-              <p class="field-hint">{{ t('windowBackdropHint') }}</p>
+              <p class="field-hint">
+                {{ t('windowBackdropHint') }}
+                <!-- 生效值单独一行：设置里高亮的是「已保存」的档位，和真正套上的
+                     可能不是同一个（改完还没重启）。不写出来，用户只会觉得选了没反应。 -->
+                <span class="backdrop-effective">
+                  {{ t('windowBackdropEffective', { mode: backdropEffectiveLabel }) }}
+                  <span v-if="backdropRestartPending" class="pending">· {{ t('windowBackdropPendingRestart') }}</span>
+                </span>
+              </p>
               <!-- 材质在窗口创建时固定，改完必须重启（复用与缩放相同的真重启路径） -->
               <div v-if="backdropMsg" class="action-row">
                 <p class="result-hint">{{ backdropMsg }}</p>
@@ -2036,6 +2056,14 @@ async function toggleAutoStart() {
 /* 通用页专属微调：section 间距/说明层级已提升为全局收口（见 settings.css）；
    这里只留本页的 field-hint / action-row 贴合。 */
 .preferences-page :deep(.field-hint) { margin-top: var(--space-3); }
+/* 生效值本身只是现状，用灰的；待重启那半句是要用户行动的，单独提一档。 */
+.backdrop-effective {
+  display: block;
+  margin-top: var(--space-2);
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+}
+.backdrop-effective .pending { color: var(--color-accent); }
 .preferences-page :deep(.action-row) { margin-top: var(--space-4); }
 
 /* 显示缩放：两种刻度上下对照，标签列与其他设置行对齐（104px）。
