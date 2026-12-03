@@ -21,7 +21,7 @@ import { useToast } from '../composables/useToast'
 import { useSaveAs } from '../composables/useSaveAs'
 import {
   CreateMonitor, ListMonitors, UpdateMonitor,
-  SoftDeleteMonitor,
+  SoftDeleteMonitor, ListDeletedMonitors, RestoreMonitor,
   SetMonitorEnabled, SetMonitorSort, SetMonitorMaintenance, CheckMonitorNow,
   GetMonitorLogs, GetMonitorLogsSince, ClearMonitorLogs, ListMonitorStats,
   SetMonitorMute,
@@ -62,7 +62,7 @@ import {
   ChevronDown, ChevronUp, CheckCircle2, XCircle, Radio, Download, Power, Wrench,
   Bell as BellIcon, BellOff, Network, Cpu, TerminalSquare, Save,
   // 汇总卡的延迟趋势箭头：向上=变慢（告警色）、向下=变快、持平用一条短横线
-  TrendingUp, TrendingDown, Minus, Ellipsis, AlertTriangle, History, Loader2,
+  TrendingUp, TrendingDown, Minus, Ellipsis, AlertTriangle, History, Loader2, RotateCcw,
 } from '@lucide/vue'
 import EmptyState from './EmptyState.vue'
 
@@ -615,6 +615,36 @@ const viewMode = ref<'active' | 'status'>('active')
 function openRecycleBin() {
   try { Events.Emit('app:open-settings', 'history:recycle') }
   catch (e) { reportError(e, 'MonitorPage.openRecycleBin', { message: t('mon_channel_not_ready') }) }
+}
+
+// 误删的监控在本页就能找回：软删的监控保留日志与配置，恢复只改 deleted_at。
+// 全局回收站（设置 → 历史）仍负责彻底删除等横切操作，这里只做「恢复」这一高频动作。
+const deletedOpen = ref(false)
+const deletedItems = ref<Monitor[]>([])
+const deletedBusy = ref(false)
+async function openDeleted() {
+  deletedOpen.value = true
+  await refreshDeleted()
+}
+async function refreshDeleted() {
+  deletedBusy.value = true
+  try {
+    deletedItems.value = unwrap<Monitor[]>(await ListDeletedMonitors()) || []
+  } catch (e) {
+    reportError(e, 'MonitorPage.refreshDeleted')
+  } finally {
+    deletedBusy.value = false
+  }
+}
+async function restoreDeleted(m: Monitor) {
+  try {
+    unwrap(await RestoreMonitor(m.id))
+    await Promise.all([refreshDeleted(), refresh()])
+    try { Events.Emit('monitor:changed') } catch { /* 通道未就绪时不影响本页 */ }
+    toast.success(t('mon_restored', { name: m.name }))
+  } catch (e) {
+    reportError(e, 'MonitorPage.restoreDeleted', { fallback: t('monDeleteFailed') })
+  }
 }
 
 // 视图切换（活动 / 状态）在内容区的 .qd-viewtabs 里，不走 QdTabs —— 它跟的是
@@ -1174,6 +1204,9 @@ onUnmounted(() => {
                放在页头平铺时，一个危险操作和一个设置项挨着、权重还一样重，
                现在统一收进 ⋯，页头只留真正的动作（新建监控）。 -->
           <QdMoreMenu :title="t('moreActions')">
+            <button class="qd-more-item" @click="openDeleted">
+              <RotateCcw :size="13" />{{ t('mon_restoreDeleted') }}
+            </button>
             <button class="qd-more-item" @click="openRecycleBin">
               <Trash2 :size="13" />{{ t('recycleBin') }}
             </button>
@@ -1697,6 +1730,27 @@ onUnmounted(() => {
       </template>
     </QdModal>
 
+    <!-- 页内恢复：软删的监控保留配置与日志，恢复只改 deleted_at -->
+    <QdModal v-model="deletedOpen" :title="t('mon_restoreDeleted')" width="min(520px, 92vw)">
+      <div class="mon-deleted-list">
+        <div v-if="deletedBusy && !deletedItems.length" class="mon-deleted-empty">{{ t('loading') }}</div>
+        <div v-else-if="!deletedItems.length" class="mon-deleted-empty">{{ t('mon_noDeleted') }}</div>
+        <div v-for="m in deletedItems" :key="m.id" class="mon-deleted-row">
+          <div class="mon-deleted-info">
+            <strong>{{ m.name }}</strong>
+            <span>{{ m.kind === 'http' ? m.url : m.target }}</span>
+            <small v-if="m.deletedAt">{{ t('mon_deletedAt', { time: m.deletedAt }) }}</small>
+          </div>
+          <button class="qd-btn qd-btn-sm" :disabled="deletedBusy" @click="restoreDeleted(m)">
+            <RotateCcw :size="13" />{{ t('recycleRestore') }}
+          </button>
+        </div>
+      </div>
+      <template #footer>
+        <button class="qd-btn" @click="deletedOpen = false">{{ t('close') }}</button>
+      </template>
+    </QdModal>
+
     <ConfirmDialog
       :visible="showDelConfirm"
       :message="t('mon_delete_confirm')"
@@ -1715,6 +1769,13 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* 软删监控的页内恢复列表 */
+.mon-deleted-list { display: flex; flex-direction: column; gap: var(--space-2); max-height: 50vh; overflow: auto; }
+.mon-deleted-empty { padding: var(--space-6); text-align: center; color: var(--color-text-muted); font-size: var(--text-sm); }
+.mon-deleted-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-tertiary); }
+.mon-deleted-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.mon-deleted-info strong { font-size: var(--text-sm); color: var(--color-text-primary); }
+.mon-deleted-info span, .mon-deleted-info small { font-size: var(--text-xs); color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 请求头 / 请求体输入框：多行、可手动拉高。字体用等宽更利于核对
    "Name: Value" 的冒号对齐，但行高跟着主题走，不写死像素。 */
 .mon-textarea {
