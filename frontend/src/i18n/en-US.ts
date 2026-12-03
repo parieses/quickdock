@@ -3354,6 +3354,8 @@ export default {
   aiToolVerbRead: 'Read',
   // A skill is "which playbook it used", not "which file it opened".
   aiToolVerbSkill: 'Use skill',
+  aiToolVerbMemoryRead: 'Read memory',
+  aiToolVerbMemoryUpdate: 'Update memory',
   aiToolVerbSearch: 'Search',
   aiToolVerbSymbols: 'Find symbol',
   aiToolVerbList: 'List',

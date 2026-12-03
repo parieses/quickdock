@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  artifactsFromCalls, artifactsOf, callIcon, callTarget, callVerb, countToolRounds, rulesOf, rulesTitle, runIDOf,
+  artifactsFromCalls, artifactsOf, callIcon, callTarget, callVerb, countToolRounds, memoryCallKind, rulesOf, rulesTitle, runIDOf,
   serializeTools, shortPath, skillOfCall, spawnArgs, spawnPartial, spawnResultText, spawnTaskBrief, toolList,
   toolOutput, toolTarget,
 } from './aiTools'
@@ -284,5 +284,35 @@ describe('技能读取', () => {
     expect(callTarget(c)).toBe('visualization')
     // 图标与普通读取不同（技能用 Sparkles）
     expect(callIcon(c)).not.toBe(callIcon(call({ args: JSON.stringify({ path: 'a/b.go' }) })))
+  })
+})
+
+describe('记忆维护调用', () => {
+  const t = (k: string) => k
+
+  it('读写 MEMORY.md / 每日日志 / 分册都认出记忆调用', () => {
+    expect(memoryCallKind(call({ args: JSON.stringify({ path: 'E:/pp/quickdock/.quickdock/MEMORY.md' }) }))).toBe('read')
+    expect(memoryCallKind(call({ name: 'file_edit', path: 'E:/pp/quickdock/.quickdock/MEMORY.md' }))).toBe('write')
+    expect(memoryCallKind(call({ name: 'file_write', path: 'E:/pp/quickdock/.quickdock/memory/2026-12-03.md' }))).toBe('write')
+    expect(memoryCallKind(call({ name: 'file_read', args: JSON.stringify({ path: 'E:/pp/quickdock/.quickdock/memory/_distill/03-插件.md' }) }))).toBe('read')
+  })
+
+  it('动词换「读取/更新记忆」，目标路径藏掉（不能和改文件一样）', () => {
+    const r = call({ args: JSON.stringify({ path: 'E:/p/.quickdock/MEMORY.md' }) })
+    expect(callVerb(r, t)).toBe('aiToolVerbMemoryRead')
+    expect(callTarget(r)).toBe('')
+    const w = call({ name: 'file_edit', path: 'E:/p/.quickdock/MEMORY.md' })
+    expect(callVerb(w, t)).toBe('aiToolVerbMemoryUpdate')
+    expect(callTarget(w)).toBe('')
+  })
+
+  it('项目里自己的 memory 目录不受影响', () => {
+    expect(memoryCallKind(call({ args: JSON.stringify({ path: 'E:/proj/src/memory/notes.md' }) }))).toBe('')
+    expect(memoryCallKind(call({ name: 'file_edit', path: 'E:/proj/src/memory/notes.md' }))).toBe('')
+    // file_edit 的 args 只有 edits 数组、path 在里面时也认不出（记忆判定靠 tc.path 或顶层 path 键）
+    expect(memoryCallKind(call({ name: 'file_edit', args: JSON.stringify({ path: 'E:/proj/src/a.go' }) }))).toBe('')
+    expect(memoryCallKind(call({ args: JSON.stringify({ path: 'E:/proj/main.go' }) }))).toBe('')
+    // 非文件工具一律不算
+    expect(memoryCallKind(call({ name: 'run_command', args: JSON.stringify({ command: 'cat MEMORY.md' }) }))).toBe('')
   })
 })

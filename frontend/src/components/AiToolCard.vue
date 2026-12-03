@@ -11,7 +11,7 @@ import { ChevronRight, Undo2 } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import AiDiffView from './AiDiffView.vue'
 import type { AICheckpointView, AIJobRow, AIMsgImage, AIToolCall } from '../types/ai'
-import { callIcon, callTarget, callVerb, diffHunks, jobIdOf, shotRefOf, toolOutput, toolResultLang } from '../utils/aiTools'
+import { callIcon, callTarget, callVerb, diffHunks, jobIdOf, memoryCallKind, shotRefOf, toolOutput, toolResultLang } from '../utils/aiTools'
 import { fmtElapsed } from '../utils/aiRunTree'
 
 const props = defineProps<{
@@ -64,6 +64,11 @@ if (props.live) {
   )
 }
 
+// 记忆维护调用（memoryCallKind）：动词换「读取/更新记忆」，目标路径与
+// 修改计数不显示——.quickdock/MEMORY.md 和 +N/-N 是文件编辑的语境，
+// 记忆是基建不是交付物，卡片不能和改文件长得一样。
+const memKind = computed(() => memoryCallKind(props.tc))
+
 // —— 后台任务行 ——
 // 只在「这条调用带 jobId」时出现。strict（归档）必须严格查表，查不到就整行
 // 不显示；流式期任务刚起、轮询还没拿到这一行（最多 3s），仍应显示「后台运行中」。
@@ -87,13 +92,14 @@ const jobIsRunning = computed(() => {
     <summary class="ai-tool-line">
       <component :is="callIcon(tc)" :size="12" class="ai-tool-icon" />
       <span class="ai-tool-verb">{{ callVerb(tc, t) }}</span>
-      <span v-if="callTarget(tc)" class="ai-tool-target" :title="callTarget(tc)">{{ callTarget(tc) }}</span>
-      <!-- 增删行数放摘要行：改文件这一件事上，「改了几行」比「成功了」更值得先看到。 -->
-      <span v-if="tc.added || tc.removed" class="ai-tool-diff">
+      <span v-if="!memKind && callTarget(tc)" class="ai-tool-target" :title="callTarget(tc)">{{ callTarget(tc) }}</span>
+      <!-- 增删行数放摘要行：改文件这一件事上，「改了几行」比「成功了」更值得先看到。
+           记忆维护不显示（见 memKind）。 -->
+      <span v-if="!memKind && (tc.added || tc.removed)" class="ai-tool-diff">
         <em v-if="tc.added" class="ai-diff-add">+{{ tc.added }}</em>
         <em v-if="tc.removed" class="ai-diff-del">-{{ tc.removed }}</em>
       </span>
-      <span v-if="diffHunks(tc.diff)" class="ai-tool-hunks" @click.stop.prevent="openToolDiff($event)">{{ t('aiToolEdits', { n: diffHunks(tc.diff) }) }}</span>
+      <span v-if="!memKind && diffHunks(tc.diff)" class="ai-tool-hunks" @click.stop.prevent="openToolDiff($event)">{{ t('aiToolEdits', { n: diffHunks(tc.diff) }) }}</span>
       <span v-if="tc.approval === 'pending'" class="ai-tool-ms is-ask">{{ t('aiApprovalWaiting') }}</span>
       <span v-else-if="tc.approval === 'denied'" class="ai-tool-ms is-denied">{{ t('aiToolDenied') }}</span>
       <span v-else-if="tc.running" class="ai-tool-ms">{{ tc.form || t('aiToolRunning') }}</span>

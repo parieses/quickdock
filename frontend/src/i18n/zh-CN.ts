@@ -3384,6 +3384,8 @@ export default {
   aiToolVerbRead: '读取',
   // 技能不是「读了哪个文件」而是「用了哪套做法」，动词要说人话（同输入框的技能胶囊）。
   aiToolVerbSkill: '使用技能',
+  aiToolVerbMemoryRead: '读取记忆',
+  aiToolVerbMemoryUpdate: '更新记忆',
   aiToolVerbSearch: '搜索',
   aiToolVerbSymbols: '查符号',
   aiToolVerbList: '列出',

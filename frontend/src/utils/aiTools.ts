@@ -344,16 +344,48 @@ export function callIcon(tc: AIToolCall): Component {
   return skillOfCall(tc) ? Sparkles : toolIcon(tc.name)
 }
 
-/** callVerb 工具卡动词：技能说「使用技能」，其余走工具名映射。 */
+// memoryCallKind 记忆维护调用：模型用通用文件工具读写记忆系统文件
+// （MEMORY.md / 每日日志 / _distill 分册）的那一步。对用户来说它的含义是
+// 「AI 在维护自己的记忆」，不是「在读/改某个文件」——路径没有定位价值
+// （不在项目里、也不是要交的产物，.quickdock/MEMORY.md 铺在摘要行上
+// 只是占地方），+N/-N 修改计数更是文件编辑的语境，不该跟着出现。
+// 识别出来后动词换成「读取记忆 / 更新记忆」，目标路径与修改计数由卡片藏掉。
+// file_read 的 path 不进 tc.path（只有写类才有），从 args 里取——
+// 与 skillOfCall 同一姿势（含模型把 Windows 路径写成单反斜杠导致
+// JSON.parse 失败时取不到、退回 tc.path 的兜底）。
+export function memoryCallKind(tc: AIToolCall): 'read' | 'write' | '' {
+  const write = tc.name === 'file_write' || tc.name === 'file_edit' || tc.name === 'doc_write'
+  if (tc.name !== 'file_read' && !write) return ''
+  let p = tc.path || ''
+  if (!p) {
+    const raw = (tc.args || '').trim()
+    if (raw) {
+      try {
+        const obj = JSON.parse(raw) as Record<string, unknown>
+        if (typeof obj.path === 'string') p = obj.path
+      } catch {
+        p = ''
+      }
+    }
+  }
+  if (!p || !isMemoryPath(p)) return ''
+  return write ? 'write' : 'read'
+}
+
+/** callVerb 工具卡动词：技能说「使用技能」，记忆维护说「读取/更新记忆」，其余走工具名映射。 */
 export function callVerb(tc: AIToolCall, t: (key: string) => string): string {
   if (skillOfCall(tc)) return t('aiToolVerbSkill')
+  const mem = memoryCallKind(tc)
+  if (mem) return t(mem === 'read' ? 'aiToolVerbMemoryRead' : 'aiToolVerbMemoryUpdate')
   return toolVerb(tc.name, t)
 }
 
-/** callTarget 工具卡目标：技能的「目标」就是技能名，不再显示 SKILL.md 路径。 */
+/** callTarget 工具卡目标：技能的「目标」就是技能名，记忆维护不显示路径。 */
 export function callTarget(tc: AIToolCall): string {
   const sk = skillOfCall(tc)
-  return sk || toolTarget(tc)
+  if (sk) return sk
+  if (memoryCallKind(tc)) return ''
+  return toolTarget(tc)
 }
 
 // 子 agent 角色的职能说明：成员行只显示角色名（Explore/Code），用户看不出
