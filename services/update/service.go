@@ -19,6 +19,12 @@ import (
 type UpdateService struct {
 	App *services.AppService
 
+	// changelog / changelogEn 内嵌的 CHANGELOG.md 全文（main.go //go:embed 后经构造器注入）。
+	// 双语：zh 是主文件（CI 更新说明也用它），en 是 CHANGELOG.en.md，GetChangelog 按界面语言选。
+	// 存原文不存解析结果：解析在 GetChangelog 调用时才做，内存占用可忽略。
+	changelog   string
+	changelogEn string
+
 	// 更新检查缓存
 	lastUpdateCheck   *UpdateStatus
 	lastUpdateCheckMu sync.RWMutex
@@ -30,9 +36,11 @@ type UpdateService struct {
 	autoStopOnce sync.Once
 }
 
-// NewUpdateService 创建更新门面服务
-func NewUpdateService(app *services.AppService) *UpdateService {
-	return &UpdateService{App: app}
+// NewUpdateService 创建更新门面服务。changelog / changelogEn 是根目录 CHANGELOG.md 与
+// CHANGELOG.en.md 的内嵌全文，供设置 → 关于的「版本更新日志」按界面语言展示；
+// 传空串时 GetChangelog 返回空列表，不影响更新链路。
+func NewUpdateService(app *services.AppService, changelog, changelogEn string) *UpdateService {
+	return &UpdateService{App: app, changelog: changelog, changelogEn: changelogEn}
 }
 
 // ===== 内部辅助 =====

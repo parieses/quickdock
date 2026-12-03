@@ -368,6 +368,16 @@ var sharedPluginAssets embed.FS
 //go:embed updater.key.pub
 var updaterPublicKey []byte
 
+// CHANGELOG.md 随 exe 内嵌：设置 → 关于的「版本更新日志」数据源（中英两份，按界面语言选）。
+// 为什么在 main 包 embed 而不在 services/update：//go:embed 引不到上级目录文件，
+// 只能在根目录 embed 后经 NewUpdateService 构造器注入。
+//
+//go:embed CHANGELOG.md
+var changelogMD string
+
+//go:embed CHANGELOG.en.md
+var changelogEnMD string
+
 // appVersion 在编译时通过 -ldflags="-X main.appVersion=0.2.0" 注入版本号
 var appVersion = "0.0.0"
 
@@ -694,7 +704,7 @@ func main() {
 	}
 
 	// 更新服务门面：承载自动更新领域方法（检测/下载/重启/后台检查），单独绑定为独立 Wails service
-	updateSvc := updatesvc.NewUpdateService(appService)
+	updateSvc := updatesvc.NewUpdateService(appService, changelogMD, changelogEnMD)
 
 	// 剪贴板服务门面：承载剪贴板历史领域方法（宿主保留系统监听层），单独绑定为独立 Wails service
 	clipSvc := clipboardsvc.NewClipboardService(appService)

@@ -1,0 +1,50 @@
+# Changelog (English)
+
+> English twin of `CHANGELOG.md` — **section headings, order and item counts must stay in sync** with the Chinese file. CI update notes only read the Chinese file; this one feeds the in-app version history (Settings → About) when the UI language is English.
+>
+> Release convention: add a `## vX.Y.Z` section per release (heading exactly matches the tag), optional `YYYY-MM-DD` date line, then `- ` bullets written as user-facing feature descriptions. Historical sections are append-only.
+
+## v0.0.63
+
+2026-12-03
+
+- The AI now reads its memory booklet before starting work: past pitfalls and conclusions for the current task get read first instead of rediscovered the hard way; when MEMORY.md nears its cap, entries clustered on one topic are distilled into the booklet automatically, leaving a one-line pointer behind.
+- Fixed end-of-task memory updates silently failing: the summarizer call had its whole output budget burned by reasoning, so nothing got written; reasoning is now disabled for that call and the budget is raised once on failure.
+- The live process panel and archived answers now share one skeleton: round headers show how many subtasks were spawned, sub-agent members appear as waves under the round that spawned them, and nothing changes shape after archiving; cards for reading or writing memory files say Read memory / Update memory instead of showing paths and edit counts.
+- The AI now knows today's date: instructions like today / tomorrow / this week are no longer guessed from training-data dates.
+- No more first-frame theme flicker; fixed dead black panes and squashed lists under material windows; bundled PDF preview assets and upgraded xlsx to fix a CVE.
+
+## v0.0.62
+
+2026-12-02
+
+- An endpoint in settings can now enable several models. The model chip in the composer becomes a two-level picker: switch between the checked models on the spot, and fallback still walks the checked list when the main model is temporarily unavailable.
+- The composer gained "Enhance prompt": half a sentence is rewritten into a task with clear goals, steps and output, keeping your intent and details without inventing requirements.
+- The progress strip binds each round's thinking to the tools it called, and its title reports rounds, characters and tool count as they happen, plus a live "what is it doing now" line; while waiting on subtasks it shows each member's round and tool. "N edits" on a tool summary opens the diff, and finished answers show wall-clock time.
+- The context dialog now breaks usage down by source — system prompt, tools and sub-agents, messages, connectors and skills — and each task can pick its own context size, defaulting to the profile's.
+- PDF, Word and Excel files the AI wrote render right in the side panel; encrypted or broken files fall back to the "cannot preview" notice instead of a blank page.
+- "Persona / standing rules / reply style" now have separate budgets, so writing a long persona no longer swallows the sections after it. Reply style ships with professional, friendly, blunt, creative, efficient, snarky and Socratic presets, and you can write your own.
+- Memory upkeep moved to the background: dated running notes are moved out of MEMORY.md and daily logs older than 30 days are archived into topic files. The AI can also append "what this round did" to the day's work log.
+- A task list now follows the reply that created it instead of piling onto the last answer after a restart, and expanding a member in the team card shows that sub-agent's own steps.
+
+## v0.0.61
+
+2026-12-01
+
+- At a fork in the road the assistant now asks first: two to four mutually exclusive options, with your answer typed below. A temporary upstream failure switches to the next model in the same profile, but failures after output has started and auth errors do not switch.
+- Fork any assistant reply into a new conversation and continue from there — the original stays untouched. The checkpoint timeline gained "view changes": diff, before and after for each file. File-edit approval now works per hunk: untick the ones to skip, the rest are applied.
+- Project hooks grew from after-edit and before-command to six events: session start, before and after each tool, edit and stop. A directory must be explicitly approved before any hook runs. code_symbols finds definitions and references by identifier; built-in skills ship with the binary, survive upgrades and cannot be deleted.
+- Browser tools pick between two backends: with the extension connected they drive your real browser with your login state; otherwise they run headless in system Edge or Chrome. The vault page shows which route is live. Six computer-use tools add screenshot, clicking, typing, key combos and scrolling — Windows only, with writes behind a separate approval.
+- The delegation drawer now has a board view with in-progress / done / failed-or-cancelled columns and a stop button per subtask. web_search searches the web, web_fetch resumes with offset, and html / svg code blocks can render inline.
+- code_symbols now shows what a symbol looks like, not just where it is: Go definitions carry the full signature and doc comment, references are tagged as calls, assignments or type uses, and you can filter to callers, scan several symbols at once, outline a file or get a rename preview — a list only, never an edit.
+- The browser collaboration channel now handshakes and reconnects properly: the extension connects as soon as you save the key, and browser_tabs lists tabs you already have open. If the extension drops during a screenshot, the shot falls back to the headless browser and the result says so. Clipboard history refreshes on every opening, with "Collapse" above expanded long text; monitor errors in Chinese are no longer garbled, and a dropped keep-alive connection no longer looks like an outage.
+
+## v0.0.60
+
+2026-11-30
+
+- We went through the whole app from a user's seat and fixed 40 rough edges. Error states are now separate from empty states: when AI, the knowledge base, notifications, sites or snapshots fail to load, you get the reason and a Retry button right there — no full reload. Places that used to go blank, or pretended there was no data, now tell you which one it is.
+- Risky actions now confirm first: deleting a site, deregistering a runtime from PATH, deleting a plugin, changing the port QuickDock itself uses, deleting an MCP server. Each tells you exactly what it will touch before you confirm. Recording a hotkey no longer freezes on punctuation like commas and full stops, and closing a window with unsaved settings asks first. A webhook that fails to load can no longer be saved, so one click cannot wipe your bot configuration.
+- Recurring todos now advance the original entry instead of spawning a new instance every cycle — weekly plans advance by calendar day, so a daylight-saving switch no longer shifts the schedule. Note import is idempotent and handles paths with spaces. Editing a credential updates only the fields you changed, so notes, tags and favorites stop disappearing. Bookmarks can be exported as Netscape HTML for a browser to re-import. Scene fields are no longer dropped, and todo deletion confirms the exact item and count.
+- The clipboard list switched to thumbnails with pagination instead of pulling every entry's base64 at once, so long histories stay scrollable. Failed downloads retry with the task's original auth options — no re-entering — and pasting several links switches to batch mode. Mail verification codes now recognize password-reset requests, and dates follow the original RFC timezone offset instead of being rewritten.
+- Settings layout reworked: theme switching is a compact segmented control, display zoom has six labeled steps, and a separate Text size control changes only font sizes — instant, no restart, independent of window zoom. Search scope moved to the bottom of the page. Muted text and category / status colors in the light theme were darkened past the contrast threshold, and the log list loads in parallel and skips rendering off-screen rows, so long logs stay responsive.

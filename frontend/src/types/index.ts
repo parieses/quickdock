@@ -450,3 +450,12 @@ export interface UpdateStatus {
   downloadProgress?: number
   error?: string
 }
+
+// 版本更新日志条目（CHANGELOG.md 解析结果，update.GetChangelog 返回）。
+// 与 UpdateStatus 同理手写：后端在 services/update/changelog.go 的 ChangelogEntry，
+// 增删字段时需同步。
+export interface ChangelogEntry {
+  version: string
+  date?: string
+  items: string[]
+}

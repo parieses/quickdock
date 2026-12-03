@@ -413,13 +413,28 @@ jobs:
 
           urlPrefix="https://github.com/parieses/quickdock/releases/download/${GITHUB_REF_NAME}"
 
-          # 更新说明（写入文件，不参与签名）：取上一个 tag 到当前 tag 的提交主题。
+          # 更新说明（写入文件，不参与签名）：优先取 CHANGELOG.md 中当前 tag 的段落
+          # ——手工维护，能写清「这版做了什么功能」；commit 主题太碎，撑不起更新弹窗。
+          # 段落标题必须与 tag 名完全一致（"## vX.Y.Z"）。没有该段落（或为空）时回退
+          # 为 commit 主题并打 warning，不让发版失败 —— 忘写 CHANGELOG 也照常出包。
           notesFile="release_notes.md"
-          prev=$(git describe --tags --abbrev=0 HEAD~1 2>/dev/null || true)
-          if [ -n "$prev" ]; then
-            git log "${prev}..HEAD" --pretty=format="- %s%n" > "$notesFile"
-          else
-            git log --pretty=format="- %s%n" -n 30 > "$notesFile"
+          rm -f "$notesFile"
+          if [ -f CHANGELOG.md ]; then
+            awk -v tag="$GITHUB_REF_NAME" '
+              $0 == "## " tag { found = 1; next }
+              found && $0 ~ /^## / { exit }
+              found && $0 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { next }
+              found { print }
+            ' CHANGELOG.md > "$notesFile" || true
+          fi
+          if [ ! -s "$notesFile" ]; then
+            echo "::warning::CHANGELOG.md 中没有 $GITHUB_REF_NAME 段落（或段落为空），更新说明回退为 commit 主题"
+            prev=$(git describe --tags --abbrev=0 HEAD~1 2>/dev/null || true)
+            if [ -n "$prev" ]; then
+              git log "${prev}..HEAD" --pretty=format="- %s%n" > "$notesFile"
+            else
+              git log --pretty=format="- %s%n" -n 30 > "$notesFile"
+            fi
           fi
 
           "${WAILS3:-wails3}" updater manifest \

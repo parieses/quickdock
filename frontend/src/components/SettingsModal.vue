@@ -43,10 +43,10 @@ import { StorageMigrate, DataExport, DataExportSelected, DataImport, DataImportI
 import { navEntries } from '../pages/registry'
 import { GetValue, SetValue } from '../../bindings/quickdock/services/appservice'
 import { PickFolderPath } from '../../bindings/quickdock/services/plugin/pluginservice'
-import { GetAppVersion, CheckForUpdates, DownloadUpdate, RestartApp, GetUpdateState } from '../../bindings/quickdock/services/update/updateservice'
+import { GetAppVersion, CheckForUpdates, DownloadUpdate, RestartApp, GetUpdateState, GetChangelog } from '../../bindings/quickdock/services/update/updateservice'
 import type { AIProfile } from '../../bindings/quickdock/services/ai/models'
 // UpdateStatus 改从 ../types 取：接口统一返回 ApiResult 后 bindings 不再生成它的 model
-import type { ToastAPI, UpdateStatus } from '../types'
+import type { ToastAPI, UpdateStatus, ChangelogEntry } from '../types'
 import { getErrorMessage } from '../utils/error'
 import { navBadges } from '../composables/useNavBadges'
 import ConfirmDialog from './ConfirmDialog.vue'
@@ -362,6 +362,38 @@ const updateResult = ref('')
 const updateDlActive = ref(false)
 const updateProgress = ref(0)
 
+// ---- 版本更新日志（关于页）----
+// 数据源是随 exe 内嵌的 CHANGELOG.md / CHANGELOG.en.md（update.GetChangelog 纯内存解析），
+// 不发网络：装的这个包里记录过什么，就展示什么。按界面语言取分册，
+// 切语言时强制重取，避免切换后仍显示旧语言条目。
+const changelogEntries = ref<ChangelogEntry[]>([])
+const changelogLoaded = ref(false)
+const changelogLang = ref('')
+// 默认只展示最新 5 条；完整历史走 GitHub Releases（与官网「查看全部」同源）
+const CHANGELOG_VISIBLE_COUNT = 5
+const showAllEntries = ref(false)
+const visibleEntries = computed(() =>
+  showAllEntries.value ? changelogEntries.value : changelogEntries.value.slice(0, CHANGELOG_VISIBLE_COUNT)
+)
+async function loadChangelog(force = false) {
+  const lang = i18n.global.locale.value
+  if (!force && changelogLoaded.value && changelogLang.value === lang) return
+  changelogLoaded.value = true
+  changelogLang.value = lang
+  try {
+    changelogEntries.value = unwrap<ChangelogEntry[]>(await GetChangelog(lang)) ?? []
+  } catch (e) {
+    // 取不到不影响关于页其它功能，但按口径打日志不静默
+    logErr('SettingsModal:loadChangelog', e)
+  }
+}
+watch(() => i18n.global.locale.value, () => { void loadChangelog(true) })
+// CHANGELOG 段标题带 v 前缀，ldflags 注入的 appVersion 可能不带，比对前归一化
+function isCurrentEntry(e: ChangelogEntry): boolean {
+  const cur = appVersion.value.replace(/^v/, '')
+  return !!cur && e.version.replace(/^v/, '') === cur
+}
+
 // ---- 跳过版本（app_state 持久化）----
 // 为什么落盘：这里的「跳过此版本」原先只把 updateStatus.state 置 idle，是纯内存动作，
 // 刷新/重启后必然再次弹出。用现成的 GetValue/SetValue（与 SettingsSnapshot 的
@@ -404,6 +436,7 @@ onMounted(async () => {
     appVersion.value = unwrap<string>(await GetAppVersion()) ?? ''
     const state = unwrap<UpdateStatus>(await GetUpdateState())
     if (state) updateStatus.value = state
+    loadChangelog()
   } catch (e) {
     // 取不到版本/状态不影响设置页其它功能，但不该静默——否则用户以为更新功能坏了
     logErr('SettingsModal:loadUpdateState', e)
@@ -1490,6 +1523,36 @@ async function toggleAutoStart() {
                   {{ t('updateRestart') }}
                 </button>
               </div>
+            </div>
+
+            <!-- 版本更新日志（内嵌 CHANGELOG.md，最新在前；当前版本默认展开） -->
+            <div class="section">
+              <h3 class="section-title">{{ t('changelogTitle') }}</h3>
+              <p class="section-desc">{{ t('changelogDesc') }}</p>
+
+              <div v-if="changelogEntries.length" class="changelog-list qd-mt-3">
+                <details
+                  v-for="entry in visibleEntries"
+                  :key="entry.version"
+                  class="changelog-item"
+                  :open="isCurrentEntry(entry)"
+                >
+                  <summary class="changelog-summary">
+                    <span class="changelog-ver">{{ entry.version }}</span>
+                    <span v-if="entry.date" class="changelog-date">{{ entry.date }}</span>
+                    <span v-if="isCurrentEntry(entry)" class="changelog-current">{{ t('changelogCurrent') }}</span>
+                  </summary>
+                  <ul v-if="entry.items.length" class="changelog-items">
+                    <li v-for="(item, i) in entry.items" :key="i">{{ item }}</li>
+                  </ul>
+                </details>
+                <a
+                  class="changelog-more"
+                  href="#"
+                  @click.prevent="openUrl('https://github.com/parieses/quickdock/releases')"
+                >{{ t('changelogMore') }}</a>
+              </div>
+              <p v-else class="result-hint">{{ t('changelogEmpty') }}</p>
             </div>
           </div>
 

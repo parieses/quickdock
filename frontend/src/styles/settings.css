@@ -275,6 +275,108 @@
   line-height: 1.55;
   color: var(--color-text-primary);
 }
+
+/* 版本更新日志（关于页）：时间线式轻量列表。
+ * 不给每版套卡片底——上一版整块灰底堆四条像表单；版本行保持透明 + hover 微亮，
+ * 展开后要点用左侧竖线（时间线）挂出，与「关于」页其它 section 的轻排版一致。 */
+.changelog-list {
+  display: flex;
+  flex-direction: column;
+}
+.changelog-item {
+  border: none;
+  background: transparent;
+}
+.changelog-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  margin: 0 -10px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  transition: background .12s ease;
+}
+.changelog-summary:hover {
+  background: var(--color-bg-active);
+}
+.changelog-summary::-webkit-details-marker { display: none; }
+/* 右侧展开箭头：CSS 画的 V 形，展开时翻转 */
+.changelog-summary::after {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-right: 1.5px solid var(--color-text-muted);
+  border-bottom: 1.5px solid var(--color-text-muted);
+  transform: rotate(45deg);
+  transition: transform .15s ease;
+}
+.changelog-item[open] .changelog-summary::after {
+  transform: rotate(-135deg);
+}
+.changelog-ver {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+}
+.changelog-date {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+.changelog-current {
+  font-size: var(--text-xs);
+  line-height: 1;
+  padding: 3px 8px;
+  border-radius: 999px;
+  color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+}
+/* 展开后的要点：左侧竖线做时间线，缩进与版本行对齐 */
+.changelog-items {
+  margin: 2px 0 var(--space-4) 14px;
+  padding: 0 0 0 var(--space-4);
+  border-left: 2px solid var(--card-border-color);
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 280px;
+  overflow: auto;
+}
+.changelog-items li {
+  position: relative;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--color-text-primary);
+  word-break: break-word;
+}
+.changelog-items li::before {
+  content: '';
+  position: absolute;
+  left: -14px;
+  top: 8px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--color-text-muted);
+}
+/* 「查看全部」外链：与列表同缩进，链接色小字 */
+.changelog-more {
+  display: inline-block;
+  margin: var(--space-3) 0 0 14px;
+  font-size: var(--text-xs);
+  color: var(--color-accent);
+  text-decoration: none;
+}
+.changelog-more:hover {
+  text-decoration: underline;
+}
 .spinning { animation: spin 1s linear infinite; }
 @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
