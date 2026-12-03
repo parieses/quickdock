@@ -4,6 +4,21 @@
 >
 > Release convention: add a `## vX.Y.Z` section per release (heading exactly matches the tag), optional `YYYY-MM-DD` date line, then `- ` bullets written as user-facing feature descriptions. Historical sections are append-only.
 
+## v0.0.64
+
+2026-12-03
+
+- Cards, popovers and input areas are now translucent, with per-layer alpha re-balanced at material level: a card was already sitting under the content area's own wash, so barely a tenth of the wallpaper came through and cards read as solid. Sidebar and cards now sit at the same depth, and Mica / Acrylic actually shows the wallpaper moving underneath. The full-width slabs across pages opted out too — page headers, toolbars, view tabs, calendar cells, the note editor column and the page-loading skeleton no longer leave dead plates on a glass UI.
+- The last Settings page gained a version history: a timeline of what changed in each release, newest 5 expanded by default and a link to GitHub Releases for the rest, in your interface language.
+- When the AI needs a decision it now stops and waits: a question card floats above the composer with one or more questions, paging, whole-row checkboxes, a one-line note per option and room to write your own. Answering resumes the very same turn instead of starting a fresh conversation. Skipping lets it continue on a reasonable path and say which assumption it made.
+- Git conflicts get a three-way view: ours, base and theirs side by side, pick a side, write and stage it, then continue or abort the rebase / merge without dropping to a terminal.
+- Todos support multi-select with a bulk bar to complete, restate or delete in one go.
+- A single netdrive transfer can be cancelled without tearing down the whole connection.
+- The monitor page has its own recycle bin, so a deleted site can be restored on the spot instead of digging through settings.
+- Script file-watching can be switched off in one click (no cascading runs while editing dependencies), and new Go scripts get a go.mod automatically so the first run no longer fails on a missing module file.
+- Scenes import from JSON: an import always creates new scenes and clashes get a suffix, so moving to another machine or repo does not mean rebuilding the tree.
+- A single declared plugin capability (files, clipboard, …) can be revoked without uninstalling the whole plugin.
+
 ## v0.0.63
 
 2026-12-03

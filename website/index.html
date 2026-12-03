@@ -460,6 +460,23 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">界面玻璃化，AI 学会停下来等你回答</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>卡片、浮层与输入区默认半透明，材质档下重新配平透过率 —— 开 Mica / Acrylic 后终于能看见壁纸在底下透</li>
+          <li>设置最后一页新增版本历史：时间线列出每一版改了什么，默认展开最近 5 条，中英界面各读自己那份</li>
+          <li>AI 需要你定方向时弹提问卡：整行勾选、可翻页、选项带一行说明、也能自己补充；这一轮会停在那儿等你答完再继续</li>
+          <li>Git 冲突就地解决：我方 / 基线 / 对方三路对比，选边写入后直接继续或中止 rebase、merge</li>
+          <li>待办多选批量完成 / 改状态 / 删除；网盘传输可单条取消；监控删掉的站点在页面内就能捞回</li>
+          <li>场景可导入 JSON；脚本的文件监听可一键关掉；插件能单独撤销某一类已声明的能力</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.63</span>
+          <span class="log-date">2026-12-03</span>
           <span class="log-title">AI 记忆更耐用，过程条与归档一个样子</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -509,25 +526,7 @@
         </ul>
       </details>
 
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.60</span>
-          <span class="log-date">2026-11-30</span>
-          <span class="log-title">一轮使用者视角走查：危险操作先确认，出错能就地重试，细节不再吞数据</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>按使用者视角把整站过了一遍，修掉 40 处体验问题。错误态和空态终于分开：AI、知识库、通知、站点、快照这些页面加载失败时会给出原因和「重试」按钮，本地重试一次就好，不必整页重载；原来一片空白或当成「没有数据」的地方，现在知道是真没有还是没拿回来。</li>
-          <li>危险操作统一前置确认：删站点、注销 PATH 里的版本、删插件、改 QuickDock 自己占用的端口、删 MCP 服务，都先说清楚要动哪一个、会有什么后果，再让你点确认。热键录制时按逗号、句号这类标点不再卡死，设置没保存就关窗会拦一下；Webhook 读取失败时禁止保存，免得把已有的机器人配置一按清空。</li>
-          <li>重复待办的循环改成推进原来那一条，不再每次生成一个新实例——周计划按日历日推进，夏令时切换那天也不会错位。笔记导入改成幂等、路径里有空格也能正确读写；凭据编辑只更新你改过的字段，备注、标签和收藏不会悄悄消失；书签可以整份导出成浏览器能再导入的 HTML。场景里的字段不再被丢掉，待办删除确认会写明对象和条数。</li>
-          <li>剪贴板列表改用缩略图加分页，不再一次把全部条目的 base64 拉回来，条目多了也翻得动；下载失败重试会带回这条任务原本的鉴权选项，不用重新填一遍，粘贴多行链接会自动切到批量模式。邮件验证码现在认得「重置密码」类请求邮件，日期按邮件原文重排并保留时区偏移。</li>
-          <li>设置页排版重做：主题切换改成紧凑分段控件，显示缩放扩到六档并标出百分比，另加一档独立的「文字大小」——只改字号、实时生效不用重启，和整窗缩放互不干扰；搜索范围收纳到页尾。浅色主题的次级文字、分类色与状态色调深，都过了对比度门槛；日志列表改并行加载，视口外的内容跳过渲染，长日志翻起来不卡。</li>
-        </ul>
-      </details>
-
-
-
-    </div>
+          </div>
 
     <p class="log-more">
       <a href="https://github.com/parieses/quickdock/releases" target="_blank" rel="noopener">查看全部版本与更新说明 →</a>

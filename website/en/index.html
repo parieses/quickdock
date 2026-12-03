@@ -460,6 +460,23 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">A glass UI, and an AI that stops to ask</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>Cards, popovers and input areas are translucent, with per-layer alpha re-balanced at material level — wallpaper is finally visible under Mica / Acrylic</li>
+          <li>The last Settings page now has a version history: a timeline of what changed in each release, newest 5 expanded, in your interface language</li>
+          <li>When the AI needs a decision it renders a question card — whole-row checkboxes, paging, a one-line note per option, free-form addition — and the turn actually waits for your answer</li>
+          <li>Git conflicts are resolved in place: ours / base / theirs side by side, pick a side, then continue or abort the rebase or merge</li>
+          <li>Bulk complete / restate / delete in Todos; cancel a single netdrive transfer; restore deleted monitors right on the page</li>
+          <li>Scenes import from JSON; script file-watching can be switched off; a single declared plugin capability can be revoked</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.63</span>
+          <span class="log-date">2026-12-03</span>
           <span class="log-title">AI memory that lasts, one timeline for streaming and archived answers</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -509,25 +526,7 @@
         </ul>
       </details>
 
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.60</span>
-          <span class="log-date">2026-11-30</span>
-          <span class="log-title">A walkthrough from a user's seat: confirm before risky actions, retry in place when things fail, no more silently dropped data</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>We went through the whole app from a user's seat and fixed 40 rough edges. Error states are now separate from empty states: when AI, the knowledge base, notifications, sites or snapshots fail to load, you get the reason and a Retry button right there — no full reload. Places that used to go blank, or pretended there was no data, now tell you which one it is.</li>
-          <li>Risky actions now confirm first: deleting a site, deregistering a runtime from PATH, deleting a plugin, changing the port QuickDock itself uses, deleting an MCP server. Each tells you exactly what it will touch before you confirm. Recording a hotkey no longer freezes on punctuation like commas and full stops, and closing a window with unsaved settings asks first. A webhook that fails to load can no longer be saved, so one click cannot wipe your bot configuration.</li>
-          <li>Recurring todos now advance the original entry instead of spawning a new instance every cycle — weekly plans advance by calendar day, so a daylight-saving switch no longer shifts the schedule. Note import is idempotent and handles paths with spaces. Editing a credential updates only the fields you changed, so notes, tags and favorites stop disappearing. Bookmarks can be exported as Netscape HTML for a browser to re-import. Scene fields are no longer dropped, and todo deletion confirms the exact item and count.</li>
-          <li>The clipboard list switched to thumbnails with pagination instead of pulling every entry's base64 at once, so long histories stay scrollable. Failed downloads retry with the task's original auth options — no re-entering — and pasting several links switches to batch mode. Mail verification codes now recognize password-reset requests, and dates follow the original RFC timezone offset instead of being rewritten.</li>
-          <li>Settings layout reworked: theme switching is a compact segmented control, display zoom has six labeled steps, and a separate Text size control changes only font sizes — instant, no restart, independent of window zoom. Search scope moved to the bottom of the page. Muted text and category / status colors in the light theme were darkened past the contrast threshold, and the log list loads in parallel and skips rendering off-screen rows, so long logs stay responsive.</li>
-        </ul>
-      </details>
-
-
-
-    </div>
+          </div>
 
     <p class="log-more">
       <a href="https://github.com/parieses/quickdock/releases" target="_blank" rel="noopener">All versions and release notes →</a>
