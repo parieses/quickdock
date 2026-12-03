@@ -45,6 +45,13 @@ const (
 	// memoryNoteMaxTokens 输出上限。三块内容（笔记/长期/全局）加起来约 15 行，
 	// 1200 够用，也给不出「写成一篇总结」的空间。
 	memoryNoteMaxTokens = 1200
+	// memoryNoteThinkingMaxTokens 失败重试时的输出上限。
+	//
+	// 1200 是「无思考时的够用量」；思考关不掉的模型（固定推理模型，或网关无视
+	// enable_thinking=false）会把大半预算烧在思考上，正文零字，网关报「空回复」。
+	// 抬到与主对话同量级：思考完成后剩下的空间足够写完三块内容。
+	// max_tokens 是上限不是目标——不思考的模型多给不花钱。
+	memoryNoteThinkingMaxTokens = 8192
 	// globalMemoryEntryMax 单次写进全局层的条目上限。全局层对每次对话都生效，
 	// 只留真正跨项目的偏好与规则，量必须比项目层小。
 	globalMemoryEntryMax = 3
@@ -284,6 +291,12 @@ func (a *AIService) writeTaskMemory(cfg AIProfile, sc memoryScope, in taskMemory
 	}
 
 	memCfg := aiCheapProfile(cfg)
+	// 整理是结构化小任务，思考没有必要。aiCheapProfile 只在「真换了廉价模型」
+	// 时关思考；廉价档没配（沿用主模型）时思考仍开着——实机故障（2026-12-03）：
+	// 1200 的输出预算整个被思考吃光，正文零字，网关报「空回复」502，笔记与
+	// 常青条目双双落空，用户看到的就是「改完代码记忆没更新」。显式关掉；
+	// 网关无视开关时靠下面的抬预算重试兜底。
+	memCfg = withoutThinking(memCfg)
 	memCfg.MaxTokens = memoryNoteMaxTokens
 	memCfg.Temperature = 0.2
 
@@ -303,10 +316,19 @@ func (a *AIService) writeTaskMemory(cfg AIProfile, sc memoryScope, in taskMemory
 	defer cancel()
 	// 把提问的会话标识带进去：这次整理属于哪一次提问，网关上要能看出来。
 	ctx = withSessionInfo(ctx, in.SessionTag)
-	out, usage, err := a.callAIOnce(ctx, memCfg, []map[string]string{
+	memMsgs := []map[string]string{
 		{"role": "system", "content": taskMemorySystemPrompt(sc)},
 		{"role": "user", "content": taskMemoryUserPrompt(in, existing, globalExisting)},
-	})
+	}
+	out, usage, err := a.callAIOnce(ctx, memCfg, memMsgs)
+	if err != nil {
+		// 失败重试一次，同时把输出预算抬到思考也吃得起的量级：callAIOnce
+		// 没有内建重试，而这里最典型的失败正是「思考吃光 1200 → 空回复」；
+		// 只有预算够大正文才有机会出场。单次重试也顺带滤掉网络抖动，
+		// 再失败才放弃（放弃只记日志，见文件头注释的「永不阻塞对话」）。
+		memCfg.MaxTokens = memoryNoteThinkingMaxTokens
+		out, usage, err = a.callAIOnce(ctx, memCfg, memMsgs)
+	}
 	if err != nil {
 		logger.W("[ai] 工程笔记调用失败 conv=%s: %v", in.ConvID, err)
 		return
@@ -337,6 +359,9 @@ func (a *AIService) writeTaskMemory(cfg AIProfile, sc memoryScope, in taskMemory
 	// 把超过 30 天的每日日志归档进分册。项目任务的两个根都要顾——全局层
 	// 没有「任务收尾」以外的写入时机，漏掉它就永远不收敛。
 	archiveDatedMemoryMaintenance(sc, sc.project)
+	// 蒸馏检查（P2-12 阶段 2）：写完之后分区若已逼近上限，把同主题聚集的
+	// 条目整组搬进分册。同样不阻塞、失败只记日志（见 ai_memory_distill.go）。
+	a.distillOverflowingMemory(cfg, sc, in)
 }
 
 // archiveDatedMemoryMaintenance 收尾时的记忆目录维护：两个根都做「流水账小节

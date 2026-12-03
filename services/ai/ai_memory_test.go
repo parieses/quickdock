@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	aitools "quickdock/services/ai/tools"
 )
 
 func dailyFileOf(t *testing.T, cwd string) string {
@@ -189,5 +191,27 @@ func TestDailyMemoryFileCap(t *testing.T) {
 	head, _ := splitDailySections(content)
 	if !strings.Contains(head, "工作重点") {
 		t.Errorf("裁剪不应伤到重点块:\n%s", head)
+	}
+}
+
+// 检索闭环守卫（P2-12 阶段 1）：指引必须教模型「开工前先读相关分册」。
+// 只讲「分册是什么」不讲「什么时候该去读」，模型就只会在用户点名时才翻分册，
+// 索引永远躺在 MEMORY.md 里没人查——这是整个蒸馏闭环的第一环，砍掉后面全白搭。
+// 两个作用域共用同一段 layout，所以两边都要有；工具描述（aitools.ProjectMemoryDesc）
+// 是同一句话的另一面，口径必须一致，这里顺手一起钉住。
+func TestMemoryGuidanceIncludesTopicRetrieval(t *testing.T) {
+	for _, sc := range []memoryScope{
+		{root: t.TempDir(), project: true},
+		{root: t.TempDir()},
+	} {
+		got := memoryGuidance(sc)
+		for _, want := range []string{"分册索引", "先读对应分册"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("记忆指引（project=%v）缺少检索行为约定 %q", sc.project, want)
+			}
+		}
+	}
+	if !strings.Contains(aitools.ProjectMemoryDesc, "先读对应分册") {
+		t.Error("project_memory 工具描述缺少检索行为约定，与 memoryGuidance 口径脱节")
 	}
 }

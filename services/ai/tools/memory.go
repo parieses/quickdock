@@ -35,19 +35,26 @@ const (
 	memoryTopicNameRune = 40
 )
 
+// ProjectMemoryDesc 工具描述提成导出常量：里面的「开工前先读相关分册」检索行为约定
+// 与 services/ai/ai_memory.go 的 memoryGuidance 是同一句话的两面（指引教人查索引，
+// 工具描述教人怎么查），ai_memory_test.go 的 TestMemoryGuidanceIncludesTopicRetrieval
+// 会同时钉住两边——改口径时必须一起改。
+const ProjectMemoryDesc = "读写当前任务所在工作区的长期记忆，避免反复重读整个项目或让用户重复交代背景而浪费 token。" +
+	"action=read：返回 MEMORY.md（常青记忆）+ 最近几天的按天记录 + 分册清单；" +
+	"action=write：用给定 content 整体覆盖 MEMORY.md（或覆盖某个分册）；" +
+	"action=append：向 MEMORY.md（或某个分册）追加一段；" +
+	"action=topics：列出 memory/_distill/ 下的分册。" +
+	"memory/ 下的按天记录由系统自动维护，不要手动写它（会破坏自动日志口径）。" +
+	"某个主题的细节超过十来条时，用 action=write + topic 写进 memory/_distill/NN-主题.md，" +
+	"MEMORY.md 只留一条规则加一句指路——那样才塞得进每轮注入的 7000 字。" +
+	"开工前先扫一眼 MEMORY.md 的「分册索引」，有与本次任务相关的主题先读对应分册再动手" +
+	"（action=topics 可随时列出分册）——分册是以前踩坑与结论的浓缩，别凭印象重走弯路。" +
+	"旧事实不成立时要改掉或删掉它，不要只在旁边追加一条新的。"
+
 func registerMemory(d Deps) {
 	r := registrar{d: d, domain: mcpsrv.CategoryCode}
 	str := mcpsrv.Str
-	r.add(projectMemory, mcpsrv.LevelRead, "project_memory",
-		"读写当前任务所在工作区的长期记忆，避免反复重读整个项目或让用户重复交代背景而浪费 token。"+
-			"action=read：返回 MEMORY.md（常青记忆）+ 最近几天的按天记录 + 分册清单；"+
-			"action=write：用给定 content 整体覆盖 MEMORY.md（或覆盖某个分册）；"+
-			"action=append：向 MEMORY.md（或某个分册）追加一段；"+
-			"action=topics：列出 memory/_distill/ 下的分册。"+
-			"memory/ 下的按天记录由系统自动维护，不要手动写它（会破坏自动日志口径）。"+
-			"某个主题的细节超过十来条时，用 action=write + topic 写进 memory/_distill/NN-主题.md，"+
-			"MEMORY.md 只留一条规则加一句指路——那样才塞得进每轮注入的 7000 字。"+
-			"旧事实不成立时要改掉或删掉它，不要只在旁边追加一条新的。",
+	r.add(projectMemory, mcpsrv.LevelRead, "project_memory", ProjectMemoryDesc,
 		[]string{"action"},
 		map[string]any{
 			"action":  str("read=读取记忆；write=整体覆盖；append=追加；topics=列出分册"),
@@ -190,6 +197,24 @@ func projectMemory(d Deps, args map[string]any) (any, error) {
 	default:
 		return nil, fmt.Errorf("未知 action=%q（支持 read / write / append / topics）", action)
 	}
+}
+
+// TopicFileFor 供宿主的记忆蒸馏（services/ai/ai_memory_distill.go）复用：
+// 按主题找或建分册文件（同名复用编号、新主题自动续号，见 memoryTopicPath），
+// 返回文件路径。
+func TopicFileFor(rootAbs, topic string) (string, error) {
+	return memoryTopicPath(rootAbs, topic)
+}
+
+// TopicAppendFor 供宿主的记忆蒸馏复用：按主题找/建分册文件并追加内容。
+// 蒸馏与工具写分册必须走同一条编号/去重逻辑，否则会出现「03-插件.md」
+// 「04-插件.md」并存的分册碎片。
+func TopicAppendFor(rootAbs, topic, content string) (string, error) {
+	p, err := memoryTopicPath(rootAbs, topic)
+	if err != nil {
+		return "", err
+	}
+	return p, appendMemoryFile(p, content)
 }
 
 // memoryRootAbs 记忆目录的绝对路径（宿主注入的判定优先）。

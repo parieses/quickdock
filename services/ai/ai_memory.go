@@ -833,7 +833,11 @@ func memoryGuidance(sc memoryScope) string {
 		"不要整文件重读——一整页 HTML/JS 重读一次就会吞掉大量 token，而且那份内容还会留在历史里每轮重发。"
 	layout := "记忆结构：MEMORY.md 是常青记忆（项目基线 / 硬规则 / 踩过的坑 / 项目事实 / 决策 / 分册索引）；" +
 		"memory/YYYY-MM-DD.md 是按天的工作记录（系统自动写，你只读不写，要细节就去读它）；" +
-		"memory/_distill/NN-主题.md 是专题分册（长文放这里，MEMORY.md 只留结论与规则）。"
+		"memory/_distill/NN-主题.md 是专题分册（长文放这里，MEMORY.md 只留结论与规则）。" +
+		"**开工前先查分册**：动手前扫一眼 MEMORY.md 的「分册索引」——有与本次任务相关的主题，" +
+		"先读对应分册再开工（file_read 即可）：那里是以前踩坑与结论的浓缩，能避免重走弯路；" +
+		"读完把有用的结论带进方案，不要凭印象复述。分册内容与代码现状冲突时以代码为准，" +
+		"并顺手用 project_memory 把过时内容改掉。"
 	if !sc.project {
 		return "\n\n[记忆与读文件指引]\n这个任务没有绑定项目目录，记忆不在工作目录里，而在 " + sc.root + "。\n" + layout +
 			"\n**记忆只存在这里**：用 project_memory 工具读写 MEMORY.md；绝不要在任务目录或项目根目录创建 " +
