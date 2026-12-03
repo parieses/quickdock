@@ -32,7 +32,7 @@ type watchState struct {
 	changed time.Time
 }
 
-// StartWatcher 启动监听循环（幂等）。由 Startup 调用。
+// StartWatcher 启动监听循环（幂等）。由 Startup 调用，或用户从设置页重新开启。
 func (s *ScriptService) StartWatcher() {
 	s.watchMu.Lock()
 	if s.watchOn {
@@ -187,6 +187,46 @@ func (s *ScriptService) resolveWatchPath(sc *db.Script) string {
 		return filepath.Clean(sc.WatchPath)
 	}
 	return filepath.Join(s.dir(sc.ID), filepath.FromSlash(sc.WatchPath))
+}
+
+// GetWatchStatus 返回文件变化监听的当前状态，供页面显示开关与「N 个脚本在监听」。
+// 路径不可读等异常不在这里反映：那是每条脚本自己的事，写进 watchStates 由运行日志体现。
+func (s *ScriptService) GetWatchStatus() *services.ApiResult {
+	s.watchMu.Lock()
+	on := s.watchOn
+	s.watchMu.Unlock()
+	watchers := 0
+	if s.App.DB != nil {
+		if list, err := s.App.DB.ListScripts(); err == nil {
+			for i := range list {
+				if list[i].WatchPath != "" {
+					watchers++
+				}
+			}
+		}
+	}
+	return services.Ok(map[string]any{"enabled": on, "watchers": watchers})
+}
+
+// SetWatchEnabled 开/关文件变化监听并持久化到 trigger.json（跨重启有效）。
+// 与脚本自己的 WatchPath 是两层：这里是全局循环，那里是每条脚本的路径。
+func (s *ScriptService) SetWatchEnabled(enabled bool) *services.ApiResult {
+	cfg, err := s.loadTriggerConfig()
+	if err != nil && !os.IsNotExist(err) {
+		return services.Fail(err)
+	}
+	cfg.WatchConfigured = true
+	cfg.WatchEnabled = enabled
+	if err := s.saveTriggerConfig(cfg); err != nil {
+		return services.Fail(err)
+	}
+	if enabled {
+		s.StartWatcher()
+	} else {
+		s.StopWatcher()
+	}
+	logger.I("[script] 文件变化监听已%s", map[bool]string{true: "开启", false: "关闭"}[enabled])
+	return services.Ok(map[string]any{"enabled": enabled})
 }
 
 // TestWatchPath 校验监听路径是否可读（保存前给即时反馈）。

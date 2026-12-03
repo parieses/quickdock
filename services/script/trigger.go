@@ -29,6 +29,12 @@ type triggerConfig struct {
 	Enabled bool   `json:"enabled"`
 	Port    int    `json:"port"`
 	Token   string `json:"token"`
+
+	// 文件变化监听开关。与 HTTP 触发共用 trigger.json（同一脚本域配置）。
+	// WatchConfigured 区分「没写过这项」与「显式关掉」：老用户升级后没有这个字段，
+	// 必须继续按原行为开监听，不能因为 bool 零值 false 就静默关掉。
+	WatchConfigured bool `json:"watchConfigured,omitempty"`
+	WatchEnabled    bool `json:"watchEnabled,omitempty"`
 }
 
 func (s *ScriptService) triggerConfigPath() string {

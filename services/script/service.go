@@ -104,7 +104,12 @@ func (s *ScriptService) Startup() {
 		logger.I("[script] 收尾 %d 条上次退出时未结束的运行记录", n)
 	}
 	go s.cleanTrash()
-	s.StartWatcher()
+	// 老配置没有 watchConfigured 字段 → 按原行为默认开监听，不能因零值静默关掉。
+	if cfg, err := s.loadTriggerConfig(); err == nil && cfg.WatchConfigured && !cfg.WatchEnabled {
+		logger.I("[script] 文件变化监听已被用户关闭，跳过启动")
+	} else {
+		s.StartWatcher()
+	}
 	if cfg, err := s.loadTriggerConfig(); err == nil && cfg.Enabled {
 		if err := s.startTrigger(cfg); err != nil {
 			logger.W("[script] 恢复 HTTP 触发失败: %v", err)
@@ -296,6 +301,14 @@ func (s *ScriptService) CreateScript(in ScriptInput) *services.ApiResult {
 	// 用户自己新建的脚本直接可信：模板是他自己的。导入路径会紧接着删掉这个
 	// 标记（见 ImportScript），于是「自己建」与「外面来的」在这里分道。
 	_ = s.markTrusted(created.ID)
+	// Go 脚本必须带 go.mod 才跑得起来（go 指令版本只能是本机这个），
+	// 原本只有 AI 建脚本（CreateScriptWithFiles）会补——手动建的首次运行才失败。
+	// 放在这里两条路径都覆盖；EnsureGoMod 幂等，WithFiles 里那次会直接返回 created=false。
+	if created.Lang == scriptrun.LangGo {
+		if r := s.EnsureGoMod(created.ID); r.Code != 0 {
+			logger.W("[script] 新建 Go 脚本补 go.mod 失败: %s", r.Msg)
+		}
+	}
 	s.emit(EventChanged, map[string]any{"scriptId": created.ID, "reason": "create"})
 	return services.Ok(created)
 }

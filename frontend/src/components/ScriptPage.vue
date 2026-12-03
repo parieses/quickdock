@@ -38,6 +38,7 @@ import {
   InstallDeps, ListScriptEnvs, SaveScriptEnv, RevealScriptEnv, DeleteScriptEnv,
   ExportScript, ImportScript, DeleteScriptRuns, HealScriptRun, ApplyScriptPatch,
   StartTrigger, StopTrigger, TriggerStatus, RotateTriggerToken, TestWatchPath,
+  GetWatchStatus, SetWatchEnabled,
   CopyScript, TrustScript, GetScriptBindings, SearchScriptLogs,
 } from '../../bindings/quickdock/services/script/scriptservice'
 import { SelectLocalFile, SelectSavePath } from '../../bindings/quickdock/services/appservice'
@@ -1107,6 +1108,26 @@ async function removeFile(f: ScriptFile) {
   }
 }
 
+// ---------- 文件变化监听（全局循环，与每条脚本的 WatchPath 是两层）----------
+// 后端一直在 Startup 静默开着，用户只能填路径却看不到开关/状态；现在显式暴露。
+const watchStatus = ref<{ enabled: boolean; watchers: number }>({ enabled: false, watchers: 0 })
+async function refreshWatchStatus() {
+  try {
+    watchStatus.value = unwrap<{ enabled: boolean; watchers: number }>(await GetWatchStatus()) || watchStatus.value
+  } catch (e) {
+    logErr('ScriptPage.refreshWatchStatus', e)
+  }
+}
+async function toggleWatch() {
+  try {
+    unwrap(await SetWatchEnabled(!watchStatus.value.enabled))
+    await refreshWatchStatus()
+    toastOK(watchStatus.value.enabled ? t('scr_watchOn') : t('scr_watchOff'))
+  } catch (e) {
+    toastErr(getErrorMessage(e))
+  }
+}
+
 // ---------- HTTP 触发 ----------
 const triggerOpen = ref(false)
 const trigger = ref<TriggerInfo>({ enabled: false, running: false, port: 0, token: '', url: '' })
@@ -1321,12 +1342,12 @@ function consumeDeepLink() {
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
   subscribe()
-  await loadScripts()
+  await Promise.all([loadScripts(), refreshWatchStatus()])
   consumeDeepLink()
 })
 // 保活页切回来时列表可能是旧的（别的页面刚建了脚本），先刷新再消费深链。
 onActivated(async () => {
-  await loadScripts()
+  await Promise.all([loadScripts(), refreshWatchStatus()])
   consumeDeepLink()
 })
 onBeforeUnmount(() => {
@@ -1366,6 +1387,12 @@ onBeforeUnmount(() => {
           <span class="scr-sep" aria-hidden="true"></span>
           <button class="scr-btn" :title="t('scr_trigger')" @click="openTrigger">
             <Webhook :size="15" />
+          </button>
+          <!-- 文件变化监听：全局循环开关 + 多少个脚本在监听，右下角绿点表示运行中 -->
+          <button class="scr-btn" :class="{ on: watchStatus.enabled }" :aria-pressed="watchStatus.enabled"
+            :title="t('scr_watchToggle', { n: watchStatus.watchers })" @click="toggleWatch">
+            <Eye v-if="watchStatus.enabled" :size="15" />
+            <EyeOff v-else :size="15" />
           </button>
           <!-- 导入 = 从磁盘拿进来。改用「进入方框的箭头」，不再是容易读成导出的向上箭头 -->
           <button class="scr-btn" :title="t('scr_import')" @click="importScript">
@@ -1994,6 +2021,7 @@ onBeforeUnmount(() => {
 .scr-btn { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: var(--text-sm); font-family: inherit; cursor: pointer; }
 .scr-btn:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .scr-btn.primary { background: var(--color-accent-bg); border-color: var(--color-accent-border); color: var(--color-accent-ink); }
+.scr-btn.on { color: var(--color-accent-ink); border-color: var(--color-accent-border); }
 .scr-btn.danger { color: var(--color-danger-ink); }
 .scr-btn.sm { height: 26px; font-size: var(--text-xs); padding: 0 var(--space-2); }
 .scr-btn.ghost { background: transparent; border-color: transparent; }
