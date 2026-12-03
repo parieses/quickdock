@@ -192,6 +192,10 @@
      值里写 var() 而不是抄色值，浅色主题重定义 bg-* 后别名会自动跟随。 */
   --color-window-bg: var(--color-bg-primary);
   --color-window-bg-2: var(--color-bg-secondary);
+  /* 编辑区 / 预览区专用：材质档下需要单独一档 —— 卡片那种 0.32 的透过率对
+     长文太飘，而 bg-secondary 完全不透，压在 45% 透的内容区上就是一块近墨的洞
+     （笔记页右侧编辑列就是这个观感）。关材质时它只是 bg-secondary 的别名。 */
+  --color-editor-bg: var(--color-bg-secondary);
   --color-acrylic-bg: var(--color-bg-primary);
   --color-settings-bg: var(--color-bg-primary);
   --color-bg-hover: #212734;
@@ -330,17 +334,24 @@
   --color-terminal-search-active: #8a6d1f;
 
   /* ---- 卡片与选中态 ------------------------------------------------
-     --color-card-bg：深色下卡片**不描边也不投影**，全靠比
-     --color-bg-secondary 亮一档来分层（bg-secondary 留给侧栏 / 页头这类"外壳"）。
-     以前卡片是「底色 + 1px 描边 + 内高光 + 投影」四层叠，一堆卡片同屏时
-     每张都带一圈亮边，整页发毛。
-     --card-border-color：浅色主题反向——白卡片压白底没有边界会散，
-     所以浅色保留 1px 边（同 --color-border）；深色用 transparent 让 border 声明失效。
+     --color-card-bg：全量毛玻璃（方案 A）后改为**半透明**，卡片自己带
+     backdrop-filter（规则在文件末「全量毛玻璃」一节），透出底下内容。
+     因此深色也必须补一道极淡描边：半透卡压在壁纸上，没有边就散成一片雾。
+     用 --color-hairline（白 5.5%）而不是 --color-border，后者在壁纸档下
+     整页会重新"发毛"——那正是早先去边的原因。
      --color-select-bg：原选中态用 accent-bg（8.5% 蓝），压在深底上几乎看不出，
      于是又叠了竖条 + 图标变色去凑信号，三个指示器各自都很弱。现在把底色做实，
      竖条只负责"定位在左边缘"，图标不再变色——两个信号，都做足。 */
-  --color-card-bg: #171b22;
-  --card-border-color: transparent;
+  /* 半透值按「叠在 #0c0e13 上还原成原 #171b22」反算：0.66 的 rgba(26,32,44)
+     叠出来约 rgb(21,26,36)，与原色几乎一致——换成中性灰的 rgba(30,35,45) 会
+     把冷蓝调洗掉，整页从"深蓝灰"变"青灰"。 */
+  --color-card-bg: rgba(26, 32, 44, 0.66);
+  --card-border-color: var(--color-hairline);
+  /* 玻璃强度：卡片与浮层各一档。恒开（方案 A），关材质时背后是实色窗口底，
+     模糊不可见也不会出错；开材质后透出壁纸，才是完整效果。 */
+  --glass-blur: 18px;
+  --glass-sat: 140%;
+  --glass-popover-blur: 30px;
   --color-select-bg: rgba(91, 140, 255, 0.14);
   /* 编辑器活动行底色。必须是半透明：CM 的选区层画在内容层之下，
      不透明的活动行背景会把光标所在行的选区高亮整行盖掉（表现为
@@ -354,9 +365,9 @@
   --color-check-bg: #101419;
   --color-check-border: #3a4353;
   /* --color-popover-bg：真正"离开文档流"的那一层（下拉/右键菜单/浮层卡片）。
-     卡片提到 #171b22 后，浮层如果仍用 bg-secondary(#14171f)，就会比它盖住的
-     卡片还暗——看起来像个洞。浮层必须比任何静态层都亮一档。 */
-  --color-popover-bg: #1e232d;
+     卡片半透后，浮层如果也半透同样多，它盖住的卡片内容就会从底下透上来——
+     像两层界面叠在一起。所以浮层比卡片实一档（0.88 vs 0.62），并且模糊更重。 */
+  --color-popover-bg: rgba(30, 35, 45, 0.88);
   --popover-border-color: rgba(255, 255, 255, 0.08);
 
   /* 阴影只保留三层视觉用途（变量名不删：删了存量引用会静默失效）：
@@ -541,19 +552,24 @@
   --color-terminal-search-match: #ffe9a8;
   --color-terminal-search-active: #ffc94d;
 
-  /* 与深色同名 token 一一对应：浅色卡片是纯白压 --color-bg-primary，
+  /* 与深色同名 token 一一对应：浅色卡片是半透白压 --color-bg-primary，
      白压白没有边界，所以必须保留 1px 描边（用 --color-border），
-     投影只留一层极淡的，不再叠内高光。 */
-  --color-card-bg: #fafbfc;
+     投影只留一层极淡的，不再叠内高光。
+     浅色的透光比深色更狠：0.76 的白叠在浅灰壁纸上会"发灰"，所以 blur 收小
+     2px、saturation 提一档，让底下的颜色被抹平而不是被平均掉。 */
+  --color-card-bg: rgba(255, 255, 255, 0.76);
   --card-border-color: var(--color-border);
+  --glass-blur: 16px;
+  --glass-sat: 150%;
+  --glass-popover-blur: 28px;
   --color-select-bg: rgba(91, 140, 255, 0.12);
   --color-active-line: rgba(15, 18, 24, 0.045);
   /* 浅色未选框是白底 + 灰边：和白卡片同色时才不会像一块脏印子，
      边界靠 --color-check-border 表达（见上：深色是"凹"，浅色是"框"）。 */
   --color-check-bg: #ffffff;
   --color-check-border: #c2c9d4;
-  /* 浅色浮层就是纯白：它靠 shadow + 边框和底下的白卡片分开，不需要再压暗。 */
-  --color-popover-bg: #ffffff;
+  /* 浅色浮层：半透白 + 更重的模糊，压在卡片上时底下的文字不会透上来。 */
+  --color-popover-bg: rgba(255, 255, 255, 0.94);
   --popover-border-color: var(--color-border);
 
   --shadow-border: 0 1px 0 rgba(15, 18, 24, 0.06);
@@ -666,23 +682,29 @@ body {
    （关材质时它们只是 bg-* 的别名，值完全相同）。这样材质档 =
    「半透明窗口底 + 关材质时那套已验证过的实色组件」，组件之间的层级关系原样保留，
    输入框 / 代码块 / 表格行自动获得实底，不用去 90 多个组件里逐个改。
-   材质只从三处透出：主侧栏、内容区的留白、卡片与面板之间的缝隙。
+   材质从四处透出：主侧栏、内容区的留白、卡片与面板之间的缝隙，以及**卡片本身**
+   （2026-12 起卡片也是半透的，见文件末尾「全量毛玻璃」一节）。
    html / body 自身必须透明，否则 WebView2 的透明底被盖住，DWM 材质根本看不到。
 
-   alpha：深色窗口底 0.68 / 侧栏 0.74，浅色 0.88 / 0.92。2026-11 从 0.50/0.58、
-   0.72/0.80 上调：旧值在高饱和橙/蓝/绿壁纸上色相直接压过中性深灰 UI，留白多的页面
-   （笔记 / 待办 / 文件搜索 / 知识库 / 网盘 / 密码库 / AI 助手）整片透出壁纸，和实色
-   卡片页像两套皮肤。0.68 保留约三成壁纸可见、材质感明确，同时把色相压到不再干扰文字。
-   再高（实测 0.86）就接近实色、看不出材质；再低又回到色相冲突。浅色容错更小，比深色
-   再实一档。Acrylic 浮窗另用更实的一档（深 0.90 / 浅 0.97）；设置面板保持实色，见下方。 */
+   alpha：深色窗口底 0.55 / 侧栏 0.62，浅色 0.82 / 0.88。
+   演变：2026-11 从 0.50/0.58、0.72/0.80 上调到 0.68/0.74、0.88/0.92，原因是旧值在
+   高饱和橙/蓝/绿壁纸上色相直接压过中性深灰 UI，留白多的页面整片透出壁纸，和实色
+   卡片页像两套皮肤。2026-12 又下调一档：卡片改成半透之后，「窗口底不透」成了瓶颈 ——
+   卡片压在窗口底上要乘两次 alpha，深色只剩 17%、浅色只剩 5%，看起来仍是实心卡。
+   这次只降窗口底和侧栏，不碰组件用的 bg-*；同时卡片 alpha 按叠层反算（见文件末尾
+   「全量毛玻璃」一节）。色相干扰的风险靠「卡片/面板自己兜底 + 大面积留白仍留 38%~45%
+   不透明」来控，比 11 月那版低一档但没到 0.50 的程度。
+   再高（>0.70 深色）玻璃等于没有；再低就回到色相冲突。浅色容错更小，比深色再实一档。
+   Acrylic 浮窗另用更实的一档（深 0.90 / 浅 0.97）；设置面板保持实色，见下方。 */
 html.qd-backdrop,
 html.qd-backdrop body {
   background-color: transparent;
 }
 
 html.qd-backdrop {
-  --color-window-bg: rgba(12, 14, 19, 0.68);
-  --color-window-bg-2: rgba(20, 23, 31, 0.74);
+  --color-window-bg: rgba(12, 14, 19, 0.55);
+  --color-window-bg-2: rgba(20, 23, 31, 0.62);
+  --color-editor-bg: rgba(22, 27, 36, 0.70);
   --color-acrylic-bg: rgba(12, 14, 19, 0.90);
   /* 设置面板刻意**不**在这里改半透明：它是 inset:0 的全屏覆盖层，
      试过 0.92，结果会隐约透出底下被盖住的 Dashboard 卡片轮廓（不只是壁纸），
@@ -696,18 +718,19 @@ html.qd-backdrop {
   /* 终端比内容区更实一档：文字多、要压住亮壁纸。与窗口底同 alpha，叠两层后
      终端区材质透过约 10%，长文不会压在高饱和壁纸上读不清；.ssh-side 同样叠两层，
      左右对齐。 */
-  --color-terminal-bg: rgba(15, 17, 22, 0.68);
+  --color-terminal-bg: rgba(15, 17, 22, 0.62);
 }
 
 html.qd-backdrop[data-theme="light"] {
-  --color-window-bg: rgba(246, 247, 249, 0.88);
-  --color-window-bg-2: rgba(255, 255, 255, 0.92);
+  --color-window-bg: rgba(246, 247, 249, 0.82);
+  --color-window-bg-2: rgba(255, 255, 255, 0.88);
+  --color-editor-bg: rgba(255, 255, 255, 0.90);
   --color-acrylic-bg: rgba(246, 247, 249, 0.97);
   --color-select-bg: #e4eaf9;
   --color-text-selection: rgba(91, 140, 255, 0.34);
   --color-text-selection-dim: rgba(91, 140, 255, 0.16);
   /* 与深色档同 alpha，压住亮壁纸上的长文；浅色容错更小，不再单独降低。 */
-  --color-terminal-bg: rgba(255, 255, 255, 0.88);
+  --color-terminal-bg: rgba(255, 255, 255, 0.85);
 }
 
 /* 铺底只留一层，位置很关键。
@@ -854,6 +877,62 @@ html.qd-backdrop .app-content .cred-actions {
    否则列表文字会透上来。改用 Acrylic 那档近实底，与命令面板 / 插件窗口同一档。 */
 html.qd-backdrop .app-content .nd-pv {
   background: var(--color-acrylic-bg);
+}
+
+/* 第三批：逐页巡检补上的 L3/L4 面板 / 工具栏 / 表头。
+   判据只有一条 —— **面积大、且不是文字承载控件**。它们自己铺的实色 bg-*
+   会把 .app-content 那层窗口底切断，在玻璃卡片之间形成一块块死板色块；
+   让开后统一透出同一层窗口底，页面才连起来。
+   ⚠️ 刻意不收进来的三类，别顺手加：
+     1) 输入框 / 文本域 / 代码块（.kb-input / .kb-ask-input / .cb-input /
+        .commit-box / .scr-args / .scr-table input …）——它们承载文字，
+        必须实底，透出来长文会压在高饱和壁纸上；
+     2) 小徽标 / 计数 / 胶囊（.badge / .*-count / .*-pill / .*-tag）——
+        面积只有几十像素，透与不透看不出差别，反而丢了对齐感；
+     3) 浮层（下拉 / 右键菜单 / tooltip）——它们要盖住下面卡片上的字，
+        走上面「浮层清单」那一档更实的模糊，不是让开。 */
+html.qd-backdrop .app-content .scr-list,
+html.qd-backdrop .app-content .scr-banner,
+html.qd-backdrop .app-content .mon-recent,
+html.qd-backdrop .app-content .fs-adv,
+html.qd-backdrop .app-content .fs-statusbar,
+html.qd-backdrop .app-content .git-bar,
+html.qd-backdrop .app-content .hist-bar,
+html.qd-backdrop .app-content .commit-head,
+html.qd-backdrop .app-content .dl-toolbar,
+html.qd-backdrop .app-content .dl-note,
+html.qd-backdrop .app-content .dl-import-result,
+html.qd-backdrop .app-content .dl-tracker-tier,
+html.qd-backdrop .app-content .nd-search-banner,
+html.qd-backdrop .app-content .nd-bulk,
+html.qd-backdrop .app-content .cred-privacy,
+html.qd-backdrop .app-content .cred-autolock,
+html.qd-backdrop .app-content .cred-ext,
+html.qd-backdrop .app-content .cred-transfer,
+html.qd-backdrop .app-content .cred-warn,
+html.qd-backdrop .app-content .cred-tool,
+html.qd-backdrop .app-content .kb-doc-filter,
+html.qd-backdrop .app-content .kb-ov-excerpt,
+html.qd-backdrop .app-content .kb-ov-ask,
+html.qd-backdrop .app-content .ne-toc,
+html.qd-backdrop .app-content .ne-viewtabs,
+html.qd-backdrop .app-content .tree-batch,
+html.qd-backdrop .app-content .cat-track,
+html.qd-backdrop .app-content .console-head,
+html.qd-backdrop .app-content .qd-viewtabs {
+  background: transparent;
+}
+
+/* 看板卡与知识库的 AI 回答气泡原来铺的是 bg-primary / bg-secondary ——
+   两者都是「面板色」，不是「卡片色」。深色档 bg-primary(#0c0e13) 比卡片底
+   (26,32,44,.46) 暗一大截，压在玻璃列里就是一块黑洞。它们是真正浮起的卡片，
+   改用面层三级里的 card-bg，与其它卡片同一档；浅色档会自动跟随（浅色
+   card-bg 比 bg-primary 更白，同样是对的层级）。 */
+html.qd-backdrop .app-content .kanban-card,
+html.qd-backdrop .app-content .kb-msg.assistant .kb-msg-body,
+html.qd-backdrop .app-content .ai-input-area {
+  background: var(--color-card-bg);
+  border-color: var(--card-border-color);
 }
 
 /* 剪贴板选中项：材质档的 --color-select-bg 是实色深蓝，在透壁纸的列表里
@@ -1102,4 +1181,208 @@ svg[stroke='currentColor'] { stroke-width: 1.75; }
   color: var(--color-text-caption);
   text-align: center;
   border-top: 1px solid var(--color-border);
+}
+
+/* ==================== 全量毛玻璃（方案 A） ====================
+   卡片与浮层恒带 backdrop-filter，不挂在 html.qd-backdrop 上：关材质时背后
+   是实色窗口底，模糊本身看不出，但半透底色依然让卡片比原来浅半档；开材质后
+   壁纸从卡片底下透出来，才是完整效果。
+
+   为什么是一份类名清单，而不是一个选择器：面层底色散在 70 处 scoped 样式里
+   （详见 --color-card-bg 的引用），项目没有统一基类（.card / .qd-card /
+   .bm-card / .mon-item / .pane …）。用 [class*="card"] 这类模糊匹配会把
+   .card-hd / .card-actions / .card-title 一起命中，凭空多出上百个合成层；
+   反过来漏掉一层也不致命——它只是「半透但没有模糊」。新增面层类时把类名补进
+   下面两组即可。
+
+   成本提示：每个命中元素都是一个合成层。卡片同屏上限约 40 个（待办看板、
+   插件市场最密），实测可接受；如果以后某页一口气铺几百个卡片，把那一页的类
+   从清单里摘掉，它退回半透实色，观感差别很小。 */
+
+/* 卡片 / 静态面层：模糊轻，只要有"玻璃感" */
+.card,
+.qd-card,
+.pane,
+.band,
+.daybar,
+.dash-card-settings,
+.detail-block,
+.empty-card,
+.kanban-col,
+.quadrant-cell,
+.todo-item,
+.cal-card,
+.quick-add,
+.mon-item,
+.sum-item,
+.st-card,
+.port-row,
+.rc-row,
+.sched-item,
+.run-row,
+.ai-plan-card,
+.ai-inject-item,
+.bm-card,
+.cb-card,
+.plugin-card,
+.market-card,
+.cmd-row,
+.exec-row,
+.source-row,
+.drop-hint-box,
+.kb-cite,
+.kb-chunk,
+.kb-ov-prompt,
+.crash-meta,
+.fs-mock,
+.fsp,
+.ple-card,
+.pl-card,
+.sess-card,
+.wm-card,
+.wm-tpl,
+.tool-item,
+.hd-section,
+.hd-adv,
+.cr-form,
+.cr-list,
+.cr-test-out,
+.cr-global,
+.snapshot-item,
+.snapshot-preview,
+.snapshot-settings,
+.ai-ext-form,
+.ai-ext-item,
+.update-notes,
+.about-hero,
+.disk-row,
+.manifest-row,
+.batch-result-out,
+.skill-add-menu,
+.ssh-ai-screen-note {
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+}
+
+/* 浮层 / 离开文档流的一层：模糊更重，否则底下卡片上的字会透上来 */
+.action-menu,
+.ai-conv-ctx-menu,
+.ai-jump-bottom,
+.ai-perm-dialog,
+.ai-perm-menu,
+.ai-space-pick-menu,
+.ai-wt-menu,
+.ap-panel,
+.as-popover,
+.batch-panel,
+.bm-menu,
+.cb-actions,
+.confirm-panel,
+.context-menu,
+.cred-panel,
+.cs-modal,
+.ctx-dialog,
+.ctx-menu,
+.db-menu,
+.db-settings,
+.dialog-panel,
+.dl-ctx,
+.doc-pop,
+.editor-panel,
+.elp-scroll,
+.fd-panel,
+.focus-dur-pop,
+.focus-hist-pop,
+.fp-panel,
+.fs-syn-pop,
+.gen-panel,
+.hd-panel,
+.hdd-panel,
+.hk-panel,
+.install-overlay-box,
+.lib-dropdown,
+.lock-card,
+.md-code-copy,
+.md-help-pop,
+.md-panel,
+.model-dropdown,
+.mon-more-pop,
+.nav-menu,
+.nc-panel,
+.ne-load-error,
+.ne-more-pop,
+.ne-wiki-pop,
+.note-editor,
+.op-menu,
+.panel-more-pop,
+.pick-bar,
+.qc,
+.qd-graph-legend,
+.qd-graph-overlay-card,
+.qd-modal-card,
+.qd-more-menu,
+.qex-panel,
+.refresh-select,
+.sa-menu,
+.save-menu,
+.scr-patch,
+.sfe-panel,
+.sfp-menu,
+.sfp-panel,
+.sstat-dialog,
+.term-link-tip,
+.term-menu,
+.term-search,
+.th-panel,
+.trace-drawer,
+.tree-folder-menu,
+.tt-pop,
+.up-panel,
+.version-list-panel {
+  -webkit-backdrop-filter: blur(var(--glass-popover-blur)) saturate(var(--glass-sat));
+  backdrop-filter: blur(var(--glass-popover-blur)) saturate(var(--glass-sat));
+}
+
+/* 材质档下卡片的 alpha 是**反算出来的**，不是拍的。
+   卡片永远压在 `html.qd-backdrop .app-content { background: var(--color-window-bg) }`
+   之上，壁纸透出率 = (1-窗口底) × (1-卡片)。侧栏（--color-window-bg-2）只叠一层，
+   深色透出 38%。卡片必须是「透出率不低于侧栏」，否则同屏会出现
+   「侧栏有材质、卡片像实心」的两套皮肤 —— 这就是上一版 0.46 的病根：
+   32% × 54% = 17%，比侧栏的 26% 还实。
+   现在的取值（深 0.55 / 卡 0.32 → 合计 31%；浅 0.82 / 卡 0.45 → 合计 10%）
+   比解析值（深 0.19 / 浅 0.33）保守一档：解析值能让卡片和侧栏完全同透，
+   但深色亮壁纸上的白字和小号 muted 文字会发飘。要更透就继续往解析值靠。
+   浮层不跟着降：它要盖住下面卡片上的字，反而比关材质时更实一档。 */
+html.qd-backdrop {
+  --glass-blur: 22px;
+  --glass-popover-blur: 34px;
+  --color-card-bg: rgba(26, 32, 44, 0.32);
+  --card-border-color: rgba(255, 255, 255, 0.11);
+  --color-popover-bg: rgba(30, 35, 45, 0.90);
+}
+
+html.qd-backdrop[data-theme="light"] {
+  --color-card-bg: rgba(255, 255, 255, 0.45);
+  --card-border-color: rgba(0, 0, 0, 0.06);
+  --color-popover-bg: rgba(255, 255, 255, 0.96);
+}
+
+/* 不支持 backdrop-filter 的引擎（旧 WebView2 / 远程桌面软件渲染）：半透卡片
+   没有模糊垫底，文字会直接压在壁纸上。退回实色，宁可丢玻璃也不能丢可读性。
+   ⚠️ 必须带上 html.qd-backdrop 前缀：材质档那两块的优先级是 0,1,1，
+   裸的 :root / [data-theme] 只有 0,1,0，压不住，回退会静默失效。 */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root,
+  [data-theme="dark"],
+  html.qd-backdrop {
+    --color-card-bg: #171b22;
+    --color-popover-bg: #1e232d;
+    --card-border-color: transparent;
+  }
+  [data-theme="light"],
+  html.qd-backdrop[data-theme="light"] {
+    --color-card-bg: #fafbfc;
+    --color-popover-bg: #ffffff;
+    --card-border-color: var(--color-border);
+  }
 }
