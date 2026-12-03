@@ -8,6 +8,7 @@ import { KEEP_ALIVE } from '../pages/keepAlive'
 defineOptions({ name: KEEP_ALIVE.todo })
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
+import { useToast } from '../composables/useToast'
 import { writeStored, removeStored } from '../utils/storage'
 import ConfirmDialog from './ConfirmDialog.vue'
 import EntityLinkPicker from './EntityLinkPicker.vue'
@@ -28,11 +29,12 @@ import { invalidateLinkTargets } from '../constants/linkEvents'
 import {
   Plus, Check, Trash2, Pencil, ChevronLeft, ChevronRight, CalendarDays, Bell, Clock, BellRing,
   RefreshCw, ListTree, Timer, X, ChevronUp, ChevronDown, History, BarChart3, MoreHorizontal,
-  Loader2,
+  Loader2, ListChecks,
 } from '@lucide/vue'
 
 import { reportError } from '../utils/reportError'
 const { t } = useI18n()
+const toast = useToast()
 
 interface Todo {
   id: string
@@ -1407,6 +1409,74 @@ function doneLabel(todo: Todo): string {
   return `${day.slice(5)} ${hm}`
 }
 
+// ---- 待办多选（列表视图）：日常清列表不必一条条点 ----
+// 状态与监控页同一套：Set<string> 引用替换触发响应式，操作走现有单条 binding 循环，
+// 后端无需新增批量接口——待办量级一天几十条，循环足够且能逐条记录失败。
+const selecting = ref(false)
+const selectedIds = ref<Set<string>>(new Set())
+const batchBusy = ref(false)
+const showBatchDel = ref(false)
+function toggleSelectMode() {
+  selecting.value = !selecting.value
+  if (!selecting.value) selectedIds.value = new Set()
+}
+function isSelected(id: string) { return selectedIds.value.has(id) }
+function toggleSelect(id: string) {
+  const next = new Set(selectedIds.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  selectedIds.value = next
+}
+const allVisibleSelected = computed(() =>
+  selectedTodos.value.length > 0 && selectedTodos.value.every(x => selectedIds.value.has(x.id)),
+)
+function toggleSelectAll() {
+  const next = new Set(selectedIds.value)
+  if (allVisibleSelected.value) {
+    for (const t of selectedTodos.value) next.delete(t.id)
+  } else {
+    for (const t of selectedTodos.value) next.add(t.id)
+  }
+  selectedIds.value = next
+}
+async function batchDelete() {
+  showBatchDel.value = false
+  const ids = [...selectedIds.value]
+  if (!ids.length || batchBusy.value) return
+  batchBusy.value = true
+  const failed: string[] = []
+  for (const id of ids) {
+    try { unwrap(await DeleteTodo(id)) } catch (e) {
+      failed.push(id)
+      reportError(e, 'TodoPage.batchDelete', { silent: true })
+    }
+  }
+  batchBusy.value = false
+  selectedIds.value = new Set()
+  selecting.value = false
+  await refresh()
+  if (!failed.length) toast.success(t('todoBatchDeleted', { n: ids.length }))
+  else toast.error(t('todoBatchPartial', { n: failed.length }))
+}
+async function batchSetStatus(status: string) {
+  const ids = [...selectedIds.value]
+  if (!ids.length || batchBusy.value) return
+  batchBusy.value = true
+  const failed: string[] = []
+  for (const id of ids) {
+    try { unwrap(await SetTodoStatus(id, status)) } catch (e) {
+      failed.push(id)
+      reportError(e, 'TodoPage.batchStatus', { silent: true })
+    }
+  }
+  batchBusy.value = false
+  selectedIds.value = new Set()
+  selecting.value = false
+  await refresh()
+  if (!failed.length) toast.success(t('todoBatchStatusDone', { n: ids.length, status: statusLabel(status) }))
+  else toast.error(t('todoBatchPartial', { n: failed.length }))
+}
+
 // ---- 命令面板深链定位 ----
 // 面板选中一条待办后由后端广播 id，App.vue 写入 pendingOpenTodoId 并切到本页。
 // 关键点是「先把 gaze 挪过去」：列表只显示 selectedDate 那一天（或未排期），
@@ -1526,6 +1596,11 @@ onUnmounted(() => {
         </div>
       </div>
       <div class="qd-page-actions">
+        <!-- 多选：只在列表视图出现（看板/象限的信息密度不适合塞勾选框） -->
+        <button v-if="viewMode === 'list'" class="qd-icon-btn" :class="{ active: selecting }"
+          :title="t('todoBatchSelect')" :aria-pressed="selecting" @click="toggleSelectMode">
+          <ListChecks :size="15" />
+        </button>
         <!-- 专注时长：一排光秃秃的数字（25/45/60）猜不出含义，收成一个带秒表图标的下拉 -->
         <div class="focus-dur-wrap">
           <button class="focus-dur-trigger" :class="{ open: showFocusDur }"
@@ -1679,6 +1754,23 @@ onUnmounted(() => {
             >{{ tg }}</button>
           </div>
 
+          <!-- 多选批量条：只在进入多选态时出现，不占常态列表空间 -->
+          <div v-if="selecting" class="todo-batch-bar">
+            <label class="todo-batch-all">
+              <input type="checkbox" :checked="allVisibleSelected" @change="toggleSelectAll" />
+              {{ t('todoBatchAll') }}
+            </label>
+            <span class="todo-batch-count">{{ t('todoBatchCount', { n: selectedIds.size }) }}</span>
+            <template v-if="selectedIds.size">
+              <button class="qd-btn qd-btn-sm" :disabled="batchBusy" @click="batchSetStatus('todo')">{{ t('todoStatusTodo') }}</button>
+              <button class="qd-btn qd-btn-sm" :disabled="batchBusy" @click="batchSetStatus('doing')">{{ t('todoStatusDoing') }}</button>
+              <button class="qd-btn qd-btn-sm" :disabled="batchBusy" @click="batchSetStatus('done')">{{ t('todoStatusDone') }}</button>
+              <button class="qd-btn qd-btn-sm qd-btn-danger" :disabled="batchBusy" @click="showBatchDel = true">
+                <Trash2 :size="12" />{{ t('delete') }}
+              </button>
+            </template>
+          </div>
+
           <!-- 列表 -->
           <div class="todo-list">
             <div v-if="selectedTodos.length === 0 && !error" class="todo-empty">
@@ -1740,7 +1832,10 @@ onUnmounted(() => {
               @dragstart="onDragStart(todo.id, $event)"
               @dragend="onDragEnd"
             >
-              <button class="check" :class="{ checked: todo.done }" @click="onCompleteClick(todo)">
+              <label v-if="selecting" class="todo-batch-check" @click.stop>
+                <input type="checkbox" :checked="isSelected(todo.id)" @change="toggleSelect(todo.id)" />
+              </label>
+              <button v-else class="check" :class="{ checked: todo.done }" @click="onCompleteClick(todo)">
                 <Check v-if="todo.done" :size="13" />
               </button>
               <!-- 重复待办完成范围：点勾选框后弹的小菜单，复用编辑弹窗那三个 scope key。
@@ -2106,6 +2201,12 @@ onUnmounted(() => {
       :message="t('todoClearCompletedConfirm', { n: completedCount })"
       @confirm="confirmClear"
       @cancel="showClearConfirm = false"
+    />
+    <ConfirmDialog
+      :visible="showBatchDel"
+      :message="t('todoBatchDeleteConfirm', { n: selectedIds.size })"
+      @confirm="batchDelete"
+      @cancel="showBatchDel = false"
     />
   </div>
 </template>
@@ -2497,6 +2598,12 @@ onUnmounted(() => {
 }
 .quick-add:focus-within .quick-add-kbd { color: var(--color-text-muted); border-color: var(--color-accent-border); }
 
+/* 多选批量条：勾选框/批量按钮共用一行，常态不占位 */
+.todo-batch-bar { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; padding: 6px 10px; border: 1px solid var(--color-accent-border); border-radius: var(--radius-sm); background: var(--color-accent-bg); }
+.todo-batch-all { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-xs); color: var(--color-text-secondary); cursor: pointer; }
+.todo-batch-count { font-size: var(--text-xs); color: var(--color-accent-ink); }
+.todo-batch-check { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; cursor: pointer; flex: none; }
+.todo-batch-check input { width: 15px; height: 15px; accent-color: var(--color-accent); cursor: pointer; }
 .todo-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); }
 /* 空态占满可用高度并居中：比顶部一小撮灰字更像"状态"，而不是加载残骸 */
 .todo-empty {
