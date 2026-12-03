@@ -425,8 +425,15 @@ func (d *Database) UpdateAgentNodeResult(id, status, result string, u TokenUsage
 
 // ListAgentNodes run 树的全部节点（按派活顺序）。
 func (d *Database) ListAgentNodes(runID string) ([]AgentNode, error) {
+	return d.ListAgentNodesAfter(runID, 0)
+}
+
+// ListAgentNodesAfter 增量拉节点：events 与 nodes 各自有独立的 seq 序列，
+// 因此游标必须分开记（见 services/ai/agent_view.go 的 LastNodeSeq）。
+func (d *Database) ListAgentNodesAfter(runID string, afterSeq int) ([]AgentNode, error) {
 	rows, err := d.Query(
-		`SELECT * FROM agent_nodes WHERE run_id = ? ORDER BY seq ASC`, strings.TrimSpace(runID))
+		`SELECT * FROM agent_nodes WHERE run_id = ? AND seq > ? ORDER BY seq ASC`,
+		strings.TrimSpace(runID), afterSeq)
 	if err != nil {
 		return nil, err
 	}
@@ -483,6 +490,31 @@ func (d *Database) ListAgentEvents(runID string, afterSeq, limit int) ([]AgentEv
 	rows, err := d.Query(
 		`SELECT * FROM agent_events WHERE run_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?`,
 		strings.TrimSpace(runID), afterSeq, clampLimit(limit, 200, 500))
+	if err != nil {
+		return nil, err
+	}
+	return mapSlice(rows, mapToAgentEvent), nil
+}
+
+// ListAgentEventsForStats 一次查出这些 run 里与用时统计有关的两类事件。
+//
+// 统计弹窗此前对每个 run 调一次 ListAgentEvents(runID, 0, 500)：200 个 run 就是
+// 200 次查询 + 10 万条 payload（含用不到的 tool_output/token 之类）。这里按 run_id
+// 一次 IN 查询、只取 tool_result 与 done，把 N+1 降成 1 次；调用方不再需要按 run
+// 分组——它本来就只累加全会话的汇总值。
+func (d *Database) ListAgentEventsForStats(runIDs []string) ([]AgentEvent, error) {
+	if len(runIDs) == 0 {
+		return []AgentEvent{}, nil
+	}
+	ph := make([]string, len(runIDs))
+	args := make([]interface{}, 0, len(runIDs))
+	for i, id := range runIDs {
+		ph[i] = "?"
+		args = append(args, strings.TrimSpace(id))
+	}
+	q := `SELECT * FROM agent_events WHERE run_id IN (` + strings.Join(ph, ",") + `)
+	      AND kind IN ('tool_result','done')`
+	rows, err := d.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}

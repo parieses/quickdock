@@ -142,11 +142,13 @@ const plainStreamTools = computed(() => streamTools.value.filter((tc) => tc.name
 
 // 执行过程：按 round 把「思考 + 该轮工具」绑成一组。标题是实时进度，
 // 贴底时也能看见轮次/字数/工具数在动，不用猜任务是不是死了。
+// spawn_agent 不进 tools（派活交给团队卡单独成卡），但「这轮派了几个子任务」
+// 要记在轮次标题上——派活是这轮最重的动作，只看「调用 N 个工具」看不出来。
 const streamProcessGroups = computed(() => {
-  const groups = new Map<number, { round: number; reason: string; live: boolean; tools: AIToolCall[] }>()
+  const groups = new Map<number, ProcessGroup>()
   const ensure = (round: number) => {
     let g = groups.get(round)
-    if (!g) { g = { round, reason: '', live: false, tools: [] }; groups.set(round, g) }
+    if (!g) { g = { round, reason: '', live: false, tools: [], spawns: 0 }; groups.set(round, g) }
     return g
   }
   for (const r of streamReasonRounds.value) ensure(Number(r.round) || 1).reason = r.text
@@ -157,6 +159,10 @@ const streamProcessGroups = computed(() => {
     g.live = true
   }
   for (const tc of plainStreamTools.value) ensure(Number(tc.round) || 1).tools.push(tc)
+  for (const tc of streamTools.value) {
+    if (tc.name !== 'spawn_agent') continue
+    ensure(Number(tc.round) || 1).spawns++
+  }
   return [...groups.values()].sort((a, b) => a.round - b.round)
 })
 const streamProcess = computed(() => {
@@ -169,10 +175,15 @@ const streamProcess = computed(() => {
 })
 const hasStreamProcess = computed(() => streamProcessGroups.value.length > 0)
 
-// 子任务轮次行（过程条展开体末尾）：主 agent 等结论时，展开就能看到每位成员
-// 到第几轮、在跑什么工具，不必点开团队卡逐个翻。数据是 child 事件的最新快照，
-// 只有「当前轮次号」；完整逐轮在团队卡成员展开里（AgentTeamCard）。
-const spawnRows = computed(() => spawnsOf(streamTools.value).map((tc, i) => {
+type ProcessGroup = { round: number; reason: string; live: boolean; tools: AIToolCall[]; spawns: number; sub?: false }
+
+type SpawnRow = { id: string; name: string; round: number; tool: string; cls: string; statusText: string }
+
+// 子任务轮次行：主 agent 等结论时，展开就能看到每位成员到第几轮、在跑什么
+// 工具，不必点开团队卡逐个翻。数据是 child 事件的最新快照，只有「当前轮次
+// 号」；完整逐轮在团队卡成员展开里（AgentTeamCard）。编号用全体派活的序号，
+// 分波显示后成员名仍然连续（第一波 1-2、第二波 3-5，不各自从 1 重数）。
+function spawnRowOf(tc: AIToolCall, i: number): SpawnRow {
   const role = (spawnArgs(tc.args)?.role || 'agent').trim()
   const base = role.charAt(0).toUpperCase() + role.slice(1)
   let cls = 'pending'
@@ -196,7 +207,52 @@ const spawnRows = computed(() => spawnsOf(streamTools.value).map((tc, i) => {
     cls,
     statusText,
   }
-}))
+}
+
+// 过程条展开体的渲染序列：子任务成员块按时间序插在「派活那一轮」之后，
+// 而不是永远钉在展开体末尾——否则子任务全部完成后主 agent 开的新一轮
+// 会显示在成员行上方，时间线是断的（2026-12-03 用户实机反馈）。
+// 派活按轮次**分波**：第一轮开的和第三轮开的各自成块、各插在各轮后面，
+// 不合并成一坨（同日用户反馈）——合并后看不出哪波是哪轮派的。
+type ProcessDisplay = ProcessGroup | { round: number; sub: true; rows: SpawnRow[] }
+
+const streamProcessDisplay = computed<ProcessDisplay[]>(() => {
+  const groups = streamProcessGroups.value
+  // 按轮归并 spawn_agent 调用成一波一块；波与波按轮次升序。
+  const waves: { round: number; calls: AIToolCall[] }[] = []
+  const byRound = new Map<number, AIToolCall[]>()
+  const allSpawns = spawnsOf(streamTools.value)
+  for (const tc of allSpawns) {
+    const r = Number(tc.round) || 1
+    let arr = byRound.get(r)
+    if (!arr) { arr = []; byRound.set(r, arr); waves.push({ round: r, calls: arr }) }
+    arr.push(tc)
+  }
+  if (!waves.length) return groups
+  waves.sort((a, b) => a.round - b.round)
+  // 每波的插入点：「轮次 ≤ 派活轮」的最后一个分组之后（派活轮通常有思考
+  // 分组）；没有更早的分组时插在最前面。同一插入点落两波时按轮次先后排。
+  const afterGroup = new Map<number, ProcessDisplay[]>()
+  for (const w of waves) {
+    let idx = -1
+    for (let i = 0; i < groups.length; i++) {
+      if (groups[i].round <= w.round) idx = i
+    }
+    const first = allSpawns.indexOf(w.calls[0])
+    const item: ProcessDisplay = { round: w.round, sub: true, rows: w.calls.map((tc) => spawnRowOf(tc, first + w.calls.indexOf(tc))) }
+    let arr = afterGroup.get(idx)
+    if (!arr) { arr = []; afterGroup.set(idx, arr) }
+    arr.push(item)
+  }
+  const out: ProcessDisplay[] = []
+  for (let gi = 0; gi < groups.length; gi++) {
+    out.push(groups[gi])
+    const items = afterGroup.get(gi)
+    if (items) out.push(...items)
+  }
+  if (afterGroup.has(-1)) out.unshift(...afterGroup.get(-1)!)
+  return out
+})
 
 // 当前轮（live）思考正文的内滚跟随：正文限高 320px 自滚，内容在涨时盒子要
 // 自动跟到底，不然展开当前轮只能看到开头那段，最新思考沉在盒底——和当初
@@ -244,7 +300,9 @@ const streamActivity = computed(() => {
   const running = streamTools.value.filter((tc) => tc.running && tc.name !== 'spawn_agent' && tc.name !== 'clarify')
   if (running.length) {
     const target = callTarget(running[0])
-    let label = callVerb(running[0], t) + (target ? ' · ' + target : '')
+    // 模型自带的进行时短句（_activeForm）优先：它比「读取 · 文件名」更贴合
+    // 此刻在干嘛；没带就回退工具动词，行为与旧版一致。
+    let label = (running[0].form || callVerb(running[0], t)) + (target ? ' · ' + target : '')
     // 并行跑好几个工具时只亮第一个，但要用「+N」说明后面还压着几个，
     // 不然每完成一个这行就换一次字，看着像在乱跳。
     if (running.length > 1) label += ` +${running.length - 1}`
@@ -324,14 +382,24 @@ const emit = defineEmits<{
   (e: 'open-img', img: AIMsgImage): void
   /** 「图片不可用」重试：文件可能还在（LRU 淘汰 / 瞬时读失败） */
   (e: 'retry-img', img: AIMsgImage): void
+  /** 远程图片 404：把 URL 交给父组件暂存并换成可点重试，别留破图 */
+  (e: 'img-url-failed', img: AIMsgImage): void
+  /** 消息流里的「等待确认」→ 回到输入区上方的审批卡 */
+  (e: 'focus-approval'): void
   (e: 'copy', text: string): void
   (e: 'save-note', text: string): void
   (e: 'restore-checkpoint', cp: AICheckpointView): void
   /** 点「查看」：打开后台任务面板并定位到这条任务 */
   (e: 'open-jobs', id: string): void
   (e: 'run-plan', m: AIMessage): void
+  /** 清单决策：整份批准 / 改一项 / 跳过一项；m=null 表示流式那张卡 */
+  (e: 'plan-approve', m: AIMessage | null): void
+  (e: 'plan-revise', m: AIMessage | null, item: { id?: string; text: string }): void
+  (e: 'plan-skip', m: AIMessage | null, item: { id?: string; text: string }): void
   /** 澄清卡上点「回答并发送」：文本作为新的 user 消息发出 */
   (e: 'clarify-answer', text: string): void
+  /** 澄清卡跳过 / 60 秒超时：按调用 id 置终态，不替用户编回答 */
+  (e: 'clarify-skip', id: string, timedOut: boolean): void
   /** 点某条回复末尾的「本轮用量」：打开这条消息自己的 token 明细弹框 */
   (e: 'open-usage', m: AIMessage): void
   /** 点「分叉」：从这条回答处复制上下文开新会话，原会话不动 */
@@ -400,17 +468,23 @@ const costLines = computed<ReadonlyMap<string, string>>(() => {
     if (m.role !== 'assistant') continue
     const st = props.msgStat(m)
     const cost = st?.cost
-    // 未收录模型 / 上游没回 usage：cost 缺失或 0 就整行不显示。
-    // 宁可少一个数字，也不要为了「有这一行」编一个 ¥0 —— 与设置页「未知模型
-    // 不计价」、统计行「0 即隐藏」是同一个口径。
-    if (!cost || cost <= 0) continue
     const tokens = (st?.promptTokens || 0) + (st?.completionTokens || 0)
     const parts: string[] = []
     // 「能拿到多少显示多少」：模型名是数据不是文案，缺了就省这一段。
     if (m.model) parts.push(m.model)
-    // 复用已有的 aiStatCost（「费用 {c}」）文案，不另造一个同义 key。
-    parts.push(t('aiStatCost', { c: fmtCost(cost) }))
-    if (tokens > 0) parts.push(t('aiMsgCostTokens', { n: fmtTokens(tokens) }))
+    if (cost && cost > 0) {
+      // 复用已有的 aiStatCost（「费用 {c}」）文案，不另造一个同义 key。
+      parts.push(t('aiStatCost', { c: fmtCost(cost) }))
+      if (tokens > 0) parts.push(t('aiMsgCostTokens', { n: fmtTokens(tokens) }))
+    } else if (st?.pricingMissed) {
+      // 价目表没收录：不是免费，是没算。0 与「未计价」必须分开说。
+      parts.push(t('aiCostUnpriced'))
+    } else if (st?.costUnknown) {
+      // 上游没回 usage：连算的原料都没有，别伪装成未计价。
+      parts.push(t('aiCostUnknown'))
+    } else {
+      continue
+    }
     out.set(m.id, parts.join(' · '))
   }
   return out
@@ -984,6 +1058,27 @@ function jumpToMsg(id: string): boolean {
 }
 
 /**
+ * 审批卡 → 消息流的锚点：按 approvalKey 找到那张工具卡，展开它的 details 并滚过去。
+ *
+ * 不能用 tc.id：模型给的 fn_call_id 会重复，approvalKey 才是宿主生成的唯一键。
+ * 高亮直接改 DOM class（与 flashMsg 同理），别加响应式字段进 v-memo 依赖。
+ */
+function jumpToTool(key: string): boolean {
+  const box = msgArea.value
+  if (!box || !key) return false
+  const el = box.querySelector<HTMLElement>(`[data-tool-key="${CSS.escape(key)}"]`)
+  if (!el) return false
+  const details = el.closest('details')
+  if (details) details.open = true
+  const top = el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop
+  stickToBottom.value = false
+  box.scrollTo({ top: Math.max(0, top - 12), behavior: 'smooth' })
+  el.classList.add('is-hit-flash')
+  window.setTimeout(() => el.classList.remove('is-hit-flash'), 1700)
+  return true
+}
+
+/**
  * 确保某条消息已经挂上 DOM 后再跳过去（搜索命中跳转用）。
  *
  * 默认只挂最近 200 条（见 aiMsgRenderTail），命中更早的消息时 jumpToMsg 找不到
@@ -1052,7 +1147,7 @@ onUnmounted(() => {
 function areaEl(): HTMLElement | null { return msgArea.value }
 function contentEl(): HTMLElement | null { return msgContent.value }
 
-defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, contentEl })
+defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRendered, areaEl, contentEl })
 </script>
 
 <template>
@@ -1125,7 +1220,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
           <!-- 图片缩略图：url 类直发链接，file 类用已加载的 dataUrl；历史 file 图由 loadMessages 懒加载填回 -->
           <div v-if="m.imgList && m.imgList.length" class="ai-msg-imgs">
             <div v-for="(img, bi) in m.imgList" :key="bi" class="ai-msg-img">
-              <img v-key-click v-if="img.url" :src="img.url" :alt="img.name" class="ai-msg-img-el is-clickable" loading="lazy" @click.stop="emit('open-img', img)" />
+              <img v-key-click v-if="img.url" :src="img.url" :alt="img.name" class="ai-msg-img-el is-clickable" loading="lazy" @error="emit('img-url-failed', img)" @click.stop="emit('open-img', img)" />
               <img v-key-click v-else-if="img.dataUrl" :src="img.dataUrl" :alt="img.name" class="ai-msg-img-el is-clickable" loading="lazy" @click.stop="emit('open-img', img)" />
               <button v-else class="ai-msg-img-el ai-img-broken" :title="t('retry')" @click.stop="emit('retry-img', img)">
                 {{ t('aiImageBroken') }} · {{ t('retry') }}
@@ -1141,12 +1236,15 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
           <!-- 工具调用卡片：放在正文之前，因为调用发生在作答之前。
                默认折叠；摘要行给「已完成 · 墙钟耗时」，比「调用 N 个工具」
                更能回答「这条回答跑了多久、有没有卡住」。
-               末轮没工具消费的思考也收进这里，不再在块外单独占一行。 -->
-          <details v-if="m.role === 'assistant' && (plainToolsOf(m).length || trailingReasoning(m))" class="ai-tools">
+               末轮没工具消费的思考也收进这里，不再在块外单独占一行。
+               编排 run 树也收在这里：它是这条回复「做过的事」的一部分，
+               单独成卡会在团队卡下面再挂一截，视觉上散（2026-12-03 用户反馈）。 -->
+          <details v-if="m.role === 'assistant' && (plainToolsOf(m).length || trailingReasoning(m) || runIDOf(m))" class="ai-tools">
             <summary class="ai-tools-sum">
               <Wrench :size="12" class="ai-tools-ico" />
               <span v-if="turnElapsedOf(m)">{{ t('aiRunStatusDone') }} · {{ fmtElapsed(turnElapsedOf(m)) }}</span>
               <span v-else-if="plainToolsOf(m).length">{{ t('aiToolSummary', { n: plainToolsOf(m).length }) }}</span>
+              <span v-else-if="runIDOf(m)">{{ t('aiRunStatusDone') }}</span>
               <span v-else>{{ t('aiThought') }} · {{ t('aiThoughtChars', { n: trailingReasoning(m)!.length }) }}</span>
               <ChevronDown :size="13" class="ai-tools-chev" />
             </summary>
@@ -1165,7 +1263,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
                 </summary>
                 <div class="ai-reasoning-content">{{ reasoningBefore(m, ti) }}</div>
               </details>
-              <details v-if="tc.name !== 'spawn_agent' && tc.name !== 'clarify'" class="ai-tool" :class="{ 'is-err': !!tc.error }">
+              <details v-if="tc.name !== 'spawn_agent' && tc.name !== 'clarify'" class="ai-tool" :data-tool-key="tc.approvalKey || tc.id" :class="{ 'is-err': !!tc.error }">
                 <summary class="ai-tool-line">
                   <component :is="callIcon(tc)" :size="12" class="ai-tool-icon" />
                   <span class="ai-tool-verb">{{ callVerb(tc, t) }}</span>
@@ -1222,6 +1320,9 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
                 <summary>{{ t('aiThought') }} · {{ t('aiThoughtChars', { n: trailingReasoning(m)!.length }) }}<ChevronDown :size="12" class="ai-reason-chev" /></summary>
                 <div class="ai-reasoning-content">{{ trailingReasoning(m) }}</div>
               </details>
+              <!-- 编排 run 树：这条回复派出去的子 agent，按 run_id 展开时才拉数据。
+                   数量从消息的 spawn_agent 调用数兜底——树没拉回来时不能显示「1 个」。 -->
+              <AgentRunTree v-if="runIDOf(m)" :run-id="runIDOf(m)" :fallback-count="spawnsOf(toolsOf(m)).length" />
             </div>
           </details>
           <!-- 团队卡独立于工具列表：普通工具（如「列出」）留在上面的工具列表里，
@@ -1234,11 +1335,9 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
             :calls="clarifiesOf(toolsOf(m))"
             :answered="clarifyAnswered(m)"
             @answer="(text) => emit('clarify-answer', text)"
+            @skip="(id, timedOut) => emit('clarify-skip', id, timedOut)"
           />
-          <!-- （末轮思考已并入上方「已完成」块，这里不再单独渲染） -->
-          <!-- 编排 run 树：这条回复派出去的子 agent。只有带 run_id 的回复才渲染，
-               否则每一句普通回答下面都会多一个空面板。展开时才拉数据。 -->
-          <AgentRunTree v-if="runIDOf(m)" :run-id="runIDOf(m)" />
+          <!-- （末轮思考与编排 run 树都已并入上方「已完成」块，这里不再单独渲染） -->
           <!-- 本次生效的规则文件：一行小字，悬停看文件名与字节数。
                没有这一行的话，「规则改了不生效」在界面上没有任何线索——
                写错位置、被 8KB 截断、cwd 不是想的那一层，表现完全一样。 -->
@@ -1356,7 +1455,16 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
           <!-- 任务清单挂在**生成它的这条回复**里，跟着对话一起滚。
                早先它是消息流末尾一个固定插槽，上一轮的清单会一直挂在最新回复下面。
                本会话内由 SSE 固化时写到 m.plan；刷新后由父组件回填到最后一条。 -->
-          <AiPlanCard v-if="m.role === 'assistant' && m.plan" :card="m.plan" :archived="m.id !== latestPlanMsgId" class="ai-msg-plan" />
+          <AiPlanCard
+            v-if="m.role === 'assistant' && m.plan"
+            :card="m.plan"
+            :archived="m.id !== latestPlanMsgId"
+            :interactive="m.id === latestPlanMsgId"
+            class="ai-msg-plan"
+            @approve="emit('plan-approve', m)"
+            @revise="(item) => emit('plan-revise', m, item)"
+            @skip-item="(item) => emit('plan-skip', m, item)"
+          />
         </div>
 
         <!-- 历史消息之后、流式气泡之前：上下文压缩分隔行按自己的时间线落位。
@@ -1438,24 +1546,26 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
               <ChevronDown :size="13" class="ai-tools-chev" />
             </summary>
             <div class="ai-process-body">
-              <details v-for="g in streamProcessGroups" :key="g.round" class="ai-round">
+              <template v-for="item in streamProcessDisplay" :key="item.sub ? 'sub' + item.round : 'r' + item.round">
+                <details v-if="!item.sub" class="ai-round">
                 <summary class="ai-round-sum">
-                  <span>{{ t('aiProcessRound', { n: g.round }) }}</span>
-                  <span v-if="g.reason"> · {{ g.live ? t('aiThinking') : t('aiThought') }} · {{ t('aiThoughtChars', { n: g.reason.length }) }}</span>
-                  <span v-if="g.tools.length"> · {{ t('aiToolSummary', { n: g.tools.length }) }}</span>
+                  <span>{{ t('aiProcessRound', { n: item.round }) }}</span>
+                  <span v-if="item.reason"> · {{ item.live ? t('aiThinking') : t('aiThought') }} · {{ t('aiThoughtChars', { n: item.reason.length }) }}</span>
+                  <span v-if="item.tools.length"> · {{ t('aiToolSummary', { n: item.tools.length }) }}</span>
+                  <span v-if="item.spawns"> · {{ t('aiRoundSpawns', { n: item.spawns }) }}</span>
                   <ChevronDown :size="12" class="ai-round-chev" />
                 </summary>
                 <!-- live=true 的当前轮正文限高自滚：流式追加时 ref 回调每帧都会被
                      调用（函数 ref 随渲染重建），顺势把盒子跟到底，最新思考永远可见；
                      用户在盒内上滑就停跟随（onLiveReasonScroll），切新一轮恢复跟随。 -->
                 <div
-                  v-if="g.reason"
-                  :ref="(el) => setLiveReasonEl(g, el)"
+                  v-if="item.reason"
+                  :ref="(el) => setLiveReasonEl(item, el)"
                   class="ai-reasoning-content"
                   @scroll.passive="onLiveReasonScroll"
-                >{{ g.reason }}</div>
+                >{{ item.reason }}</div>
                 <!-- 每条工具仍默认收起，交给原生 details 记展开状态 -->
-                <details v-for="tc in g.tools" :key="tc.id" class="ai-tool" :class="{ 'is-err': !!tc.error, 'is-run': tc.running, 'is-ask': tc.approval === 'pending' }">
+                <details v-for="tc in item.tools" :key="tc.id" class="ai-tool" :data-tool-key="tc.approvalKey || tc.id" :class="{ 'is-err': !!tc.error, 'is-run': tc.running, 'is-ask': tc.approval === 'pending' }">
                 <summary class="ai-tool-line">
                   <component :is="callIcon(tc)" :size="12" class="ai-tool-icon" />
                   <span class="ai-tool-verb">{{ callVerb(tc, t) }}</span>
@@ -1467,7 +1577,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
                   <span v-if="diffHunks(tc.diff)" class="ai-tool-hunks" @click.stop.prevent="openToolDiff($event)">{{ t('aiToolEdits', { n: diffHunks(tc.diff) }) }}</span>
                   <span v-if="tc.approval === 'pending'" class="ai-tool-ms is-ask">{{ t('aiApprovalWaiting') }}</span>
                   <span v-else-if="tc.approval === 'denied'" class="ai-tool-ms is-denied">{{ t('aiToolDenied') }}</span>
-                  <span v-else-if="tc.running" class="ai-tool-ms">{{ t('aiToolRunning') }}</span>
+                  <span v-else-if="tc.running" class="ai-tool-ms">{{ tc.form || t('aiToolRunning') }}</span>
                   <span v-else-if="tc.dedup" class="ai-tool-ms">{{ t('aiToolDedup') }}</span>
                   <span v-else-if="tc.ms" class="ai-tool-ms">{{ fmtElapsed(tc.ms) }}</span>
                   <!-- 流式期也能回滚：改错了最好在那一步刚结束时退回去，而不是等整轮跑完。 -->
@@ -1483,7 +1593,12 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
                   <!-- 按钮不在这里：审批条钉在输入区上方（AiApprovalBar）。
                        两处各有一套按钮时，点完一处的状态同步会慢半拍，
                        反而让人以为没点上又点第二次。 -->
-                  <div class="ai-approval-hint">{{ t('aiApprovalPickBelow') }}</div>
+                  <div class="ai-approval-hint">
+                    {{ t('aiApprovalPickBelow') }}
+                    <button type="button" class="ai-approval-back" @click.stop.prevent="emit('focus-approval')">
+                      {{ t('aiApprovalBackToCard') }}
+                    </button>
+                  </div>
                 </div>
                 <div v-else-if="tc.approval === 'allowed'" class="ai-approval-done">{{ t('aiApprovalAllowed') }}</div>
                 <AiDiffView v-if="tc.diff" :diff="tc.diff" />
@@ -1506,20 +1621,23 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
                   <button class="ai-job-note-open" @click.stop.prevent="emit('open-jobs', jobIdOf(tc))">{{ t('aiJobBgView') }}</button>
                 </div>
                 </details>
-              </details>
-              <!-- 子任务轮次：主 agent 在等结论时，展开过程条就能看到每位成员
-                   到第几轮、在跑什么工具。色点与团队卡同一套全局 .qd-run-dot。 -->
-              <div v-if="spawnRows.length" class="ai-process-sub">
-                <div class="ai-process-sub-head">{{ t('aiTeamMembers', { n: spawnRows.length }) }}</div>
-                <div v-for="s in spawnRows" :key="s.id" class="ai-process-sub-row">
-                  <span class="ai-process-sub-name">{{ s.name }}</span>
-                  <span v-if="s.round" class="ai-process-sub-round">{{ t('aiSpawnRound', { n: s.round }) }}</span>
-                  <span v-if="s.tool" class="ai-process-sub-tool" :title="s.tool">{{ s.tool }}</span>
-                  <span class="ai-process-sub-status" :class="'is-' + s.cls">
-                    <span class="qd-run-dot" :class="'is-' + s.cls"></span>{{ s.statusText }}
-                  </span>
+                </details>
+                <!-- 子任务轮次（按派活轮次分波）：主 agent 在等结论时，展开过程条
+                     就能看到每位成员到第几轮、在跑什么工具。色点与团队卡同一套
+                     全局 .qd-run-dot。位置由 streamProcessDisplay 决定：每一波
+                     插在派活那一轮的分组后面，第一轮开的和第三轮开的不合并。 -->
+                <div v-else class="ai-process-sub">
+                  <div class="ai-process-sub-head">{{ t('aiSpawnRound', { n: item.round }) }} · {{ t('aiTeamMembers', { n: item.rows.length }) }}</div>
+                  <div v-for="s in item.rows" :key="s.id" class="ai-process-sub-row">
+                    <span class="ai-process-sub-name">{{ s.name }}</span>
+                    <span v-if="s.round" class="ai-process-sub-round">{{ t('aiSpawnRound', { n: s.round }) }}</span>
+                    <span v-if="s.tool" class="ai-process-sub-tool" :title="s.tool">{{ s.tool }}</span>
+                    <span class="ai-process-sub-status" :class="'is-' + s.cls">
+                      <span class="qd-run-dot" :class="'is-' + s.cls"></span>{{ s.statusText }}
+                    </span>
+                  </div>
                 </div>
-              </div>
+              </template>
             </div>
           </details>
           <!-- 当前活动行：过程条在讲「整轮跑成什么样」，这行只讲「此刻在干什么」。
@@ -1536,7 +1654,9 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
             v-if="clarifiesOf(streamTools).length"
             :calls="clarifiesOf(streamTools)"
             :answered="false"
+            :live="true"
             @answer="(text) => emit('clarify-answer', text)"
+            @skip="(id, timedOut) => emit('clarify-skip', id, timedOut)"
           />
           <div v-if="hasStreamText" class="ai-msg-content ai-md">
             <!-- key 只用序号：内容变了由 v-html 的字符串比较兜住（Vue 会就地更新）。
@@ -1585,7 +1705,16 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, ensureRendered, areaEl, 
           </details>
           <!-- 流式清单：这一轮 plan 事件一到就显示在这条流式气泡里，收尾固化后
                转成对应历史消息上的卡片，位置不会跳到消息流末尾。 -->
-          <AiPlanCard v-if="activeRun?.plan" :card="activeRun.plan" :archived="false" class="ai-msg-plan" />
+          <AiPlanCard
+            v-if="activeRun?.plan"
+            :card="activeRun.plan"
+            :archived="false"
+            :interactive="true"
+            class="ai-msg-plan"
+            @approve="emit('plan-approve', null)"
+            @revise="(item) => emit('plan-revise', null, item)"
+            @skip-item="(item) => emit('plan-skip', null, item)"
+          />
         </div>
 
         <div v-if="errorMsg" class="ai-error">

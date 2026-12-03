@@ -20,7 +20,7 @@ import { agentRoleLabel, toolVerb } from '../utils/aiTools'
 
 // 结构定义在 utils/aiRunTree.ts：轨迹抽屉（AiTraceDrawer.vue）用的是同一份。
 // 两处各写一遍接口时，字段一旦对不上就是「一处正常、另一处静默空白」，没有任何报错可看。
-const props = defineProps<{ runId: string }>()
+const props = defineProps<{ runId: string; fallbackCount?: number }>()
 const { t } = useI18n()
 
 const tree = ref<RunTree | null>(null)
@@ -78,6 +78,12 @@ const rows = computed(() => {
 })
 
 const nodeCount = computed(() => rows.value.length)
+
+// 折叠态的标题数量：树没拉回来时 nodeCount 是 0，不能兜底成「1 个」——
+// 编排了 5 个成员却显示 1 个，比不显示还误导（2026-12-03 用户实机反馈）。
+// 父级从消息的 tool_calls 里数 spawn_agent 调用数传进来（无需加载即知），
+// 与展开后的节点数同一口径（一次派活 = 一个节点）。
+const titleCount = computed(() => nodeCount.value || props.fallbackCount || 1)
 
 // 单个成员的显示状态：带 pending（登记未开跑），与 run 整体状态口径分开。
 function memberStatus(s: string): { text: string; cls: string } {
@@ -199,7 +205,7 @@ function fmtTokens(n: number): string {
         >{{ avatarLetter(n.role) }}</span>
         <span v-if="nodeCount > 4" class="qd-run-avatar qd-run-avatar--more">+{{ nodeCount - 4 }}</span>
       </span>
-      <span>{{ t('aiRunTree', { n: nodeCount || 1 }) }}</span>
+      <span>{{ t('aiRunTree', { n: titleCount }) }}</span>
       <span v-if="tree?.run" class="qd-run-state" :class="'is-' + tree.run.status">{{ statusText }}</span>
     </summary>
     <div class="qd-run-body">

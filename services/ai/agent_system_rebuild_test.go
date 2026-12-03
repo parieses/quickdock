@@ -37,6 +37,7 @@ func TestComposeBaseSystemRestoresAllHints(t *testing.T) {
 		scaleHint,
 		rules.Text,
 		extToolsOverflowHint,
+		destructiveHint,
 	} {
 		if want == "" {
 			continue

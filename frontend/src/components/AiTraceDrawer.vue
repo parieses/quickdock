@@ -9,10 +9,11 @@
  * 那个挂在「哪条消息派了活」下面，按需展开；这个常驻工具栏，随时能看到
  * 「现在跑到第几步」。两者共用 utils/aiRunTree.ts 的类型与分组逻辑。
  */
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Events } from '@wailsio/runtime'
 import { useI18n } from 'vue-i18n'
 import { Activity, ChevronDown, ChevronRight, CircleStop, X } from '@lucide/vue'
-import { AIAgentRunTree, AICancelAgentNode, AISessionTimeline } from '../../bindings/quickdock/services/ai/aiservice'
+import { AIAgentRunTreeIncremental, AICancelAgentNode, AISessionTimeline } from '../../bindings/quickdock/services/ai/aiservice'
 import TraceStepDetail from './TraceStepDetail.vue'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
@@ -26,6 +27,7 @@ import {
   eventsToSteps,
   fmtElapsed,
   groupEventsByNode,
+  parseEventPayload,
   type ChildTask,
   type RunEvent,
   type RunStep,
@@ -52,9 +54,28 @@ const { t } = useI18n()
 const dialogEl = ref<HTMLElement | null>(null)
 
 const tree = ref<RunTree | null>(null)
+// 增量拉取的两个游标：节点与事件各自独立编号，共用一个会永久拉不到新节点。
+const lastSeq = ref(0)
+const lastNodeSeq = ref(0)
 const loading = ref(false)
 const failed = ref('')
 const expanded = ref<Record<string, boolean>>({})
+
+// 事件落库失败不会中断 agent，但回放会缺步：done 事件带上了标记，
+// 抽屉顶部挂一条内联提示，用户才知道「看到的轨迹不完整」不是自己漏看了。
+const traceIncomplete = computed(() => {
+  const sources: RunEvent[][] = []
+  if (tree.value?.events) sources.push(tree.value.events)
+  for (const r of timeline.value) if (r.events) sources.push(r.events)
+  for (const events of sources) {
+    for (const e of events) {
+      if (e.kind !== 'done') continue
+      const p = parseEventPayload(e)
+      if (p && p.traceIncomplete === true) return true
+    }
+  }
+  return false
+})
 
 // —— 整段会话回放（WP12）——
 //
@@ -368,14 +389,42 @@ async function load(silent = false) {
     return
   }
   // 轮询时不要亮「加载中」：抽屉一直闪一下就没人看得清步骤在长。
-  if (!silent) loading.value = true
+  if (!silent) {
+    loading.value = true
+    // 全量刷新（首次打开 / 换 run）必须从 0 开始，否则增量游标会漏掉旧事件。
+    lastSeq.value = 0
+    lastNodeSeq.value = 0
+  }
   failed.value = ''
   const want = props.runId
   try {
-    const next = unwrap<RunTree>(await AIAgentRunTree(want, 0))
+    // 增量拉取：nodes/events 各有自己的 seq 游标，首次两个游标都是 0（等于全量）。
+    const next = unwrap<RunTree>(await AIAgentRunTreeIncremental(
+      want, lastSeq.value, lastNodeSeq.value,
+    ))
     // 快速切换 run 或轮询与新请求并发时，旧响应不能覆盖当前树
     if (props.runId !== want) return
-    tree.value = next
+    if (!next) {
+      tree.value = null
+      return
+    }
+    if (silent && tree.value) {
+      // events 按 id 去重：tool / tool_result 靠 call id 配对，缺一半就出半步卡片。
+      const nodes = new Map(tree.value.nodes.map((n) => [n.id, n]))
+      for (const n of next.nodes) nodes.set(n.id, n)
+      const events = new Map(tree.value.events.map((e) => [e.id, e]))
+      for (const e of next.events) events.set(e.id, e)
+      tree.value = {
+        ...next,
+        run: next.run ?? null,
+        nodes: [...nodes.values()],
+        events: [...events.values()],
+      }
+    } else {
+      tree.value = next
+    }
+    lastSeq.value = next.last_seq || lastSeq.value
+    lastNodeSeq.value = next.last_node_seq || lastNodeSeq.value
   } catch (e) {
     if (props.runId !== want) return
     failed.value = getErrorMessage(e)
@@ -485,8 +534,21 @@ watch(
   { immediate: true },
 )
 
+// 后端每落一条事件就推一次即时通知：抽屉开着时立刻拉增量，
+// 1 秒轮询只作为事件丢失时的兜底（Wails 事件不保证跨窗口状态送达）。
+let offTraceEvent: (() => void) | null = null
+onMounted(() => {
+  offTraceEvent = Events.On('qd:ai-trace-event', (ev: any) => {
+    const data = ev?.data || ev
+    if (!props.open || !data?.runId || data.runId !== props.runId) return
+    void load(true)
+  })
+})
+
 onBeforeUnmount(() => {
   window.document.removeEventListener('keydown', onKeydown, true)
+  offTraceEvent?.()
+  offTraceEvent = null
   stopPolling()
 })
 </script>
@@ -529,6 +591,11 @@ onBeforeUnmount(() => {
             <X :size="14" />
           </button>
         </header>
+
+        <!-- 轨迹写库失败：事件旁路不阻断执行，但回放会缺步，必须显式告知 -->
+        <div v-if="traceIncomplete" class="trace-inline-warn" role="status">
+          {{ t('aiTraceIncomplete') }}
+        </div>
 
         <!-- 顶部子任务（对标 DSH）：两种模式共用一块，列的是「当前这次执行」
              派出去的子 agent。点开看完整任务、目录/模型、产出和它自己的步骤。
@@ -859,6 +926,18 @@ onBeforeUnmount(() => {
 }
 
 .trace-head-ico { color: var(--color-accent-ink); flex-shrink: 0; }
+
+/* 落库失败提示：压在头下面一行，不占滚动区，一眼能看见 */
+.trace-inline-warn {
+  flex-shrink: 0;
+  margin: var(--space-2) var(--space-4) 0;
+  padding: 6px 10px;
+  border: 1px solid var(--color-warning-border, var(--color-border));
+  border-radius: var(--radius-sm);
+  background: var(--color-warning-bg, var(--color-bg-secondary));
+  color: var(--color-warning-ink, var(--color-text-muted));
+  font-size: var(--text-caption);
+}
 
 /* 标题吃掉全部剩余宽度，把右边的范围切换和关闭按钮顶到边上。
    别用 .trace-modes 的 margin-left:auto 干这事：子任务视图不渲染范围切换，
@@ -1316,6 +1395,12 @@ onBeforeUnmount(() => {
   gap: var(--space-2);
   position: relative;
   padding-bottom: var(--space-1);
+  /* 行级窗口化：一次 run 几百条事件时，屏幕外的步骤让浏览器跳过布局与绘制
+     （DOM 仍在，所以连接线的 :last-child、展开详情的高度、按 key 的状态都不用改）。
+     没做 JS 虚拟列表是因为点击会展开 TraceStepDetail：行高不定、且连接线依赖
+     相邻 DOM，固定 ROW_H 会把展开的详情切掉或让竖线错位。 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
 }
 
 /* 竖线：从序号圆点往下连到下一步。最后一步用 :last-child 掐掉。 */

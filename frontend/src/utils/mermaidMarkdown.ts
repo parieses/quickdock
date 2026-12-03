@@ -701,10 +701,44 @@ function paint(el: HTMLElement, out: { svg: string; bindFunctions?: (el: Element
   refreshMermaidPanState(el)
 }
 
+// 按「主题 + 源码 hash」缓存渲染好的 SVG。重进同一会话、主题切回来、
+// 流式尾块补全这些场景里源码一模一样，没必要再跑一次 mermaid 布局。
+// 上限 128 张：长会话里图再多也不该无限吃内存。
+const SVG_CACHE_MAX = 128
+const svgCache = new Map<string, string>()
+function mermaidCacheKey(code: string): string {
+  return `${themeKey()}|${hash(code)}`
+}
+function cachedSvg(code: string): { svg: string } | null {
+  const svg = svgCache.get(mermaidCacheKey(code))
+  if (!svg) return null
+  // SVG 内部 marker/clipPath 的 id 带渲染时的序号。直接复用会让同源码的
+  // 多张图 id 撞车（箭头/填充引用串图），按当前容器重编一次。
+  const id = `qd-mmd-${++seq}`
+  return { svg: svg.replace(/qd-mmd-\d+/g, id) }
+}
+function rememberSvg(code: string, svg: string): void {
+  const key = mermaidCacheKey(code)
+  svgCache.delete(key)
+  svgCache.set(key, svg)
+  while (svgCache.size > SVG_CACHE_MAX) {
+    const oldest = svgCache.keys().next().value
+    if (oldest === undefined) break
+    svgCache.delete(oldest)
+  }
+}
+
 async function draw(el: HTMLElement, code: string): Promise<void> {
   if (!el.isConnected) return
   const id = `qd-mmd-${++seq}`
   let api: MermaidApi
+  // 命中缓存时连 loadMermaid / applyConfig 都不用做：paint 只操作 DOM，
+  // 但缩放/折叠/平移状态要照常恢复（paint 后半段做这些）。
+  const hit = cachedSvg(code)
+  if (hit) {
+    try { paint(el, hit) } catch { /* 坏缓存不阻塞：下面走正常渲染重建 */ }
+    return
+  }
   // 加载失败后的退避：不写 failed 标记意味着「下次扫描还会重试」，而扫描是每帧级的，
   // 图库真挂了的话（网络/预构建失败）会变成每帧一次 import。5 秒一次足够。
   if (Date.now() - loadFailedAt < 5000) {
@@ -726,7 +760,9 @@ async function draw(el: HTMLElement, code: string): Promise<void> {
   try {
     await applyConfig(api)
     if (!el.isConnected) return
-    paint(el, await api.render(id, code))
+    const out = await api.render(id, code)
+    rememberSvg(code, out.svg)
+    paint(el, out)
   } catch (e) {
     cleanupTemp(id)
     if (!el.isConnected) return
@@ -742,6 +778,8 @@ async function draw(el: HTMLElement, code: string): Promise<void> {
 export interface MermaidRenderOptions {
   /** 返回 true 的容器本轮跳过（流式尾块：源码还没写完，每帧都会失败） */
   skip?: (el: HTMLElement) => boolean
+  /** 只扫这些新出现的容器（流式每帧不再 querySelectorAll 整棵消息树） */
+  roots?: Iterable<Element>
 }
 
 /**
@@ -751,12 +789,24 @@ export interface MermaidRenderOptions {
  * 真正的开销都在 `draw()` 里，且只发生一次。
  */
 export function renderMermaidIn(root: ParentNode | null, options: MermaidRenderOptions = {}): void {
-  if (!root || typeof document === 'undefined') return
+  // 增量扫描只传 roots、不传 root：这时 root 为空是合法的，不能提前 return。
+  if ((!root && !options.roots) || typeof document === 'undefined') return
   // querySelectorAll 只找后代，root 自己必须单独判一次——「点失败框重试」就是
   // 直接把这个容器传进来（见 AIPage.onMsgClick），不判自身会一次都扫不到。
-  const nodes: Element[] = Array.from((root as ParentNode).querySelectorAll?.(PENDING_SELECTOR) || [])
-  const self = root as unknown as Element
-  if (typeof self?.matches === 'function' && self.matches(PENDING_SELECTOR)) nodes.unshift(self)
+  let nodes: Element[]
+  if (options.roots) {
+    // 调用方已经知道这一帧新增了哪些块，只处理它们；每个 root 自身也要判一次。
+    nodes = []
+    for (const r of options.roots) {
+      const el = r as Element
+      if (typeof el?.matches === 'function' && el.matches(PENDING_SELECTOR)) nodes.push(el)
+      nodes.push(...Array.from(el?.querySelectorAll?.(PENDING_SELECTOR) || []))
+    }
+  } else {
+    nodes = Array.from((root as ParentNode).querySelectorAll?.(PENDING_SELECTOR) || [])
+    const self = root as unknown as Element
+    if (typeof self?.matches === 'function' && self.matches(PENDING_SELECTOR)) nodes.unshift(self)
+  }
   if (nodes.length === 0) return
   watchTheme()
   for (const node of nodes) {

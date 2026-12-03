@@ -2808,6 +2808,10 @@ export default {
   aiToolVerbClarify: '向用户提问',
   aiClarifyTitle: 'AI 需要确认方向',
   aiClarifyAnswered: '已回答',
+  aiClarifySkip: '跳过',
+  aiClarifySkipped: '已跳过',
+  aiClarifyTimeout: '超时未回答，已自动跳过',
+  aiClarifySkipHint: '跳过并保持当前方向',
   aiClarifySend: '回答并发送',
   aiClarifyRecommended: '推荐',
   aiClarifyPh: '其他想法，直接补充…',
@@ -2920,6 +2924,17 @@ export default {
   // 不写出来用户会以为「怎么输入这么长却只要这点钱」
   aiStatTokensCached: 'Token {in}/{out} · 缓存命中 {pct}%',
   aiStatCost: '费用 {c}',
+  // 费用三态：没金额不等于免费。未计价=价目表没收录，费用未知=上游没回 usage。
+  aiCostUnpriced: '未计价',
+  aiCostUnknown: '费用未知',
+  // 分段耗时：只在真发生了压缩/组装时跟在统计行后面，正常一问一答不出现。
+  aiStatBreakdown: '档案 {p} · 组装 {b} · 压缩 {c}',
+  // token 三段口径：状态栏 / 气泡尾部 / 统计弹窗共用一句，cached 是 input 的子集。
+  aiTokenSegments: '输入 {input} · 输出 {output} · 缓存命中 {cached} ({pct}%)',
+  aiTokenMeasured: '实测',
+  // 裁剪 wire 的通知：只影响缓存前缀复用，不影响对话正文。
+  aiNoticeWireTrimmed: '已清理 {n} 条更早的上下文记录（不影响对话内容）',
+  aiTraceIncomplete: '执行轨迹不完整：部分步骤未能保存',
   // 输入区最下方的固定免责声明：提醒用户 AI 内容可能出错，重要信息要自己核实。
   aiDisclaimer: '内容由 AI 生成，请核实重要信息',
   aiExtTitle: '外部 MCP 服务器',
@@ -3011,6 +3026,7 @@ export default {
   aiJobsBarMore: '另有 {n} 个',
   aiJobsBarTip: '打开后台任务面板：看日志、终止',
   aiToolSummary: '调用 {n} 个工具',
+  aiRoundSpawns: '派 {n} 个子任务',
   aiToolRunning: '执行中…',
   aiPickFolderTitle: '选择工作目录',
   aiCwdTip: '工作目录：{dir}。AI 只能改这个目录里的文件，生成的文件也放在这里——点击在资源管理器打开',
@@ -3057,6 +3073,8 @@ export default {
   aiSubtasksEmpty: '这段会话还没有派出去的子任务。',
   // —— 上下文详情弹框（WP2）——
   aiCtxOpenTip: '查看上下文用量：余量、花在哪、上限从哪来',
+  // 输入区常驻水位 pill：悬停看分项，到 80%（历史压缩线）变色。
+  aiCtxPillTip: '上下文已用 {n}% · 系统 {sys} · 工具 {tools} · 消息 {msg} · 技能 {skill}（分项为估算）',
   aiCtxTitle: '上下文已用',
   aiCtxClose: '关闭',
   aiCtxLoading: '正在读取上下文用量…',
@@ -3095,6 +3113,20 @@ export default {
   aiCtxOK: '知道了',
   // —— 审批规则沉淀（WP6）——
   aiApprovalRememberAlwaysCmd: '以后都允许「{scope}」开头的命令',
+  // 审批卡的四条闭环：倒计时、跳到工具、撤销放行、展开原始参数。
+  aiApprovalCountdown: '剩余 {n} 秒',
+  aiApprovalTimedOut: '已超时，按拒绝处理',
+  aiApprovalJumpToTool: '跳到该工具调用',
+  aiApprovalBackToCard: '回到审批卡',
+  aiApprovalRevokeHere: '撤销本工具的放行规则',
+  aiApprovalRevokeShort: '撤销放行',
+  aiApprovalRevoked: '已撤销这条放行规则',
+  aiApprovalNoGrant: '这条工具没有已沉淀的放行规则',
+  aiApprovalRawArgs: '展开原始参数',
+  aiApprovalArgsTruncated: '参数过长，已截断',
+  aiApprovalEditCmd: '修改命令后执行',
+  aiApprovalCmdEdited: '已按修改后的命令执行',
+  aiApprovalDenyHint: '补充说明为什么拒绝（可选，AI 会据此换方案）',
   aiApprovalRememberAlwaysDir: '以后都允许这个目录',
   aiGrantTitle: '已沉淀的放行规则（{n}）',
   aiGrantEmpty: '还没有沉淀过任何规则。审批时点「以后都允许」会在这里生成一条，可随时撤销。',
@@ -3453,6 +3485,14 @@ export default {
   aiInjectRushBusy: '现在正在跑命令，没法立刻打断；这句话已排队，这一步做完就接走',
   aiPlanTitle: '任务列表',
   aiPlanArchived: '历史',
+  aiPlanPending: '待批准',
+  aiPlanFailed: '失败',
+  aiPlanApprove: '批准计划',
+  aiPlanRevise: '改一项',
+  aiPlanSkip: '跳过这项',
+  aiPlanApproveMsg: '清单已批准，按清单开始执行',
+  aiPlanReviseMsg: '请修改清单中的这一项',
+  aiPlanSkipMsg: '请跳过清单中的这一项',
   aiTaskDone: '已完成',
   aiTaskTodo: '未完成',
   aiPlanCount: '{done}/{total} 已完成',

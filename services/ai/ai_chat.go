@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"quickdock/internal/aiutil"
 	"quickdock/internal/db"
 	"quickdock/internal/logger"
 )
@@ -589,16 +590,9 @@ func compactEvent(kind, phase string, before, after, dropped, kept int, lim aiCo
 // 按 1 token ≈ 1.6 字符折算（中文场景偏保守，宁可高估——低估的后果是
 // 攒到超窗才被上游拒绝，而高估只是提前压一次）。
 func estimateMessageTokens(m db.AIMessage) int {
-	n := len([]rune(m.Content)) * 10 / 16
-	// wire 重放体积：带工具对话的回复在重建上下文时会把 wire 原文整段接回
-	// （appendHistoryWithWires），这部分能占一条回复体积的九成以上，不算它
-	// 压缩会系统性偏晚——拖到发送前 preflight 才兜底，又多付一次摘要调用。
-	if m.Wire != "" {
-		n += len([]rune(m.Wire)) * 10 / 16
-	}
-	// 图片不按字符估：一张图的 token 与文字量级完全不同，
-	// 漏掉会让摘要压缩在“其实已经超窗”的会话上迟迟不触发。
-	return n + countStoredImages(m.Images)*aiImageTokenEstimate
+	// 公式下沉到 aiutil：DB 写消息时要用同一份口径落 estimated_tokens，
+	// 两处各写一遍的话，压缩判断与统计弹窗早晚会给出两个不同的数。
+	return aiutil.EstimateMessageTokens(m.Content, m.Wire, countStoredImages(m.Images))
 }
 
 // keepRecentCount 在给定预算下「保留最近多少条不压缩」。
@@ -636,6 +630,9 @@ func keepRecentCount(hist []db.AIMessage, budget int, cfg AIProfile) int {
 // sink 非空时在压缩前后各发一条 compact 事件：摘要是一次真正花钱、要等几秒的
 // 模型调用，不告诉用户，表现就是「发出去之后卡住半天，然后 AI 忽然不记得前文了」。
 func (a *AIService) buildAIMessagesWithin(ctx context.Context, cfg AIProfile, convID, mode string, budget int, force bool, sink EventSink) ([]map[string]interface{}, error) {
+	// 分段埋点：一次 run 里可能因为压缩/超窗重试组装多次，用累加而不是覆盖。
+	buildStart := time.Now()
+	defer func() { addRunTiming(ctx, "build", time.Since(buildStart)) }()
 	hist, err := a.App.DB.ListAIMessages(convID)
 	if err != nil {
 		return nil, err
@@ -669,6 +666,7 @@ func (a *AIService) buildAIMessagesWithin(ctx context.Context, cfg AIProfile, co
 		}
 	}
 	if estTokens(hist) > budget && len(hist) > keep {
+		compactStart := time.Now()
 		toSum := hist[:len(hist)-keep]
 		if len(toSum) >= keep || force {
 			recent := hist[len(hist)-keep:]
@@ -718,6 +716,7 @@ func (a *AIService) buildAIMessagesWithin(ctx context.Context, cfg AIProfile, co
 			// 与循环内的折叠要分开标（前者贵、后者几毫秒）。
 			rememberCompaction(convID, before, estTokens(recent), 0, len(toSum), summarized)
 		}
+		addRunTiming(ctx, "compact", time.Since(compactStart))
 	}
 
 	// 旧 mode（explain/translate/summarize）已降级为一次性动作，

@@ -17,6 +17,34 @@ export function fmtTokens(n: number): string {
   return String(n)
 }
 
+/**
+ * token 三段口径：未缓存输入 + 缓存命中 + 输出 = 总量。
+ *
+ * cached 已经包含在 prompt 里（见后端 ai_usage.go），再相加会把省钱的调用
+ * 当成花得更多。命中率的分母统一用 prompt——用 prompt+completion 会让同一笔
+ * 用量在状态栏与统计弹窗里差一个百分点。
+ * 尾部统计行 / 状态栏胶囊 / 会话统计弹窗三处都从这里取数，只各自决定文案。
+ */
+export interface TokenSegments {
+  input: number
+  cached: number
+  output: number
+  total: number
+  hitPct: number
+}
+export function tokenSegments(prompt: number, completion: number, cached: number): TokenSegments {
+  const p = Math.max(0, prompt || 0)
+  const c = Math.max(0, Math.min(cached || 0, p))
+  const out = Math.max(0, completion || 0)
+  return {
+    input: p - c,
+    cached: c,
+    output: out,
+    total: p + out,
+    hitPct: p > 0 ? Math.round((c * 1000) / p) / 10 : 0,
+  }
+}
+
 /** 费用格式化：小额多给两位小数，否则 ¥0.00 会把「几乎不要钱」和「免费」混为一谈。 */
 export function fmtCost(n: number): string {
   if (!n) return '¥0'

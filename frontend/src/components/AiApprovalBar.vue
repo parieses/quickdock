@@ -24,11 +24,17 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'allow', skipEdits: number[]): void
+  (e: 'allow', payload: { skipEdits: number[]; command?: string }): void
   (e: 'remember', skipEdits: number[]): void
   (e: 'remember-always'): void
-  (e: 'deny'): void
+  (e: 'deny', note?: string): void
+  /** 倒计时归零：父组件替用户按拒绝，避免后端空等 90 秒 */
+  (e: 'timeout'): void
+  /** 撤销本工具已沉淀的放行规则 */
+  (e: 'revoke'): void
   (e: 'open-rules'): void
+  /** 跳到消息流里对应的工具调用 */
+  (e: 'jump-tool'): void
 }>()
 
 const { t } = useI18n()
@@ -80,6 +86,48 @@ function toggleHunk(index: number) {
   includeHunk.value = { ...includeHunk.value, [index]: includeHunk.value[index] === false }
 }
 
+// ---- 倒计时 ----
+//
+// 后端事件带了 timeout:90，此前前端完全没消费：90 秒一到后端按拒绝处理、
+// run 收尾，浮层随 activeRun 消失，用户只看到卡片「凭空不见了」。
+// 这里按事件到达时间显示剩余秒数，归零时替用户点拒绝——后端不必再空等，
+// 卡片也先显示「已超时按拒绝处理」再消失。
+const secondsLeft = ref(Math.max(0, props.call.timeout || 0))
+let countdownTimer: ReturnType<typeof setInterval> | null = null
+function stopCountdown() {
+  if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null }
+}
+function startCountdown() {
+  stopCountdown()
+  const total = Number(props.call.timeout) || 0
+  if (!total) return
+  const startedAt = props.call.approvalAt || Date.now()
+  secondsLeft.value = total
+  countdownTimer = setInterval(() => {
+    const left = Math.max(0, total - Math.floor((Date.now() - startedAt) / 1000))
+    secondsLeft.value = left
+    if (left === 0) { stopCountdown(); emit('timeout') }
+  }, 1000)
+}
+watch(() => props.call.approvalKey || props.call.id, startCountdown, { immediate: true })
+
+// ---- 拒绝理由 / 命令编辑 ----
+const denyNote = ref('')
+const isCmd = computed(() => props.call.name === 'run_command')
+const cmdEditing = ref(false)
+const commandDraft = ref('')
+watch(() => props.call.id, () => {
+  denyNote.value = ''
+  cmdEditing.value = false
+  commandDraft.value = typeof args.value.command === 'string' ? args.value.command : ''
+}, { immediate: true })
+// 只有真改了才下发：空串/原样都不算编辑，避免误伤「记住」按钮。
+const editedCommand = computed(() => {
+  if (!isCmd.value || !cmdEditing.value) return ''
+  const next = commandDraft.value.trim()
+  return next && next !== command.value ? next : ''
+})
+
 interface Opt {
   id: 'allow' | 'remember' | 'rememberAlways' | 'deny'
   label: string
@@ -95,11 +143,12 @@ const opts = computed<Opt[]>(() => {
     {
       id: 'allow',
       label: t('aiApprovalAllowVerb', { verb: toolVerb(props.call.name) }),
-      run: () => emit('allow', skippedEdits.value),
+      run: () => emit('allow', { skipEdits: skippedEdits.value, command: editedCommand.value }),
       disabled: allSkipped.value,
     },
   ]
-  if (props.call.rememberable && !hasSkips.value) {
+  // 改过命令后不允许记住：后端 grantKey 是按原命令算的，记住会把新命令也放行。
+  if (props.call.rememberable && !hasSkips.value && !editedCommand.value) {
     list.push({
       id: 'remember',
       label: props.call.grantScope
@@ -115,17 +164,20 @@ const opts = computed<Opt[]>(() => {
     //
     // 文案要明确写出作用域是「以后」，与上一项「本次会话」区分开——
     // 两项挨在一起、只差几个字，是这类 UI 最容易点错的地方。
-    if (props.call.grantScope) {
+    // 三档语义：只有命令类能「以后都不问」（按命令族）；文件编辑类只到本次
+    // 会话结束——目录级永久放行会把一次改文件变成整个目录长期免确认。
+    if (props.call.grantScope && isCmd.value) {
       list.push({
         id: 'rememberAlways',
-        label: props.call.name === 'run_command'
-          ? t('aiApprovalRememberAlwaysCmd', { scope: props.call.grantScope })
-          : t('aiApprovalRememberAlwaysDir'),
+        label: t('aiApprovalRememberAlwaysCmd', { scope: props.call.grantScope }),
         run: () => emit('remember-always'),
       })
     }
   }
-  list.push({ id: 'deny', label: t('aiApprovalDeny'), danger: true, run: () => emit('deny') })
+  list.push({
+    id: 'deny', label: t('aiApprovalDeny'), danger: true,
+    run: () => emit('deny', denyNote.value.trim() || undefined),
+  })
   return list
 })
 
@@ -209,7 +261,13 @@ onMounted(() => {
   // 那时数字键会被我们跳掉，卡片看起来「键盘没反应」。打字中不抢（见 watch）。
   if (!inEditable(document.activeElement)) cardEl.value?.focus()
 })
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKey)
+  stopCountdown()
+})
+
+// 消息流里的「回到审批卡」：卡片是浮层，不在滚动流里，只能抢焦点 + 视觉提示。
+defineExpose({ focus: () => cardEl.value?.focus() })
 </script>
 
 <template>
@@ -219,6 +277,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         {{ t('aiApprovalAskTitle', { verb: toolVerb(call.name) }) }}
         <span v-if="(count || 0) > 1" class="ai-approve-count">{{ t('aiApprovalProgress', { n: count }) }}</span>
       </div>
+      <span v-if="secondsLeft > 0" class="ai-approve-count" :class="{ 'is-urgent': secondsLeft <= 10 }" :title="t('aiApprovalCountdown', { n: secondsLeft })">
+        {{ secondsLeft }}s
+      </span>
+      <button type="button" class="ai-approve-rules" :title="t('aiApprovalJumpToTool')" @click="emit('jump-tool')">{{ t('aiApprovalJumpToTool') }}</button>
+      <button type="button" class="ai-approve-rules" :title="t('aiApprovalRevokeHere')" @click="emit('revoke')">{{ t('aiApprovalRevokeShort') }}</button>
       <button type="button" class="ai-approve-rules" @click="emit('open-rules')">{{ t('aiApprovalViewRules') }}</button>
     </div>
 
@@ -230,12 +293,34 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       </div>
       <div v-if="command" class="ai-approve-meta-row">
         <span class="ai-approve-meta-k">{{ t('aiApprovalCommandLabel') }}</span>
-        <span class="ai-approve-mono">{{ command }}</span>
+        <input v-if="cmdEditing" v-model="commandDraft" class="ai-approve-cmd-input" spellcheck="false" @keydown.stop />
+        <span v-else class="ai-approve-mono">{{ command }}</span>
       </div>
+      <button v-if="isCmd && !cmdEditing" type="button" class="ai-approve-edit" @click="cmdEditing = true">
+        {{ t('aiApprovalEditCmd') }}
+      </button>
     </div>
+
+    <!-- 展开原始参数：摘要认工具、全量核命令。大 diff 不重复画，卡里已有 hunk 勾选区。 -->
+    <details v-if="call.argsFull" class="ai-approve-raw">
+      <summary>{{ t('aiApprovalRawArgs') }}</summary>
+      <pre>{{ call.argsFull }}</pre>
+      <div v-if="call.argsTruncated" class="ai-approve-raw-hint">{{ t('aiApprovalArgsTruncated') }}</div>
+    </details>
 
     <!-- 风险说明排在选项之前：先让人看见「为什么问你」，再决定点哪个。反过来等于让人盲点。 -->
     <div v-if="call.riskNote" class="ai-approve-risk">{{ call.riskNote }}</div>
+    <div v-if="call.timedOut" class="ai-approve-timed-out" role="status">{{ t('aiApprovalTimedOut') }}</div>
+
+    <!-- 拒绝理由：用户写一句「改用只读方式」比单纯点拒绝省一整轮来回。 -->
+    <input
+      v-model="denyNote"
+      class="ai-approve-deny-note"
+      :placeholder="t('aiApprovalDenyHint')"
+      :title="t('aiApprovalDenyHint')"
+      spellcheck="false"
+      @keydown.stop
+    />
 
     <!-- 逐 hunk 勾选（file_patch）：默认全部包含，勾掉的那处不会落盘。
          勾掉后「记住」两项自动收起（见脚本注释），allow 在全勾掉时置灰。 -->
@@ -437,4 +522,60 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .ai-approve-label { flex: 1; min-width: 0; }
 
 .ai-approve-arrow { flex: none; color: var(--color-text-muted); }
+
+.ai-approve-count.is-urgent { color: var(--color-danger-ink); }
+
+.ai-approve-edit,
+.ai-approve-rules {
+  flex: none;
+  border: none;
+  background: transparent;
+  color: var(--color-accent-ink);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.ai-approve-edit:hover,
+.ai-approve-rules:hover { text-decoration: underline; }
+
+.ai-approve-cmd-input,
+.ai-approve-deny-note {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 7px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+.ai-approve-deny-note { width: 100%; margin: 4px 0 6px; font-family: inherit; }
+
+.ai-approve-timed-out {
+  margin-bottom: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-secondary);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.ai-approve-raw {
+  margin: 4px 0 7px;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+.ai-approve-raw summary { cursor: pointer; }
+.ai-approve-raw pre {
+  max-height: 130px;
+  overflow: auto;
+  margin: 5px 0;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-secondary);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.ai-approve-raw-hint { color: var(--color-warning-ink, var(--color-text-muted)); }
 </style>

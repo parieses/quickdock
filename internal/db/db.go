@@ -174,7 +174,11 @@ var validColumns = map[string]bool{
 	// 白名单是全局的、不按表分，漏一个就是写入时「非法列名」。
 	"space_id": true,
 	"starred":  true, // ai_conversations：星标（0/1）
-	"mode":     true,
+	// ai_conversations：上一发请求上游实测的输入 token（SetAIConversationMeasuredTokens
+	// 更新，重启后沿用，见 db/ai.go）。全局白名单漏它 = 建会话整行插入「非法列名」，
+	// 「新建任务」整条链路失败（2026-12-03 实测踩中，columns_guard_test 点名的那种）。
+	"measured_request_tokens": true,
+	"mode":                    true,
 	// ai_conversations：这条对话选中的技能名（JSON 数组）。同样是全局白名单，
 	// 漏了它 = 建会话/写选择时「非法列名」，而且回收站恢复整行转插入也会在这一列炸。
 	"skills": true,
@@ -277,7 +281,7 @@ var validColumns = map[string]bool{
 	"match_kind": true, "match_expr": true,
 	"action": true, "action_arg": true, "write_back": true, "updated_ts": true,
 	// AI 用量统计列（model 是多张表都可能用到的通用列名，白名单全局共用故只声明一次）
-	"model": true, "request_count": true, "cached_tokens": true,
+	"model": true, "request_count": true, "cached_tokens": true, "estimated_tokens": true,
 	// stopped：ai_messages 的「这条回复被中断」标记
 	"stopped": true,
 	// ai_checkpoints 回滚点表列（id / conv_id / seq / tool / created_at 已在上文声明，

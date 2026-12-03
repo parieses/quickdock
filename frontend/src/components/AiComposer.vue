@@ -7,7 +7,7 @@
  * 输入区贴着窗口底部，往下弹会被切掉；也不跟光标跑（textarea 里算光标坐标
  * 要镜像一个 div，得不偿失）。
  */
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Events } from '@wailsio/runtime'
 import { Image as ImageIcon, Link2, ArrowUp, Plus, Sparkles, Loader2, Square, X } from '@lucide/vue'
@@ -66,6 +66,9 @@ const props = defineProps<{
   slashOpen: boolean
   slashItems: AISkill[]
   slashIdx: number
+  /** 常驻上下文水位（0 = 还没数据）；悬停看分项，点开详情弹框 */
+  ctxPercent: number
+  ctxDetail: Record<string, number>
   // 正文非空：只挂了技能胶囊、正文空着时发送按钮该是灰的
   canSend: boolean
   // 这条对话的执行权限三档：'' 默认 / 'readonly' 只读 / 'full' 完全访问
@@ -83,6 +86,7 @@ const emit = defineEmits<{
   (e: 'update:urlDraft', v: string): void
   (e: 'update:input', v: string): void
   (e: 'update:aiActive', v: string): void
+  (e: 'open-ctx'): void
   (e: 'approve-hooks', on: boolean): void
   // 编辑钩子：已批准时 Banner 不显示，输入栏的常驻入口仍可触发（见下方模板）
   (e: 'edit-hooks'): void
@@ -119,6 +123,20 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+
+/** pill 悬停分项：够读就行，不引入弹框那套完整 fmtTokens。 */
+function fmtCtx(n = 0): string {
+  return n >= 1000 ? `${Math.round(n / 1000)}k` : String(n)
+}
+
+// 圆环周长（r=11）：dasharray 首段是占比弧长，第二段给满周长，余下自然留空。
+// 不写死 69.1，改半径时这里跟着变，免得弧长和轨道对不上。
+const CTX_RING_C = 2 * Math.PI * 11
+const ctxRingDash = computed(() => {
+  const pct = Math.max(0, Math.min(100, props.ctxPercent))
+  return `${((pct / 100) * CTX_RING_C).toFixed(2)} ${CTX_RING_C.toFixed(2)}`
+})
+const ctxAria = computed(() => `${t('aiCtxTitle')} ${props.ctxPercent}%`)
 
 // 没 Key 时输入框和发送键都是灰的：与落地页 AiHero 一样给一条自救入口。
 // 走全局 open-settings 事件通道（Sidebar / 命令面板同一条），落点就是模型/Key 配置页。
@@ -287,6 +305,34 @@ defineExpose({
           :disabled="props.streaming"
           @change="emit('change-permission', $event)"
         />
+        <!-- 常驻上下文水位：圆环弧长就是占用比（轨道只当底），比带框文字更像水位；
+             到 80%（历史压缩线）整环换警示色。悬停给分项，点击展开完整弹框。 -->
+        <button
+          v-if="props.ctxPercent > 0"
+          class="ai-ctx-ring"
+          :class="{ 'is-warn': props.ctxPercent >= 80 }"
+          :title="t('aiCtxPillTip', {
+            n: props.ctxPercent,
+            sys: fmtCtx(props.ctxDetail.system),
+            tools: fmtCtx(props.ctxDetail.tools),
+            msg: fmtCtx(props.ctxDetail.message),
+            skill: fmtCtx(props.ctxDetail.skill),
+          })"
+          :aria-label="ctxAria"
+          @click="emit('open-ctx')"
+        >
+          <svg viewBox="0 0 28 28" aria-hidden="true">
+            <circle class="ai-ctx-ring-track" cx="14" cy="14" r="11" />
+            <circle
+              class="ai-ctx-ring-arc"
+              cx="14"
+              cy="14"
+              r="11"
+              :stroke-dasharray="ctxRingDash"
+            />
+          </svg>
+          <span class="ai-ctx-ring-num">{{ props.ctxPercent }}</span>
+        </button>
         <button v-if="props.allowFileImage" class="ai-tool-btn" :disabled="props.streaming" :title="t('aiAttachImage')" @click="emit('open-file-picker')">
           <ImageIcon :size="17" />
         </button>
@@ -432,6 +478,56 @@ defineExpose({
 .ai-plus-btn.is-open { background: var(--color-bg-active); color: var(--color-text-primary); }
 
 .ai-input-bar-right { display: flex; align-items: center; gap: var(--space-3); margin-left: auto; flex-shrink: 0; }
+
+/* 上下文水位：28px 圆环，弧线从 12 点顺时针长。轨道用 border 弱色，弧用 accent；
+   到 80% 换成 warning，与状态栏那枚 pill 的变色线一致。 */
+.ai-ctx-ring {
+  position: relative;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+.ai-ctx-ring:hover { background: var(--color-bg-active); }
+.ai-ctx-ring svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+.ai-ctx-ring-track {
+  fill: none;
+  stroke: var(--color-border);
+  stroke-width: 2.5;
+}
+.ai-ctx-ring-arc {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  transition: stroke-dasharray var(--transition-fast), stroke var(--transition-fast);
+}
+.ai-ctx-ring-num {
+  position: relative;
+  font-size: calc(var(--text-caption) - 1px);
+  line-height: 1;
+  letter-spacing: -0.2px;
+  font-variant-numeric: tabular-nums;
+}
+.ai-ctx-ring:hover .ai-ctx-ring-arc { stroke: var(--color-accent-ink); }
+/* 80% 是历史压缩线：到这条线就该提醒用户，而不是等 notice 弹出来 */
+.ai-ctx-ring.is-warn .ai-ctx-ring-arc { stroke: var(--color-warning-ink); }
+.ai-ctx-ring.is-warn .ai-ctx-ring-num { color: var(--color-warning-ink); }
 
 .ai-hook-banner {
   margin: 0;

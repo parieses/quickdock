@@ -99,6 +99,18 @@ export function countToolRounds(list: AIToolCall[]): number {
   return new Set(list.filter((t) => t.round).map((t) => t.round)).size
 }
 
+// isMemoryPath 记忆系统文件：MEMORY.md（常青记忆）、memory/ 下的按日日志
+// 与 _distill/ 专题分册。模型用 file_write 维护记忆时也会留下写类调用，
+// 但这些是记忆系统的基建，不是这单任务的交付物——列进产物会让人以为
+// 「MEMORY.md 已写入」是要交的文件。只认记忆文件的特征形态（固定的
+// MEMORY.md 名、memory/ 下的日期文件与 _distill 分册），用户项目里
+// 自己的 src/memory/xxx.md 之类不受影响。
+function isMemoryPath(p: string): boolean {
+  const norm = p.replace(/\\/g, '/').toLowerCase()
+  if ((norm.split('/').pop() || '') === 'memory.md') return true
+  return /(^|\/)memory\/(\d{4}-\d{2}-\d{2}\.md|_distill\/)/.test(norm)
+}
+
 // artifactsFromCalls 聚合一条回复里写过 / 改过的文件。
 //
 // 数据来源刻意选 tool_calls 记录而不是单独的事件/表：写类调用本来就一条条
@@ -109,7 +121,7 @@ export function artifactsFromCalls(list: AIToolCall[]): AIArtifact[] {
   const map = new Map<string, AIArtifact>()
   for (const tc of list) {
     if (tc.dedup || tc.denied || tc.error) continue
-    if ((tc.name === 'file_write' || tc.name === 'file_edit' || tc.name === 'doc_write') && tc.path) {
+    if ((tc.name === 'file_write' || tc.name === 'file_edit' || tc.name === 'doc_write') && tc.path && !isMemoryPath(tc.path)) {
       map.set(tc.path, {
         path: tc.path,
         name: tc.path.replace(/\\/g, '/').split('/').pop() || tc.path,

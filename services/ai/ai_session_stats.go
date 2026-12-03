@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"quickdock/internal/logger"
 	"quickdock/services"
 )
 
@@ -156,23 +157,29 @@ func (a *AIService) AISessionStats(convID string) *services.ApiResult {
 		if e1 == nil && e2 == nil && en.After(st) {
 			totalMs += int(en.Sub(st).Milliseconds())
 		}
-		events, eerr := a.App.DB.ListAgentEvents(run.ID, 0, 500)
-		if eerr != nil {
+	}
+	// 一次查完所有 run 的用时事件，不再逐 run 拉 500 条（N+1）。
+	// 只解析两种关心的 kind，payload 里的大段工具输出根本不进内存。
+	runIDs := make([]string, 0, len(runs))
+	for _, run := range runs {
+		runIDs = append(runIDs, run.ID)
+	}
+	events, eerr := a.App.DB.ListAgentEventsForStats(runIDs)
+	if eerr != nil {
+		logger.W("[ai] 统计事件聚合失败 conv=%s: %v", convID, eerr)
+	}
+	for _, ev := range events {
+		var p map[string]any
+		if json.Unmarshal([]byte(ev.Payload), &p) != nil {
 			continue
 		}
-		for _, ev := range events {
-			var p map[string]any
-			if json.Unmarshal([]byte(ev.Payload), &p) != nil {
-				continue
-			}
-			switch ev.Kind {
-			case "tool_result":
-				toolMs += intOf(p["ms"])
-			case "done":
-				if ms := intOf(p["firstTokenMs"]); ms > 0 {
-					firstSum += ms
-					firstN++
-				}
+		switch ev.Kind {
+		case "tool_result":
+			toolMs += intOf(p["ms"])
+		case "done":
+			if ms := intOf(p["firstTokenMs"]); ms > 0 {
+				firstSum += ms
+				firstN++
 			}
 		}
 	}

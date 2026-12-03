@@ -666,7 +666,15 @@ export function useAiRuns(deps: AiRunsDeps) {
             // 而错位的勾选没人看得出来。
             const raw = Array.isArray(data.items) ? data.items : []
             const items = raw
-              .map((it: any) => ({ text: String(it?.text || ''), status: String(it?.status || 'todo') }))
+              .map((it: any) => ({
+                text: String(it?.text || ''),
+                status: String(it?.status || 'todo'),
+                // 这三项此前被丢掉，导致「改一项 / 跳过这项」拿不到目标 id，
+                // 阶段/依赖也只是画着好看。按 id 定位才能做单项决策。
+                id: it?.id ? String(it.id) : undefined,
+                stage: Number(it?.stage) || 0,
+                dependsOn: Array.isArray(it?.dependsOn) ? it.dependsOn.map((x: any) => String(x)) : undefined,
+              }))
               .filter((it: { text: string }) => it.text)
             if (!items.length) break
             const key = run.convId || run.rid
@@ -708,6 +716,9 @@ export function useAiRuns(deps: AiRunsDeps) {
               args: String(data.args || ''),
               round: Number(data.round) || 0,
               running: true,
+              // 模型在参数 _activeForm 里自带的进行时短句（见后端 activeFormHint），
+              // 活动行与卡片标题优先显示它；空串则回退工具动词。
+              form: String(data.form || ''),
             })
             break
           case 'tool_output': {
@@ -734,6 +745,10 @@ export function useAiRuns(deps: AiRunsDeps) {
               at.riskNote = String(data.riskNote || '')
               at.rememberable = !!data.rememberable
               at.grantScope = String(data.grantScope || '')
+              at.argsFull = String(data.argsFull || '')
+              at.argsTruncated = !!data.argsTruncated
+              at.timeout = Number(data.timeout) || 0
+              at.approvalAt = Date.now()
               // 待批表的键用后端给的 approvalKey，不是这张卡自己的 id：
               // 模型的 fn_call_id 可能重复，两张卡会串台（见 ai_approval.go）。
               at.approvalKey = String(data.approvalKey || '')
@@ -776,6 +791,14 @@ export function useAiRuns(deps: AiRunsDeps) {
               // dedup：与本次提问里之前某次调用完全相同，宿主没真执行。
               // 不标出来的话，两张一模一样的卡片看起来就是「工具跑了两遍」。
               tc.dedup = !!data.dedup
+              // 审批终态要在结果回填时收敛：此前只有卡片凭空消失，历史刷新后
+              // 又被当成「等待确认」——用户以为那次操作还在等他点。
+              if (data.denied === true) {
+                tc.denied = true
+                tc.approval = tc.timedOut ? 'expired' : 'denied'
+              } else if (tc.approval === 'pending' && !data.error) {
+                tc.approval = 'allowed'
+              }
               tc.added = Number(data.added) || 0
               tc.removed = Number(data.removed) || 0
               tc.diff = String(data.diff || '')
@@ -915,10 +938,14 @@ export function useAiRuns(deps: AiRunsDeps) {
             //
             // 现在可能有好几条任务同时跑，后台那条的提示只有一句话会让人一头雾水
             // ——前面挂上它的任务名，才知道是谁在说。
-            if (data.message) {
+            // 结构化 code 由 i18n 渲染，避免中文硬编码漏到英文界面。
+            const message = data.code === 'wireTrimmed'
+              ? t('aiNoticeWireTrimmed', { n: Number(data.count) || 0 })
+              : (data.message ? String(data.message) : '')
+            if (message) {
               const away = run.convId && run.convId !== activeId.value
               const who = away ? (conversations.value.find((c) => c.id === run.convId)?.title || '').trim() : ''
-              const text = who ? `${who} · ${String(data.message)}` : String(data.message)
+              const text = who ? `${who} · ${message}` : message
               if (data.level === 'error') toast.error(text)
               else toast.success(text)
             }
@@ -1029,11 +1056,19 @@ export function useAiRuns(deps: AiRunsDeps) {
                     promptTokens: Number(data.promptTokens) || 0,
                     completionTokens: Number(data.completionTokens) || 0,
                     cachedTokens: Number(data.cachedTokens) || 0,
-                    // 后端算好带回来；未收录模型没有这个字段 → 0 即隐藏
+                    // 后端算好带回来；三态由下面两个标记区分，不能把「没金额」
+                    // 一律当成 0 —— 未计价和费用未知是两回事。
                     cost: Number(data.cost) || 0,
+                    pricingMissed: !!data.pricingMissed,
+                    costUnknown: !!data.costUnknown,
                     // 工具轮次：token 里已经含了这些轮次的消耗，
                     // 但「同一个价钱、是模型自己想多了还是真查了五轮」是两回事。
                     toolRounds: Number(data.toolRounds) || 0,
+                    profileMs: Number(data.profileMs) || 0,
+                    contextMs: Number(data.contextMs) || 0,
+                    buildMs: Number(data.buildMs) || 0,
+                    compactMs: Number(data.compactMs) || 0,
+                    traceIncomplete: !!data.traceIncomplete,
                   }
                   statMap.set(msg.id as string, stat)
                   // 同步到消息对象：刷新后由 DB 里的同名字段接管，展示逻辑不用分两套

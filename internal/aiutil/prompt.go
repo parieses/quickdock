@@ -287,3 +287,22 @@ func renderBlock(title, body string) string {
 func runeCount(s string) int {
 	return utf8.RuneCountInString(s)
 }
+
+// ImageTokenEstimate 图片在上下文占用估算里的固定值。
+// 取各家中位偏保守：DeepSeek 封顶 1024，Claude 约 1600，OpenAI high 档可到 2805。
+// 放在这里而不是 services/ai：DB 层写消息时也要用它落 estimated_tokens，
+// 而 internal 不能反向依赖 services（否则两处公式会漂移）。
+const ImageTokenEstimate = 1100
+
+// EstimateMessageTokens 一条消息在上下文里占多少 token（估算）。
+//
+// 口径与 services/ai 的压缩判断完全一致：字符数 * 10 / 16（≈1.6 字符/token），
+// 带 wire 的回复要把重放原文一并算进来，图片按张数固定估值。
+// 落库后统计弹窗只做 SUM，不必再全量拉消息逐条算。
+func EstimateMessageTokens(content, wire string, images int) int {
+	n := runeCount(content) * 10 / 16
+	if wire != "" {
+		n += runeCount(wire) * 10 / 16
+	}
+	return n + images*ImageTokenEstimate
+}

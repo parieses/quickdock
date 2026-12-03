@@ -454,6 +454,8 @@ var baseTables = []string{
 		updated_at TEXT NOT NULL,
 		prompt_tokens INTEGER DEFAULT 0,
 		completion_tokens INTEGER DEFAULT 0,
+		-- 上一发请求上游实测输入 token；进程内缓存重启即丢，落库后水位不回退到估算。
+		measured_request_tokens INTEGER NOT NULL DEFAULT 0,
 		model TEXT NOT NULL DEFAULT '',
 		request_count INTEGER NOT NULL DEFAULT 0
 	)`,
@@ -470,6 +472,7 @@ var baseTables = []string{
 		prompt_tokens INTEGER NOT NULL DEFAULT 0,
 		completion_tokens INTEGER NOT NULL DEFAULT 0,
 		cached_tokens INTEGER NOT NULL DEFAULT 0,
+		estimated_tokens INTEGER NOT NULL DEFAULT 0,
 		stopped INTEGER NOT NULL DEFAULT 0,
 		tool_calls TEXT NOT NULL DEFAULT '',
 		tool_rounds INTEGER NOT NULL DEFAULT 0,
@@ -1246,6 +1249,10 @@ func (d *Database) migrate() error {
 		{"ai_messages", "prompt_tokens", "INTEGER NOT NULL DEFAULT 0"},
 		{"ai_messages", "completion_tokens", "INTEGER NOT NULL DEFAULT 0"},
 		{"ai_messages", "cached_tokens", "INTEGER NOT NULL DEFAULT 0"},
+		// ai_messages: 上下文占用估算（write-time，统计弹窗 SUM 这一列）
+		{"ai_messages", "estimated_tokens", "INTEGER NOT NULL DEFAULT 0"},
+		// ai_conversations: 上一发请求的实测输入 token（重启后仍沿用）
+		{"ai_conversations", "measured_request_tokens", "INTEGER NOT NULL DEFAULT 0"},
 		// ai_messages: stopped（这条回复被用户中断，内容是半截的）
 		// 中断时后端会把已收到的部分落库，但没有这个标记的话，刷新后看到一句
 		// 没说完的话，用户分不清「模型就答了这些」还是「我自己点了停止」。

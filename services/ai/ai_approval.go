@@ -176,7 +176,13 @@ func approvalGrantKey(name string, args map[string]any) (string, bool) {
 //
 // 按命令族 / 按任务名记住必须让用户看见范围：他点的是「本次会话都允许」，
 // 如果他以为是「这一条」，后来发现别的也被静默放行（或反过来），这个按钮就再没人信了。
-func aiApprovalGrantScope(grantKey string) string {
+func aiApprovalGrantScope(name, grantKey string) string {
+	// 三档语义：命令类可按命令族永久放行；文件编辑类只到本次会话结束——
+	// 目录级永久规则会把「这次改这个文件」悄悄变成「以后这个目录随便改」。
+	// 返回空串时前端不渲染「以后都不问」按钮，内存里的 session grant 仍然有效。
+	if strings.HasPrefix(name, "file_") || name == "doc_write" {
+		return ""
+	}
 	// 形如 run_command:npm、schedule_create:系统占用巡检 —— 取冒号后的部分。
 	if i := strings.IndexByte(grantKey, ':'); i >= 0 && i+1 < len(grantKey) {
 		return grantKey[i+1:]
@@ -194,6 +200,12 @@ type approvalDecision struct {
 	// await 收到后在 args 里就地剔除被排除的 edits——审批发生在工具执行之前，
 	// 此时 handler 还没读 args，就地修改是安全的。
 	SkipEdits []int
+	// RejectNote 用户拒绝时写的补充说明（可选）。模型拿到它才能换方案，
+	// 省掉「拒绝 → 模型重试同一调用 → 再拒绝」这一整轮。
+	RejectNote string
+	// CommandOverride 用户改过的命令（仅 run_command）。改完按新串执行，
+	// 且不允许同时记住——原命令算出的 grantKey 不能用来放行新命令。
+	CommandOverride string
 }
 
 // pendingApproval 一条正在等确认的调用。
@@ -390,19 +402,24 @@ func (g *approvalGate) await(ctx context.Context, callID, name string, level int
 	if strings.TrimSpace(noteOverride) != "" {
 		riskNote = noteOverride
 	}
+	// 摘要用来一眼认出「在动什么」，全量参数用来展开核对。前端卡里只画摘要；
+	// 摘要 parse 失败或截断时用户仍能从全量里看到原始 JSON。
+	argsFull, argsTruncated := aiApprovalArgsFull(args)
 	g.sink.Event("approval", map[string]any{
-		"callId":       callID,
-		"approvalKey":  approvalKey,
-		"convId":       g.convID,
-		"name":         name,
-		"level":        level,
-		"levelName":    aiApprovalLevelName(level),
-		"args":         aiApprovalArgsBrief(name, args),
-		"riskNote":     riskNote,
-		"hunks":        aiApprovalHunks(args),
-		"rememberable": rememberable,
-		"grantScope":   aiApprovalGrantScope(grantKey),
-		"timeout":      int(aiApprovalTimeout.Seconds()),
+		"callId":        callID,
+		"approvalKey":   approvalKey,
+		"convId":        g.convID,
+		"name":          name,
+		"level":         level,
+		"levelName":     aiApprovalLevelName(level),
+		"args":          aiApprovalArgsBrief(name, args),
+		"argsFull":      argsFull,
+		"argsTruncated": argsTruncated,
+		"riskNote":      riskNote,
+		"hunks":         aiApprovalHunks(args),
+		"rememberable":  rememberable,
+		"grantScope":    aiApprovalGrantScope(name, grantKey),
+		"timeout":       int(aiApprovalTimeout.Seconds()),
 	})
 
 	timer := time.NewTimer(aiApprovalTimeout)
@@ -427,12 +444,16 @@ func (g *approvalGate) await(ctx context.Context, callID, name string, level int
 		case d := <-ch:
 			if !d.Allow {
 				g.record(callID, name, db.AIDecisionDeny, false)
-				if strings.TrimSpace(noteOverride) != "" {
-					// 带上具体路径：模型要知道「是哪个位置被拒了」，
-					// 只说「用户拒绝」它会换个写法再问一遍同一个地方。
-					return false, noteOverride + "；用户拒绝了这次操作"
+				// 拒绝理由要给模型：它据此换方案，而不是重试同一个调用。
+				note := "用户拒绝了这次操作"
+				if s := strings.TrimSpace(d.RejectNote); s != "" {
+					note = "用户拒绝：" + s
 				}
-				return false, "用户拒绝了这次操作"
+				if strings.TrimSpace(noteOverride) != "" {
+					// 带上具体路径：模型要知道「是哪个位置被拒了」。
+					return false, noteOverride + "；" + note
+				}
+				return false, note
 			}
 			// 逐 hunk 排除（file_patch 审批卡的勾选）：只放行用户留下的那些。
 			// 修改必须发生在 handler 执行之前——此刻正处在审批返回点，Resolve
@@ -445,6 +466,19 @@ func (g *approvalGate) await(ctx context.Context, callID, name string, level int
 				}
 			}
 			remember := d.Remember && rememberable
+			decision := db.AIDecisionAllow
+			// 命令可编辑后执行（仅 run_command）：新串按原样交给工具 handler，
+			// 危险规则在 handler 里执行（Invoke 之后），所以改过的命令仍会被拦。
+			// 关键：编辑后禁止 remember —— grantKey 是按原命令算的，
+			// 把「本会话都允许 npm」写进 granted 会放行用户改出的任意命令。
+			if edited := strings.TrimSpace(d.CommandOverride); edited != "" && name == "run_command" {
+				if before, ok := args["command"].(string); ok && strings.TrimSpace(before) != edited {
+					args["command"] = edited
+					args["_approval_edited_from"] = before // 审计用，工具 handler 不读
+					decision = db.AIDecisionAllowEdited
+					remember = false
+				}
+			}
 			if remember {
 				g.pMu.Lock()
 				g.granted[grantKey] = true
@@ -452,7 +486,7 @@ func (g *approvalGate) await(ctx context.Context, callID, name string, level int
 			}
 			// 记的是「实际生效的记住」而不是「用户点没点」：高危工具与多段命令
 			// 点不了这个按钮，若按点击算，统计会显示一堆其实没生效的记住。
-			g.record(callID, name, db.AIDecisionAllow, remember)
+			g.record(callID, name, decision, remember)
 			return true, ""
 		}
 	}
@@ -470,9 +504,18 @@ func (g *approvalGate) await(ctx context.Context, callID, name string, level int
 // 返回「这个 id 是否真的有人在等」：前端卡片可能比 gate 晚一步消失
 // （会话已结束、用户已点停止），此时静默丢弃比报错好——报错只会让前端弹一个
 // 用户无从解释的红框。
-func (g *approvalGate) decide(id string, allow, remember bool, skipEdits []int) bool {
+func (g *approvalGate) decide(id string, allow, remember bool, skipEdits []int, extras ...string) bool {
 	if id == "" {
 		return false
+	}
+	// extras[0]=拒绝理由，extras[1]=改过的命令。旧调用方只传前四个参数，
+	// 行为完全不变——这是升级期间旧窗口仍能点审批卡的前提。
+	d := approvalDecision{Allow: allow, Remember: remember, SkipEdits: skipEdits}
+	if len(extras) > 0 {
+		d.RejectNote = extras[0]
+	}
+	if len(extras) > 1 {
+		d.CommandOverride = extras[1]
 	}
 	var pa *pendingApproval
 	g.pMu.Lock()
@@ -490,7 +533,7 @@ func (g *approvalGate) decide(id string, allow, remember bool, skipEdits []int) 
 		return false
 	}
 	select {
-	case pa.ch <- approvalDecision{Allow: allow, Remember: remember, SkipEdits: skipEdits}:
+	case pa.ch <- d:
 		return true
 	default:
 		// 缓冲已满 = 已经有人点过（连点两下），后一次丢掉。
@@ -552,6 +595,18 @@ func (a *AIService) gateFor(convID string) *approvalGate {
 // 与其它 bound 方法一样返回 *services.ApiResult：全包唯一一个返回裸 error 的
 // 方法不该破坏契约——bindings 会据此生成统一的解包签名，前端调用方式才一致。
 func (a *AIService) AIApproveToolCall(convID, callID, decision string, remember bool, skipEdits string) *services.ApiResult {
+	return a.aiApproveToolCall(convID, callID, decision, remember, skipEdits, "", "")
+}
+
+// AIApproveToolCallEx 在旧签名上补两样东西：拒绝理由与改过的命令。
+//
+// 单独开一个 bound 方法而不是改 AIApproveToolCall 的参数个数：升级期间可能还有
+// 旧窗口开着（它按 5 参数调用），改签名会让那些窗口的审批按钮全变成报错。
+func (a *AIService) AIApproveToolCallEx(convID, callID, decision string, remember bool, skipEdits, note, command string) *services.ApiResult {
+	return a.aiApproveToolCall(convID, callID, decision, remember, skipEdits, note, command)
+}
+
+func (a *AIService) aiApproveToolCall(convID, callID, decision string, remember bool, skipEdits, note, command string) *services.ApiResult {
 	callID = strings.TrimSpace(callID)
 	if callID == "" {
 		return services.FailMsg("缺少 callId")
@@ -581,7 +636,7 @@ func (a *AIService) AIApproveToolCall(convID, callID, decision string, remember 
 		logger.W("[ai-approval] 会话没有待审批的调用 conv=%s call=%s", convID, callID)
 		return services.Ok(nil)
 	}
-	if !g.decide(callID, allow, remember, skip) {
+	if !g.decide(callID, allow, remember, skip, note, command) {
 		logger.W("[ai-approval] 没有在等这个调用 conv=%s call=%s（可能已超时或已停止）", convID, callID)
 	}
 	return services.Ok(nil)
@@ -618,6 +673,23 @@ func aiApprovalArgsBrief(name string, args map[string]any) string {
 		}
 	}
 	return ""
+}
+
+// aiApprovalArgsFull 给审批卡「展开原始参数」用的全量 JSON。
+//
+// 摘要只回答「在动什么」，核对命令拼得对不对、编辑改的是哪几行必须看原参数。
+// 但 file_write.content 可能是几十 KB，整帧塞进 SSE 会把流式通道撑爆——
+// 超过 8KB 就截断并明确标记，让界面写「参数过长，已截断」而不是静默少一截。
+func aiApprovalArgsFull(args map[string]any) (string, bool) {
+	b, err := json.Marshal(args)
+	if err != nil {
+		return "", true
+	}
+	const max = 8 << 10
+	if len(b) <= max {
+		return string(b), false
+	}
+	return string(b[:max]), true
 }
 
 // aiApprovalRiskNote 风险说明。

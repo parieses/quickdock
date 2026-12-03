@@ -275,6 +275,9 @@ export interface AIMessage {
   model?: string; prompt_tokens?: number; completion_tokens?: number; cached_tokens?: number
   // 这条回复的估算费用（元）。后端按当前价目表现算，未收录的模型没有这个字段。
   cost?: number
+  // cost 缺失的两种原因：价目表未收录（未计价）vs 上游没回 usage（费用未知）。
+  pricingMissed?: boolean
+  costUnknown?: boolean
   // 这条回复被用户中途停止（内容是半截的）。后端同样落库，刷新后标记仍在。
   stopped?: boolean
   // 与 stopped 的区别：这个不是用户停的，是连接断了/后端崩了。
@@ -300,6 +303,9 @@ export interface AIToolCall {
   id: string; name: string; args?: string
   result?: string; error?: string; ms?: number
   round?: number; running?: boolean
+  // 模型在参数 _activeForm 里自带的进行时状态短句（后端 tool 事件随 form 下发）。
+  // 只在流式期存在：跑动中的活动行/卡片标题优先显示它，取不到回退工具动词。
+  form?: string
   // dedup 与本次提问里之前某次调用完全相同，宿主跳过了执行。
   dedup?: boolean
   // denied 被用户拒绝（审批闸门），没有执行。与 dedup 分开：两个都是「没跑」，
@@ -325,6 +331,17 @@ export interface AIToolCall {
   // 多 hunk 编辑的逐块摘要（file_patch 审批事件下发，≥2 处才有）。
   // 审批卡按它渲染勾选区，勾掉的序号随 allow 传回后端剔除。
   hunks?: Array<{ index: number; path: string; brief: string }>
+  // 审批倒计时（秒）+ 事件到达的本地时间戳。后端 timer 才是真正判定，前端只显示
+  // 剩余秒数并在归零时替用户点「拒绝」，免得卡片凭空消失。
+  timeout?: number
+  approvalAt?: number
+  timedOut?: boolean
+  // 摘要之外的全量参数（8KB 上限），供审批卡「展开原始参数」核对。
+  argsFull?: string
+  argsTruncated?: boolean
+  // clarify 卡：跳过 / 超时按跳过处理。按 tc.id 粒度存，一批多张卡互不影响。
+  clarifySkipped?: boolean
+  clarifyTimedOut?: boolean
   // 改动行数（file_edit 有值）：卡片摘要行右侧显示 +N / -M。
   added?: number; removed?: number
   // 行级 diff（file_edit / file_write）：数字说明「改了多少」，它说明「改成了什么」。
@@ -437,5 +454,13 @@ export interface AIStreamStat {
   completionTokens: number
   cachedTokens: number
   cost?: number
+  pricingMissed?: boolean
+  costUnknown?: boolean
   toolRounds?: number
+  // 批次 0 埋点：一次运行的分段耗时与轨迹完整性，只在本次流式 done 里有。
+  profileMs?: number
+  contextMs?: number
+  buildMs?: number
+  compactMs?: number
+  traceIncomplete?: boolean
 }

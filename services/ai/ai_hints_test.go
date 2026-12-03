@@ -9,6 +9,7 @@ package ai
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // 只读工具集：没有任何会写盘的工具。
@@ -114,7 +115,101 @@ func TestSpawnDescriptionMentionsScale(t *testing.T) {
 // 两条提示不能出现在只读 + 无目录的极端组合里：那是最容易被加入噪音的场景。
 func TestHintsQuietForReadOnlyNoCwd(t *testing.T) {
 	tools := readOnlyTools()
-	if got := workdirHintFor("", tools) + scaleHintFor(tools); got != "" {
+	got := workdirHintFor("", tools) + scaleHintFor(tools) +
+		toolChoiceHintFor(tools) + freshnessHintFor(tools) + destructiveHintFor("", tools)
+	if got != "" {
 		t.Errorf("只读且无目录时不该有任何行为约束提示: %q", got)
+	}
+}
+
+// 挂了 run_command 才讲「别绕道写脚本」：只读对话没有这个绕路的口子。
+func TestToolChoiceHintConditions(t *testing.T) {
+	if got := toolChoiceHintFor(readOnlyTools()); got != "" {
+		t.Errorf("只读对话不该提工具选型: %q", got)
+	}
+	got := toolChoiceHintFor(withTool("run_command"))
+	if got == "" {
+		t.Fatal("挂了 run_command 应追加工具选型提示")
+	}
+	for _, want := range []string{"专用工具", "file_read", "file_edit", "这值不值得一个脚本"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("工具选型提示缺少 %q: %q", want, got)
+		}
+	}
+}
+
+// 挂了 web_search / web_fetch 才讲「先查证」：没有查证手段时讲查证是空话。
+func TestFreshnessHintConditions(t *testing.T) {
+	if got := freshnessHintFor(readOnlyTools()); got != "" {
+		t.Errorf("没有联网工具时不该提时效性查证: %q", got)
+	}
+	got := freshnessHintFor(withTool("web_fetch"))
+	if got == "" {
+		t.Error("挂了 web_fetch 应追加时效性提示")
+	}
+	if got := freshnessHintFor(withTool("web_search")); got == "" {
+		t.Error("挂了 web_search 也应追加时效性提示")
+	}
+	for _, want := range []string{"web_search", "web_fetch", "不凭训练记忆断言", "不要编造"} {
+		if !strings.Contains(freshnessHintFor(withTool("web_search")), want) {
+			t.Errorf("时效性提示缺少 %q: %q", want, got)
+		}
+	}
+}
+
+// 有目录 + 可能写盘才讲破坏性操作细则；文案要覆盖「清单确认 / 回收站 /
+// 备份 / 小批量 / 个人目录先扫描」五个动作。
+func TestDestructiveHintConditions(t *testing.T) {
+	if got := destructiveHintFor("", withTool("file_write")); got != "" {
+		t.Errorf("没有 cwd 时不该提破坏性操作: %q", got)
+	}
+	if got := destructiveHintFor("/proj", readOnlyTools()); got != "" {
+		t.Errorf("只读对话不该提破坏性操作: %q", got)
+	}
+	got := destructiveHintFor("/proj", withTool("run_command"))
+	if got == "" {
+		t.Fatal("有目录与写权限时应追加破坏性操作提示")
+	}
+	for _, want := range []string{"待删清单", "回收站", "备份", "不超过 10 个", "桌面 / 下载 / 文档", "只读扫描"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("破坏性操作提示缺少 %q: %q", want, got)
+		}
+	}
+}
+
+// 挂了工具就讲进行时状态协议；纯聊天（无工具）不讲。
+func TestActiveFormHintConditions(t *testing.T) {
+	if got := activeFormHintFor(nil); got != "" {
+		t.Errorf("无工具时不该讲 _activeForm 协议: %q", got)
+	}
+	got := activeFormHintFor(readOnlyTools())
+	if got == "" {
+		t.Fatal("有工具时应追加进行时状态协议")
+	}
+	for _, want := range []string{"_activeForm", "12 个字", "进行时"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("进行时状态协议缺少 %q: %q", want, got)
+		}
+	}
+}
+
+// 时间行：格式固定（日期 + 中文星期），且由可替换的时钟源驱动。
+func TestTimeHint(t *testing.T) {
+	// 固定时钟：2026-12-03 是周四。
+	aiNow = func() time.Time { return time.Date(2026, 12, 3, 14, 5, 0, 0, time.Local) }
+	t.Cleanup(func() { aiNow = time.Now })
+
+	got := timeHint()
+	if !strings.Contains(got, "2026-12-03 14:05") {
+		t.Errorf("时间行缺少固定日期: %q", got)
+	}
+	if !strings.Contains(got, "周四") {
+		t.Errorf("时间行缺少星期（2026-12-03 应为周四）: %q", got)
+	}
+	// system 重建（composeBaseSystem）不能包含时间：时间每分钟都变，
+	// 进 system 会让跨请求前缀缓存每次全量作废。
+	got = composeBaseSystem("干净 system", aiRules{}, nil, "", false)
+	if strings.Contains(got, "[当前时间]") {
+		t.Errorf("时间不应进 system（破坏前缀缓存）: %q", got)
 	}
 }

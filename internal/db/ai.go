@@ -2,11 +2,14 @@ package db
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"quickdock/internal/aiutil"
 )
 
 // AISpace AI 空间：绑定一个目录的任务容器。
@@ -41,8 +44,11 @@ type AIConversation struct {
 	Summary          string `json:"summary"`
 	PromptTokens     int    `json:"prompt_tokens"`
 	CompletionTokens int    `json:"completion_tokens"`
-	RequestCount     int    `json:"request_count"`
-	Model            string `json:"model"` // 最近一次问答使用的模型名（老数据为空）
+	// MeasuredRequestTokens 上一发请求上游实测的输入 token（不是本地字符估算）。
+	// 进程内 requestSizes 重启即丢，这里落一份，重启后上下文水位不会退回估算。
+	MeasuredRequestTokens int    `json:"measured_request_tokens"`
+	RequestCount          int    `json:"request_count"`
+	Model                 string `json:"model"` // 最近一次问答使用的模型名（老数据为空）
 	// Cwd 这个对话绑定的工作目录（绝对路径，空 = 未绑定）。
 	// 绑在会话而不是全局设置上：同时开两个项目的对话是常态，
 	// 而「AI 该在哪个目录里读文件/跑命令」必须跟着对话走，不能是全局状态。
@@ -147,6 +153,10 @@ type AIMessage struct {
 	PromptTokens     int    `json:"prompt_tokens"`
 	CompletionTokens int    `json:"completion_tokens"`
 	CachedTokens     int    `json:"cached_tokens"`
+	// EstimatedTokens 这条消息占多少上下文（估算，随写入时算好落库）。
+	// 与 prompt/completion 那套**计费 token** 是两回事：那是上游实测，这是本地估算。
+	// 上下文统计弹窗只 SUM 这一列，不再每次全量拉消息逐条算。
+	EstimatedTokens int `json:"estimated_tokens"`
 	// Stopped 这条助手回复是被用户中途打断的（内容是半截的），
 	// 前端据此在气泡上标「已中断」，避免刷新后被当成完整回答。
 	Stopped bool `json:"stopped"`
@@ -1173,6 +1183,16 @@ func (d *Database) SetAIMessageWire(messageID, wire string) error {
 	if messageID == "" {
 		return nil
 	}
+	// wire 是上下文占用的大头（能占一条回复的九成），写入时同步重算估算值，
+	// 否则统计弹窗读到的落库值会长期偏低。
+	rows, err := d.Query(`SELECT content, images FROM ai_messages WHERE id = ?`, messageID)
+	if err == nil && len(rows) > 0 {
+		content, _ := rows[0]["content"].(string)
+		images, _ := rows[0]["images"].(string)
+		est := aiutil.EstimateMessageTokens(content, wire, storedImageCount(images))
+		return d.ExecuteParams(`UPDATE ai_messages SET wire = ?, estimated_tokens = ? WHERE id = ?`,
+			[]interface{}{wire, est, messageID})
+	}
 	return d.ExecuteParams(`UPDATE ai_messages SET wire = ? WHERE id = ?`, []interface{}{wire, messageID})
 }
 
@@ -1213,16 +1233,19 @@ func (d *Database) ClearAIMessageWires(convID, keepID string) error {
 // 为什么又要裁：一条 wire 最多 160K 字（aiWireMaxRune），几十次提问不裁就是
 // 几 MB。裁的策略是**从最老的开始丢**：最老的提问对应的原文大概率已经被摘要
 // 压缩挤出上下文，丢了它只影响很早那段的重放对齐；keepID（最新一条）不丢。
-func (d *Database) TrimAIConversationWires(convID, keepID string, maxTotalRunes int) error {
+//
+// 返回实际清掉的条数：调用方要据此告知用户（「已清理 N 条更早的上下文记录」）。
+// 静默丢 wire 会让人在长会话里莫名其妙地丢掉缓存命中与重放能力。
+func (d *Database) TrimAIConversationWires(convID, keepID string, maxTotalRunes int) (int, error) {
 	convID = strings.TrimSpace(convID)
 	if convID == "" || maxTotalRunes <= 0 {
-		return nil
+		return 0, nil
 	}
 	rows, err := d.Query(
-		`SELECT id, LENGTH(wire) AS n FROM ai_messages WHERE conv_id = ? AND wire <> '' ORDER BY rowid ASC`,
+		`SELECT id, LENGTH(wire) AS n, content, images FROM ai_messages WHERE conv_id = ? AND wire <> '' ORDER BY rowid ASC`,
 		convID)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	total := 0
 	for _, r := range rows {
@@ -1231,8 +1254,9 @@ func (d *Database) TrimAIConversationWires(convID, keepID string, maxTotalRunes 
 		}
 	}
 	if total <= maxTotalRunes {
-		return nil
+		return 0, nil
 	}
+	dropped := 0
 	for _, r := range rows {
 		if total <= maxTotalRunes {
 			break
@@ -1241,14 +1265,20 @@ func (d *Database) TrimAIConversationWires(convID, keepID string, maxTotalRunes 
 		if id == "" || id == keepID {
 			continue
 		}
-		if err := d.ExecuteParams(`UPDATE ai_messages SET wire = '' WHERE id = ?`, []interface{}{id}); err != nil {
-			return err
+		// wire 没了，这条消息的上下文占用也要跟着降回去。
+		content, _ := r["content"].(string)
+		images, _ := r["images"].(string)
+		est := aiutil.EstimateMessageTokens(content, "", storedImageCount(images))
+		if err := d.ExecuteParams(`UPDATE ai_messages SET wire = '', estimated_tokens = ? WHERE id = ?`,
+			[]interface{}{est, id}); err != nil {
+			return dropped, err
 		}
+		dropped++
 		if v, ok := r["n"].(int64); ok {
 			total -= int(v)
 		}
 	}
-	return nil
+	return dropped, nil
 }
 
 // AddAIMessageUsage 把一次额外调用（记忆整理）的用量并进某条回复。
@@ -1514,6 +1544,35 @@ func (d *Database) AIMessageTextStats(convID string) (count int, chars int, err 
 	return integer(row["cnt"]), integer(row["chars"]), nil
 }
 
+// SetAIConversationMeasuredTokens 记下上一发请求上游实测的输入 token。
+// 与 AddAIConversationUsage 的计费用量分开：那个是累计账单，这个是「当前上下文
+// 到底多大」，重启后不该退回字符估算。写失败只影响水位精度，不影响对话本身。
+func (d *Database) SetAIConversationMeasuredTokens(convID string, tokens int) error {
+	if strings.TrimSpace(convID) == "" {
+		return nil
+	}
+	return d.ExecuteParams(
+		`UPDATE ai_conversations SET measured_request_tokens = ? WHERE id = ?`,
+		[]interface{}{tokens, strings.TrimSpace(convID)},
+	)
+}
+
+// SumAIMessageEstimatedTokens 会话内已落库的上下文估算总量。
+//
+// counted < total 说明库里还有升级前写入的老行（estimated_tokens=0），
+// 调用方应回退到逐条估算，否则弹窗会系统性低估老会话。
+func (d *Database) SumAIMessageEstimatedTokens(convID string) (sum, counted, total int, err error) {
+	row, err := d.QueryOne(
+		`SELECT COALESCE(SUM(estimated_tokens), 0) AS s,
+		        COALESCE(SUM(CASE WHEN estimated_tokens > 0 THEN 1 ELSE 0 END), 0) AS c,
+		        COUNT(*) AS t
+		   FROM ai_messages WHERE conv_id = ?`, strings.TrimSpace(convID))
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	return integer(row["s"]), integer(row["c"]), integer(row["t"]), nil
+}
+
 // TruncateAIMessagesFrom 删除 targetID 及其之后的所有消息，并重算会话累计 token。
 //
 // 用于「重新生成 / 编辑重发」：这两种动作都是在改写历史，不能只往后面追加一个新回答。
@@ -1566,16 +1625,30 @@ func (d *Database) TruncateAIMessagesFrom(convID, targetID string) error {
 // AddAIMessage 追加一条消息（不含 reasoning）
 func (d *Database) AddAIMessage(convID, role, content string) (*AIMessage, error) {
 	m := &AIMessage{
-		ID:        newID(),
-		ConvID:    convID,
-		Role:      role,
-		Content:   content,
-		CreatedAt: now(),
+		ID:              newID(),
+		ConvID:          convID,
+		Role:            role,
+		Content:         content,
+		EstimatedTokens: aiutil.EstimateMessageTokens(content, "", 0),
+		CreatedAt:       now(),
 	}
 	if err := d.BulkInsert("ai_messages", []map[string]interface{}{structToMap(m)}); err != nil {
 		return nil, err
 	}
 	return m, nil
+}
+
+// storedImageCount 消息里带了几张图。images 是 JSON 数组原文，坏数据按 0 处理——
+// 图片估值只是上下文占用的一部分，一条坏 JSON 不该把整条消息估成天文数字。
+func storedImageCount(images string) int {
+	if strings.TrimSpace(images) == "" {
+		return 0
+	}
+	var arr []json.RawMessage
+	if err := json.Unmarshal([]byte(images), &arr); err != nil {
+		return 0
+	}
+	return len(arr)
 }
 
 // AddAIMessageFull 追加一条消息（含 reasoning_content）
@@ -1586,6 +1659,7 @@ func (d *Database) AddAIMessageFull(convID, role, content, reasoningContent stri
 		Role:             role,
 		Content:          content,
 		ReasoningContent: reasoningContent,
+		EstimatedTokens:  aiutil.EstimateMessageTokens(content, "", 0),
 		CreatedAt:        now(),
 	}
 	if err := d.BulkInsert("ai_messages", []map[string]interface{}{structToMap(m)}); err != nil {
@@ -1639,6 +1713,7 @@ func (d *Database) SaveAssistantTurn(convID string, t AssistantTurn) (*AIMessage
 		ToolCalls:        t.ToolCalls,
 		ToolRounds:       t.ToolRounds,
 		Wire:             t.Wire,
+		EstimatedTokens:  aiutil.EstimateMessageTokens(t.Content, t.Wire, 0),
 		ReasoningRounds:  t.ReasoningRounds,
 		Action:           t.Action,
 		CreatedAt:        now(),
@@ -1655,12 +1730,13 @@ func (d *Database) SaveAssistantTurn(convID string, t AssistantTurn) (*AIMessage
 // 分开后每个调用点的意图在签名上就可见，不会出现"这个参数到底传不传"的犹豫。
 func (d *Database) AddAIMessageImages(convID, role, content, images string) (*AIMessage, error) {
 	m := &AIMessage{
-		ID:        newID(),
-		ConvID:    convID,
-		Role:      role,
-		Content:   content,
-		Images:    images,
-		CreatedAt: now(),
+		ID:              newID(),
+		ConvID:          convID,
+		Role:            role,
+		Content:         content,
+		Images:          images,
+		EstimatedTokens: aiutil.EstimateMessageTokens(content, "", storedImageCount(images)),
+		CreatedAt:       now(),
 	}
 	if err := d.BulkInsert("ai_messages", []map[string]interface{}{structToMap(m)}); err != nil {
 		return nil, err
@@ -1681,14 +1757,15 @@ func (d *Database) AddAIMessageUser(convID, content, images, skills string) (*AI
 // 不该多一个空字符串参数让人猜。
 func (d *Database) AddAIMessageUserAttached(convID, content, images, skills, attachedFiles string) (*AIMessage, error) {
 	m := &AIMessage{
-		ID:            newID(),
-		ConvID:        convID,
-		Role:          "user",
-		Content:       content,
-		Images:        images,
-		AttachedFiles: attachedFiles,
-		Skills:        skills,
-		CreatedAt:     now(),
+		ID:              newID(),
+		ConvID:          convID,
+		Role:            "user",
+		Content:         content,
+		Images:          images,
+		AttachedFiles:   attachedFiles,
+		Skills:          skills,
+		EstimatedTokens: aiutil.EstimateMessageTokens(content, "", storedImageCount(images)),
+		CreatedAt:       now(),
 	}
 	if err := d.BulkInsert("ai_messages", []map[string]interface{}{structToMap(m)}); err != nil {
 		return nil, err

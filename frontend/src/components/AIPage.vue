@@ -31,7 +31,7 @@ import { SetAIPageVisible, RunScheduledTaskNow, ListScheduledTasks } from '../..
 import type { ScheduledTask } from '../../bindings/quickdock/internal/db/models'
 import { copyToClipboard } from '../utils/clipboard'
 import { getErrorMessage } from '../utils/error'
-import { fmtCost, fmtTokens } from '../utils/format'
+import { fmtCost, fmtTokens, tokenSegments } from '../utils/format'
 import { downloadText, safeFileName } from '../utils/download'
 import { useAiMarkdownBlocks } from '../composables/useAiMarkdownBlocks'
 import { useAiAttachments } from '../composables/useAiAttachments'
@@ -96,9 +96,11 @@ import {
   AICreateSpace,
   AIRenameSpace,
   AIDeleteSpace,
-  AIApproveToolCall,
+  AIApproveToolCallEx,
   AILatestRun,
   AIAddApprovalGrant,
+  AIListApprovalGrants,
+  AIDeleteApprovalGrant,
   AICleanScratch,
   AIListCheckpoints,
   AIReadCheckpointDiff,
@@ -541,7 +543,7 @@ async function restoreCheckpoint(cp: AICheckpointView) {
 // 中间没有任何进度可显示；按钮不变灰的话用户会连点，而第二次在后端只会被
 // 丢掉（缓冲区已满），表现出来就是「点了没反应」。
 // 出错要把状态退回去——否则这一次点完就再也没有机会同意了。
-async function approveTool(tc: AIToolCall, decision: 'allow' | 'deny', remember = false, skipEdits: number[] = []) {
+async function approveTool(tc: AIToolCall, decision: 'allow' | 'deny', remember = false, skipEdits: number[] = [], note?: string, command?: string) {
   if (tc.approval !== 'pending') return
   tc.approval = decision === 'allow' ? 'allowed' : 'denied'
   // 拒绝要留痕：随后的 tool_result 事件会把它写进卡片与库里，刷新后还能看到
@@ -550,16 +552,64 @@ async function approveTool(tc: AIToolCall, decision: 'allow' | 'deny', remember 
   try {
     // skipEdits：逐 hunk 审批勾掉的编辑序号（file_patch）。空数组传空串，
     // 后端按「没有排除」处理——旧前端与新调用点都不必关心这个参数。
-    unwrap(await AIApproveToolCall(
+    // note / command 是新增的可选输入：拒绝理由给模型换方案，改过的命令按新串执行。
+    unwrap(await AIApproveToolCallEx(
       tc.approvalConvId || activeId.value,
       tc.approvalKey || tc.id,
       decision, remember,
       skipEdits.length ? JSON.stringify(skipEdits) : '',
+      note || '',
+      command || '',
     ))
+    if (command) toast.success(t('aiApprovalCmdEdited'))
   } catch (e) {
     tc.approval = 'pending'
     tc.denied = false
     reportError(e, 'AIPage.approveTool')
+  }
+}
+
+/** 审批卡 → 消息流：工具调用在流内、审批卡在流外，用这条把两处接起来。 */
+function jumpApprovalTool() {
+  const tc = pendingApproval.value
+  if (!tc) return
+  msgListRef.value?.jumpToTool(tc.approvalKey || tc.id)
+}
+
+/** 消息流 → 审批卡：反向锚点，只抢焦点让浮层亮起来（它不在滚动流里）。 */
+function focusApproval() {
+  approvalBarRef.value?.focus()
+}
+
+/** 倒计时归零：告诉用户为什么卡片消失，再替他按拒绝，后端不必再空等。 */
+function onApprovalTimeout() {
+  const tc = pendingApproval.value
+  if (!tc || tc.approval !== 'pending') return
+  tc.timedOut = true
+  toast.error(t('aiApprovalTimedOut'))
+  void approveTool(tc, 'deny')
+}
+
+/** 审批卡上的撤销入口：直接撤掉这条工具已沉淀的放行规则，不必跳设置页翻列表。 */
+async function revokeApprovalGrant() {
+  const tc = pendingApproval.value
+  if (!tc) return
+  try {
+    const list = unwrap<any[]>(await AIListApprovalGrants()) || []
+    const scope = (tc.grantScope || '').trim()
+    const matched = list.filter((g: any) => {
+      if (String(g.tool || '') !== tc.name) return false
+      return !scope || String(g.value || '') === scope
+    })
+    for (const g of matched) {
+      unwrap(await AIDeleteApprovalGrant(
+        String(g.tool || ''), String(g.kind || ''), String(g.value || ''),
+        String(g.scope || ''), String(g.workspace || ''),
+      ))
+    }
+    toast.success(matched.length ? t('aiApprovalRevoked') : t('aiApprovalNoGrant'))
+  } catch (e) {
+    reportError(e, 'AIPage.revokeApprovalGrant')
   }
 }
 
@@ -622,6 +672,33 @@ async function runPlan(m: AIMessage) {
   await send()
 }
 
+// 清单卡的三档决策：批准整份 / 改一项 / 跳过一项。
+// 与 runPlan 同一条「切回 chat 再把人的决定当 user 消息发回模型」的通道——
+// 决策本身不是执行，真正动手的仍是模型，这样它有机会解释为什么跳过了某一步。
+async function planDecision(m: AIMessage | null, action: 'approve' | 'revise' | 'skip', item?: { id?: string; text: string }) {
+  if (runOf(activeId.value)) {
+    toast.error(t('aiSameConvRunning'))
+    return
+  }
+  const prefix = action === 'approve' ? t('aiPlanApproveMsg')
+    : action === 'revise' ? t('aiPlanReviseMsg') : t('aiPlanSkipMsg')
+  const planText = m?.content || activeRun.value?.plan?.items.map((i) => i.text).join('\n') || ''
+  const convID = activeId.value
+  if (convID) {
+    try {
+      unwrap(await AISetConversationMode(convID, 'chat'))
+      const c = conversations.value.find((x) => x.id === convID)
+      if (c) c.mode = 'chat'
+    } catch (e) {
+      reportError(e, 'AIPage.planDecision')
+      return
+    }
+  }
+  mode.value = 'chat'
+  input.value = item ? `${prefix}：${item.text}\n\n${planText}` : `${prefix}\n\n${planText}`
+  await send()
+}
+
 // 澄清卡的「回答并发送」：把卡上选中的答案拼成一条 user 消息发回去。
 // 与被中断回复的 continueGeneration 同一道闸——那条会话还在生成时不插话；
 // send() 沿用既有路径（草稿快照、建会话、流式），答案文本走正文通道，
@@ -635,6 +712,17 @@ async function answerClarify(text: string) {
   }
   input.value = t2
   await send()
+}
+
+/** 澄清卡跳过 / 超时：把状态写回流式工具记录，done 固化进 tool_calls 后刷新仍在。 */
+function onClarifySkip(id: string, timedOut: boolean) {
+  const run = runs.value.find((r) => r.convId === activeId.value)
+  const tc = run?.tools.find((t) => t.id === id)
+  if (tc) {
+    tc.clarifySkipped = true
+    if (timedOut) tc.clarifyTimedOut = true
+  }
+  if (timedOut) toast.success(t('aiClarifyTimeout'))
 }
 
 // 被中断/停止的回复旁「继续生成」：把「继续」当作一条新 user 消息发下去。
@@ -669,13 +757,24 @@ function skipStreamTail(el: HTMLElement): boolean {
   return block === block.parentElement?.lastElementChild
 }
 
+let scannedMermaidCount = 0
 function scheduleMermaidScan() {
   if (mermaidScanPending) return
   mermaidScanPending = true
   nextTick(() => {
     mermaidScanPending = false
     const root = msgListRef.value?.contentEl() || null
-    renderMermaidIn(root, { skip: skipStreamTail })
+    if (root && runs.value.length > 0) {
+      // 流式每帧只把新出现的占位块交给渲染器：长会话里整棵消息树扫一遍
+      // 的 querySelectorAll 开销随消息数线性增长，而这些帧里 99% 是已完成块。
+      const all = Array.from(root.querySelectorAll<HTMLElement>('.md-mermaid'))
+      const fresh = all.slice(scannedMermaidCount).filter((el) => !el.hasAttribute('data-mermaid-done'))
+      scannedMermaidCount = all.length
+      if (fresh.length) renderMermaidIn(null, { skip: skipStreamTail, roots: fresh })
+    } else {
+      scannedMermaidCount = root?.querySelectorAll('.md-mermaid').length || 0
+      renderMermaidIn(root, { skip: skipStreamTail })
+    }
     autoEmbedWidgets(root)
     enhanceTables(root, {
       exportLabel: t('aiExportCsv'),
@@ -693,6 +792,7 @@ const aiStreamToken = ref('')
 // 都跟着容器走。留在父组件里就得靠事件回传互相读对方状态，反而更容易漏。
 // 这里只保留三个转发入口，父组件在「发送 / 切会话 / 流式跟帧」时调用。
 const msgListRef = ref<InstanceType<typeof AiMessageList> | null>(null)
+const approvalBarRef = ref<InstanceType<typeof AiApprovalBar> | null>(null)
 
 // 遮罩贴着消息区而不是整个主区：工具栏与输入区高度都不固定（审批条会出现、
 // 免责声明会换行），写死偏移迟早错位。
@@ -935,8 +1035,28 @@ async function resolveMessageImages(msgs: AIMessage[]) {
   }
 }
 
+// 远程图片 404 时先把原 URL 暂存：清空 img.url 才能让模板走「图片不可用 · 重试」
+// 分支，不清就一直是浏览器破图。用 WeakMap 而不是给 img 加字段，避免污染落库结构。
+const failedUrlImgs = new WeakMap<AIMsgImage, string>()
+function markUrlImageFailed(img: AIMsgImage) {
+  if (!img.url) return
+  failedUrlImgs.set(img, img.url)
+  img.url = ''
+  // v-memo 不跟踪 img.url 内部变化，必须靠版本号触发重绘。
+  imgVersion.value++
+}
+
 /** 气泡上「图片不可用」的重试入口：文件可能还在（LRU 淘汰 / 瞬时读失败）。 */
 async function retryImage(img: AIMsgImage) {
+  // 远程链接的重试就是把 URL 放回去；再次失败会再次进 markUrlImageFailed，
+  // 直到用户放弃——不弹 toast，避免网络抖动时刷屏。
+  const origin = failedUrlImgs.get(img)
+  if (origin) {
+    failedUrlImgs.delete(img)
+    img.url = origin
+    imgVersion.value++
+    return
+  }
   if (!img.path) return
   try {
     const full = unwrap<string>(await AILoadImage(img.path))
@@ -2131,11 +2251,14 @@ async function loadLatestRunId(convId: string) {
 // stored 是「最近一次算出来的值」：切会话时清空，跑完一轮后刷新。
 // 用代次守卫防快速切会话时旧响应覆盖新会话的结果。
 const ctxPercent = ref(0)
+// 分项明细供输入区那个小 pill 悬停展示，口径与 AIContextStats 弹框完全一致。
+const ctxDetail = ref<Record<string, number>>({})
 let ctxGen = 0
 async function refreshCtxPercent(convId: string) {
   const gen = ++ctxGen
   if (!convId) {
     ctxPercent.value = 0
+    ctxDetail.value = {}
     return
   }
   try {
@@ -2144,8 +2267,18 @@ async function refreshCtxPercent(convId: string) {
     const used = Number(s?.measured_tokens) > 0 ? Number(s?.measured_tokens) : Number(s?.estimated_tokens) || 0
     const total = Number(s?.ceiling) || Number(s?.window) || 0
     ctxPercent.value = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0
+    ctxDetail.value = {
+      system: Number(s?.system_tokens) || 0,
+      tools: (Number(s?.builtin_tool_tokens) || 0) + (Number(s?.mcp_tool_tokens) || 0),
+      message: Number(s?.message_tokens) || 0,
+      skill: Number(s?.skill_tokens) || 0,
+      measured: Number(s?.measured_tokens) || 0,
+    }
   } catch (e) {
-    if (gen === ctxGen) ctxPercent.value = 0
+    if (gen === ctxGen) {
+      ctxPercent.value = 0
+      ctxDetail.value = {}
+    }
     logErr('ai:ctxStatus', e)
   }
 }
@@ -2160,6 +2293,8 @@ const convStatus = computed(() => {
   let rounds = 0
   let steps = 0
   let tokens = 0
+  let promptTokens = 0
+  let completionTokens = 0
   let cached = 0
   for (const m of messages.value) {
     rounds += Number((m as any).tool_rounds) || 0
@@ -2172,14 +2307,23 @@ const convStatus = computed(() => {
         // 坏数据：不计步数，别让一行统计把整块界面弄崩
       }
     }
-    tokens += (Number((m as any).prompt_tokens) || 0) + (Number((m as any).completion_tokens) || 0)
+    const p = Number((m as any).prompt_tokens) || 0
+    const o = Number((m as any).completion_tokens) || 0
+    promptTokens += p
+    completionTokens += o
+    tokens += p + o
     cached += Number((m as any).cached_tokens) || 0
   }
   if (!rounds && !steps && !tokens) return ''
   const parts: string[] = []
   if (rounds || steps) parts.push(t('aiStatusRounds', { rounds, steps }))
-  if (tokens) parts.push(t('aiStatusTokens', { n: fmtTokens(tokens) }))
-  if (cached && tokens) parts.push(t('aiStatusCache', { n: Math.round((cached / Math.max(1, tokens)) * 100) }))
+  if (tokens) {
+    const seg = tokenSegments(promptTokens, completionTokens, cached)
+    parts.push(t('aiTokenSegments', {
+      input: fmtTokens(seg.input), output: fmtTokens(seg.output),
+      cached: fmtTokens(seg.cached), pct: seg.hitPct,
+    }))
+  }
   // 输出速度：只算「首字之后的生成时间」，否则等工具的时间会把速度拉低到失真。
   let genMs = 0
   let outTok = 0
@@ -2200,7 +2344,7 @@ const convStatus = computed(() => {
 // 每个标签从上面的聚合里取，避免重复遍历消息；详情数字交给弹框从后端拉。
 // 「本轮用量」是第四处入口，挂在每条 assistant 回复末尾（openMessageUsage），不占状态栏。
 const statusPills = computed(() => {
-  let rounds = 0, steps = 0, tokens = 0, promptTokens = 0, cached = 0
+  let rounds = 0, steps = 0, tokens = 0, promptTokens = 0, completionTokens = 0, cached = 0
   for (const m of messages.value) {
     rounds += Number((m as any).tool_rounds) || 0
     const raw = (m as any).tool_calls
@@ -2211,8 +2355,10 @@ const statusPills = computed(() => {
       } catch { /* 坏数据不计步数 */ }
     }
     const p = Number((m as any).prompt_tokens) || 0
+    const o = Number((m as any).completion_tokens) || 0
     promptTokens += p
-    tokens += p + (Number((m as any).completion_tokens) || 0)
+    completionTokens += o
+    tokens += p + o
     cached += Number((m as any).cached_tokens) || 0
   }
   // 流式期间当前 run 的工具还没落库，先把它算进来——否则「轮/步」要等回答
@@ -2226,10 +2372,13 @@ const statusPills = computed(() => {
   // 会话在胶囊上显示 77%、在弹框里显示 78%，对不上，也让人误以为缓存差一截。
   // 夹到 100：cached_tokens 偶尔大于 prompt（上游计数口径异常），
   // 不夹的话胶囊上会出现 "命中 137%"，看起来像统计坏了。
-  const hit = promptTokens > 0 ? Math.min(100, Math.round((cached / promptTokens) * 100)) : 0
+  const seg = tokenSegments(promptTokens, completionTokens, cached)
   return {
     session: t('aiStatusRounds', { rounds, steps }),
-    tokens: t('aiSessionPillTokens', { n: fmtTokens(tokens), pct: hit }),
+    tokens: t('aiTokenSegments', {
+      input: fmtTokens(seg.input), output: fmtTokens(seg.output),
+      cached: fmtTokens(seg.cached), pct: seg.hitPct,
+    }),
     ctx: t('aiStatusCtx', { n: ctxPercent.value }),
   }
 })
@@ -3236,7 +3385,12 @@ async function ensureStreamInfo() {
 
 // 单条回复的统计信息（耗时 / 首字延迟 / token 用量）。
 // toolRounds 仍由流事件写入并落库（用量/排障要用），但 11-11 起不在界面展示轮数。
-interface AIStreamStat { elapsedMs: number; firstTokenMs: number; promptTokens: number; completionTokens: number; cachedTokens: number; cost?: number; toolRounds?: number }
+interface AIStreamStat {
+  elapsedMs: number; firstTokenMs: number
+  promptTokens: number; completionTokens: number; cachedTokens: number
+  cost?: number; pricingMissed?: boolean; costUnknown?: boolean; toolRounds?: number
+  profileMs?: number; contextMs?: number; buildMs?: number; compactMs?: number; traceIncomplete?: boolean
+}
 // messageId -> 统计。挂在消息对象上随消息一起渲染。
 const statMap = reactive(new Map<string, AIStreamStat>())
 
@@ -3251,16 +3405,27 @@ function formatStat(stat: AIStreamStat): string {
     parts.push(t('aiStatFirstToken', { ms: formatDuration(stat.firstTokenMs) }))
   }
   if (stat.promptTokens > 0 || stat.completionTokens > 0) {
-    const pct = stat.promptTokens > 0 ? Math.round((stat.cachedTokens / stat.promptTokens) * 1000) / 10 : 0
-    parts.push(pct > 0
-      ? t('aiStatTokensCached', { in: fmtTokens(stat.promptTokens), out: fmtTokens(stat.completionTokens), pct })
-      : t('aiStatTokens', { in: fmtTokens(stat.promptTokens), out: fmtTokens(stat.completionTokens) }))
+    // 三段口径与状态栏 / 统计弹窗共用一处：未缓存输入 + 缓存 + 输出，
+    // cached 已在 prompt 内，不能再加一遍。
+    const seg = tokenSegments(stat.promptTokens, stat.completionTokens, stat.cachedTokens)
+    parts.push(t('aiTokenSegments', {
+      input: fmtTokens(seg.input), output: fmtTokens(seg.output),
+      cached: fmtTokens(seg.cached), pct: seg.hitPct,
+    }))
   }
   // 工具轮次不再展示（11-11 起）：和工具卡片摘要里的「N 轮」一起去掉，
   // 界面上不出现轮数。数据仍随流写入 statMap / 落库，用量统计要留着。
-  // 费用由后端算（价目表只有 ai_pricing.go 一份）；未收录的模型没有 cost，
-  // 这里就不显示——与设置页「未知模型不计价」保持同一口径。
+  // 费用由后端算（价目表只有 ai_pricing.go 一份）；「未计价/费用未知」由气泡尾部的
+  // 费用行统一展示，这里不重复写。
   if (stat.cost && stat.cost > 0) parts.push(t('aiStatCost', { c: fmtCost(stat.cost) }))
+  // 分段埋点只在真有压缩/组装时显示：正常一问一答不该被四个数字淹没。
+  if (stat.profileMs || stat.buildMs || stat.compactMs) {
+    parts.push(t('aiStatBreakdown', {
+      p: formatDuration(stat.profileMs || 0),
+      b: formatDuration(stat.buildMs || 0),
+      c: formatDuration(stat.compactMs || 0),
+    }))
+  }
   return parts.join(' · ')
 }
 
@@ -3278,6 +3443,8 @@ function msgStat(m: AIMessage): AIStreamStat | null {
     completionTokens: m.completion_tokens || 0,
     cachedTokens: m.cached_tokens || 0,
     cost: m.cost || 0,
+    pricingMissed: !!m.pricingMissed,
+    costUnknown: !!m.costUnknown,
   }
 }
 
@@ -4406,12 +4573,18 @@ onUnmounted(() => {
         @open-artifact="openArtifactInPanel"
         @open-img="openImgViewer"
         @retry-img="retryImage"
+        @img-url-failed="markUrlImageFailed"
+        @focus-approval="focusApproval"
         @copy="copy"
         @save-note="saveAsNote"
         @restore-checkpoint="restoreCheckpoint"
         @open-jobs="openJobsAt"
         @run-plan="runPlan"
+        @plan-approve="(m) => planDecision(m, 'approve')"
+        @plan-revise="(m, item) => planDecision(m, 'revise', item)"
+        @plan-skip="(m, item) => planDecision(m, 'skip', item)"
         @clarify-answer="answerClarify"
+        @clarify-skip="onClarifySkip"
         @open-usage="openMessageUsage"
         @fork="forkConv"
         @retry="retryFromError"
@@ -4512,13 +4685,17 @@ onUnmounted(() => {
       <div class="ai-dock">
         <AiApprovalBar
           v-if="pendingApproval && streamingHere"
+          ref="approvalBarRef"
           class="ai-dock-approve"
           :call="pendingApproval"
           :count="pendingApprovalCount"
-          @allow="(skip: number[]) => pendingApproval && approveTool(pendingApproval, 'allow', false, skip)"
+          @allow="(p) => pendingApproval && approveTool(pendingApproval, 'allow', false, p.skipEdits, undefined, p.command)"
           @remember="(skip: number[]) => pendingApproval && approveTool(pendingApproval, 'allow', true, skip)"
           @remember-always="rememberGrantAndAllow(pendingApproval)"
-          @deny="approveTool(pendingApproval, 'deny')"
+          @deny="(note) => pendingApproval && approveTool(pendingApproval, 'deny', false, [], note)"
+          @timeout="onApprovalTimeout"
+          @revoke="revokeApprovalGrant"
+          @jump-tool="jumpApprovalTool"
           @open-rules="emit('open-settings', 'ai:permission')"
         />
 
@@ -4559,6 +4736,9 @@ onUnmounted(() => {
         v-model:ai-active="aiActive"
         :ai-profiles="aiProfiles"
         :hooks="aiHooks"
+        :ctx-percent="ctxPercent"
+        :ctx-detail="ctxDetail"
+        @open-ctx="ctxOpen = true"
         :attachments="attachments"
         :url-input-open="urlInputOpen"
         :mentions="mentions"

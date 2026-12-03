@@ -13,6 +13,7 @@ package ai
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 // workdirHint 「辅助文件放哪」的约定（WP18 / 实机反馈 U1）。
@@ -97,6 +98,8 @@ func bigTaskHintFor(tools []map[string]any) string {
 const finishHint = "\n\n[收尾口径]\n" +
 	"- 最终回复只交结果：结论、交付物、关键数据在前；不要复述「我做了哪些步骤」的过程解说" +
 	"（过程界面上的过程条已经展示了）。\n" +
+	"- 最终回复要让用户**不展开任何工具卡**也能看懂：关键结论、改动/新建了哪些文件、" +
+	"遇到的报错与没做完的部分，都要写在正文里，不能只留在工具调用参数里。\n" +
 	"- 合并/汇总各子任务的结论时直接自己拼好交付，**不要为合并写一次性脚本再跑一遍**" +
 	"（merge.js 这类）；只有真的需要计算/转换才用脚本。\n" +
 	"- 收尾不引入新工作：不再派子任务、不开新的排查方向。没做完的部分如实说没做，别含糊也别抢答。\n"
@@ -107,6 +110,94 @@ func finishHintFor(tools []map[string]any) string {
 		return ""
 	}
 	return finishHint
+}
+
+// toolChoiceHint 「工具选型」的行为约束。
+//
+// 问题：run_command 能跑任何命令，模型遇到「批量改名、算个 diff」这类活时
+// 倾向于直接写脚本跑，绕过专用工具——专用工具带白名单、脱敏与审批语义，
+// 绕过它们等于绕过整套安全设计。只在挂了 run_command 的运行里注入：
+// 只读对话没有这个绕路的口子。
+const toolChoiceHint = "\n\n[工具选型]\n" +
+	"- 能用专用工具完成的事不要绕道 run_command 写脚本：读文件用 file_read、改文件用 file_edit、" +
+	"看版本用 git_status / git_diff，除非确有专用工具覆盖不了的部分。\n" +
+	"- 写一次性脚本前先问一句「这值不值得一个脚本」：一次计算、一段文本合并，直接自己做比写脚本再跑快。\n" +
+	"- 只有真的需要计算/转换、或要重复多次的动作才落脚本，且放在临时目录里，不要混进项目源码。\n"
+
+func toolChoiceHintFor(tools []map[string]any) string {
+	if !hasToolPayload(tools, "run_command") {
+		return ""
+	}
+	return toolChoiceHint
+}
+
+// freshnessHint 「时效性信息」的行为约束。
+//
+// 训练语料有截止日期，库版本、价格、API 签名这类事实会过期；凭记忆断言的
+// 症状是「一本正经地给出已经废弃的写法」。只在挂了 web_search / web_fetch
+// 的运行里注入：没有查证手段时讲「先查证」是空话，只需治「编造」。
+const freshnessHint = "\n\n[时效性信息]\n" +
+	"- 库版本、依赖版本、价格、API 签名这类会过期的信息，先 web_search 搜出来源、web_fetch 读正文查证，不凭训练记忆断言。\n" +
+	"- 查不到或不确定就明说不确定，不要编造版本号、参数名或来源。\n"
+
+func freshnessHintFor(tools []map[string]any) string {
+	if !hasToolPayload(tools, "web_search") && !hasToolPayload(tools, "web_fetch") {
+		return ""
+	}
+	return freshnessHint
+}
+
+// destructiveHint 「破坏性操作」的行为约束。
+//
+// 与 evalRisk / 审批闸门互补：闸门在执行层拦单条命令，这里引导模型在动手
+// 之前把批量/不可逆动作先摊开来给用户确认，而不是一条条撞闸。
+// 挂载条件与 workdirHintFor 相同：有工作目录且可能写盘，只读对话讲删除是纯噪音。
+const destructiveHint = "\n\n[破坏性操作]\n" +
+	"- 批量删除 / 清理 / 覆盖类任务，先扫描并把待删清单（路径 + 数量 + 总大小）报告给用户，等确认再动手。\n" +
+	"- 删除优先走回收站而不是直接删；确需直接删时先备份一份再删。\n" +
+	"- 批量操作小批执行（每批不超过 10 个），每批核对结果，出错立即停，不要失败后继续跑剩余批次。\n" +
+	"- 涉及个人目录（桌面 / 下载 / 文档）的整理类任务，第一步永远是只读扫描出报告，不直接移动或删除。\n"
+
+func destructiveHintFor(cwd string, tools []map[string]any) string {
+	if strings.TrimSpace(cwd) == "" || !hasAnyToolPayload(tools, writeToolNames...) {
+		return ""
+	}
+	return destructiveHint
+}
+
+// activeFormHint 「进行时状态」协议。
+//
+// 让模型在每个工具调用的参数里自带一句进行时短句，前端取它当 spinner /
+// 工具卡标题，取不到回退工具名。文案由模型按当前动作现写，比前端硬编码
+// 「正在执行 file_read」贴合得多。_ 前缀与 _cwd / _scope 同族：宿主内部键，
+// 执行前剥掉，工具永远看不到。
+const activeFormHint = "\n\n[进行时状态]\n" +
+	"- 发起每个工具调用时，在参数里附带一个 _activeForm 字段：一句进行时短句（不超过 12 个字，" +
+	"如「正在读取配置」「正在跑测试」），界面会把它显示为执行状态。只写当下这个动作，不要写完整计划。\n"
+
+func activeFormHintFor(tools []map[string]any) string {
+	if len(tools) == 0 {
+		return ""
+	}
+	return activeFormHint
+}
+
+// weekdayNames time.Weekday 的中文星期，时间提示用。
+var weekdayNames = [...]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
+
+// aiNow 时间源，单独拎出来是为了测试里能固定时钟。
+var aiNow = time.Now
+
+// timeHint 当前时间行，贴在最后一条用户消息的材料块里（不进 system）。
+//
+// 没有它，「今天 / 明天 / 这周」全靠模型拿训练语料里的日期猜，日期计算必错。
+// 不进 system 的原因：system 是跨请求共享的前缀，时间每分钟都变，放进去等于
+// 每次请求让前缀缓存全量作废——与 resumeHint 挪出 system 是同一个结论。
+// 一行不到 30 token，值回票价。
+func timeHint() string {
+	now := aiNow()
+	return fmt.Sprintf("\n\n[当前时间]\n%s（%s），时区跟随本机。\n",
+		now.Format("2006-01-02 15:04"), weekdayNames[now.Weekday()])
 }
 
 // writeToolNames 会写盘的 agent 工具名。用来判断「这条对话准不准动文件」。

@@ -103,6 +103,17 @@ describe('artifactsFromCalls', () => {
     expect(arts[0].callId).toBe('live-1')
   })
 
+  it('记忆系统文件不进产物：MEMORY.md、按日日志、_distill 分册都是基建不是交付物', () => {
+    const list = [
+      call({ id: 'm1', name: 'file_write', path: 'H:/x/.quickdock/ai/memory/MEMORY.md' }),
+      call({ id: 'm2', name: 'file_write', path: 'E:\\p\\.quickdock\\memory\\2026-12-03.md' }),
+      call({ id: 'm3', name: 'file_write', path: 'H:/x/.quickdock/ai/memory/memory/_distill/03-插件系统.md' }),
+      // 用户项目里自己的 memory 目录不受影响：不是日期文件也不是 _distill
+      call({ id: 'k1', name: 'file_write', path: 'E:/p/src/memory/notes.md' }),
+    ]
+    expect(artifactsFromCalls(list).map((a) => a.name)).toEqual(['notes.md'])
+  })
+
   it('artifactsOf 只对 assistant 生效', () => {
     const tc = '[{"id":"a","name":"file_write","path":"C:\\\\x\\\\y.md"}]'
     expect(artifactsOf({ role: 'user', tool_calls: tc } as AIMessage)).toEqual([])

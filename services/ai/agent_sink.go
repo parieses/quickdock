@@ -10,6 +10,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"sync/atomic"
 
 	"quickdock/internal/aiutil"
 	"quickdock/internal/db"
@@ -71,7 +72,17 @@ type dbSink struct {
 	db     *db.Database
 	runID  string
 	nodeID string
+	// 写库失败过就置位：done 事件据此告诉前端「这次轨迹不完整」。
+	// 事件是旁路，失败不该让 agent 失败；但用户看回放时有权知道少了东西。
+	incomplete atomic.Bool
+	// 顶层 run 的事件写库成功后推一条 Wails 事件，前端抽屉即时拉增量，
+	// 不必每秒轮询才知道「又多了一步」。子 agent 不传（它有自己的转发链）。
+	onCommit func(kind string, seq int)
 }
+
+// TraceIncomplete 报告本次执行有没有事件没能落库。
+// 用可选接口而不是改 EventSink：sseSink / progressSink / 测试桩都不关心这件事。
+func (s *dbSink) TraceIncomplete() bool { return s.incomplete.Load() }
 
 // Push 不落表（token / reasoning 是流式碎片）。
 //
@@ -114,8 +125,14 @@ func (s *dbSink) Event(kind string, data map[string]any) {
 			payload = aiutil.RedactSecrets(string(b))
 		}
 	}
-	if _, err := s.db.AppendAgentEvent(s.runID, s.nodeID, kind, payload); err != nil {
+	seq, err := s.db.AppendAgentEvent(s.runID, s.nodeID, kind, payload)
+	if err != nil {
+		s.incomplete.Store(true)
 		logger.W("[ai] 写执行事件失败 run=%s kind=%s: %v", s.runID, kind, err)
+		return
+	}
+	if s.onCommit != nil {
+		s.onCommit(kind, seq)
 	}
 }
 
@@ -154,6 +171,17 @@ func (m *multiSink) Event(kind string, data map[string]any) {
 func (m *multiSink) Failed() bool {
 	for _, s := range m.sinks {
 		if s.Failed() {
+			return true
+		}
+	}
+	return false
+}
+
+// TraceIncomplete 汇总各下游的落库失败标记。
+// 用可选接口而非 EventSink 的方法：只有真正落盘的下游才需要回答这个问题。
+func (m *multiSink) TraceIncomplete() bool {
+	for _, s := range m.sinks {
+		if t, ok := s.(interface{ TraceIncomplete() bool }); ok && t.TraceIncomplete() {
 			return true
 		}
 	}

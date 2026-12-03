@@ -450,14 +450,19 @@ func doneEvent(convID string, firstTokenAt time.Duration, usage db.TokenUsage, m
 	// 单条回复的费用估算。价目表只有一份（ai_pricing.go），前端不复制一份
 	// —— 两处价格一旦漂移，气泡上写 ¥0.03、设置页账单写 ¥0.05，谁都不再可信。
 	//
-	// 未收录的模型不填 cost：前端据此隐藏该项，与设置页「未知模型不计价」
-	// 同一个口径。宁可少显示一个数字，也不要给一个看起来精确其实编的数字。
+	// 三态，缺一不可：正常计价 → cost；价目表未收录 → pricingMissed（「未计价」）；
+	// 上游没回 usage → costUnknown（「费用未知」）。此前两种「没有 cost」被前端
+	// 一并跳过，用户分不清是模型没收录还是请求根本没拿到用量。
 	if !usage.Empty() {
 		// 刚跑完的这一次：按「结束时刻」判峰谷。上游按请求到达时间计价，
 		// 与结束时刻最多差几分钟，跨峰谷边界的调用极少，误差可忽略。
 		if cost, ok := estimateCost(model, usage.Prompt, usage.Completion, usage.Cached, isPeakForPricing(time.Now())); ok {
 			out["cost"] = cost
+		} else {
+			out["pricingMissed"] = true
 		}
+	} else {
+		out["costUnknown"] = true
 	}
 	return out
 }

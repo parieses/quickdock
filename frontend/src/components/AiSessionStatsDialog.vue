@@ -186,6 +186,17 @@ onBeforeUnmount(() => window.document.removeEventListener('keydown', onKeydown, 
           </template>
 
           <template v-else>
+            <!-- 与状态栏 / 气泡尾部同一句分段文案，三处数字对得上；这里的数据来自
+                 上游 usage（实测），所以明确标「实测」而不是让用户以为是字符估算。 -->
+            <p class="sstat-seg">
+              {{ t('aiTokenSegments', {
+                input: fmtFull(stats.uncached_input),
+                output: fmtFull(stats.output),
+                cached: fmtFull(stats.cache_read),
+                pct: hitRate1(stats),
+              }) }}
+              <span class="sstat-seg-tag">{{ t('aiTokenMeasured') }}</span>
+            </p>
             <dl class="sstat-rows">
               <div class="sstat-row">
                 <dt>{{ t('aiMsgUsageProvider') }}</dt>
@@ -288,6 +299,16 @@ onBeforeUnmount(() => window.document.removeEventListener('keydown', onKeydown, 
 }
 .sstat-hero strong { font-size: var(--text-xl); color: var(--color-text-primary); font-variant-numeric: tabular-nums; }
 .sstat-hero span { font-size: var(--text-caption); color: var(--color-text-caption); }
+.sstat-seg {
+  margin: 0 0 var(--space-4);
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-secondary);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.sstat-seg-tag { margin-left: 6px; color: var(--color-text-caption); font-size: var(--text-caption); }
 .sstat-rows { margin: 0; padding: 0; }
 .sstat-row {
   display: flex;

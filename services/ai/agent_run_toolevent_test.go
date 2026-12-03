@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -41,5 +42,39 @@ func TestToolEventArgs(t *testing.T) {
 	big := `{"path":"a.md","content":"` + strings.Repeat("长", 5000) + `"}`
 	if out := toolEventArgs("file_write", big); len([]rune(out)) > 220 {
 		t.Fatalf("file_write 仍应截断到 200 字左右，实际 %d", len([]rune(out)))
+	}
+}
+
+// _activeForm（进行时状态短句）的提取与剥离。
+//
+// 提取失败必须安静：状态文案是锦上添花，模型把参数写坏时也不能在这里炸。
+func TestActiveFormOf(t *testing.T) {
+	if got := activeFormOf(`{"path":"a.md","_activeForm":"正在写入文档"}`); got != "正在写入文档" {
+		t.Errorf("应取到 _activeForm: %q", got)
+	}
+	if got := activeFormOf(`{"path":"a.md"}`); got != "" {
+		t.Errorf("没有 _activeForm 应回空串: %q", got)
+	}
+	if got := activeFormOf(`{not json`); got != "" {
+		t.Errorf("参数写坏时应当安静地回空串: %q", got)
+	}
+	if got := activeFormOf(`{"_activeForm":"   "}`); got != "" {
+		t.Errorf("纯空白等价于没有: %q", got)
+	}
+}
+
+// 执行层必须剥掉 _activeForm：它是宿主与界面之间的内部键，工具不该看到
+// （与 _cwd / _scope / _allow 同一条纪律）。
+func TestPrepareToolCallStripsActiveForm(t *testing.T) {
+	c := aiToolCall{ID: "c1", Name: "file_read", Args: `{"path":"a.md","_activeForm":"正在读取文档"}`}
+	prep := prepareToolCall(context.Background(), c, "/proj")
+	if prep.Err != nil {
+		t.Fatalf("参数解析不应失败: %v", prep.Err)
+	}
+	if _, ok := prep.Args["_activeForm"]; ok {
+		t.Error("执行参数不应残留 _activeForm")
+	}
+	if prep.Args["path"] != "a.md" {
+		t.Errorf("正常参数应保留: %v", prep.Args["path"])
 	}
 }

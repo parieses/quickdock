@@ -30,7 +30,8 @@ const (
 // PlanItem 清单里的一条。
 type PlanItem struct {
 	Text string `json:"text"`
-	// Status 取 todo / doing / done。前端据此决定打勾与删除线。
+	// Status 取 todo / pending / doing / done / failed。
+	// pending=等人批准、failed=这一步没做成；前端据此决定打勾、删除线与按钮。
 	Status string `json:"status"`
 	// ID 步骤标识（可选）。同一个清单里唯一，供 dependsOn 引用。
 	ID string `json:"id,omitempty"`
@@ -98,7 +99,7 @@ func registerPlan(d Deps) {
 					"type": "object",
 					"properties": map[string]any{
 						"text":      str("一条可执行的动作，动词开头，一句话说完"),
-						"status":    map[string]any{"type": "string", "enum": []string{"todo", "doing", "done"}, "description": "todo 待做 / doing 正在做 / done 已完成"},
+						"status":    map[string]any{"type": "string", "enum": []string{"todo", "pending", "doing", "done", "failed"}, "description": "todo 待做 / pending 待批准 / doing 正在做 / done 已完成 / failed 失败"},
 						"id":        str("可选。步骤标识，供 dependsOn 引用；同一清单内唯一"),
 						"stage":     map[string]any{"type": "integer", "description": "可选。阶段号，从 1 开始；相同阶段的步骤可以并行，0 = 不分组"},
 						"dependsOn": map[string]any{"type": "array", "items": str("依赖的步骤 id"), "description": "可选。这些步骤完成后才能做这一步"},
@@ -270,7 +271,7 @@ func normalizePlanDeps(raw any, ids map[string]bool, self string) []string {
 	return out
 }
 
-// normalizePlanStatus 把模型可能给出的各种写法收敛到三态。
+// normalizePlanStatus 把模型可能给出的各种写法收敛到五态。
 //
 // 不做严格校验（不合法就丢条目）：模型写 "completed"、"已完成"、"in_progress"
 // 都表达得清清楚楚，为这个把一条有效的步骤丢掉，比认下来更糟。
@@ -280,6 +281,10 @@ func normalizePlanStatus(s string) string {
 		return "done"
 	case "doing", "in_progress", "in-progress", "running", "active", "进行中", "正在做":
 		return "doing"
+	case "pending", "waiting", "wait", "approval", "awaiting", "待批准", "待确认":
+		return "pending"
+	case "failed", "failure", "error", "blocked", "失败", "已失败":
+		return "failed"
 	default:
 		return "todo"
 	}

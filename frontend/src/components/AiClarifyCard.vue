@@ -10,7 +10,7 @@
  * tool_calls 里仍带着它，刷新/重启后卡片照常显示。已答状态由父组件给
  * （本条消息之后有没有 user 消息）， answered 时整卡禁用、显示回执。
  */
-import { computed, reactive } from 'vue'
+import { computed, onBeforeUnmount, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { HelpCircle, Send } from '@lucide/vue'
 import type { AIToolCall } from '../types/ai'
@@ -20,9 +20,15 @@ const props = defineProps<{
   calls: AIToolCall[]
   /** 本条消息之后是否已有用户回复（有 = 已回答过，禁用整卡） */
   answered: boolean
+  /** 流式卡才有超时：历史卡早已落地，不该在打开旧会话时又跳一次「超时」 */
+  live?: boolean
 }>()
 
-const emit = defineEmits<{ (e: 'answer', text: string): void }>()
+const emit = defineEmits<{
+  (e: 'answer', text: string): void
+  /** 跳过这张卡；timedOut=true 表示是自动超时而不是用户主动点 */
+  (e: 'skip', id: string, timedOut: boolean): void
+}>()
 
 const { t } = useI18n()
 
@@ -75,7 +81,7 @@ function pickOf(id: string, qi: number): string {
   return picks.get(id)?.[qi] ?? ''
 }
 function choose(id: string, qi: number, opt: string) {
-  if (props.answered) return
+  if (props.answered || skippedIds.has(id)) return
   picks.set(id, { ...(picks.get(id) || {}), [qi]: opt })
 }
 function noteOf(id: string): string {
@@ -101,22 +107,71 @@ function hasAnswer(id: string, data: ClarifyQ[]): boolean {
   return data.some((_, i) => !!p[i]) || !!noteOf(id).trim()
 }
 
+function isDone(tc: AIToolCall): boolean {
+  return props.answered || !!tc.clarifySkipped || !!tc.clarifyTimedOut || skippedIds.has(tc.id)
+}
+
 function send(tc: AIToolCall, data: ClarifyQ[]) {
-  if (props.answered || !hasAnswer(tc.id, data)) return
+  if (isDone(tc) || !hasAnswer(tc.id, data)) return
   const text = compose(data, picks.get(tc.id) || {}, noteOf(tc.id))
   picks.delete(tc.id)
   notes.delete(tc.id)
   emit('answer', text)
 }
+
+// 跳过：澄清不占后端等待槽（工具立即返回），所以「跳过」只是把卡置终态，
+// 不会自动发消息替模型往下走——那会变成用户没说过的回答。
+const skippedIds = reactive(new Set<string>())
+function skip(tc: AIToolCall, timedOut: boolean) {
+  if (isDone(tc)) return
+  skippedIds.add(tc.id)
+  emit('skip', tc.id, timedOut)
+}
+
+// 流式卡 60 秒未回答自动跳过：用户离开后卡片不该永远停在「等你选」。
+// 后端没有 clarify 计时器（工具早已返回），所以这 purely 是 UI 侧终态。
+const clarifyTimeoutMs = 60_000
+const timers = new Map<string, number>()
+watch(
+  () => props.calls.map((c) => `${c.id}:${props.live ? 1 : 0}`).join('|'),
+  () => {
+    for (const [id, timer] of timers) {
+      clearTimeout(timer)
+      timers.delete(id)
+    }
+    if (!props.live) return
+    for (const tc of props.calls) {
+      if (isDone(tc) || timers.has(tc.id)) continue
+      timers.set(tc.id, window.setTimeout(() => {
+        timers.delete(tc.id)
+        skip(tc, true)
+      }, clarifyTimeoutMs))
+    }
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => {
+  for (const timer of timers.values()) clearTimeout(timer)
+  timers.clear()
+})
 </script>
 
 <template>
   <template v-for="c in cards" :key="c.tc.id">
-    <div class="ai-clarify" :class="{ 'is-answered': answered }">
+    <div class="ai-clarify" :class="{ 'is-answered': isDone(c.tc) }">
       <div class="ai-clarify-head">
         <HelpCircle :size="13" class="ai-clarify-ico" />
         <span class="ai-clarify-title">{{ t('aiClarifyTitle') }}</span>
-        <span v-if="answered" class="ai-clarify-done">{{ t('aiClarifyAnswered') }}</span>
+        <span v-if="isDone(c.tc)" class="ai-clarify-done">
+          {{ c.tc.clarifyTimedOut ? t('aiClarifyTimeout') : t('aiClarifySkipped') }}
+        </span>
+        <button
+          v-if="!isDone(c.tc)"
+          type="button"
+          class="ai-clarify-skip"
+          :title="t('aiClarifySkipHint')"
+          @click="skip(c.tc, false)"
+        >{{ t('aiClarifySkip') }}</button>
       </div>
       <div v-if="c.data!.intro" class="ai-clarify-intro">{{ c.data!.intro }}</div>
       <div v-for="(q, qi) in c.data!.questions" :key="qi" class="ai-clarify-q">
@@ -127,7 +182,7 @@ function send(tc: AIToolCall, data: ClarifyQ[]) {
             :key="opt"
             class="ai-clarify-opt"
             :class="{ 'is-pick': pickOf(c.tc.id, qi) === opt }"
-            :disabled="answered"
+            :disabled="isDone(c.tc)"
             @click="choose(c.tc.id, qi, opt)"
           >{{ opt.replace(recSuffixRe, '') }}<span v-if="recOf(opt)" class="ai-clarify-rec">{{ t('aiClarifyRecommended') }}</span></button>
         </div>
@@ -137,13 +192,13 @@ function send(tc: AIToolCall, data: ClarifyQ[]) {
           class="ai-clarify-input"
           :placeholder="t('aiClarifyPh')"
           :value="noteOf(c.tc.id)"
-          :disabled="answered"
+          :disabled="isDone(c.tc)"
           @input="setNote(c.tc.id, ($event.target as HTMLInputElement).value)"
           @keydown.enter.prevent="send(c.tc, c.data!.questions)"
         />
         <button
           class="ai-clarify-send"
-          :disabled="answered || !hasAnswer(c.tc.id, c.data!.questions)"
+          :disabled="isDone(c.tc) || !hasAnswer(c.tc.id, c.data!.questions)"
           @click="send(c.tc, c.data!.questions)"
         >
           <Send :size="12" />

@@ -64,6 +64,76 @@ type convIDSetter interface {
 	SetConvID(id string)
 }
 
+// runTimings 收集一次运行的分段耗时，收尾时随 done 事件回传。
+//
+// 之前只有 firstTokenMs 一个总数，长回复慢到底是「读档案慢」「组装上下文慢」
+// 还是「压缩摘要慢」完全分不出来，性能问题只能靠猜。用 ctx 传递而不是给
+// buildAIMessagesWithin 加参数：它有 5 个调用点（含统计弹窗那个没有 run 的），
+// 逐个改签名会把「只在本轮有效」的计时污染到只读路径。
+//
+// contextMs 是入口到上下文组装完成的总前置耗时（含 profile / build / compact），
+// 与 firstTokenMs 的差就是「模型开始吐字之前网络与推理排队」的时间。
+type runTimings struct {
+	profileMs int64
+	contextMs int64
+	buildMs   int64
+	compactMs int64
+}
+
+type runTimingsKey struct{}
+
+func withRunTimings(ctx context.Context) (context.Context, *runTimings) {
+	t := &runTimings{}
+	return context.WithValue(ctx, runTimingsKey{}, t), t
+}
+
+func addRunTiming(ctx context.Context, phase string, d time.Duration) {
+	t, ok := ctx.Value(runTimingsKey{}).(*runTimings)
+	if !ok {
+		return
+	}
+	ms := d.Milliseconds()
+	switch phase {
+	case "profile":
+		t.profileMs += ms
+	case "context":
+		t.contextMs += ms
+	case "build":
+		t.buildMs += ms
+	case "compact":
+		t.compactMs += ms
+	}
+}
+
+// attachDone 把非零分段写进 done 事件；没有耗时的段不出现，避免老前端看到 0。
+func (t *runTimings) attachDone(done map[string]any) map[string]any {
+	if t == nil {
+		return done
+	}
+	if t.profileMs > 0 {
+		done["profileMs"] = t.profileMs
+	}
+	if t.contextMs > 0 {
+		done["contextMs"] = t.contextMs
+	}
+	if t.buildMs > 0 {
+		done["buildMs"] = t.buildMs
+	}
+	if t.compactMs > 0 {
+		done["compactMs"] = t.compactMs
+	}
+	return done
+}
+
+// donePayload 统一给 done 事件挂上「轨迹不完整」标记和分段耗时。
+// 用户停止与正常结束两条路径都要走它，否则只有正常回复才有诊断数字。
+func donePayload(sink EventSink, timings *runTimings, done map[string]any) map[string]any {
+	if t, ok := sink.(interface{ TraceIncomplete() bool }); ok && t.TraceIncomplete() {
+		done["traceIncomplete"] = true
+	}
+	return timings.attachDone(done)
+}
+
 // AgentRunReq 一次运行的入参，与 SSE 请求体的字段同构。
 type AgentRunReq struct {
 	ConvID  string // 空 = 新建会话
@@ -233,6 +303,10 @@ func composeBaseSystem(clean string, rules aiRules, tools []map[string]any, cwd 
 	// 文本清单协议（[大任务] 段）与 planHint 互斥：挂了清单工具就只讲工具协议。
 	out += bigTaskHintFor(tools)
 	out += workdirHintFor(cwd, tools)
+	out += activeFormHintFor(tools)
+	out += toolChoiceHintFor(tools)
+	out += freshnessHintFor(tools)
+	out += destructiveHintFor(cwd, tools)
 	out += scaleHintFor(tools)
 	out += finishHintFor(tools)
 	out = withRules(out, rules)
@@ -348,6 +422,7 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	// 正常跑完时 ctx 还没取消，defer 里什么都不做。
 	jobs := &aitools.JobCollector{}
 	ctx = aitools.WithJobCollector(ctx, jobs)
+	ctx, timings := withRunTimings(ctx)
 	defer func() {
 		if ctx.Err() == nil {
 			return
@@ -371,7 +446,9 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	// 模型跟着这条任务走：优先本次请求，其次会话上存过的，最后才是全局激活项。
 	// 全局那份仍然有用——插件、SSH 屏显、摘要压缩这些没有模型选择器的入口靠它，
 	// 且用户最后一次主动选的模型会写回它（见 AISetConversationProfile）。
+	profileStart := time.Now()
 	cfg, okp := a.aiProfileForRun(req.ProfileID, res.ConvID)
+	addRunTiming(ctx, "profile", time.Since(profileStart))
 	if !okp || (cfg.APIKey == "" && profileNeedsKey(cfg)) {
 		// 用户报「AI 不回话」时，最常见原因就是没配 Key；这条必须留痕。
 		logger.W("[ai] 请求被拒：未配置 API Key（conv=%s mode=%s provider=%s base=%s）", res.ConvID, mode, cfg.Provider, cfg.BaseURL)
@@ -629,7 +706,16 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 		if runID, nodeID, rerr := sc.ensureRun(); rerr != nil {
 			logger.W("[ai] 建立运行记录失败，本次不落事件表 conv=%s: %v", res.ConvID, rerr)
 		} else if runID != "" {
-			sink = &multiSink{sinks: []EventSink{sink, &dbSink{db: a.App.DB, runID: runID, nodeID: nodeID}}}
+			sink = &multiSink{sinks: []EventSink{sink, &dbSink{
+				db: a.App.DB, runID: runID, nodeID: nodeID,
+				onCommit: func(kind string, seq int) {
+					// 抽屉打开时收到这条就增量拉一次，替代每秒全量轮询。
+					// 事件订阅方按 runId 过滤；没有订阅时这条只是无人接的广播。
+					a.App.App().Event.Emit("qd:ai-trace-event", map[string]any{
+						"runId": runID, "seq": seq, "kind": kind,
+					})
+				},
+			}}}
 		}
 		// runID 在这里就定下来，**不能等到主循环结束后再赋值**：
 		// 用户点停止、上游报错、预算收尾都会从循环里直接 return，
@@ -721,6 +807,8 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 			return res
 		}
 	}
+	// 前置总耗时：首字延迟减去它就是网络排队 + 模型出字的时间。
+	addRunTiming(ctx, "context", time.Since(streamStart))
 
 	// @ 引用（见 ai_mentions.go）：展开成材料贴到最后一条用户消息上。
 	//
@@ -747,6 +835,9 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	if rh := resumeHintFor(conv, message); rh != "" {
 		mentionBlock += rh
 	}
+	// 当前时间也贴这里而不是 system：时间每分钟都变，进 system 会让跨请求
+	// 的前缀缓存每次全量作废（与 resumeHint 同一结论）。贴在尾部只作废自己这一段。
+	mentionBlock += timeHint()
 	if mentionBlock != "" {
 		applyMentionBlock(messages, mentionBlock)
 	}
@@ -1115,8 +1206,16 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 			return
 		}
 		persistWireTo(lastSavedMsgID, wireTail[segWireStart:])
-		if err := a.App.DB.TrimAIConversationWires(res.ConvID, lastSavedMsgID, aiWireTotalMaxRune); err != nil {
+		dropped, err := a.App.DB.TrimAIConversationWires(res.ConvID, lastSavedMsgID, aiWireTotalMaxRune)
+		if err != nil {
 			logger.W("[ai] 裁剪会话 wire 超量失败 conv=%s: %v", res.ConvID, err)
+		} else if dropped > 0 {
+			// 清掉的 wire 只影响缓存前缀的复用，不影响对话正文；但用户有权知道。
+			// 用结构化 code 下发，前端按 i18n 渲染，避免中文硬编码漏到英文界面。
+			sink.Event("notice", map[string]any{
+				"code":  "wireTrimmed",
+				"count": dropped,
+			})
 		}
 	}
 
@@ -1433,7 +1532,9 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 		// 之后，这一轮能给工具结果留的空间就是「上限 - 已用」，比固定值准。
 		loopBudgetNow := aiLoopBudgetThisTurn(cfg, res.ConvID, loopBudget, estimateLoopTokens(messages))
 		if !toolsClosed {
+			loopCompactStart := time.Now()
 			if cr := compactLoopMessages(messages, loopBudgetNow); cr.Folded+cr.Summarized > 0 {
+				addRunTiming(ctx, "compact", time.Since(loopCompactStart))
 				// 每次折叠都要更新压缩状态（前端弹框读的是最新数字），但日志
 				// 一次 run 只记一条就够了——数字每轮都在变，逐条刷只会制造噪音。
 				if !loopCompactLogged {
@@ -1620,6 +1721,11 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 		// （上游自己分的词）。多轮循环里上下文是逐轮长出来的，这个数字每轮刷新，
 		// 于是「已经用了九成、再塞一轮工具结果就会超」这件事终于判得准了。
 		rememberRequestSize(res.ConvID, turn.Usage.Prompt)
+		// 同一份实测值落库：进程内 requestSizes 重启即丢，重启后上下文水位
+		// 会退回估算——用户看到百分比无缘无故跳变，以为是压缩把历史吃了。
+		if err := a.App.DB.SetAIConversationMeasuredTokens(res.ConvID, turn.Usage.Prompt); err != nil {
+			logger.W("[ai] 记录实测输入 token 失败 conv=%s: %v", res.ConvID, err)
+		}
 		// 段落用量单独累：落库是分段落的，每条回复只该记自己那几次调用的 token，
 		// 否则插话后的第二段会把第一段的花费再算一遍。
 		segUsage = addTokenUsage(segUsage, turn.Usage)
@@ -1835,10 +1941,13 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 
 		// 先告诉前端要调什么，再执行：一次工具可能跑几秒，
 		// 这期间界面上得有「正在用 xx」，否则看起来就是卡死了。
+		// form 是模型在参数里自带的进行时短句（_activeForm，见 activeFormHint），
+		// 前端拿它当 spinner / 卡片标题；args 里仍保留原样，执行层再剥。
 		for _, c := range turn.ToolCalls {
 			sink.Event("tool", map[string]any{
 				"id": c.ID, "name": c.Name, "round": turnIdx,
 				"args": toolEventArgs(c.Name, c.Args),
+				"form": activeFormOf(c.Args),
 			})
 		}
 		// 命令执行期间的实时输出（pip install / npm install / go build 这类长命令）：
@@ -2003,7 +2112,7 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 			// 卡在 doing）。收口是幂等的 doing→stopped，多个子 agent 并发收口也不冲突。
 			a.settleConversationPlan(res.ConvID)
 			persistPlan()
-			sink.Event("done", withReasoningRounds(withRunID(doneEvent(res.ConvID, firstTokenAt, totalUsage, cfg.Model, rounds, len(records), reasonRounds, reasonChars), res.RunID), finalReasoningRounds))
+			sink.Event("done", donePayload(sink, timings, withReasoningRounds(withRunID(doneEvent(res.ConvID, firstTokenAt, totalUsage, cfg.Model, rounds, len(records), reasonRounds, reasonChars), res.RunID), finalReasoningRounds)))
 			res.Text = allText
 			res.Stopped = true
 			res.Err = lastErr
@@ -2135,6 +2244,19 @@ func toolEventArgs(name, args string) string {
 		return strings.TrimSpace(args)
 	}
 	return logger.Trunc(args, 200)
+}
+
+// activeFormOf 从工具调用参数里取 _activeForm（进行时状态短句）。
+//
+// 解析失败返回空串：状态文案是锦上添花，不能因为模型把参数写坏就在这里报错
+// 或丢字段——真正的参数错误由 prepareToolCall 按协议回给模型。
+func activeFormOf(args string) string {
+	var m map[string]any
+	if json.Unmarshal([]byte(args), &m) != nil {
+		return ""
+	}
+	s, _ := m["_activeForm"].(string)
+	return strings.TrimSpace(s)
 }
 
 // raisedMaxTokensOnLength 返回 length 截断后重试该用的输出预算。

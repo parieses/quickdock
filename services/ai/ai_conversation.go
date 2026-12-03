@@ -226,8 +226,12 @@ func (a *AIService) AIForkConversation(convID, messageID string) *services.ApiRe
 // 匿名嵌入让 JSON 与原结构完全同形（字段提升到同一层），前端不用改读取方式。
 type AIMessageView struct {
 	db.AIMessage
-	// Cost 为 nil 表示该模型未收录价目表 → 前端隐藏这一项，而不是显示 ¥0。
-	Cost *float64 `json:"cost,omitempty"`
+	// Cost 为 nil 表示没法给出可信金额。到底为什么没法给出，由下面两个标记区分：
+	// 未收录价目表 → 前端显示「未计价」；上游没回 usage → 显示「费用未知」。
+	// 历史刷新没有 SSE 事件，标记必须随消息一起下发，否则刷新后三态又塌成一态。
+	Cost          *float64 `json:"cost,omitempty"`
+	PricingMissed bool     `json:"pricingMissed,omitempty"`
+	CostUnknown   bool     `json:"costUnknown,omitempty"`
 }
 
 // AIGetMessages 读取某会话的消息（附带每条回复的费用估算）
@@ -252,8 +256,12 @@ func (a *AIService) AIGetMessages(convID string) *services.ApiResult {
 			// 历史消息按它自己的时间来判峰谷：翻一周前的对话时，
 			// 每条气泡下方的钱数要跟当时实际情况一致，而不是跟「现在几点」一致。
 			peak := isPeakForPricing(parseUsageTime(m.CreatedAt))
-			if cost, ok := estimateCost(m.Model, m.PromptTokens, m.CompletionTokens, m.CachedTokens, peak); ok {
+			if m.PromptTokens == 0 && m.CompletionTokens == 0 {
+				v.CostUnknown = true
+			} else if cost, ok := estimateCost(m.Model, m.PromptTokens, m.CompletionTokens, m.CachedTokens, peak); ok {
 				v.Cost = &cost
+			} else {
+				v.PricingMissed = true
 			}
 		}
 		views = append(views, v)

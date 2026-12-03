@@ -138,6 +138,8 @@ export interface RunTree {
   nodes: RunNode[]
   events: RunEvent[]
   last_seq: number
+  /** 节点自己的游标（与 events 的 seq 独立，见后端 AgentRunTree 注释） */
+  last_node_seq?: number
 }
 
 /**

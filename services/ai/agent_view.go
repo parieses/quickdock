@@ -28,6 +28,9 @@ type AgentRunTree struct {
 	Events []db.AgentEvent `json:"events"`
 	// LastSeq 本批返回的最大事件 seq；前端下次轮询原样带回来做增量。
 	LastSeq int `json:"last_seq"`
+	// LastNodeSeq 节点自己的游标。agent_nodes 与 agent_events 各有独立 seq 序列，
+	// 共用一个游标会导致事件推进之后节点再也拉不到（增量视图里树永远长不出来）。
+	LastNodeSeq int `json:"last_node_seq"`
 }
 
 // AIAgentRunTree 拉一棵 run 树（run + 全部节点 + seq > afterSeq 的事件）。
@@ -124,6 +127,56 @@ func (a *AIService) AIAgentRunTree(runID string, afterSeq int) *services.ApiResu
 		// 空切片而不是 nil：Wails 序列化 nil 切片会变成 null，
 		// 前端 forEach 直接抛错，而「没有事件」是最常见的第一帧。
 		LastSeq: afterSeq,
+	}
+	for _, e := range events {
+		if e.Seq > tree.LastSeq {
+			tree.LastSeq = e.Seq
+		}
+	}
+	return services.Ok(tree)
+}
+
+// AIAgentRunTreeIncremental 增量拉 run 树：nodes 与 events 各带自己的游标。
+//
+// 旧方法 AIAgentRunTree 保留给一次性展开的入口（AgentRunTree.vue）和升级前的窗口，
+// 它仍然全量返回 nodes。抽屉轮询改走这里：一次只取新增的节点与事件，
+// 长任务几百条事件不再每秒整棵树重传一遍（payload 里还有大段工具输出）。
+func (a *AIService) AIAgentRunTreeIncremental(runID string, afterSeq, afterNodeSeq int) *services.ApiResult {
+	if r := a.dbOK(); r != nil {
+		return r
+	}
+	if runID == "" {
+		return services.FailMsg("缺少 run id")
+	}
+	run, err := a.App.DB.GetAgentRun(runID)
+	if err != nil {
+		return services.Fail(err)
+	}
+	if run == nil {
+		return services.Ok(&AgentRunTree{
+			Nodes: []db.AgentNode{}, Events: []db.AgentEvent{},
+			LastSeq: afterSeq, LastNodeSeq: afterNodeSeq,
+		})
+	}
+	nodes, err := a.App.DB.ListAgentNodesAfter(runID, afterNodeSeq)
+	if err != nil {
+		return services.Fail(err)
+	}
+	events, err := a.App.DB.ListAgentEvents(runID, afterSeq, 200)
+	if err != nil {
+		return services.Fail(err)
+	}
+	tree := &AgentRunTree{
+		Run:         run,
+		Nodes:       append([]db.AgentNode{}, nodes...),
+		Events:      append([]db.AgentEvent{}, events...),
+		LastSeq:     afterSeq,
+		LastNodeSeq: afterNodeSeq,
+	}
+	for _, n := range nodes {
+		if n.Seq > tree.LastNodeSeq {
+			tree.LastNodeSeq = n.Seq
+		}
 	}
 	for _, e := range events {
 		if e.Seq > tree.LastSeq {

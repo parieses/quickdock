@@ -11,7 +11,7 @@
  */
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Check, ChevronDown, ListChecks } from '@lucide/vue'
+import { Check, ChevronDown, ListChecks, X } from '@lucide/vue'
 
 // 归档卡（被后续清单接续的旧清单）：默认折叠，标题标「历史」。
 // 续跑时模型另建清单会让旧清单冻结在半途，展开平铺会让人误以为任务回到起点。
@@ -21,6 +21,13 @@ const props = defineProps<{
     note: string
   }
   archived?: boolean
+  /** 有可批准项时才画决策按钮；纯历史展示卡不画 */
+  interactive?: boolean
+}>()
+const emit = defineEmits<{
+  (e: 'approve'): void
+  (e: 'revise', item: { id?: string; text: string }): void
+  (e: 'skip-item', item: { id?: string; text: string }): void
 }>()
 const { t } = useI18n()
 
@@ -48,19 +55,32 @@ function doneCount(card: { items: Array<{ status: string }> }): number {
       <span class="ai-plan-title">{{ t('aiPlanTitle') }}</span>
       <span v-if="archived" class="ai-plan-archived">{{ t('aiPlanArchived') }}</span>
       <span class="ai-plan-count">{{ t('aiPlanCount', { done: doneCount(card), total: card.items.length }) }}</span>
+      <button
+        v-if="interactive && card.items.some((i) => i.status === 'pending')"
+        type="button"
+        class="ai-plan-act is-primary"
+        @click.stop.prevent="emit('approve')"
+      >{{ t('aiPlanApprove') }}</button>
       <ChevronDown :size="13" class="ai-plan-chev" />
     </summary>
     <ul class="ai-plan-list">
       <li v-for="(it, i) in card.items" :key="i" class="ai-plan-item" :class="`is-${it.status}`">
         <span class="ai-plan-box">
           <Check v-if="it.status === 'done'" :size="10" />
+          <X v-else-if="it.status === 'failed'" :size="10" class="ai-plan-failed-ico" />
           <span v-else-if="it.status === 'doing'" class="ai-plan-doing" />
+          <span v-else-if="it.status === 'pending'" class="ai-plan-pending" />
           <span v-else-if="it.status === 'stopped'" class="ai-plan-stopped" />
         </span>
         <span v-if="it.stage" class="ai-plan-stage">S{{ it.stage }}</span>
         <span class="ai-plan-text">{{ it.text }}</span>
         <span v-if="it.dependsOn?.length" class="ai-plan-deps" :title="it.dependsOn.join(', ')">
           ← {{ it.dependsOn.join(', ') }}
+        </span>
+        <span v-if="it.status === 'failed'" class="ai-plan-failed-label">{{ t('aiPlanFailed') }}</span>
+        <span v-if="interactive && it.status === 'pending'" class="ai-plan-item-acts">
+          <button type="button" class="ai-plan-act" @click.stop.prevent="emit('revise', { id: it.id, text: it.text })">{{ t('aiPlanRevise') }}</button>
+          <button type="button" class="ai-plan-act" @click.stop.prevent="emit('skip-item', { id: it.id, text: it.text })">{{ t('aiPlanSkip') }}</button>
         </span>
       </li>
     </ul>
@@ -122,6 +142,24 @@ function doneCount(card: { items: Array<{ status: string }> }): number {
 }
 .ai-plan-item.is-stopped .ai-plan-box { border-color: var(--color-warning-border); }
 .ai-plan-stopped { width: 6px; height: 2px; border-radius: 1px; background: var(--color-warning); }
+.ai-plan-item.is-pending .ai-plan-box { border-color: var(--color-accent); border-style: dashed; }
+.ai-plan-pending { width: 6px; height: 6px; border-radius: 50%; background: var(--color-accent); }
+.ai-plan-item.is-failed .ai-plan-box { border-color: var(--color-danger); color: var(--color-danger-ink); }
+.ai-plan-failed-ico { color: var(--color-danger-ink); }
+.ai-plan-failed-label { color: var(--color-danger-ink); font-size: var(--text-caption); }
+.ai-plan-item-acts { display: inline-flex; gap: 4px; margin-left: auto; }
+.ai-plan-act {
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--text-caption);
+  cursor: pointer;
+}
+.ai-plan-act:hover { color: var(--color-accent-ink); border-color: var(--color-accent); }
+.ai-plan-act.is-primary { color: var(--color-accent-ink); border-color: var(--color-accent); }
 .ai-plan-text { min-width: 0; overflow-wrap: anywhere; }
 /* 阶段/依赖是可选的 DAG 标记：没有就不渲染，不占位置。 */
 .ai-plan-stage {

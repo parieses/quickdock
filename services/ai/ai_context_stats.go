@@ -54,7 +54,7 @@ type AIContextStatsView struct {
 	// —— 分项（弹框的五行，全部按同一比 10/16 字符/token 估算）——
 	// 与实测的差落在 hints（工具纪律/工作目录/收尾口径）这类随工具面与 cwd
 	// 变化的段上，弹框口径注明「估算」。
-	SystemTokens      int `json:"system_tokens"`      // 模式/档案/全局设定/摘要/记忆
+	SystemTokens      int `json:"system_tokens"`       // 模式/档案/全局设定/摘要/记忆
 	BuiltinToolTokens int `json:"builtin_tool_tokens"` // 内置工具 + 子智能体
 	McpToolTokens     int `json:"mcp_tool_tokens"`     // 连接器及 MCP
 	MessageTokens     int `json:"message_tokens"`      // 对话消息（含 wire 重放与图片）
@@ -78,6 +78,14 @@ type AIContextStatsView struct {
 }
 
 // AIContextStats 返回一条会话的上下文用量快照。
+// measuredOf 实测输入 token：进程内最新值优先，重启后回落到落库的那份。
+func measuredOf(convID string, stored int) int {
+	if n := lastRequestSize(convID); n > 0 {
+		return n
+	}
+	return stored
+}
+
 func (a *AIService) AIContextStats(convID string) *services.ApiResult {
 	if r := a.dbOK(); r != nil {
 		return r
@@ -155,10 +163,14 @@ func (a *AIService) AIContextStats(convID string) *services.ApiResult {
 		// 明细读不出来不该让整个弹框失败：上限与实测值仍然有价值。
 		count, chars = 0, 0
 	}
-	// 对话消息与预算同一条口径（estimateMessageTokens：正文 + wire 重放 + 图片）：
-	// 长工具对话的 wire 能占九成，纯字符折算会系统性低估。
+	// 对话消息与预算同一条口径（EstimateMessageTokens：正文 + wire 重放 + 图片）。
+	// 新消息的估算值在写入时就落库了，统计只做一次 SUM；老库里还有没回填的行，
+	// 检测到一条就整段回退逐条算——宁可这次慢，也不能给一个偏低的数字。
 	msgTokens := 0
-	if hist, herr := a.App.DB.ListAIMessages(convID); herr == nil {
+	sum, counted, total, serr := a.App.DB.SumAIMessageEstimatedTokens(convID)
+	if serr == nil && total > 0 && counted == total {
+		msgTokens = sum
+	} else if hist, herr := a.App.DB.ListAIMessages(convID); herr == nil {
 		for _, m := range hist {
 			msgTokens += estimateMessageTokens(m)
 		}
@@ -166,16 +178,17 @@ func (a *AIService) AIContextStats(convID string) *services.ApiResult {
 
 	last, _ := lastCompactionOf(convID)
 	return services.Ok(AIContextStatsView{
-		ConversationID:        convID,
-		Model:                 cfg.Model,
-		ProfileOK:             ok,
-		Window:                lim.Window,
-		Output:                lim.Output,
-		Ceiling:               lim.Ceiling,
-		HistoryBudget:         lim.History,
-		LoopBudget:            aiLoopBudget(cfg),
-		WindowSource:          contextWindowSource(cfg),
-		MeasuredTokens:        lastRequestSize(convID),
+		ConversationID: convID,
+		Model:          cfg.Model,
+		ProfileOK:      ok,
+		Window:         lim.Window,
+		Output:         lim.Output,
+		Ceiling:        lim.Ceiling,
+		HistoryBudget:  lim.History,
+		LoopBudget:     aiLoopBudget(cfg),
+		WindowSource:   contextWindowSource(cfg),
+		// 进程内缓存优先（最新），重启后回落到库里那份；都没有才是估算。
+		MeasuredTokens:        measuredOf(convID, conv.MeasuredRequestTokens),
 		EstimatedTokens:       sysTokens + toolTokens + skillTokens + msgTokens,
 		ToolCount:             len(tools),
 		ToolTokens:            toolTokens,

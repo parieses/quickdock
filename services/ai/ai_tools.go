@@ -880,6 +880,8 @@ func prepareToolCall(ctx context.Context, c aiToolCall, cwd string) toolCallPrep
 	delete(args, "_cwd")
 	delete(args, "_scope")
 	delete(args, "_allow")
+	// 进行时状态短句：只给界面事件用，工具不应看到这个键（见 activeFormHint）。
+	delete(args, "_activeForm")
 	if cwd != "" {
 		args["_cwd"] = cwd
 	}

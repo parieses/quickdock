@@ -9,7 +9,10 @@ import (
 // 这张表是用来回答「闸门是不是设得太严」的，一旦某个分支写成 "deny"、另一个写成
 // "denied"，统计就会把同一件事算成两类，而错误只表现为「数字对不上」。
 const (
-	AIDecisionAllow        = "allow"
+	AIDecisionAllow = "allow"
+	// AllowEdited 用户改过命令再批准。统计里算「允许」而不是「自动」，
+	// 但它与直接 allow 分开存，审计时能查到「哪次命令是被改过才执行的」。
+	AIDecisionAllowEdited  = "allow_edited"
 	AIDecisionDeny         = "deny"
 	AIDecisionTimeout      = "timeout"
 	AIDecisionStopped      = "stopped"
@@ -81,11 +84,15 @@ type AIApprovalSummary struct {
 func (d *Database) AIApprovalSummary(since string) (AIApprovalSummary, error) {
 	out := AIApprovalSummary{ByTool: []AIApprovalStat{}}
 	q := `SELECT tool,
+		        SUM(CASE WHEN decision IN (?, ?) THEN 1 ELSE 0 END),
 		        SUM(CASE WHEN decision = ? THEN 1 ELSE 0 END),
-		        SUM(CASE WHEN decision = ? THEN 1 ELSE 0 END),
-		        SUM(CASE WHEN decision NOT IN (?, ?) THEN 1 ELSE 0 END)
+		        SUM(CASE WHEN decision NOT IN (?, ?, ?) THEN 1 ELSE 0 END)
 		 FROM ai_approvals`
-	args := []any{AIDecisionAllow, AIDecisionDeny, AIDecisionAllow, AIDecisionDeny}
+	args := []any{
+		AIDecisionAllow, AIDecisionAllowEdited,
+		AIDecisionDeny,
+		AIDecisionAllow, AIDecisionAllowEdited, AIDecisionDeny,
+	}
 	if since != "" {
 		// 空串 = 全部时间（与用量统计的 usageSince 同口径）。
 		q += ` WHERE julianday(created_at) >= julianday(?)`
