@@ -432,6 +432,21 @@ export interface AISource {
 // 大纲里的一条：从「用户提过的每一句」里取首行，点它跳到该条消息。
 export interface OutlineItem { id: string; text: string }
 
+// 过程条/归档时间线里的「子任务波块」成员行。
+//
+// 数据是 child 事件（或归档 tool_calls 里的 child 快照）的当前状态：只有
+// 「此刻轮次号」与「此刻在跑的工具」；完整逐轮历史在团队卡成员展开里。
+// 流式与归档共用同一行结构，才谈得上两个视图「样式统一」。
+export interface AISpawnRow {
+  id: string
+  name: string
+  round: number
+  tool: string
+  /** pending / running / done / failed，色点与团队卡同一套全局 .qd-run-dot */
+  cls: string
+  statusText: string
+}
+
 // 后台任务的一行（对应后端 services/ai/ai_jobs.go 的 AIJobView，只取用得到的字段）。
 //
 // 消息卡片要靠它把「后台任务 job_xxx」翻成「运行中 / 已结束 · 退出码 1」：
