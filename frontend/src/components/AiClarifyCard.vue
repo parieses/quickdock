@@ -3,9 +3,9 @@
  * 澄清确认卡（clarify 工具产生）。
  *
  * 形态对齐宿主的多选提问卡：一次显示一题（多题时右上角 ‹ 1/3 › 翻页），
- * 选项是整行勾选框 + 灰色说明；「其他补充…」固定在最后一行，点开变输入框；
- * 底部左侧「已选择 N 个」，右侧圆形提交按钮。提交后答案经父组件作为新的
- * user 消息发回对话——与普通追问同一条链路，模型按确认的方向继续。
+ * 选项是整行勾选框 + 灰色说明；「其他补充…」与「本题不回答」排在末尾。
+ * 底部左侧显示「已回答 N/总题数」，未答完时右侧是「下一题」，全部答完才换成
+ * 圆形发送按钮。提交后答案经父组件交回后端挂起的那一轮，模型按确认的方向继续。
  *
  * 渲染数据全部来自工具调用的 args（后端 clarify 工具校验过），落库后
  * tool_calls 里仍带着它，刷新/重启后卡片照常显示。已答状态由父组件给
@@ -13,7 +13,7 @@
  */
 import { computed, nextTick, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowUp, Check, ChevronLeft, ChevronRight, Plus, X } from '@lucide/vue'
+import { ArrowUp, Check, ChevronLeft, ChevronRight, Minus, Plus, X } from '@lucide/vue'
 import type { AIToolCall } from '../types/ai'
 
 const props = defineProps<{
@@ -107,6 +107,8 @@ interface PickState {
   other: Record<number, string>
   /** 「其他补充」是否已展开成输入框 */
   open: Record<number, boolean>
+  /** 明确选了「本题不回答」的题号：算作答，但不进入回传给模型的文本 */
+  skipped: Record<number, boolean>
 }
 
 const states = reactive(new Map<string, PickState>())
@@ -116,13 +118,15 @@ const pages = reactive(new Map<string, number>())
 const inputEls = new Map<string, HTMLInputElement>()
 
 function stateOf(id: string): PickState {
-  return states.get(id) || { sel: {}, other: {}, open: {} }
+  return states.get(id) || { sel: {}, other: {}, open: {}, skipped: {} }
 }
 
 /** 整体换一份状态再 set：reactive Map 里塞新对象，模板依赖才会重算 */
 function patch(id: string, fn: (st: PickState) => void) {
   const cur = stateOf(id)
-  const next: PickState = { sel: { ...cur.sel }, other: { ...cur.other }, open: { ...cur.open } }
+  const next: PickState = {
+    sel: { ...cur.sel }, other: { ...cur.other }, open: { ...cur.open }, skipped: { ...cur.skipped },
+  }
   fn(next)
   states.set(id, next)
 }
@@ -153,6 +157,7 @@ function isOn(id: string, qi: number, label: string): boolean {
 function toggle(id: string, qi: number, label: string, multi: boolean) {
   patch(id, (st) => {
     const cur = st.sel[qi] || []
+    st.skipped[qi] = false // 勾选项与「本题不回答」互斥
     if (multi) {
       st.sel[qi] = cur.includes(label) ? cur.filter((x) => x !== label) : [...cur, label]
       return
@@ -176,8 +181,28 @@ function otherOpen(id: string, qi: number): boolean {
 function setOther(id: string, qi: number, v: string, multi: boolean) {
   patch(id, (st) => {
     st.other[qi] = v
-    // 单选时自由输入与选项互斥：一旦开口，勾选让位
-    if (!multi && v.trim()) st.sel[qi] = []
+    // 自由输入与「本题不回答」互斥；单选时还和选项互斥
+    if (v.trim()) {
+      st.skipped[qi] = false
+      if (!multi) st.sel[qi] = []
+    }
+  })
+}
+
+function isSkipped(id: string, qi: number): boolean {
+  return !!stateOf(id).skipped[qi]
+}
+
+/** 「本题不回答」：清掉这一题的已有选择，让它可以单独跳过而不卡住发送 */
+function toggleSkip(id: string, qi: number) {
+  patch(id, (st) => {
+    const on = !st.skipped[qi]
+    st.skipped[qi] = on
+    if (on) {
+      st.sel[qi] = []
+      st.other[qi] = ''
+      st.open[qi] = false
+    }
   })
 }
 
@@ -194,21 +219,46 @@ async function openOther(id: string, qi: number) {
   inputEls.get(`${id}:${qi}`)?.focus()
 }
 
-/** 已选计数：选项按个数算，自由输入按「填了一题」算一项 */
-function countOf(id: string, data: ClarifyData): number {
+/** 单题是否已作答：选项 / 自由输入 / 明确「本题不回答」三者任一即可 */
+function answeredOf(id: string, qi: number): boolean {
   const st = stateOf(id)
-  let n = 0
-  data.questions.forEach((_, i) => {
-    n += (st.sel[i] || []).length
-    if ((st.other[i] || '').trim()) n += 1
-  })
-  return n
+  return !!st.skipped[qi] || (st.sel[qi] || []).length > 0 || !!(st.other[qi] || '').trim()
 }
 
-/** 组装回传文本：和普通追问一样的 user 消息，模型拿到的是自然语言 */
+/** 已作答的题数（不是选项个数）：发送在前所有题都答完才放行 */
+function answeredCountOf(id: string, data: ClarifyData): number {
+  return data.questions.reduce((n, _, i) => n + (answeredOf(id, i) ? 1 : 0), 0)
+}
+
+function allAnswered(id: string, data: ClarifyData): boolean {
+  return answeredCountOf(id, data) === data.questions.length
+}
+
+/** 下一题：从当前页往后找第一道未作答的题（到末尾就绕回前面的） */
+function nextQuestion(id: string, data: ClarifyData) {
+  const total = data.questions.length
+  const from = qIndexOf(id, data)
+  for (let step = 1; step <= total; step++) {
+    const j = (from + step) % total
+    if (!answeredOf(id, j)) {
+      pages.set(id, j)
+      return
+    }
+  }
+}
+
+/** 回车键：未答完时只翻页，全部答完才发送 */
+function advanceOrSend(tc: AIToolCall, data: ClarifyData) {
+  if (isDone(tc)) return
+  if (allAnswered(tc.id, data)) send(tc, data)
+  else if (answeredOf(tc.id, qIndexOf(tc.id, data))) nextQuestion(tc.id, data)
+}
+
+/** 组装回传文本：跳过（含「本题不回答」）的题不写进去，模型只看到用户真正选的 */
 function compose(data: ClarifyData, st: PickState): string {
   const lines: string[] = []
   data.questions.forEach((q, i) => {
+    if (st.skipped[i]) return
     const ans = [...(st.sel[i] || [])]
     const other = (st.other[i] || '').trim()
     if (other) ans.push(other)
@@ -234,10 +284,15 @@ function tagOf(tc: AIToolCall): string {
 }
 
 function send(tc: AIToolCall, data: ClarifyData) {
-  if (isDone(tc) || !countOf(tc.id, data)) return
+  if (isDone(tc) || !allAnswered(tc.id, data)) return
   const text = compose(data, stateOf(tc.id))
   states.delete(tc.id)
   pages.delete(tc.id)
+  // 全部题目都选了「本题不回答」：没有答案可交，走 skip 让模型自己定方向
+  if (!text) {
+    skip(tc, false)
+    return
+  }
   emit('answer', tc.id, text)
 }
 
@@ -262,7 +317,9 @@ const views = computed(() =>
       q: c.data.questions[idx],
       page: pageOf(c.tc.id),
       total: c.data.questions.length,
-      count: countOf(c.tc.id, c.data),
+      answeredCount: answeredCountOf(c.tc.id, c.data),
+      allDone: allAnswered(c.tc.id, c.data),
+      curAnswered: answeredOf(c.tc.id, idx),
       done: isDone(c.tc),
     }
   }),
@@ -342,7 +399,7 @@ const views = computed(() =>
               :value="otherOf(v.tc.id, v.idx)"
               :disabled="v.done"
               @input="setOther(v.tc.id, v.idx, ($event.target as HTMLInputElement).value, v.q.multi)"
-              @keydown.enter.prevent="send(v.tc, v.data)"
+              @keydown.enter.prevent="advanceOrSend(v.tc, v.data)"
             />
           </div>
         </template>
@@ -354,19 +411,42 @@ const views = computed(() =>
             :value="otherOf(v.tc.id, v.idx)"
             :disabled="v.done"
             @input="setOther(v.tc.id, v.idx, ($event.target as HTMLInputElement).value, v.q.multi)"
-            @keydown.enter.prevent="send(v.tc, v.data)"
+            @keydown.enter.prevent="advanceOrSend(v.tc, v.data)"
           />
         </div>
+
+        <!-- 明确跳过单题：不想选任何选项时也能往下走，且这题不会写进回传文本 -->
+        <button
+          type="button"
+          class="qc-opt qc-skip-q"
+          :class="{ 'is-on': isSkipped(v.tc.id, v.idx) }"
+          :disabled="v.done"
+          @click="toggleSkip(v.tc.id, v.idx)"
+        >
+          <span class="qc-box">
+            <Minus v-if="isSkipped(v.tc.id, v.idx)" :size="10" :stroke-width="3" />
+          </span>
+          <span class="qc-line"><span class="qc-label qc-dim">{{ t('aiClarifySkipQuestion') }}</span></span>
+        </button>
       </div>
 
       <div v-if="!v.done" class="qc-foot">
-        <span class="qc-count" :class="{ 'is-empty': v.count === 0 }">
-          {{ v.count ? t('aiClarifySelected', { n: v.count }) : t('aiClarifyPickHint') }}
+        <span class="qc-count" :class="{ 'is-empty': v.answeredCount === 0 }">
+          {{ t('aiClarifyAnsweredCount', { n: v.answeredCount, total: v.total }) }}
         </span>
+        <!-- 每题都要有落点：没答完时只翻下一题，所有题答完才换成发送 -->
         <button
+          v-if="!v.allDone"
+          type="button"
+          class="qc-next"
+          :disabled="!v.curAnswered"
+          :title="t('aiClarifyNextHint')"
+          @click="nextQuestion(v.tc.id, v.data)"
+        >{{ t('aiClarifyNext') }}<ChevronRight :size="13" /></button>
+        <button
+          v-else
           type="button"
           class="qc-submit"
-          :disabled="v.count === 0"
           :title="t('aiClarifySend')"
           @click="send(v.tc, v.data)"
         ><ArrowUp :size="14" :stroke-width="2.6" /></button>
@@ -505,4 +585,19 @@ const views = computed(() =>
   background: var(--color-bg-active); color: var(--color-text-disabled);
   cursor: default;
 }
+/* 「下一题」：和发送键同高但更轻，明确它是导航而不是提交。
+   当前题没作答时禁用——逼着每题都有落点（选项 / 补充 / 本题不回答）。 */
+.qc-next {
+  flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  height: 28px; padding: 0 11px;
+  border: 1px solid var(--color-accent-border); border-radius: var(--radius-sm);
+  background: var(--color-accent-bg); color: var(--color-accent-ink);
+  font-family: inherit; font-size: var(--text-xs); cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+.qc-next:hover:not(:disabled) { background: var(--color-accent-hover); border-color: var(--color-accent); color: var(--color-accent-text); }
+.qc-next:disabled { background: var(--color-bg-tertiary); border-color: var(--color-border); color: var(--color-text-disabled); cursor: default; }
+/* 「本题不回答」和上面的选项留一点呼吸，避免被误读成第 N+1 个候选项 */
+.qc-skip-q { margin-top: var(--space-2); }
 </style>

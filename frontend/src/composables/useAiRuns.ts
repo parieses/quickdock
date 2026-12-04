@@ -17,7 +17,7 @@
  *   2. **收尾的每个分支都要判 here**（用户是否还在看这条）：切走时只留状态点，
  *      绝不碰眼前这条会话的消息列表。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { ComputedRef, Ref } from 'vue'
 import { readAiSse } from '../utils/aiSse'
 import { pickActiveRun } from '../utils/aiRuns'
@@ -45,6 +45,8 @@ export interface PendingInject {
   text: string
   /** 已经点过「立即发送」：按钮转成等待态，避免连点打断好几次 */
   rushed?: boolean
+  /** 这句话已经 POST 给后端（点过立即发送）：收尾时不能当没发的再发一遍 */
+  sent?: boolean
 }
 
 export interface AiRunsDeps {
@@ -241,8 +243,10 @@ export function useAiRuns(deps: AiRunsDeps) {
   // 所以「跑着的时候又打了一句」现在不再是拦下来让用户等，而是把这句插进正在跑的
   // 那一轮：后端在下一个节点（调模型之前）把它接进上下文，模型接着就看见了。
   //
-  // 前端为什么还要自己记一份 pending：后端回执（inject_ack）之前，这句话在界面上
-  // 谁都还没看到。没有这个落点，用户会以为没发出去，然后连按几次回车。
+  // 前端为什么还要自己记一份 pending：默认只是「排队」，**不发给后端**——
+  // 后端队列只服务「立即发送」这种打断场景，一旦入队就会在下一个模型调用边界
+  // 被接走，表现为回答还没结束用户的话就插了进去。排队的话等这轮结束再当新消息
+  // 接着发（见 releaseQueue / flushReleaseQueue）。
   const pendingInjects = ref<PendingInject[]>([])
   /** 已经落成正式气泡的回执 id。
    *
@@ -261,30 +265,50 @@ export function useAiRuns(deps: AiRunsDeps) {
     pendingInjects.value = pendingInjects.value.filter((p) => p.id !== id)
   }
 
+  /** 回答结束后要接着发出的排队话（按原顺序，一条一条发） */
+  const releaseQueue: { text: string; convId: string }[] = []
+  /** 同一条会话同时只允许一轮（后端只有一串历史）；不同会话可以并行 */
+  const releasingConvIds = new Set<string>()
+
+  /** 切会话时再扫一遍：可能有上一轮没收尾完、或发送失败退回队列的话 */
+  watch(activeId, () => { void flushReleaseQueue() })
+
+  async function flushReleaseQueue() {
+    if (!hasKey.value) return // 没 Key 时留在队列里，等用户配好后再发（别递归空转）
+    // 只看「这条会话已经不在跑」的排队项——和用户在看哪条无关。当前那轮一结束
+    // 就发；用户切到别的会话也不拦，话本来就是排在原来那条会话里的。
+    const idx = releaseQueue.findIndex((x) => x.convId && !runOf(x.convId) && !releasingConvIds.has(x.convId))
+    if (idx < 0) return
+    const item = releaseQueue.splice(idx, 1)[0]
+    releasingConvIds.add(item.convId)
+    let started = false
+    try {
+      // 直接把会话 id 和正文交给 send：不借当前输入框，否则切走后会把 A 的话
+      // 发到 B 的输入框状态上，连用户正在打的草稿和附件都会被一起带走。
+      const sending = send({ convId: item.convId, text: item.text })
+      started = !!runOf(item.convId) // send 在第一个 await 之前就 push 了 run
+      await sending
+    } finally {
+      releasingConvIds.delete(item.convId)
+      // 没真正发出去（比如刚好没 Key）就放回队首，别把用户的话吞了
+      if (!started) releaseQueue.unshift(item)
+    }
+    // 没发出去的不要立刻重扫同一条，否则会陷入「取出来 → 退回 → 再取」的死循环
+    if (started) void flushReleaseQueue()
+  }
+
   // 没赶上这一轮：把字退回输入框，而不是让它凭空消失。
   // 追加而不是覆盖——用户可能已经在写下一句了，覆盖等于把刚打的字也吃了。
   function restoreInjectText(text: string) {
     input.value = input.value ? `${text}\n${input.value}` : text
   }
 
-  // 落地页发起的第一个任务，会话 id 要等 conv 事件回来（几百毫秒）才有，
-  // 而插入必须带会话 id（后端按它找正在跑的那一轮）。等不到就放弃，
-  // 让用户自己再按一次——总比把话插到别的会话里强。
-  function waitConvId(run: AIRun, timeoutMs = 5000): Promise<boolean> {
-    return new Promise((resolve) => {
-      const started = performance.now()
-      const tick = () => {
-        if (run.convId) return resolve(true)
-        if (!runs.value.some((r) => r.rid === run.rid)) return resolve(false)
-        if (performance.now() - started > timeoutMs) return resolve(false)
-        setTimeout(tick, 100)
-      }
-      tick()
-    })
-  }
-
-  /** 把一句话插进正在跑的那一轮。 */
-  async function injectMessage(run: AIRun) {
+  /** 把一句话排到「等待插入」：只记账，不发给后端。
+   *
+   *  后端队列只在「立即发送」时才入（rushInject 带 immediate=true），否则它会在
+   *  下一个模型调用边界就把话接走——用户看到的就是回答还没写完，自己的话已经被
+   *  插进去、模型开始答下一句了。默认排队的话等当前这轮结束，再按原顺序接着发。 */
+  async function injectMessage(_run: AIRun) {
     if (!hasKey.value) {
       toast.error(t('aiNeedKey'))
       openSettings()
@@ -300,32 +324,13 @@ export function useAiRuns(deps: AiRunsDeps) {
       toast.error(t('aiInjectTextOnly'))
       return
     }
-    if (!run.convId && !(await waitConvId(run))) {
-      toast.error(t('aiInjectNoConv'))
-      return
-    }
 
     const id = `inj-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-    pendingInjects.value.push({ id, rid: run.rid, text })
+    pendingInjects.value.push({ id, rid: _run.rid, text })
     // 立刻清空输入框：字已经交出去了，留在框里会让下一次回车重复发送。
-    // 万一没赶上（下面 catch / 收尾退回），会原样塞回来。
     input.value = ''
     attachments.value = []
     mentions.value = []
-    try {
-      await ensureStreamInfo()
-      const resp = await fetch(`http://127.0.0.1:${aiStreamPort.value}/ai/inject`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Stream-Token': aiStreamToken.value },
-        body: JSON.stringify({ convId: run.convId, id, message: text }),
-      })
-      // 409 = 这一轮刚好结束了：没赶上，退回输入框。
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
-    } catch {
-      dropPendingInject(id)
-      restoreInjectText(text)
-      toast.error(t('aiInjectMissed'))
-    }
   }
 
   /** 在「等待插入」那条上点「立即发送」：打断正在生成的回答，让它马上接这句话。
@@ -354,6 +359,7 @@ export function useAiRuns(deps: AiRunsDeps) {
         body: JSON.stringify({ convId, id: p.id, message: p.text, immediate: true }),
       })
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+      p.sent = true // 后端已收到（哪怕这一刻没打断成功，它仍在后端队列里）
       const body = await resp.json().catch(() => null)
       if (body && body.interrupted === true) {
         keeping = true
@@ -460,12 +466,19 @@ export function useAiRuns(deps: AiRunsDeps) {
     toast.error(t('aiRunFailedNotify', { name, reason }))
   }
 
-  async function send() {
+  /**
+   * 发一条新消息。opts 是「排队代发」专用：指定原来那条会话和正文，
+   * 完全不碰当前输入框——用户可能已经切到别的任务，那里有他的草稿和附件。
+   */
+  async function send(opts?: { convId?: string; text?: string }) {
+    const delegated = !!opts
     // 先读后清：任何提前 return（没配 Key / 空消息 / 这条还在跑）都不能把标志
     // 留给下一次手动发送，否则那条用户发言将不再出现在气泡里。
-    const reuseUserBubble = retryPending.value
-    retryPending.value = false
-    const convId = activeId.value
+    // 代发不属于眼前输入框的重试，别把 retryPending 吃掉。
+    const reuseUserBubble = delegated ? false : retryPending.value
+    if (!delegated) retryPending.value = false
+    const convId = opts?.convId ?? activeId.value
+    const here = convId === activeId.value
     // 只挡「这条任务自己」：别的任务在跑不该拦这里——并行就是为了能同时干两件事。
     // 拦在同一条会话上是因为后端对一条会话只有一串历史，两轮同时往里写就是互相踩。
     //
@@ -473,13 +486,15 @@ export function useAiRuns(deps: AiRunsDeps) {
     // 这中间几百毫秒里连按两次回车，会多出一条并行的同题任务。
     const busy = convId ? runOf(convId) : runs.value.find((r) => r.rid === draftRunId.value)
     if (busy) {
-      // 这条会话还在跑：这一句插进正在跑的那一轮，而不是拦下来让用户等
-      // （见 injectMessage 与后端的 ai_inject.go）。
-      await injectMessage(busy)
+      // 手动发送：这一句插进正在跑的那一轮（见 injectMessage / ai_inject.go）。
+      // 代发的排队话绝不插话——它本来就是等这轮结束后才发的新消息，
+      // 放回队列由 flushReleaseQueue 下一次扫描处理。
+      if (!delegated) await injectMessage(busy)
       return
     }
     // 面板开着时按回车也能发（焦点还在 textarea 上），发出去就该收起来。
-    plusOpen.value = false
+    // 代发用的是别的会话，关掉眼前这条的面板毫无道理。
+    if (!delegated) plusOpen.value = false
     // 新一轮开始：上一轮的清单属于上一次提问，留着会让人以为这次也要做那些事。
     const planKey = convId || draftRunId.value
     if (planKey) planCards.delete(planKey)
@@ -487,10 +502,11 @@ export function useAiRuns(deps: AiRunsDeps) {
     // 先取快照再清空——下面 input 一清，胶囊也跟着清，那时再读就没了。
     // 重试要沿用上一次的技能：失败重发时胶囊已经空了，拼个空数组等于
     // 把用户特意选的技能默默丢掉。
-    const skillNames = pickedSkills.value.slice()
+    const skillNames = delegated ? [] : pickedSkills.value.slice()
     if (skillNames.length) lastSkills.value = skillNames
-    const skillPayload = skillNames.length ? skillNames : (reuseUserBubble ? lastSkills.value : [])
-    const raw = stripSkillTokens(input.value)
+    const skillPayload = delegated ? [] : (skillNames.length ? skillNames : (reuseUserBubble ? lastSkills.value : []))
+    // 代发的正文是 injectMessage 里已经过 stripSkillTokens 的原话，别再借输入框
+    const raw = delegated ? (opts.text || '') : stripSkillTokens(input.value)
     // 单独一个 `/` 只是要调技能菜单（没配技能时弹层为空，回车就会落到这里）：
     // 当成空正文挡住，别建出一条标题叫「/」、正文为空的任务。
     const text = /^[\s/／]*$/.test(raw) ? '' : raw
@@ -498,14 +514,14 @@ export function useAiRuns(deps: AiRunsDeps) {
     // 附件无法单独成为一轮对话的起点。这里补一句最小正文让它能发出去；附件原文
     // 仍走 attachedFiles 通道独立展开，不会被这句话顶掉。
     // 图片不需要补：后端对「空消息 + 有图片」是放行的（纯图片提问）。
-    const finalText = !text && attachments.value.length === 0 && attachedFiles.value.length > 0
+    const finalText = !delegated && !text && attachments.value.length === 0 && attachedFiles.value.length > 0
       ? t('aiAttachedOnlyText')
       : text
     // 与输入框发送键的启用条件保持一致：正文为空时，只要还挂着附件（图片或插入文件）
     // 就照发——附件内容本来就走 images / attachedFiles 两条独立通道带给模型。
     // 少判 attachedFiles 的那段日子里，只插文件不写字时按钮是亮的、点下去却在
     // 这里静默 return，看起来像「发送键坏了」。
-    if (!finalText && attachments.value.length === 0 && attachedFiles.value.length === 0) return
+    if (!finalText && (delegated || (attachments.value.length === 0 && attachedFiles.value.length === 0))) return
     if (!hasKey.value) {
       toast.error(t('aiNeedKey'))
       openSettings()
@@ -548,7 +564,7 @@ export function useAiRuns(deps: AiRunsDeps) {
     markConvRunning(convId)
     // 把待发送附件组包为发送给模型的图片数组（file 带 dataUrl，url 带链接），
     // 同时生成渲染用的 imgList（file 直用 dataUrl，无需二次加载）。
-    const imgs: PendingImage[] = attachments.value
+    const imgs: PendingImage[] = delegated ? [] : attachments.value
     const imgList: AIMsgImage[] = imgs.map((a) => a.kind === 'url'
       ? { kind: 'url', url: a.url, name: a.name }
       : { kind: 'file', dataUrl: a.dataUrl, name: a.name })
@@ -559,14 +575,14 @@ export function useAiRuns(deps: AiRunsDeps) {
     // 先取快照再清空——下面几行会把 mentions 置空，那时再读就没了。
     // 重试要沿用上一次的引用：失败重发时输入框已经空了，重新拼一个空数组
     // 等于把用户 @ 过的文件默默丢掉（而他是为了这份材料才重试的）。
-    const mentionSnapshot = mentions.value.map((m) => ({
+    const mentionSnapshot = delegated ? [] : mentions.value.map((m) => ({
       kind: m.kind, path: m.path || '', convId: m.convId || '', name: m.name,
     }))
     if (mentionSnapshot.length) lastMentions.value = mentionSnapshot
     const mentionPayload = mentionSnapshot.length ? mentionSnapshot : (reuseUserBubble ? lastMentions.value : [])
     // 插入文件送路径 + 名字（对话框选中）或名字 + content（粘贴/拖入只有字节），
     // 后端按后缀解析原文展开进上下文。快照先取再清空，重试时沿用上一次的。
-    const attachedSnapshot = attachedFiles.value.map((f) => ({
+    const attachedSnapshot = delegated ? [] : attachedFiles.value.map((f) => ({
       path: f.path, name: f.name, ...(f.content ? { content: f.content } : {}),
     }))
     if (attachedSnapshot.length) lastAttachedFiles = attachedSnapshot
@@ -586,20 +602,25 @@ export function useAiRuns(deps: AiRunsDeps) {
     }
     // 重试：那条 user 消息本来就在列表里，别再插一个重复气泡。
     // （后端 saveUserTurn 对「同内容 + 同图片」幂等，DB 里也不会多出一行）
-    if (!reuseUserBubble) messages.value.push(msg)
-    scrollToBottom()
-    input.value = ''
-    attachments.value = []
-    attachedFiles.value = []
-    mentions.value = []
-    // 技能胶囊随这一条消息一起用掉：输入框清空时里面的胶囊已经被富输入框一并清掉了
-    // （它会 emit update:skills []），这里同步一份，避免面板在你还没看到新内容时还标「已选」。
-    pickedSkills.value = []
+    // 代发到别的会话时 messages 装的是眼前这条的历史，塞进去就是数据错位；
+    // 后端会落库，用户切回去时 loadMessages 拿得到。
+    if (here && !reuseUserBubble) messages.value.push(msg)
+    if (here) scrollToBottom()
+    if (!delegated) {
+      input.value = ''
+      attachments.value = []
+      attachedFiles.value = []
+      mentions.value = []
+      // 技能胶囊随这一条消息一起用掉：输入框清空时里面的胶囊已经被富输入框一并清掉了
+      // （它会 emit update:skills []），这里同步一份，避免面板在你还没看到新内容时还标「已选」。
+      pickedSkills.value = []
+    }
     // 上一次失败留下的报错：发了新的就该让它消失（只清这条会话的）。
     setConvError(convId, '')
     // 新的一轮 = 新的一批块：块缓存留着只会白占内存（原文一样时复用是安全的，
     // 但这里清掉不影响正确性，也顺手把上一条长回答的条目丢掉）。
-    clearLiveCache()
+    // 清的是「当前视图」的块缓存：代发到后台会话时别把用户正在看的 B 的渲染缓存冲掉
+    if (here) clearLiveCache()
     startRoundTimer(run)
     // 这一轮是否以失败收尾：只用来决定「切走的那条会话该留绿点还是红点」。
     let runFailed = false
@@ -1215,20 +1236,15 @@ export function useAiRuns(deps: AiRunsDeps) {
           statMap.set(aid, stat)
         }
       }
-      // 这一轮结束了还有没被接走的插入消息：它没进上下文（后端那侧不会再有
-      // 下一个节点来接它），得把字退回输入框，不能让用户以为已经发出去了。
-      // 只退给「还看着这条任务」的人：切走之后退进去，下一句就会发到别的任务上。
+      // 没点「立即发送」的排队消息：默认不打断这一轮。这轮已经结束，把它们按
+      // 原顺序作为新消息接着发（releaseQueue 一条一条发，见 flushReleaseQueue）。
+      // 发到的是原来那条会话，跟用户此刻在看哪条无关——切走了也照发。
       const stranded = pendingInjects.value.filter((p) => p.rid === run.rid)
       if (stranded.length) {
         pendingInjects.value = pendingInjects.value.filter((p) => p.rid !== run.rid)
-        if (here) {
-          for (const p of stranded) restoreInjectText(p.text)
-          toast.error(t('aiInjectMissed'))
-        } else {
-          // 用户已经切到别的任务上了：不能把字塞进眼前这条的输入框（下一句就发
-          // 到别的任务去了），但也不能一声不响地吞掉——说清楚是哪条没赶上。
-          const name = conversations.value.find((c) => c.id === runID)?.title || t('aiNewChat')
-          toast.error(t('aiInjectMissedAway', { name }))
+        for (const p of stranded) {
+          // 点过「立即发送」的那句已经在后端队列里了，别在这里再发一遍
+          if (!p.sent) releaseQueue.push({ text: p.text, convId: runID || '' })
         }
       }
       // 报错留在它自己的会话上：侧栏红点之外，切回来还能读到原因。
@@ -1252,6 +1268,8 @@ export function useAiRuns(deps: AiRunsDeps) {
       if (here) scheduleMermaidScan()
       // 在别的页面期间回答跑完了：给侧栏一个未读点，否则用户不知道已经能看
       if (!pageActive.value) aiFinishedUnread.value = true
+      // run 已从列表摘掉，现在满足 flushReleaseQueue 的「这条会话没在跑」条件
+      void flushReleaseQueue()
     }
   }
 

@@ -11,12 +11,15 @@
 import { computed, inject, nextTick, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { FileText, FolderOpen, Plus, Save, X } from '@lucide/vue'
+import { Marked } from 'marked'
+import DOMPurify from 'dompurify'
 import { artifactSigOf, changedArtifactPaths } from '../utils/aiArtifactSig'
 import { clampSideWidth, parseStoredWidth } from '../utils/aiSideWidth'
 import { writeStorageDebounced } from '../utils/storageQueue'
 import { unwrap } from '../utils/api'
 import { formatBytes } from '../utils/bytes'
 import { importWithRetry } from '../utils/lazyImport'
+import { mathExtension } from '../utils/mathMarkdown'
 import { AIReadPreviewFile, AISavePreviewFile } from '../../bindings/quickdock/services/ai/aiservice'
 import { RevealInExplorer } from '../../bindings/quickdock/services/system/systemservice'
 import type { AIArtifact } from '../types/ai'
@@ -53,7 +56,7 @@ interface SideTab {
   path?: string
   data?: AIFilePreview | null
   loading?: boolean
-  // HTML 文件当前视图：false = 渲染页面（默认），true = 源码
+  // HTML / Markdown 文件当前视图：false = 渲染结果（默认），true = 源码
   source?: boolean
   // editing = 正在改；draft = 编辑框内容（确认保存前不污染 data.content）
   editing?: boolean
@@ -74,6 +77,16 @@ const tabs = ref<SideTab[]>([])
 const activeTabId = ref(0)
 let tabSeq = 1
 const activeTab = computed(() => tabs.value.find((x) => x.id === activeTabId.value) || null)
+
+// md / markdown 走后端 kind=text，但它和纯代码产物不同：用户写它就是为了看排版，
+// 所以和 HTML 一样给「渲染 / 源码」两档，默认渲染。
+const MD_EXT_RE = /\.(md|markdown)$/i
+function isMdTab(t: SideTab | null | undefined): boolean {
+  return !!t && t.kind === 'file' && t.data?.kind === 'text' && MD_EXT_RE.test(t.data.name || '')
+}
+function canToggleSource(t: SideTab | null | undefined): boolean {
+  return !!t && (t.data?.kind === 'html' || isMdTab(t))
+}
 
 // ── 宽度拖拽 ─────────────────────────────────────────────────
 // 存 px 而不是百分比：拖过一次就是明确表态「就要这么宽」，窗口一变又按比例跳
@@ -219,7 +232,8 @@ async function openArtifact(a: AIArtifact) {
     // 都是想改。HTML 保持渲染页面优先（源码可切），图片/二进制照旧。
     if (tab.data?.kind === 'text') {
       tab.draft = tab.data.content ?? ''
-      tab.editing = true
+      // md 产物和 HTML 一样先看渲染结果；源码视图仍可切进去改
+      tab.editing = !isMdTab(tab)
     }
   } catch (e) {
     tab.loading = false
@@ -419,11 +433,23 @@ watch(
   },
 )
 
-// HTML 标签页：渲染视图 ↔ 源码视图。切回渲染前先把未保存的改动存掉，
-// 否则 iframe 读的还是 data.content（旧内容），用户会以为改动丢了。
-async function toggleHtmlSource() {
+// —— Markdown 预览 ——
+// 与笔记预览同一条渲染链（marked + KaTeX + DOMPurify），只是数据源换成产物文件。
+// 不在 installMathOnce 上偷懒：那个全局 flag 只给第一个实例装扩展，
+// 本组件可能比 FilePreviewPane 先挂载，自己 use 一次才不依赖加载顺序。
+const mdRenderer = new Marked({ breaks: true, gfm: true })
+mdRenderer.use(mathExtension())
+const mdPreviewHtml = computed(() => {
   const d = activeTab.value
-  if (!d || !d.data || d.data.kind !== 'html') return
+  if (!isMdTab(d) || d!.source) return ''
+  return DOMPurify.sanitize(mdRenderer.parse(d!.data!.content ?? '') as string)
+})
+
+// HTML / Markdown 标签页：渲染视图 ↔ 源码视图。切回渲染前先把未保存的改动存掉，
+// 否则 iframe / 预览读的还是 data.content（旧内容），用户会以为改动丢了。
+async function toggleSource() {
+  const d = activeTab.value
+  if (!d || !d.data || (!isMdTab(d) && d.data.kind !== 'html')) return
   if (d.source) {
     if (codeDirty.value) await saveEdit()
     d.source = false
@@ -533,7 +559,7 @@ defineExpose({ ensureTab, openArtifact })
             >
               <Save :size="12" /> {{ t('aiFileSave') }}
             </button>
-            <button v-if="activeTab.data.kind === 'html'" class="ai-file-act" @click="toggleHtmlSource">
+            <button v-if="canToggleSource(activeTab)" class="ai-file-act" @click="toggleSource">
               {{ t(activeTab.source ? 'aiPreviewRendered' : 'aiPreviewSource') }}
             </button>
             <button class="ai-file-act" @click="revealArtifact(activeTab.data)">
@@ -552,6 +578,10 @@ defineExpose({ ensureTab, openArtifact })
             :srcdoc="frameSrcDoc"
             referrerpolicy="no-referrer"
           ></iframe>
+          <!-- md 产物：默认看渲染排版，切到源码才落进下面的 CodeMirror -->
+          <div v-else-if="isMdTab(activeTab) && !activeTab.source" class="ai-md-preview">
+            <div class="ai-md-body" v-html="mdPreviewHtml"></div>
+          </div>
           <div v-else-if="activeTab.data.kind === 'image'" class="ai-side-imgwrap">
             <img class="ai-side-img" :src="activeTab.data.dataUrl" :alt="activeTab.data.name" />
           </div>
@@ -672,6 +702,34 @@ defineExpose({ ensureTab, openArtifact })
 .ai-side-frame { flex: 1; width: 100%; border: none; background: var(--color-content-bg); }
 .ai-side-imgwrap { flex: 1; display: flex; align-items: center; justify-content: center; padding: var(--space-5); overflow: auto; }
 .ai-side-img { max-width: 100%; max-height: 100%; border-radius: var(--radius-md); }
+/* Markdown 预览：整块滚动，正文限宽——面板拉到 70% 时一行横跨 1200px 读不动 */
+.ai-md-preview { flex: 1; min-height: 0; overflow-y: auto; background: var(--color-bg-secondary); }
+.ai-md-body {
+  max-width: 820px; margin: 0 auto; padding: var(--space-5) var(--space-6);
+  font-size: var(--text-base); line-height: 1.7; color: var(--color-text-primary);
+  word-break: break-word;
+}
+.ai-md-body :deep(h1), .ai-md-body :deep(h2), .ai-md-body :deep(h3),
+.ai-md-body :deep(h4) { margin: var(--space-5) 0 var(--space-3); color: var(--color-text-primary); font-weight: 600; line-height: 1.4; }
+.ai-md-body :deep(h1) { font-size: var(--text-xl); }
+.ai-md-body :deep(h2) { font-size: var(--text-lg); }
+.ai-md-body :deep(h3), .ai-md-body :deep(h4) { font-size: var(--text-md); }
+.ai-md-body :deep(p), .ai-md-body :deep(ul), .ai-md-body :deep(ol) { margin: var(--space-3) 0; }
+.ai-md-body :deep(ul), .ai-md-body :deep(ol) { padding-left: var(--space-6); }
+.ai-md-body :deep(li) { margin: var(--space-1) 0; }
+.ai-md-body :deep(a) { color: var(--color-accent-ink); }
+.ai-md-body :deep(blockq) {
+  margin: var(--space-3) 0; padding: var(--space-2) var(--space-4);
+  border-left: 3px solid var(--color-border); color: var(--color-text-secondary);
+}
+.ai-md-body :deep(code) { font-family: var(--font-mono); font-size: var(--text-sm); background: var(--color-bg-tertiary); border-radius: var(--radius-xs); padding: 1px 4px; }
+.ai-md-body :deep(pre) { margin: var(--space-3) 0; padding: var(--space-4); overflow-x: auto; background: var(--color-bg-tertiary); border-radius: var(--radius-sm); }
+.ai-md-body :deep(pre code) { padding: 0; background: transparent; }
+.ai-md-body :deep(table) { border-collapse: collapse; margin: var(--space-3) 0; }
+.ai-md-body :deep(th), .ai-md-body :deep(td) { border: 1px solid var(--color-border); padding: var(--space-2) var(--space-3); }
+.ai-md-body :deep(th) { background: var(--color-bg-tertiary); }
+.ai-md-body :deep(hr) { margin: var(--space-5) 0; border: 0; border-top: 1px solid var(--color-border); }
+.ai-md-body :deep(img) { max-width: 100%; border-radius: var(--radius-sm); }
 /* 代码视图宿主：只剩 CodeMirror（行号/高亮/滚动都在编辑器内部） */
 .ai-code-wrap { flex: 1; min-height: 0; display: flex; overflow: hidden; background: var(--color-bg-secondary); }
 .ai-code-cm { flex: 1; min-width: 0; overflow: hidden; display: flex; }
