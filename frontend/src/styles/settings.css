@@ -140,8 +140,41 @@
 .about-row-wrap .menu-row { padding-top: var(--space-5); }
 
 /* === 右侧内容 === */
+/* 回顶按钮的定位锚点：flex:1 / min-width:0 缺一个，内部滚动区宽度都会算不准 */
+.settings-content-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  position: relative;
+}
+
 .settings-content {
   flex: 1; overflow-y: auto;
+}
+
+/* 长页滚下去后出现的一键回顶：浮在内容右下角，不参与内容流。
+   用 popover-bg / shadow-sm 保持「浮在卡片之上」的面层关系。 */
+.settings-back-top {
+  position: absolute;
+  right: var(--space-6);
+  bottom: var(--space-6);
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  background: var(--color-popover-bg);
+  color: var(--color-text-secondary);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition: color var(--transition-fast), background-color var(--transition-fast);
+}
+.settings-back-top:hover {
+  color: var(--color-text-primary);
+  background: var(--color-bg-active);
 }
 
 .content-page {

@@ -33,6 +33,7 @@ export default {
   setHistory: 'History',
   setHistoryDesc: 'Activity / recycle bin',
   settingsSearchPh: 'Search settings…',
+  settingsBackTop: 'Back to top',
   settingsCloseEsc: 'Close settings (Esc)',
   settingsNoMatch: 'No matching settings',
   filterCollectionsPh: 'Filter collections…',
@@ -2644,8 +2645,8 @@ export default {
   aiSettingsDesc: 'Configure model API (OpenAI compatible)',
   aiTabModel: 'Model',
   aiTabUsage: 'Usage',
-  aiTabPermission: 'Permissions',
-  aiTabMcp: 'MCP',
+  aiTabPermission: 'AI tool permissions',
+  aiTabMcp: 'MCP tools',
   aiTabSkills: 'Skills',
   aiTabPrompts: 'Prompts',
   aiTabAssistant: 'Personalization',
@@ -2803,6 +2804,13 @@ export default {
   aiUsageUnpriced: '{n} requests used models missing from the price table and count as 0; the real total is higher.',
 
   // 审批统计（设置 → AI 的用量面板里，与用量共用时间窗口）
+  // Permission page sub-tabs: can it run → ask before running → already granted
+  aiPermTabsAria: 'Permission sections',
+  aiPermTabTools: 'Tool switches',
+  aiPermTabApproval: 'Approval policy',
+  aiPermTabGrants: 'Grants',
+  // Extra search terms: users may not remember the label "Approval policy"
+  aiSearchApprovalAlias: 'interception rules / ask rules / permission card',
   // AI available tools (Settings → AI → Permission; separate policy from the MCP panel)
   aiToolsTitle: 'Tools available to AI',
   aiToolsDesc: 'This list only affects the built-in AI assistant. Turning a tool off hides the capability from the model, so it cannot call it. External MCP clients are unaffected.',
@@ -2824,8 +2832,9 @@ export default {
   aiApprovalStatAllow: 'Allowed {n}',
   aiApprovalStatDeny: 'Denied {n}',
   aiApprovalStatAuto: 'Timed out / cancelled {n}',
+  aiApprovalStatAdjust: 'Adjust',
   aiApprovalRulesTitle: 'Tool approval policy',
-  aiApprovalRulesDesc: "Defaults follow each tool's risk level (writes are asked every time, high-risk tools only allow single calls). You can override tool by tool; changes apply from the next turn. Read-only tools always run — to block a tool entirely, turn it off under Tools available to AI above.",
+  aiApprovalRulesDesc: "Defaults follow each tool's risk level (writes are asked every time, high-risk tools only allow single calls). You can override tool by tool; changes apply from the next turn. Read-only tools always run — to block a tool entirely, turn it off under Tool switches.",
   aiApprovalRuleTool: 'Tool',
   aiApprovalRulePolicy: 'Policy',
   aiApprovalRuleRisk: 'High risk',
@@ -2835,7 +2844,7 @@ export default {
   aiApprovalModeDeny: 'Blocked',
   aiApprovalRuleReset: 'Reset',
   aiApprovalRuleReadOnly: 'Read-only tools · {n} (always run)',
-  aiApprovalRuleReadOnlyHint: 'These are read-only tools; their policy is fixed to run directly. Asking every time you read a file, check git status or tail a log is how this gate gets switched off within three minutes. To actually block a read-only tool, turn it off under Tools available to AI — the model then does not even know the capability exists, which is stricter than blocking at call time.',
+  aiApprovalRuleReadOnlyHint: 'These are read-only tools; their policy is fixed to run directly. Asking every time you read a file, check git status or tail a log is how this gate gets switched off within three minutes. To actually block a read-only tool, turn it off under Tool switches — the model then does not even know the capability exists, which is stricter than blocking at call time.',
   aiUsageHint: 'Cost = built-in price list × tokens, including cache-hit discounts, peak/off-peak rates and a fixed exchange rate. For reference only: tiered pricing, granted credits and batch discounts are not modeled. The provider bill is authoritative.',
   aiConfigHint: 'API Key is stored only on this device, encrypted via system DPAPI. Any OpenAI-compatible endpoint is supported (OpenAI / DeepSeek / Kimi / Qwen / Ollama, etc.).',
   aiFillRequired: 'Fill in API Key, Base URL and Model first',

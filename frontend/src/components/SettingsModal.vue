@@ -2,7 +2,7 @@
 import { logErr } from '../utils/logger'
 import { ref, computed, onMounted, onUnmounted, watch, inject, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { X, Palette, Keyboard, Database, Info, Sun, Moon, Monitor as MonitorIcon, RotateCcw, Bot, Wrench, ExternalLink, ScrollText, History, ListOrdered, Clipboard, Bell, ShieldCheck, Settings } from '@lucide/vue'
+import { X, Palette, Keyboard, Database, Info, Sun, Moon, Monitor as MonitorIcon, RotateCcw, Bot, Wrench, ExternalLink, ScrollText, History, ListOrdered, Clipboard, Bell, ShieldCheck, Settings, ArrowUp } from '@lucide/vue'
 import { useTheme } from '../composables/useTheme'
 import { unwrap } from '../utils/api'
 import { i18n } from '../i18n'
@@ -97,6 +97,19 @@ watch(activePage, (p) => {
 })
 const panelRef = ref<HTMLElement | null>(null)
 const hotkeyRef = ref<InstanceType<typeof HotkeySettings> | null>(null)
+const aiSettingsRef = ref<InstanceType<typeof SettingsAI> | null>(null)
+
+// 长页（工具开关、AI 权限、快捷键）滚到底后只能拖滚动条回顶。按钮只在滚过
+// 240px 后出现，短页不打扰；切页时内容区复位，免得上页的「已滚到底」带到新页。
+const contentRef = ref<HTMLElement | null>(null)
+const showBackTop = ref(false)
+function onContentScroll() {
+  const el = contentRef.value
+  if (el) showBackTop.value = el.scrollTop > 240
+}
+function scrollContentTop() {
+  contentRef.value?.scrollTo({ top: 0, behavior: 'smooth' })
+}
 
 // ---- 窗口材质 ----
 // 能力探测决定「有没有这个设置项」：Win10 / 非 Windows 下 supported 恒为 false，
@@ -184,12 +197,17 @@ function menuMatches(m: { key: string; label: string; desc: string }, qLC: strin
 
 // 项级定位：菜单搜索只能把人送到「通用」页，还得自己找那个开关。
 // 这里给常用项建一份索引，命中后直接进页并滚动到控件、短暂高亮。
-// 只索引本组件内联渲染的项；子组件页（AI / 通知 / 导航等）已有 activeTab 深链，
-// 页内分段由子组件自己负责，父组件不该知道它们有哪些 tab。
+// 子组件页（AI / 通知 / 导航等）用 tab 携带「页:分段」深链；父组件只原样透传，
+// 不解析子页有哪些分段——合法性仍由子组件自己判断。
 interface SettingItemHit {
   label: string
   page: string
-  anchor: string
+  /** 本组件内联项：滚到控件并短暂高亮 */
+  anchor?: string
+  /** 子组件页：如 'permission:approval'，交给子组件恢复页内分段 */
+  tab?: string
+  /** 附加搜索词（不显示）：「拦截规则」等说法也要能搜到「审批策略」 */
+  keywords?: string[]
 }
 const settingItemIndex = computed<SettingItemHit[]>(() => {
   const items: SettingItemHit[] = [
@@ -201,6 +219,11 @@ const settingItemIndex = computed<SettingItemHit[]>(() => {
     { label: t('textSize'), page: 'preferences', anchor: 'pref-scale' },
     { label: t('searchScopeTitle'), page: 'preferences', anchor: 'pref-search-scope' },
     { label: t('showHidden'), page: 'preferences', anchor: 'pref-search-scope' },
+    // AI 权限页三个子页：直接落对应 chip，不再先停在「工具开关」让人自己翻。
+    { label: t('aiPermTabTools'), page: 'ai', tab: 'permission:tools', keywords: [t('aiTabPermission')] },
+    { label: t('aiPermTabApproval'), page: 'ai', tab: 'permission:approval',
+      keywords: [t('aiTabPermission'), t('aiApprovalRulesTitle'), t('aiSearchApprovalAlias')] },
+    { label: t('aiPermTabGrants'), page: 'ai', tab: 'permission:grants', keywords: [t('aiTabPermission')] },
   ]
   if (backdropSupported.value) items.push({ label: t('windowBackdrop'), page: 'preferences', anchor: 'pref-backdrop' })
   return items
@@ -210,14 +233,19 @@ const settingItemHits = computed<SettingItemHit[]>(() => {
   const q = settingsQuery.value.trim().toLowerCase()
   if (!q) return []
   return settingItemIndex.value.filter((it) =>
-    it.label.toLowerCase().includes(q) || pinyinMatch(it.label, q))
+    [it.label, ...(it.keywords ?? [])].some((s) =>
+      s.toLowerCase().includes(q) || pinyinMatch(s, q)))
 })
 
-/** 跳到具体设置项：先进页，等 DOM 挂好再滚动定位并短暂高亮。 */
+/** 跳到具体设置项：先进页并透传分段深链；内联项等 DOM 挂好再滚动高亮。 */
 async function gotoSettingItem(hit: SettingItemHit) {
-  if (activePage.value !== hit.page) await selectMenu(hit.page)
-  else settingsQuery.value = ''
+  if (activePage.value !== hit.page) await selectMenu(hit.page, hit.tab)
+  // 同页时 prop 可能已是同一个深链（用户中途在子页切过 tab），watch 不会触发，
+  // 直接让子页切到目标分段，避免 prop 往返。
+  else if (hit.tab) aiSettingsRef.value?.navigateTo(hit.tab)
+  settingsQuery.value = ''
   await nextTick()
+  if (!hit.anchor) return
   const el = document.querySelector(`[data-setting-anchor="${hit.anchor}"]`)
   if (!el) return
   el.scrollIntoView({ block: 'center', behavior: 'smooth' })
@@ -325,15 +353,19 @@ async function askDiscardHotkeys(): Promise<boolean> {
   }
 }
 
-async function selectMenu(key: string) {
+async function selectMenu(key: string, sub = '') {
   const target = resolvePage(key)
   if (activePage.value === 'hotkeys' && target !== 'hotkeys' && !(await askDiscardHotkeys())) return
   activePage.value = target
-  // 手动点菜单 = 「进这一页的默认视图」；不清的话会沿用上次深链留下的页内分段
-  activeTab.value = ''
+  // 手动点菜单 = 「进这一页的默认视图」；带 sub 的搜索直达才恢复指定分段
+  activeTab.value = sub
   // 选了就走：过滤条件留着，从设置页返回根菜单时反而要找半天为什么少了一半
   settingsQuery.value = ''
   if (activePage.value) rememberPage(activePage.value)
+  // 新页从顶部看起：等 DOM 换成新页再复位，否则滚的还是上一页的高度。
+  showBackTop.value = false
+  await nextTick()
+  contentRef.value?.scrollTo({ top: 0 })
 }
 
 async function close() {
@@ -1205,6 +1237,8 @@ function onUiZoomTab(v: string) { selectUiZoom(Number(v)) }
 // 打开设置页时如有初始页面则导航，不再全局挂起热键
 watch(() => props.visible, async (val) => {
     if (val) {
+      // 重开时内容区是新的 DOM（scrollTop=0），回顶按钮状态也得跟着复位
+      showBackTop.value = false
       if (props.initialPage) {
         // 兼容旧入口：'sync' / 'snapshot' / 'data' / 'storage' … 经 PAGE_ALIASES 落到当前页
         applyInitialPage(props.initialPage)
@@ -1384,7 +1418,7 @@ async function toggleAutoStart() {
             <div v-if="settingItemHits.length" class="settings-item-hits">
               <button
                 v-for="hit in settingItemHits.slice(0, 5)"
-                :key="hit.anchor + hit.label"
+                :key="(hit.anchor ?? hit.tab ?? '') + hit.label"
                 class="settings-item-hit"
                 :title="t('settingsItemJump')"
                 @click="gotoSettingItem(hit)"
@@ -1442,8 +1476,9 @@ async function toggleAutoStart() {
           </div>
         </div>
 
-        <!-- 右侧内容 -->
-        <div class="settings-content">
+        <!-- 右侧内容：外层只给回顶按钮当定位锚点，滚动仍发生在 .settings-content -->
+        <div class="settings-content-wrap">
+        <div ref="contentRef" class="settings-content" @scroll.passive="onContentScroll">
           <!-- 关于（版本信息 / 更新 / 诊断） -->
           <div v-if="activePage === 'about'" class="content-page content-left">
             <!-- 产品信息 Hero -->
@@ -1892,7 +1927,7 @@ async function toggleAutoStart() {
 
           <!-- AI 助手 -->
           <div v-else-if="activePage === 'ai'" class="content-page content-left">
-            <SettingsAI :visible="activePage === 'ai'" :initial-tab="activeTab" @close="close" />
+            <SettingsAI ref="aiSettingsRef" :visible="activePage === 'ai'" :initial-tab="activeTab" @close="close" />
           </div>
 
           <!-- 导航项显隐 / 排序：被隐藏的导航项在这里总能找回来 -->
@@ -1925,6 +1960,16 @@ async function toggleAutoStart() {
             <p class="empty-icon"><Settings :size="20" :stroke-width="1.5" /></p>
             <p class="empty-text">{{ t('selectMenuHint') }}</p>
           </div>
+        </div>
+        <!-- 长页滚下去后一键回顶；短页不出现，不占视觉位置 -->
+        <button
+          v-if="showBackTop"
+          type="button"
+          class="settings-back-top"
+          :title="t('settingsBackTop')"
+          :aria-label="t('settingsBackTop')"
+          @click="scrollContentTop"
+        ><ArrowUp :size="16" /></button>
         </div>
         </div>
       </div>

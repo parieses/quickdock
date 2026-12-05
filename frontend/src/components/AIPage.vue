@@ -900,7 +900,6 @@ function followBottom() {
   msgListRef.value?.followBottom()
 }
 
-// 多档案 / 模型切换
 const aiProfiles = ref<AIProfile[]>([])
 const aiActive = ref('')
 const hasKey = computed(() => {
@@ -3971,7 +3970,7 @@ function checkSelection() {
 }
 
 function onMsgMouseUp() {
-  // 延迟到选择完成后再判定
+  // mouseup 时选区尚未定稿，推到下一轮任务再判。
   setTimeout(checkSelection, 0)
 }
 
@@ -4763,7 +4762,7 @@ onUnmounted(() => {
           @timeout="onApprovalTimeout"
           @revoke="revokeApprovalGrant"
           @jump-tool="jumpApprovalTool"
-          @open-rules="emit('open-settings', 'ai:permission')"
+          @open-rules="emit('open-settings', 'ai:permission:approval')"
         />
 
         <!-- 后台任务横条：贴在输入框正上方。

@@ -34,6 +34,7 @@ export default {
   setHistory: '历史',
   setHistoryDesc: '最近动态 / 回收站',
   settingsSearchPh: '搜索设置项…',
+  settingsBackTop: '回到顶部',
   settingsCloseEsc: '关闭设置（Esc）',
   settingsNoMatch: '没有匹配的设置项',
   filterCollectionsPh: '过滤集合…',
@@ -2651,8 +2652,8 @@ export default {
   aiSettingsDesc: '配置大模型 API（OpenAI 兼容）',
   aiTabModel: '模型',
   aiTabUsage: '用量',
-  aiTabPermission: '权限',
-  aiTabMcp: 'MCP',
+  aiTabPermission: 'AI 工具权限',
+  aiTabMcp: 'MCP 工具',
   aiTabSkills: '技能',
   aiTabPrompts: '提示词',
   aiTabAssistant: '个性化',
@@ -2810,6 +2811,13 @@ export default {
   aiUsageUnpriced: '其中 {n} 次调用使用了价目表未收录的模型，花费按 0 计，实际总额应更高。',
 
   // 审批统计（设置 → AI 的用量面板里，与用量共用时间窗口）
+  // 权限页的二级分段：能不能用 → 用了要不要问 → 已经放过哪些
+  aiPermTabsAria: '权限设置分区',
+  aiPermTabTools: '工具开关',
+  aiPermTabApproval: '审批策略',
+  aiPermTabGrants: '放行记录',
+  // 设置搜索的附加词：用户未必记得界面上叫「审批策略」
+  aiSearchApprovalAlias: '拦截规则 / 询问规则 / 权限卡',
   // AI 可用工具（设置 → AI → 权限首屏；与 MCP 面板的开关是两份互不读取的策略）
   aiToolsTitle: 'AI 可用工具',
   aiToolsDesc: '这一份只管内置 AI 助手。关掉某个工具，模型就不知道有这项能力，自然也调不动；外部 MCP 客户端那边照旧。',
@@ -2831,8 +2839,9 @@ export default {
   aiApprovalStatAllow: '批准 {n}',
   aiApprovalStatDeny: '拒绝 {n}',
   aiApprovalStatAuto: '超时/中断 {n}',
+  aiApprovalStatAdjust: '去调整',
   aiApprovalRulesTitle: '工具审批策略',
-  aiApprovalRulesDesc: '默认按工具等级推导（写类逐次询问、高危只给单次）。这里可以逐个工具覆盖，改完下一轮对话生效。读类工具恒放行——想彻底挡掉某个工具，去上面的「AI 可用工具」里关掉。',
+  aiApprovalRulesDesc: '默认按工具等级推导（写类逐次询问、高危只给单次）。这里可以逐个工具覆盖，改完下一轮对话生效。读类工具恒放行——想彻底挡掉某个工具，去「工具开关」里关掉。',
   aiApprovalRuleTool: '工具',
   aiApprovalRulePolicy: '策略',
   aiApprovalRuleRisk: '高危',
@@ -2842,7 +2851,7 @@ export default {
   aiApprovalModeDeny: '禁止调用',
   aiApprovalRuleReset: '恢复默认',
   aiApprovalRuleReadOnly: '只读工具 · {n} 个（恒放行）',
-  aiApprovalRuleReadOnlyHint: '这一段是只读工具，策略固定为「直接执行」：读文件、git 状态、看日志这类操作每次都要确认的话，这道闸门三分钟内就会被关掉。真要挡住某个读类工具，到上面的「AI 可用工具」里关掉它——那样模型连「有这个能力」都不知道，比执行前拦更彻底。',
+  aiApprovalRuleReadOnlyHint: '这一段是只读工具，策略固定为「直接执行」：读文件、git 状态、看日志这类操作每次都要确认的话，这道闸门三分钟内就会被关掉。真要挡住某个读类工具，到「工具开关」里关掉它——那样模型连「有这个能力」都不知道，比执行前拦更彻底。',
   aiUsageHint: '花费 = 内置价目表 × token 数，已按缓存命中折扣与峰谷时段折算、按固定汇率折成人民币，仅供参考：阶梯价、赠送额度、批量折扣不计入，以服务商账单为准。',
   aiConfigHint: 'API Key 仅保存在本机，经系统 DPAPI 加密。支持任意 OpenAI 兼容接口（OpenAI / DeepSeek / Kimi / 通义千问 / Ollama 等）。',
   aiFillRequired: '请先填写 API Key、Base URL 和 Model',

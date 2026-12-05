@@ -78,8 +78,12 @@ const AI_TABS: AiSettingsTab[] = ['model', 'usage', 'permission', 'mcp', 'skills
  * 组件重建即读到新值。若哪天改成 v-show，这段要补 watch。
  * 非法值静默回落 model —— 深链是「尽量帮忙」，不该因为传错一个字符串就白屏。
  */
-const initial = props.initialTab as AiSettingsTab | undefined
-const activeTab = ref<AiSettingsTab>(initial && AI_TABS.includes(initial) ? initial : 'model')
+// 深链形如 'permission:approval'：冒号后是页内分段（AI 权限页的二级 chip）。
+// SettingsModal 只把 page 之后的部分原样透传，二级合法性在这里判；
+// 不认识的取值回落 tools，绝不让一条手改的深链把页面停在空面板上。
+const initialParts = (props.initialTab || '').split(':')
+const initialTop = initialParts[0] as AiSettingsTab | undefined
+const activeTab = ref<AiSettingsTab>(initialTop && AI_TABS.includes(initialTop) ? initialTop : 'model')
 const aiTabs = computed<{ id: AiSettingsTab; label: string }[]>(() => [
   { id: 'model', label: t('aiTabModel') },
   { id: 'usage', label: t('aiTabUsage') },
@@ -409,6 +413,46 @@ async function loadGrants() {
     // 不与主列表共用错误位：它失败了不该把整个审批页判成加载失败。
     logErr('settings:listGrants', e)
   }
+}
+
+// ── 权限页内的二级分段 ────────────────────────────────────────────
+// 权限页原有三块内容纵向堆着：工具开关自己就有十几个域、几十行，
+// 想改一条审批策略得先滚过整张开关表。拆成三个 chip 分段后，
+// 一屏只看一件事；面板仍用 v-show，数据 ref 不重建、切回来不重发请求。
+type PermSubTab = 'tools' | 'approval' | 'grants'
+const PERM_SUB_TABS: PermSubTab[] = ['tools', 'approval', 'grants']
+const initialPerm = initialParts[1] as PermSubTab | undefined
+const permSubTab = ref<PermSubTab>(initialPerm && PERM_SUB_TABS.includes(initialPerm) ? initialPerm : 'tools')
+const permSubTabs = computed<{ id: PermSubTab; label: string; badge?: number }[]>(() => [
+  { id: 'tools', label: t('aiPermTabTools') },
+  { id: 'approval', label: t('aiPermTabApproval') },
+  { id: 'grants', label: t('aiPermTabGrants'), badge: grants.value.length || undefined },
+])
+
+// 设置窗口已经开着时，搜索直达 / 审批卡入口会再次送来深链；组件不会重建，
+// 光靠 setup 里那次读取不生效。父组件传空串 = 手动点菜单进默认视图，同样在这里复位。
+watch(() => props.initialTab, (raw) => {
+  const parts = (raw || '').split(':')
+  const top = parts[0] as AiSettingsTab | undefined
+  activeTab.value = top && AI_TABS.includes(top) ? top : 'model'
+  const sub = parts[1] as PermSubTab | undefined
+  permSubTab.value = sub && PERM_SUB_TABS.includes(sub) ? sub : 'tools'
+})
+
+/** 同页搜索直达时父组件传来的深链可能和当前 prop 同值（用户在子页切过 tab），
+ *  prop 不变不会触发 watch，所以留一个直接调用口给父组件。 */
+function navigateTo(tab: string) {
+  const parts = tab.split(':')
+  const top = parts[0] as AiSettingsTab | undefined
+  if (top && AI_TABS.includes(top)) activeTab.value = top
+  const sub = parts[1] as PermSubTab | undefined
+  if (sub && PERM_SUB_TABS.includes(sub)) permSubTab.value = sub
+}
+defineExpose({ navigateTo })
+
+/** 用量面板：「批准/拒绝」数字旁边直接跳到策略，省一次 tab 往返。 */
+function openApprovalRules() {
+  navigateTo('permission:approval')
 }
 
 function grantScopeText(g: AIGrantView): string {
@@ -1019,6 +1063,10 @@ watch(() => props.visible, (v) => {
           <span v-for="s in topDenied" :key="s.tool" class="usage-source">
             <code>{{ s.tool }}</code> <b>{{ s.deny }}</b>
           </span>
+          <!-- 数字只解释「发生了什么」，要改策略得去权限页；就地给个入口 -->
+          <button type="button" class="usage-approval-adjust" @click="openApprovalRules">
+            {{ t('aiApprovalStatAdjust') }}
+          </button>
         </div>
 
         <!-- 来源：SSH 面板 / 剪贴板 / 笔记 / 插件的一次性调用也计费，分开列才看得出钱花在哪 -->
@@ -1078,13 +1126,25 @@ watch(() => props.visible, (v) => {
     </div>
 
     <div v-show="activeTab === 'permission'" class="ai-tab-panel" role="tabpanel">
-    <!-- AI 可用工具：域级总开关 + 单工具 + 等级上限。放在审批策略上面，因为
-         「能不能用」在「用了要不要问」之前——先关掉工具，就不用再给它配审批规则了。 -->
-    <AiToolSwitchList />
+    <div class="ai-perm-tabs">
+      <QdTabs
+        v-model="permSubTab"
+        :tabs="permSubTabs"
+        variant="chip"
+        :aria-label="t('aiPermTabsAria')"
+      />
+    </div>
 
+    <!-- 能不能用 → 用了要不要问 → 已经放过哪些：三件事拆成三屏。
+         原先工具开关自己就有几十行，把后两块顶到看不见的地方。 -->
+    <div v-show="permSubTab === 'tools'" class="ai-perm-panel">
+      <AiToolSwitchList />
+    </div>
+
+    <div v-show="permSubTab === 'approval'" class="ai-perm-panel">
     <!-- 工具审批策略：先列会改东西的工具，只读的在下面折叠起来（只展示、
          恒放行）。全过滤掉会让「git 相关的一个都没有」看起来像漏了。 -->
-    <div class="ai-usage">
+    <div class="ai-usage is-tab-first">
       <div class="ai-usage-head">
         <h4 class="ai-usage-title">{{ t('aiApprovalRulesTitle') }}</h4>
       </div>
@@ -1155,6 +1215,11 @@ watch(() => props.visible, (v) => {
       <p v-if="apShowReadOnly" class="usage-hint">{{ t('aiApprovalRuleReadOnlyHint') }}</p>
       </template>
 
+    </div>
+    </div>
+
+    <div v-show="permSubTab === 'grants'" class="ai-perm-panel">
+    <div class="ai-usage is-tab-first">
       <!-- 沉淀的放行规则（WP6）：「以后都允许」点过的东西落在这里。
            没有撤销入口的话，一次手滑就是永久放行一类操作——所以这块不能只做记录。 -->
       <div class="approval-grants">
@@ -1176,6 +1241,7 @@ watch(() => props.visible, (v) => {
         </table>
         <p v-if="grants.length" class="usage-hint">{{ t('aiGrantHint') }}</p>
       </div>
+    </div>
     </div>
     </div>
 
@@ -1568,6 +1634,18 @@ watch(() => props.visible, (v) => {
   line-height: 1;
 }
 
+/* 权限页二级分段：chip 变体无外框，只靠下间距与内容拉开。
+   一级分段已经有一条分割线，这里不再画第二条，免得看起来像两级菜单。 */
+.ai-perm-tabs {
+  margin-bottom: var(--space-5);
+}
+
+/* .ai-usage 默认带 space-7 上间距（用于接上一张卡片），
+   在分段面板里它是第一块，留着会显得与 chip 断层。 */
+.ai-usage.is-tab-first {
+  margin-top: 0;
+}
+
 /* 单条费用开关：插在用量面板标题行下方，补一点上间距免得贴着标题。
    只写在本 SFC 的 scoped 块里，不改全局 settings.css。 */
 .ai-cost-pref { margin-top: var(--space-4); }
@@ -1600,4 +1678,19 @@ watch(() => props.visible, (v) => {
 }
 /* 字符箭头换 Lucide 后补基线对齐 */
 .approval-ro-arrow { display: inline-flex; vertical-align: -2px; }
+
+/* 用量统计里的「去调整」：和审批 chip 同一行同高，做成文字链接，
+   不占 chip 的背景色——它是动作，不是又一个统计数字。 */
+.usage-approval-adjust {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-size: var(--text-caption);
+  color: var(--color-accent-text);
+}
+.usage-approval-adjust:hover { text-decoration: underline; }
 </style>
