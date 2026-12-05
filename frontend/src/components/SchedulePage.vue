@@ -981,17 +981,17 @@ async function openTaskFromCalendar(id: string) {
           <!-- 临时全停（会议投屏等）不该一条条点：只要还有启用任务就显示「暂停所有」，全停才是「恢复所有」 -->
           <button class="qd-btn" :disabled="bulkBusy || tasks.length === 0" @click="toggleAllEnabled"
                   :title="hasEnabled ? t('sched_pause_all') : t('sched_resume_all')">
-            <Pause v-if="hasEnabled" :size="14" />
-            <Play v-else :size="14" />
+            <Pause v-if="hasEnabled" :size="13" />
+            <Play v-else :size="13" />
             {{ hasEnabled ? t('sched_pause_all') : t('sched_resume_all') }}
           </button>
           <!-- 机器人地址是全局一份，配置入口统一收在设置里；这里只做跳转，避免两个入口改同一份数据 -->
           <button class="qd-btn" :title="t('notifyGoSettings')" @click="openNotifySettings">
-            <Bell :size="14" /> {{ t('sched_nf_title') }}
+            <Bell :size="13" /> {{ t('sched_nf_title') }}
           </button>
         </div>
         <span class="qd-action-sep"></span>
-        <button class="qd-btn qd-btn-primary" @click="openCreate"><Plus :size="14" /> {{ t('sched_add') }}</button>
+        <button class="qd-btn qd-btn-primary" @click="openCreate"><Plus :size="13" /> {{ t('sched_add') }}</button>
       </div>
     </PageHeader>
 
@@ -1231,7 +1231,7 @@ async function openTaskFromCalendar(id: string) {
         <input v-else v-model="fTarget" class="modal-input" :placeholder="targetPlaceholder(fAction)" />
         <!-- 不必手填路径：从已有的场景/集合/项目里挑一个，自动带出 target 与对应动作类型 -->
         <button v-if="fAction !== 'ai' && fAction !== 'script'" type="button" class="qd-btn qd-btn-sm sched-pick-btn" @click="showPicker = true">
-          <FolderSearch :size="13" /> {{ t('sched_pick_scene_item') }}
+          <FolderSearch :size="12" /> {{ t('sched_pick_scene_item') }}
         </button>
 
         <!-- 执行权限（仅 ai）：chat / readonly / agent -->

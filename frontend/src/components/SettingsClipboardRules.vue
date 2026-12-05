@@ -350,7 +350,7 @@ function matchLabel(r: ClipboardRule): string {
         />
         <div class="cr-test-actions">
           <button class="btn btn-secondary" :disabled="!sample" @click="runTest">
-            <Play :size="12" />
+            <Play :size="13" />
             <span>{{ t('crTest') }}</span>
           </button>
           <span v-if="testState" class="cr-test-state" :class="testState">
@@ -362,7 +362,7 @@ function matchLabel(r: ClipboardRule): string {
 
       <div class="cr-form-actions">
         <button class="btn btn-primary" :disabled="busy" @click="save">
-          <Check :size="12" />
+          <Check :size="13" />
           <span>{{ t('save') }}</span>
         </button>
         <button class="btn btn-secondary" @click="cancelEdit">{{ t('cancel') }}</button>
@@ -407,7 +407,7 @@ function matchLabel(r: ClipboardRule): string {
         <input v-model="ignoreInput" class="field-input" :placeholder="t('crIgnorePlaceholder')"
                @keydown.enter="addIgnored" />
         <button class="btn btn-secondary" :disabled="!ignoreInput.trim()" @click="addIgnored">
-          <Plus :size="12" /><span>{{ t('add') }}</span>
+          <Plus :size="13" /><span>{{ t('add') }}</span>
         </button>
       </div>
       <div v-if="ignoredApps.length" class="cr-ignore-list">
@@ -430,10 +430,10 @@ function matchLabel(r: ClipboardRule): string {
           <option :value="'forever'">{{ t('crPauseUntilResume') }}</option>
         </select>
         <button v-if="!paused" class="btn btn-secondary" @click="doPause">
-          <Pause :size="12" /><span>{{ t('crPauseNow') }}</span>
+          <Pause :size="13" /><span>{{ t('crPauseNow') }}</span>
         </button>
         <button v-else class="btn btn-primary" @click="doResume">
-          <Play :size="12" /><span>{{ t('crResume') }}</span>
+          <Play :size="13" /><span>{{ t('crResume') }}</span>
         </button>
         <span v-if="paused" class="cr-capture-state">
           {{ pauseUntil < 0 ? t('crPausedIndefinite') : t('crPausedState', { n: pauseLeftMin }) }}

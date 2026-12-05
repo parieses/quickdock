@@ -354,8 +354,8 @@ let autoTimer: ReturnType<typeof setInterval> | null = null
              入口在父页（插件管理）的页头 —— 那个页头在市场视图下依然常驻，
              再在这里放一个就是同屏两个「安装插件」。 -->
         <button v-if="updatableCount > 0" class="qd-btn qd-btn-primary" :disabled="updatingAll" @click="updateAll">
-          <RefreshCw v-if="updatingAll" :size="14" class="spin" />
-          <ArrowUpCircle v-else :size="14" />
+          <RefreshCw v-if="updatingAll" :size="13" class="spin" />
+          <ArrowUpCircle v-else :size="13" />
           <span>{{ updatingAll ? t('pluginUpdateAllProgress', { done: updateAllDone, total: updateAllTotal }) : t('pluginUpdateAll') }}</span>
         </button>
         <!-- 必须显式 loadMarket()：裸 @click="loadMarket" 会把 MouseEvent 当第一个
@@ -695,7 +695,7 @@ let autoTimer: ReturnType<typeof setInterval> | null = null
 .spin { animation: dl-spin 1s linear infinite; }
 @keyframes dl-spin { to { transform: rotate(360deg); } }
 .action-btn {
-  display: inline-flex; align-items: center; gap: 5px; width: 100%; justify-content: center;
+  display: inline-flex; align-items: center; gap: var(--space-2); width: 100%; justify-content: center;
   height: 28px; padding: 0 11px; border-radius: var(--radius-sm); border: 1px solid var(--color-border);
   background: var(--color-bg-tertiary); color: var(--color-text-primary);
   font-size: var(--text-sm); cursor: pointer; transition: all .15s;

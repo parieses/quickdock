@@ -841,7 +841,7 @@ onUnmounted(() => {
             :title="t('logCleanupOldTitle')"
             @click="runCleanup('old')"
           >
-            <Trash2 :size="12" />
+            <Trash2 :size="13" />
             {{ t('logCleanupOld') }}
           </button>
           <button
@@ -849,7 +849,7 @@ onUnmounted(() => {
             :title="t('logCleanupAllTitle')"
             @click="runCleanup('all')"
           >
-            <Trash2 :size="12" />
+            <Trash2 :size="13" />
             {{ t('logCleanupAll') }}
           </button>
         </div>
@@ -1146,7 +1146,7 @@ onUnmounted(() => {
    这里只保留「跟随」标签自身的排版。原先就地自绘一份，是全局还没统一时的临时做法。 */
 
 .log-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
   height: 28px; padding: 0 11px;
   font-family: var(--font-family); font-size: var(--text-sm); white-space: nowrap;
   border: 1px solid var(--color-border); border-radius: var(--radius-sm);

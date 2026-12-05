@@ -168,7 +168,7 @@ function clearDrag() {
           :title="t('sshCloseTab')"
           @click.stop="emit('close', tab.id)"
         >
-          <X :size="11" />
+          <X :size="13" />
         </span>
       </button>
 

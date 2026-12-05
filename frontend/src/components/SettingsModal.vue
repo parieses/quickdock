@@ -1366,7 +1366,7 @@ async function toggleAutoStart() {
           <div class="settings-sidebar-header">
             <span class="sidebar-header-title">{{ t('settings') }}</span>
             <button class="close-btn qd-icon-btn" :title="t('settingsCloseEsc')" @click="close">
-              <X :size="18" />
+              <X :size="14" />
             </button>
           </div>
 
@@ -1494,7 +1494,7 @@ async function toggleAutoStart() {
 
               <div class="action-row qd-mt-3" >
                 <button class="btn btn-primary" :disabled="updateChecking" @click="checkForUpdates">
-                  <RotateCcw :size="14" :class="{ spinning: updateChecking }" />
+                  <RotateCcw :size="13" :class="{ spinning: updateChecking }" />
                   {{ updateChecking ? t('updateChecking') : t('updateCheckNow') }}
                 </button>
               </div>

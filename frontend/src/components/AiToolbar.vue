@@ -123,7 +123,7 @@ const startedClock = computed(() => {
     </div>
     <div class="ai-toolbar-right">
       <button v-if="props.activeId" class="ai-icon-btn qd-icon-btn" :title="t('aiRegenTitle')" :aria-label="t('aiRegenTitle')" @click="emit('regen-title')">
-        <RefreshCw :size="13" />
+        <RefreshCw :size="14" />
       </button>
       <button
         v-if="props.activeId"
@@ -134,7 +134,7 @@ const startedClock = computed(() => {
         :disabled="props.starBusy === props.activeId"
         @click="props.activeConv && emit('toggle-star', props.activeConv)"
       >
-        <Star :size="13" :fill="props.activeConv?.starred ? 'currentColor' : 'none'" />
+        <Star :size="14" :fill="props.activeConv?.starred ? 'currentColor' : 'none'" />
       </button>
       <button
         v-if="props.activeId"
@@ -144,7 +144,7 @@ const startedClock = computed(() => {
         :aria-label="t('aiOutline')"
         @click="emit('update:digestOpen', !props.digestOpen)"
       >
-        <ListTree :size="13" />
+        <ListTree :size="14" />
       </button>
       <!-- 后台任务：只要有任务在跑就一直亮着，和当前会话无关——
            这类进程是宿主级的，用户在别处聊天时也该知道它还在跑。 -->
@@ -155,12 +155,12 @@ const startedClock = computed(() => {
         :aria-label="t('aiJobsTitle')"
         @click="emit('toggle-jobs')"
       >
-        <Terminal :size="13" />
+        <Terminal :size="14" />
         <span v-if="props.runningJobs" class="ai-jobs-badge">{{ props.runningJobs }}</span>
         <span v-if="startedClock" class="ai-jobs-started">{{ startedClock }}</span>
       </button>
       <button v-if="props.activeId" class="ai-icon-btn qd-icon-btn" :title="t('aiExportMd')" :aria-label="t('aiExportMd')" @click="emit('export-md')">
-        <Download :size="13" />
+        <Download :size="14" />
       </button>
       <!-- 清理辅助文件（WP18）：删 `<工作目录>/quickdock/`。
            做成两次点击而不是弹确认框：这个目录的语义就是「AI 的临时产物」，
@@ -174,11 +174,11 @@ const startedClock = computed(() => {
         :aria-label="t(props.scratchArmed ? 'aiScratchCleanConfirm' : 'aiScratchClean')"
         @click="emit('clean-scratch')"
       >
-        <Eraser :size="13" />
+        <Eraser :size="14" />
       </button>
       <!-- 右侧面板开关：常驻最右（与常见 AI 工作台同位同快捷键） -->
       <button class="ai-icon-btn qd-icon-btn" :class="{ 'is-active': props.sideOpen }" :title="t(props.sideOpen ? 'aiSideClose' : 'aiSideOpen')" :aria-label="t(props.sideOpen ? 'aiSideClose' : 'aiSideOpen')" @click="emit('toggle-side')">
-        <PanelRight :size="13" />
+        <PanelRight :size="14" />
       </button>
     </div>
   </div>
@@ -304,7 +304,7 @@ const startedClock = computed(() => {
 
 /* 后台任务按钮：运行中数量做成右上角的小徽标。
    不用「(2)」写在图标旁边——那会让按钮变宽，工具栏右组在窄窗口下要换行。 */
-.ai-jobs-btn { position: relative; min-width: 30px; width: auto; padding: 0 7px; gap: 5px; }
+.ai-jobs-btn { position: relative; min-width: 30px; width: auto; padding: 0 7px; gap: var(--space-2); }
 
 /* 开始时刻跟图标并排，不挤进圆点徽标：徽标回答「几个」，
    这里回答「几点起的」，两个都是定位信息，但别塞进同一个小圆点。 */

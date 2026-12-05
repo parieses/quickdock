@@ -99,11 +99,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         @input="onInput"
       />
       <button type="button" class="ap-btn qd-btn" :class="{ active: open }" :title="t('appPickerChooseApp')" @click="toggle">
-        <AppWindow :size="14" />
-        <ChevronDown :size="11" />
+        <AppWindow :size="13" />
+        <ChevronDown :size="13" />
       </button>
       <button type="button" class="ap-btn qd-btn" :title="t('appPickerBrowse')" @click="browse">
-        <FolderOpen :size="14" />
+        <FolderOpen :size="13" />
       </button>
     </div>
 

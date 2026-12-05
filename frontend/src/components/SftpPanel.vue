@@ -909,7 +909,7 @@ async function copyPath(e: SftpEntry) {
 
       <div class="sftp-tools">
         <button class="sftp-tool" :disabled="loading" :title="t('refresh')" @click="load()">
-          <RefreshCw :size="13" :class="{ spinning: loading }" />
+          <RefreshCw :size="14" :class="{ spinning: loading }" />
         </button>
         <button class="sftp-tool" :disabled="!canUp" :title="t('sshFileUp')" @click="goUp">
           <ArrowUp :size="14" />
@@ -963,7 +963,7 @@ async function copyPath(e: SftpEntry) {
         </button>
         <span class="sftp-sep" />
         <button class="sftp-x" :title="t('cancel')" @click="emit('close')">
-          <X :size="15" />
+          <X :size="14" />
         </button>
       </div>
     </header>

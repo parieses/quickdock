@@ -321,12 +321,15 @@ defineExpose({
           :aria-label="ctxAria"
           @click="emit('open-ctx')"
         >
-          <svg viewBox="0 0 28 28" aria-hidden="true">
-            <circle class="ai-ctx-ring-track" cx="14" cy="14" r="11" />
+          <!-- viewBox 32 而不是 28：按钮是 32×32（和加图/发送同一档），
+               但环本身半径仍是 r=11 → 外径 24.5，四周留 3.75 内缩。
+               这样「点击热区」和邻格齐平，环的视觉粗细又不跟着放大。 -->
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <circle class="ai-ctx-ring-track" cx="16" cy="16" r="11" />
             <circle
               class="ai-ctx-ring-arc"
-              cx="14"
-              cy="14"
+              cx="16"
+              cy="16"
               r="11"
               :stroke-dasharray="ctxRingDash"
             />
@@ -463,8 +466,8 @@ defineExpose({
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
   border: none;
   border-radius: 50%;
@@ -487,8 +490,8 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border: 0;
   border-radius: 50%;

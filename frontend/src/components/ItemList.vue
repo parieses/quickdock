@@ -446,7 +446,7 @@ defineExpose({ flashItemById })
           @click="handleOpenAll"
           :title="t('openAll')"
         >
-          <Play :size="15" />
+          <Play :size="14" />
         </button>
         <button
           class="qd-icon-btn"
@@ -454,7 +454,7 @@ defineExpose({ flashItemById })
           @click="handleAddItem"
           :title="store.activeCollectionId && !store.hasSearch ? t('addItem') : t('selectCollectionFirst')"
         >
-          <Plus :size="16" />
+          <Plus :size="14" />
         </button>
       </div>
     </div>

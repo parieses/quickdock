@@ -20,6 +20,7 @@ import { FileText, Sparkles } from '@lucide/vue'
 import { askOverStream } from '../utils/aiAskStream'
 import { copyToClipboard } from '../utils/clipboard'
 import { getErrorMessage } from '../utils/error'
+import { friendlyAiError } from '../utils/aiError'
 import { logErr } from '../utils/logger'
 import { useAIAvailability } from '../composables/useAIAvailability'
 import { useAiStreamPreference } from '../composables/useAiStreamPreference'
@@ -159,7 +160,7 @@ async function run(action: string, question: string) {
     panelRef.value?.setQuestion('')
   } catch (e) {
     logErr('clipboard.ai.ask', e)
-    errMsg.value = getErrorMessage(e)
+    errMsg.value = friendlyAiError(getErrorMessage(e), t)
   } finally {
     busy.value = false
   }

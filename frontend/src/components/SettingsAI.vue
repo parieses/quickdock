@@ -1227,8 +1227,8 @@ watch(() => props.visible, (v) => {
                 :disabled="keyBusy"
                 @click="toggleKeyVisible"
               >
-                <EyeOff v-if="keyVisible" :size="13" />
-                <Eye v-else :size="13" />
+                <EyeOff v-if="keyVisible" :size="14" />
+                <Eye v-else :size="14" />
               </button>
               <button
                 type="button"
@@ -1238,7 +1238,7 @@ watch(() => props.visible, (v) => {
                 :disabled="keyBusy"
                 @click="copyKey"
               >
-                <Copy :size="13" />
+                <Copy :size="14" />
               </button>
             </div>
           </div>

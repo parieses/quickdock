@@ -22,6 +22,7 @@ import { apiErrorCode } from '../utils/api'
 import { askOverStream } from '../utils/aiAskStream'
 import { copyToClipboard } from '../utils/clipboard'
 import { getErrorMessage } from '../utils/error'
+import { friendlyAiError } from '../utils/aiError'
 import { logErr } from '../utils/logger'
 import { useAIAvailability } from '../composables/useAIAvailability'
 import { useAiStreamPreference } from '../composables/useAiStreamPreference'
@@ -251,11 +252,13 @@ async function ask() {
     // 已经点了停止或又开了一轮：这一轮的失败不该弹到现在这轮头上
     if (cancelled.value || seq !== askSeq) return
     logErr('ssh.ai.ask', e)
-    errMsg.value = getErrorMessage(e)
+    // 原始网关错误只进日志；面板与 toast 都展示能指导下一步的本地化文案。
+    const raw = getErrorMessage(e)
     // AI 未配置是很常见的首访状态，给出可点击的引导而不是一句"失败"。
     if (apiErrorCode(e) === 'no_profile' || apiErrorCode(e) === 'no_endpoint') {
       errMsg.value = t('sshAiNotConfigured')
     } else {
+      errMsg.value = friendlyAiError(raw, t)
       toastError(errMsg.value)
     }
   } finally {

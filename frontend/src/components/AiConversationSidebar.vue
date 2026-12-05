@@ -301,7 +301,7 @@ onBeforeUnmount(() => {
 <template>
   <aside class="ai-sidebar">
     <button class="ai-new-btn qd-btn" @click="openNewTask">
-      <Plus :size="14" /> {{ t('aiNewTask') }}
+      <Plus :size="13" /> {{ t('aiNewTask') }}
     </button>
     <QdSearchBox
       v-if="conversations.length > 5"

@@ -570,7 +570,7 @@
    原来 7/14 的内边距在这里还算正常，但和 .qd-row-btn 同排时会把 22px 的行内
    按钮压成 0 宽（box-sizing: border-box），所以统一成定高而不是靠 padding 撑。 */
 .action-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
   height: 28px; padding: 0 11px;
   border: 1px solid var(--color-border); border-radius: var(--radius-sm);
   background: var(--color-bg-tertiary); color: var(--color-text-secondary);

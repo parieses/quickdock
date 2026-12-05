@@ -150,7 +150,7 @@ async function setDefault(tool: OpenTool) {
         <p class="tool-desc">{{ t('toolManageDesc') }}</p>
       </div>
       <button class="btn btn-primary" :disabled="saving" @click="openCreate">
-        <Plus :size="14" /> {{ t('newTool') }}
+        <Plus :size="13" /> {{ t('newTool') }}
       </button>
     </div>
 

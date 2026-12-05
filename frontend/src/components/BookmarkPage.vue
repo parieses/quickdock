@@ -951,7 +951,7 @@ onMounted(() => {
           </template>
         </div>
         <button class="qd-btn qd-btn-primary" @click="openImport">
-          <Plus :size="14" />{{ t('bmImport') }}
+          <Plus :size="13" />{{ t('bmImport') }}
         </button>
       </div>
     </PageHeader>
@@ -1039,7 +1039,7 @@ onMounted(() => {
       <span class="bm-banner-text">{{ t('bmCheckFailed') }}</span>
       <span class="qd-page-fill" />
       <button class="qd-btn qd-btn-sm" @click="startCheck">{{ t('retry') }}</button>
-      <button class="qd-icon-btn" :title="t('bmClose')" @click="checkFailed = false"><X :size="13" /></button>
+      <button class="qd-icon-btn" :title="t('bmClose')" @click="checkFailed = false"><X :size="14" /></button>
     </div>
 
     <!-- 批量条：勾选文件夹后从工具栏下方浮出 -->
@@ -1080,7 +1080,7 @@ onMounted(() => {
       <template v-else-if="openCard">
         <div class="bm-detail-head">
           <button class="qd-btn qd-btn-ghost qd-btn-sm" @click="openKey = ''">
-            <ArrowLeft :size="13" />{{ viewMode === 'folder' ? t('bmAllFolders') : t('bmAllDomains') }}
+            <ArrowLeft :size="12" />{{ viewMode === 'folder' ? t('bmAllFolders') : t('bmAllDomains') }}
           </button>
           <span class="bm-detail-sep"></span>
           <span class="bm-detail-title" :title="openCard.label">
@@ -1096,8 +1096,8 @@ onMounted(() => {
           <span class="qd-page-fill" />
           <template v-if="openCard.collectionId">
             <button class="qd-btn qd-btn-sm" @click="openAll"><ExternalLink :size="12" />{{ t('openAll') }}</button>
-            <button class="qd-icon-btn" :title="t('bmRename')" @click="askRename(openCard)"><Pencil :size="14" /></button>
-            <button class="qd-icon-btn" :title="t('delete')" @click="askDelete(openCard)"><Trash2 :size="14" /></button>
+            <button class="qd-icon-btn" :title="t('bmRename')" @click="askRename(openCard)"><Pencil :size="12" /></button>
+            <button class="qd-icon-btn" :title="t('delete')" @click="askDelete(openCard)"><Trash2 :size="12" /></button>
           </template>
         </div>
 
@@ -1321,7 +1321,7 @@ onMounted(() => {
             <p class="bm-file-hint">{{ t('bmImportFileHint') }}</p>
           </div>
           <button class="qd-btn" @click="pickFile">
-            <FilePlus2 :size="14" />{{ t('bmImportFilePick') }}
+            <FilePlus2 :size="13" />{{ t('bmImportFilePick') }}
           </button>
         </div>
       </template>
@@ -1369,7 +1369,7 @@ onMounted(() => {
         <template v-if="preview">
           <button class="qd-btn" @click="importOpen = false">{{ t('bmClose') }}</button>
           <button class="qd-btn qd-btn-primary" :disabled="importing || !preview.fresh" @click="confirmImport">
-            <Loader2 v-if="importing" :size="14" class="spin" />
+            <Loader2 v-if="importing" :size="13" class="spin" />
             {{ t('bmImportConfirm', { n: preview.fresh }) }}
           </button>
         </template>
@@ -1660,6 +1660,8 @@ onMounted(() => {
 .bm-card:focus-within .bm-card-actions { opacity: 1; }
 
 /* ---- 详情 ---- */
+/* 与同一行的 sm 返回按钮同高 24px、图标同档 12px */
+.bm-detail-head .qd-icon-btn { width: 24px; height: 24px; }
 .bm-detail-head {
   display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap;
   flex-shrink: 0;

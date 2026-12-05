@@ -213,7 +213,7 @@ function onDropCol(e: DragEvent, targetId: string) {
           :title="store.activeSceneId && !store.hasSearch ? t('addCollection') : t('selectSceneFirst')"
           @click="showCollectionDialog = true"
         >
-          <Plus :size="16" />
+          <Plus :size="14" />
         </button>
       </div>
     </div>

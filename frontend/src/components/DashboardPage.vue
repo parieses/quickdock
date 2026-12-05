@@ -77,6 +77,7 @@ import TypeIcon from './TypeIcon.vue'
 import MailDetailDialog from './MailDetailDialog.vue'
 import QdBarChart from './charts/QdBarChart.vue'
 import QdSwitch from './QdSwitch.vue'
+import QdMoreMenu from './QdMoreMenu.vue'
 
 // 以下两个结构只在返回值里出现，Wails 绑定生成器不会单独生成类型（与 MonitorPage 的
 // MonitorLog/MonitorStat 同一处理方式），故本地声明，字段与后端 json tag 一致。
@@ -1984,35 +1985,32 @@ onUnmounted(() => {
         <span class="qd-page-sub">{{ t('dash_subtitle') }}</span>
       </template>
       <div class="qd-page-actions">
-        <!-- 按 ui.md §3.1 分两段：左边是「从总览直接开一个新东西」，
-             右边是顺手工具（复制验证码 / 刷新）。总览没有主操作，
-             所以不画主按钮，只用一条短竖线把这两类分开。
-             四个「新建」从 ghost 换成常规按钮底：幽灵态在深色页头里和纯文本没差别，
-             而它们确实是这一页最常按的动作。四条同权重，不挑其中一条染主色。 -->
+        <!-- 按 ui.md §3.1 只留一组次级动作：最高频的「新建待办」常驻，
+             其余三个新建 + 复制验证码 + 刷新进 ⋯。原来 6 枚平铺在 1000px 宽时
+             右端溢出（刷新按钮完全不可见）；收进菜单后这组约 120px，800px 也放得下。 -->
         <div class="qd-action-group">
           <button class="qd-btn" :title="t('dashQuickNewTodo')" @click="quickNewTodo">
             <ListTodo :size="13" />{{ t('dashQuickNewTodo') }}
           </button>
-          <button class="qd-btn" :title="t('dashQuickNewNote')" @click="quickNewNote">
-            <NotebookPen :size="13" />{{ t('dashQuickNewNote') }}
-          </button>
-          <button class="qd-btn" :title="t('dashQuickNewAiTask')" @click="quickNewAiTask">
-            <Sparkles :size="13" />{{ t('dashQuickNewAiTask') }}
-          </button>
-          <button class="qd-btn" :title="t('dashQuickNewScript')" @click="quickNewScript">
-            <FileCode2 :size="13" />{{ t('dashQuickNewScript') }}
-          </button>
-        </div>
-        <span class="qd-action-sep"></span>
-        <div class="qd-action-group">
-          <button class="qd-btn qd-btn-ghost" :disabled="!latestValidMailCode"
-                  :title="latestValidMailCode ? t('dashQuickCopyCode') : t('dashQuickCopyCodeEmpty')"
-                  @click="quickCopyCode">
-            <Copy :size="13" />{{ latestValidMailCode ? t('dashQuickCopyCode') : t('dashQuickCopyCodeEmpty') }}
-          </button>
-          <button class="qd-btn qd-btn-ghost" :disabled="loading" :title="t('dash_refresh')" @click="refreshAll()">
-            <RefreshCw :size="13" :class="{ spin: loading }" />
-          </button>
+          <QdMoreMenu :title="t('moreActions')">
+            <button class="qd-more-item" @click="quickNewNote">
+              <NotebookPen :size="13" />{{ t('dashQuickNewNote') }}
+            </button>
+            <button class="qd-more-item" @click="quickNewAiTask">
+              <Sparkles :size="13" />{{ t('dashQuickNewAiTask') }}
+            </button>
+            <button class="qd-more-item" @click="quickNewScript">
+              <FileCode2 :size="13" />{{ t('dashQuickNewScript') }}
+            </button>
+            <button class="qd-more-item" :disabled="!latestValidMailCode"
+                    :title="latestValidMailCode ? t('dashQuickCopyCode') : t('dashQuickCopyCodeEmpty')"
+                    @click="quickCopyCode">
+              <Copy :size="13" />{{ latestValidMailCode ? t('dashQuickCopyCode') : t('dashQuickCopyCodeEmpty') }}
+            </button>
+            <button class="qd-more-item" :disabled="loading" :title="t('dash_refresh')" @click="refreshAll()">
+              <RefreshCw :size="13" :class="{ spin: loading }" />{{ t('dash_refresh') }}
+            </button>
+          </QdMoreMenu>
         </div>
       </div>
     </PageHeader>
@@ -2316,7 +2314,7 @@ onUnmounted(() => {
                 </div>
                 <div class="db-key-row">
                   <button type="button" class="btn btn-secondary" @click="openWeatherConsole">
-                    {{ t('daybarWeatherGetKey') }} <ExternalLink :size="11" />
+                    {{ t('daybarWeatherGetKey') }} <ExternalLink :size="13" />
                   </button>
                   <span class="db-pref-hint">{{ t('daybarWeatherKeyQuota') }}</span>
                 </div>

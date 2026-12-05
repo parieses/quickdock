@@ -1408,14 +1408,14 @@ onUnmounted(() => {
           v-if="status.running"
           class="qd-btn qd-btn-primary"
           :title="t('dlAddTitle')" @click="openAdd"
-        ><Plus :size="14" />{{ t('dlAddTitle') }}</button>
+        ><Plus :size="13" />{{ t('dlAddTitle') }}</button>
         <!-- 未运行时这一屏的主按钮在内容区：空态卡（没有任务）或提示条（有任务）。
              页头这里只是同一个动作的第二入口，必须降成幽灵按钮，否则同屏两个
              同级实心蓝按钮都在喊「先点我」。 -->
         <button
           v-else
           class="qd-btn qd-btn-ghost" :disabled="busy" :title="t('dlStartEngineHint')" @click="enable"
-        ><Power :size="14" />{{ primaryLabel }}</button>
+        ><Power :size="13" />{{ primaryLabel }}</button>
       </div>
     </PageHeader>
 
@@ -1450,7 +1450,7 @@ onUnmounted(() => {
           </div>
           <span class="dl-grow"></span>
           <button class="qd-btn qd-btn-primary qd-btn-sm" :disabled="busy" @click="enable">
-            <Power :size="14" />{{ busy ? t('dlEnabling') : t('dlStartNow') }}
+            <Power :size="12" />{{ busy ? t('dlEnabling') : t('dlStartNow') }}
           </button>
         </div>
 
@@ -1516,26 +1516,26 @@ onUnmounted(() => {
                 <option value="speed">{{ t('dlSortSpeed') }}</option>
               </select>
               <button class="qd-icon-btn" :disabled="sortKey === 'default'" :title="sortDesc ? t('dlSortDesc') : t('dlSortAsc')" @click="sortDesc = !sortDesc">
-                <ChevronDown v-if="sortDesc" :size="14" /><ChevronUp v-else :size="14" />
+                <ChevronDown v-if="sortDesc" :size="12" /><ChevronUp v-else :size="12" />
               </button>
               <span class="dl-grow"></span>
               <span class="dl-count">{{ t('dlTaskCount', { count: visible.length }) }}</span>
               <!-- 引擎没跑时暂停/继续一律禁用：列表是上一次的快照（顶部已有提示条），
                    按钮仍可点只会让用户拿到一条 aria2 RPC 报错。下载器这一屏所有
                    「要引擎才生效」的按钮都走同一个 :disabled 判定。 -->
-              <button class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlPauseAll') : t('dlNotRunningHint')" @click="doPauseAll"><Pause :size="14" />{{ t('dlPauseAll') }}</button>
-              <button class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlResumeAll') : t('dlNotRunningHint')" @click="doResumeAll"><Play :size="14" />{{ t('dlResumeAll') }}</button>
-              <button class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? '' : t('dlNotRunningHint')" @click="clearFinished"><Trash2 :size="14" />{{ t('dlPurgeResults') }}</button>
-              <button class="qd-icon-btn" :title="t('dlRefreshGlobal')" @click="refreshGlobal"><RefreshCw :size="14" /></button>
+              <button class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlPauseAll') : t('dlNotRunningHint')" @click="doPauseAll"><Pause :size="12" />{{ t('dlPauseAll') }}</button>
+              <button class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlResumeAll') : t('dlNotRunningHint')" @click="doResumeAll"><Play :size="12" />{{ t('dlResumeAll') }}</button>
+              <button class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? '' : t('dlNotRunningHint')" @click="clearFinished"><Trash2 :size="12" />{{ t('dlPurgeResults') }}</button>
+              <button class="qd-icon-btn" :title="t('dlRefreshGlobal')" @click="refreshGlobal"><RefreshCw :size="12" /></button>
             </div>
 
             <div v-if="selectedIds.size" class="dl-bulk">
               <span>{{ t('dlSelected', { count: selectedIds.size }) }}</span>
               <span class="dl-grow"></span>
-              <button class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlBulkPause') : t('dlNotRunningHint')" @click="bulkPause"><Pause :size="14" />{{ t('dlBulkPause') }}</button>
-              <button class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlBulkResume') : t('dlNotRunningHint')" @click="bulkResume"><Play :size="14" />{{ t('dlBulkResume') }}</button>
-              <button class="qd-btn qd-btn-sm qd-btn-danger" @click="bulkRemove"><Trash2 :size="14" />{{ t('dlBulkRemove') }}</button>
-              <button class="qd-icon-btn" :title="t('dlClearSelection')" @click="clearSelection"><X :size="14" /></button>
+              <button class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlBulkPause') : t('dlNotRunningHint')" @click="bulkPause"><Pause :size="12" />{{ t('dlBulkPause') }}</button>
+              <button class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlBulkResume') : t('dlNotRunningHint')" @click="bulkResume"><Play :size="12" />{{ t('dlBulkResume') }}</button>
+              <button class="qd-btn qd-btn-sm qd-btn-danger" @click="bulkRemove"><Trash2 :size="12" />{{ t('dlBulkRemove') }}</button>
+              <button class="qd-icon-btn" :title="t('dlClearSelection')" @click="clearSelection"><X :size="12" /></button>
             </div>
 
             <!-- 空态同时是投放区：id + data-file-drop-target 是 Wails
@@ -1572,11 +1572,11 @@ onUnmounted(() => {
                 <p class="qd-empty-title">{{ t('dlEmptyDropTitle') }}</p>
                 <p class="qd-empty-hint">{{ t('dlEmptyHint') }}</p>
                 <div class="qd-empty-actions">
-                  <button class="qd-btn qd-btn-sm" @click="pasteToAdd"><ClipboardPaste :size="13" />{{ t('dlPaste') }}</button>
-                  <button class="qd-btn qd-btn-sm" @click="openTorrentPicker"><FileArchive :size="13" />{{ t('dlPickTorrent') }}</button>
+                  <button class="qd-btn qd-btn-sm" @click="pasteToAdd"><ClipboardPaste :size="12" />{{ t('dlPaste') }}</button>
+                  <button class="qd-btn qd-btn-sm" @click="openTorrentPicker"><FileArchive :size="12" />{{ t('dlPickTorrent') }}</button>
                   <!-- 三个入口做的是同一件事（往列表里加任务），不该有一个特别强调；
                        这一屏的实心蓝是页头的「新建下载」，这里三个一律中性。 -->
-                  <button class="qd-btn qd-btn-sm" @click="openAdd"><Plus :size="13" />{{ t('dlAddTitle') }}</button>
+                  <button class="qd-btn qd-btn-sm" @click="openAdd"><Plus :size="12" />{{ t('dlAddTitle') }}</button>
                 </div>
               </template>
             </div>
@@ -1612,14 +1612,14 @@ onUnmounted(() => {
                   <button v-if="task.status === 'active' || task.status === 'waiting'" class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlPause') : t('dlNotRunningHint')" @click.stop="pause(task.gid)">{{ t('dlPause') }}</button>
                   <button v-if="task.status === 'paused'" class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlResume') : t('dlNotRunningHint')" @click.stop="resume(task.gid)">{{ t('dlResume') }}</button>
                   <template v-if="!task.stale">
-                    <button class="qd-icon-btn" :disabled="!status.running" :title="status.running ? t('dlMoveUp') : t('dlNotRunningHint')" @click.stop="moveTask(task, -1)"><ArrowUp :size="14" /></button>
-                    <button class="qd-icon-btn" :disabled="!status.running" :title="status.running ? t('dlMoveDown') : t('dlNotRunningHint')" @click.stop="moveTask(task, 1)"><ArrowDown :size="14" /></button>
+                    <button class="qd-icon-btn" :disabled="!status.running" :title="status.running ? t('dlMoveUp') : t('dlNotRunningHint')" @click.stop="moveTask(task, -1)"><ArrowUp :size="12" /></button>
+                    <button class="qd-icon-btn" :disabled="!status.running" :title="status.running ? t('dlMoveDown') : t('dlNotRunningHint')" @click.stop="moveTask(task, 1)"><ArrowDown :size="12" /></button>
                   </template>
-                  <button class="qd-icon-btn" :title="t('dlOpenFolder')" @click.stop="openFolder(task)"><Folder :size="14" /></button>
-                  <button v-if="task.status === 'error' && !task.stale" class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlRetry') : t('dlNotRunningHint')" @click.stop="retryTask(task)"><RotateCcw :size="14" />{{ t('dlRetry') }}</button>
+                  <button class="qd-icon-btn" :title="t('dlOpenFolder')" @click.stop="openFolder(task)"><Folder :size="12" /></button>
+                  <button v-if="task.status === 'error' && !task.stale" class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlRetry') : t('dlNotRunningHint')" @click.stop="retryTask(task)"><RotateCcw :size="12" />{{ t('dlRetry') }}</button>
                   <!-- stale 的「忘记记录」是本地 DB 操作，引擎停了也能用；真正的删除走 aria2，必须压灰 -->
                   <button class="qd-btn qd-btn-sm qd-btn-danger" :disabled="!task.stale && !status.running" :title="task.stale ? t('dlForgetRecord') : (status.running ? t('dlRemove') : t('dlNotRunningHint'))" @click.stop="confirmRemove(task)">{{ task.stale ? t('dlForgetRecord') : t('dlRemove') }}</button>
-                  <button class="qd-icon-btn" :title="t('dlDetail')" @click.stop="selectedId = task.gid"><Info :size="14" /></button>
+                  <button class="qd-icon-btn" :title="t('dlDetail')" @click.stop="selectedId = task.gid"><Info :size="12" /></button>
                 </div>
               </div>
               <!-- 渐进渲染哨兵：进入视口就追加下一批任务 -->
@@ -1645,7 +1645,7 @@ onUnmounted(() => {
       <template #footer>
         <span class="dl-grow"></span>
         <button class="qd-btn qd-btn-sm" @click="removeModal = false">{{ t('cancel') }}</button>
-        <button class="qd-btn qd-btn-sm qd-btn-danger" @click="confirmRemoveNow"><Trash2 :size="14" />{{ removeAllStale ? t('dlForgetRecord') : t('dlRemove') }}</button>
+        <button class="qd-btn qd-btn-sm qd-btn-danger" @click="confirmRemoveNow"><Trash2 :size="12" />{{ removeAllStale ? t('dlForgetRecord') : t('dlRemove') }}</button>
       </template>
     </QdModal>
 
@@ -1698,7 +1698,7 @@ onUnmounted(() => {
                 <div class="dl-add-input-row">
                   <input v-model="importDir" class="qd-input" :placeholder="t('dlImportDirPlaceholder')" @keydown.enter="runImportScan" />
                   <button class="qd-btn qd-btn-sm dl-row-btn" :title="status.remote ? t('dlPickDirRemoteHint') : t('dlBrowseDir')" @click="chooseImportDir">
-                    <Folder :size="14" />{{ t('dlBrowseDir') }}
+                    <Folder :size="12" />{{ t('dlBrowseDir') }}
                   </button>
                 </div>
               </label>
@@ -1707,13 +1707,13 @@ onUnmounted(() => {
                 <div class="dl-add-input-row">
                   <input v-model="importSession" class="qd-input" :placeholder="t('dlImportSessionPlaceholder')" @keydown.enter="runImportScan" />
                   <button class="qd-btn qd-btn-sm dl-row-btn" @click="chooseImportSession">
-                    <FileArchive :size="14" />{{ t('dlImportPickSession') }}
+                    <FileArchive :size="12" />{{ t('dlImportPickSession') }}
                   </button>
                 </div>
               </label>
               <div class="dl-table-tools">
                 <button class="qd-btn qd-btn-primary qd-btn-sm" :disabled="importScanning || !importDir.trim()" @click="runImportScan">
-                  <RefreshCw :size="14" />{{ importScanning ? t('dlImportScanning') : t('dlImportScan') }}
+                  <RefreshCw :size="12" />{{ importScanning ? t('dlImportScanning') : t('dlImportScan') }}
                 </button>
                 <button class="qd-btn qd-btn-sm" :disabled="importScanning" @click="useLocalSession">{{ t('dlImportUseLocalSession') }}</button>
                 <button class="qd-btn qd-btn-sm" :disabled="importScanning || !importSession" @click="clearImportSession">{{ t('dlImportClearSession') }}</button>
@@ -1780,7 +1780,7 @@ onUnmounted(() => {
     class="qd-btn qd-btn-primary qd-btn-sm"
     :disabled="!status.running || importSubmitting || !importCheckedCount"
     @click="submitImport"
-    ><FolderInput :size="14" />{{ t('dlImportSubmit', { count: importCheckedCount }) }}</button>
+    ><FolderInput :size="12" />{{ t('dlImportSubmit', { count: importCheckedCount }) }}</button>
   </template>
 </QdModal>
 
@@ -1803,7 +1803,7 @@ onUnmounted(() => {
             <button
               class="qd-btn qd-btn-sm" :class="{ 'is-on': advanced }" :disabled="addMode === 'batch'"
               @click="advanced = !advanced"
-            ><Settings2 :size="14" />{{ t('dlAdvanced') }}</button>
+            ><Settings2 :size="12" />{{ t('dlAdvanced') }}</button>
           </div>
 
             <div class="dl-modal-section">
@@ -1813,9 +1813,9 @@ onUnmounted(() => {
                   ref="urlInput" v-model="url" class="qd-input" :placeholder="t('dlUrlPlaceholder')"
                   @keydown.enter="submit"
                 />
-                <button class="qd-icon-btn" :title="t('dlPaste')" @click="pasteLinks"><ClipboardPaste :size="14" /></button>
+                <button class="qd-icon-btn" :title="t('dlPaste')" @click="pasteLinks"><ClipboardPaste :size="12" /></button>
                 <button class="qd-btn qd-btn-sm dl-row-btn" :disabled="probing" @click="doProbe">
-                  <Search :size="14" />{{ probing ? t('dlProbing') : t('dlProbe') }}
+                  <Search :size="12" />{{ probing ? t('dlProbing') : t('dlProbe') }}
                 </button>
               </div>
               <template v-else-if="addMode === 'batch'">
@@ -1826,16 +1826,16 @@ onUnmounted(() => {
                 <p class="dl-hint">{{ t('dlBatchDirHint') }}</p>
                 <div class="dl-add-tools">
                   <button class="qd-btn qd-btn-sm" :disabled="probing" @click="doProbe">
-                    <Search :size="14" />{{ probing ? t('dlProbing') : t('dlProbe') }}
+                    <Search :size="12" />{{ probing ? t('dlProbing') : t('dlProbe') }}
                   </button>
                   <button class="qd-btn qd-btn-sm" @click="pasteLinks">
-                    <ClipboardPaste :size="14" />{{ t('dlPaste') }}
+                    <ClipboardPaste :size="12" />{{ t('dlPaste') }}
                   </button>
                 </div>
               </template>
               <div v-else class="dl-add-file-row">
                 <button class="qd-btn" @click="chooseFile">
-                  <FileArchive :size="14" />{{ t(addMode === 'torrent' ? 'dlPickTorrent' : 'dlPickMetalink') }}
+                  <FileArchive :size="13" />{{ t(addMode === 'torrent' ? 'dlPickTorrent' : 'dlPickMetalink') }}
                 </button>
                 <span class="dl-picked" :title="filePath">{{ pickedName || t('dlNoFilePicked') }}</span>
               </div>
@@ -1852,7 +1852,7 @@ onUnmounted(() => {
                     :title="status.remote ? t('dlPickDirRemoteHint') : t('dlBrowseDir')"
                     @click="chooseDir"
                   >
-                    <Folder :size="14" />{{ t('dlBrowseDir') }}
+                    <Folder :size="12" />{{ t('dlBrowseDir') }}
                   </button>
                 </div>
               </label>
@@ -1935,7 +1935,7 @@ onUnmounted(() => {
     <button
     class="qd-btn qd-btn-primary qd-btn-sm" :disabled="!status.running || submitting"
     :title="status.running ? t('dlAdd') : t('dlEngineNotReady')" @click="submit"
-    ><Plus :size="14" />{{ t('dlAdd') }}</button>
+    ><Plus :size="12" />{{ t('dlAdd') }}</button>
   </template>
 </QdModal>
 
@@ -2031,8 +2031,8 @@ onUnmounted(() => {
 
             <template v-else-if="detailTab === 'files'">
               <div class="dl-table-tools">
-                <button class="qd-btn qd-btn-sm" @click="toggleAllFiles(true)"><Check :size="14" />{{ t('dlSelectAllFiles') }}</button>
-                <button class="qd-btn qd-btn-sm" @click="toggleAllFiles(false)"><X :size="14" />{{ t('dlDeselectAllFiles') }}</button>
+                <button class="qd-btn qd-btn-sm" @click="toggleAllFiles(true)"><Check :size="12" />{{ t('dlSelectAllFiles') }}</button>
+                <button class="qd-btn qd-btn-sm" @click="toggleAllFiles(false)"><X :size="12" />{{ t('dlDeselectAllFiles') }}</button>
                 <span class="dl-grow"></span>
                 <button class="qd-btn qd-btn-primary qd-btn-sm" @click="saveSelection">{{ t('dlSaveSelection') }}</button>
               </div>
@@ -2057,7 +2057,7 @@ onUnmounted(() => {
             <template v-else-if="detailTab === 'uris'">
               <div class="dl-link-row">
                 <input v-model="newUri" class="qd-input" :placeholder="t('dlUriPlaceholder')" @keydown.enter="addTaskUri" />
-                <button class="qd-btn qd-btn-sm" @click="addTaskUri"><Plus :size="14" />{{ t('dlAddUri') }}</button>
+                <button class="qd-btn qd-btn-sm" @click="addTaskUri"><Plus :size="12" />{{ t('dlAddUri') }}</button>
               </div>
               <div v-if="!detail.uris.length" class="dl-table-empty">{{ t('dlNoUris') }}</div>
               <table v-else class="dl-table">
@@ -2139,10 +2139,10 @@ onUnmounted(() => {
     <button v-if="!detailTask.stale && (detailTask.status === 'active' || detailTask.status === 'waiting')" class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlPause') : t('dlNotRunningHint')" @click="pause(detailTask.gid)">{{ t('dlPause') }}</button>
     <button v-if="!detailTask.stale && detailTask.status === 'active'" class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlForcePause') : t('dlNotRunningHint')" @click="forcePause(detailTask.gid)">{{ t('dlForcePause') }}</button>
     <button v-if="!detailTask.stale && detailTask.status === 'paused'" class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlResume') : t('dlNotRunningHint')" @click="resume(detailTask.gid)">{{ t('dlResume') }}</button>
-    <button v-if="!detailTask.stale && detailTask.status === 'error'" class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlRetry') : t('dlNotRunningHint')" @click="retryTask(detailTask)"><RotateCcw :size="14" />{{ t('dlRetry') }}</button>
+    <button v-if="!detailTask.stale && detailTask.status === 'error'" class="qd-btn qd-btn-sm" :disabled="!status.running" :title="status.running ? t('dlRetry') : t('dlNotRunningHint')" @click="retryTask(detailTask)"><RotateCcw :size="12" />{{ t('dlRetry') }}</button>
     <button class="qd-btn qd-btn-sm qd-btn-danger" :disabled="!detailTask.stale && !status.running" :title="detailTask.stale ? t('dlForgetRecord') : (status.running ? t('dlRemove') : t('dlNotRunningHint'))" @click="confirmRemove(detailTask)">{{ detailTask.stale ? t('dlForgetRecord') : t('dlRemove') }}</button>
     <span class="dl-grow"></span>
-    <button class="qd-btn qd-btn-sm" @click="openFolder(detailTask)"><Folder :size="14" />{{ t('dlOpenFolder') }}</button>
+    <button class="qd-btn qd-btn-sm" @click="openFolder(detailTask)"><Folder :size="12" />{{ t('dlOpenFolder') }}</button>
     <button class="qd-btn qd-btn-sm" @click="copyField(detailTask.path || detailTask.dir)">{{ t('dlCopyPath') }}</button>
     <button class="qd-btn qd-btn-sm" @click="copyField(detailTask.gid)">{{ t('dlCopyGid') }}</button>
     <button class="qd-btn qd-btn-sm" @click="closeDetail">{{ t('close') }}</button>
@@ -2200,7 +2200,7 @@ onUnmounted(() => {
                   <div class="dl-add-input-row">
                     <input v-model="settingsForm.btTracker" class="qd-input" />
                     <button class="qd-btn qd-btn-sm dl-row-btn" :disabled="fetchingTrackers" :title="t('dlFetchTrackersTitle')" @click="doFetchTrackers">
-                      <Radio :size="14" />{{ fetchingTrackers ? t('dlFetchingTrackers') : t('dlFetchTrackers') }}
+                      <Radio :size="12" />{{ fetchingTrackers ? t('dlFetchingTrackers') : t('dlFetchTrackers') }}
                     </button>
                   </div>
                 </label>
@@ -2250,7 +2250,7 @@ onUnmounted(() => {
                 <div class="dl-settings-grid">
                   <label class="dl-field"><span>{{ t('dlConnHost') }}</span><input v-model="settingsForm.remoteHost" class="qd-input" placeholder="192.168.1.10" /></label>
                   <label class="dl-field"><span>{{ t('dlConnPort') }}</span><input v-model.number="settingsForm.remotePort" type="number" min="1" max="65535" class="qd-input" /></label>
-                  <label class="dl-field"><span>{{ t('dlConnSecret') }}</span><span class="dl-secret-row"><input v-model="settingsForm.remoteSecret" type="password" class="qd-input" :placeholder="settingsForm.remoteSecretSet ? t('dlConnSecretSet') : ''" /><button v-if="settingsForm.remoteSecretSet" type="button" class="qd-btn qd-btn-sm dl-secret-clear" :title="t('clear')" @click="clearRemoteSecret"><X :size="14" /></button></span></label>
+                  <label class="dl-field"><span>{{ t('dlConnSecret') }}</span><span class="dl-secret-row"><input v-model="settingsForm.remoteSecret" type="password" class="qd-input" :placeholder="settingsForm.remoteSecretSet ? t('dlConnSecretSet') : ''" /><button v-if="settingsForm.remoteSecretSet" type="button" class="qd-btn qd-btn-sm dl-secret-clear" :title="t('clear')" @click="clearRemoteSecret"><X :size="12" /></button></span></label>
                   <label class="dl-field"><span>{{ t('dlConnPath') }}</span><input v-model="settingsForm.remotePath" class="qd-input" placeholder="/jsonrpc" /></label>
                 </div>
                 <div class="dl-switch-grid">
@@ -2288,8 +2288,8 @@ onUnmounted(() => {
   <div class="dl-modal-body">
   </div>
   <template #footer>
-    <button class="qd-btn qd-btn-sm" @click="resetOptions"><RotateCcw :size="14" />{{ t('dlResetDefaults') }}</button>
-    <button v-if="settingsTab === 'engine'" class="qd-btn qd-btn-sm" @click="loadEngine"><RefreshCw :size="14" />{{ t('dlRefresh') }}</button>
+    <button class="qd-btn qd-btn-sm" @click="resetOptions"><RotateCcw :size="12" />{{ t('dlResetDefaults') }}</button>
+    <button v-if="settingsTab === 'engine'" class="qd-btn qd-btn-sm" @click="loadEngine"><RefreshCw :size="12" />{{ t('dlRefresh') }}</button>
     <span class="dl-grow"></span>
     <button class="qd-btn qd-btn-sm" @click="showSettings = false">{{ t('cancel') }}</button>
     <button class="qd-btn qd-btn-primary qd-btn-sm" @click="submitSettings">{{ t('dlSave') }}</button>
@@ -2387,6 +2387,9 @@ onUnmounted(() => {
 .dl-adv-headers { min-height: 64px; height: auto; padding-top: var(--space-2); resize: vertical; font-family: var(--font-mono); font-size: var(--text-xs); }
 .dl-add-tools { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2); }
 .dl-row-btn { flex: none; white-space: nowrap; }
+/* 这些组里 sm 文字按钮是 24px，图标钮跟着降到 24px（图标 12px），避免同排高低两档 */
+.dl-toolbar .qd-icon-btn, .dl-bulk .qd-icon-btn,
+.dl-item-meta .qd-icon-btn, .dl-add-input-row .qd-icon-btn { width: 24px; height: 24px; }
 .dl-add-file-row { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 .dl-picked { flex: 1 1 200px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-caption); color: var(--color-text-caption); }
 .dl-check-field { display: flex; align-items: center; gap: var(--space-2); align-self: end; font-size: var(--text-sm); color: var(--color-text-secondary); }

@@ -757,7 +757,7 @@ defineExpose({ ensureTab, openArtifact })
 .ai-office-sheet-name { color: var(--color-text-secondary); font-size: var(--text-sm); margin: var(--space-3) 0 var(--space-1); }
 .ai-office-sheet { overflow-x: auto; background: #fff; color: #1f2328; }
 .ai-file-act {
-  display: inline-flex; align-items: center; gap: 5px; padding: var(--space-2) 10px;
+  display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-2) 10px;
   border: 1px solid var(--color-border); border-radius: var(--radius-sm);
   background: transparent; color: var(--color-text-primary); font-size: var(--text-xs); cursor: pointer; font-family: inherit;
 }

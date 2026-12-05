@@ -519,13 +519,14 @@ onBeforeUnmount(() => {
   position: relative;
 }
 
-/* 左下角的 +：与聊天输入区同款，只承载「技能和连接器」面板。 */
+/* 左下角的 +：与聊天输入区同款（32×32 正圆，和右侧三枚图标钮、发送键同一档），
+   只承载「技能和连接器」面板。 */
 .ai-hero-plus {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
   border: none;
   border-radius: 50%;
@@ -558,8 +559,9 @@ onBeforeUnmount(() => {
   gap: var(--space-3);
   flex-wrap: nowrap;
   margin-top: var(--space-4);
-  /* 与右侧按钮同高，避免「左组矮一截、右组高一截」的错位感。 */
-  min-height: 26px;
+  /* 与右侧按钮同高（32px，和图标钮/发送键同档），避免「左组矮一截、
+     右组高一截」的错位感。 */
+  min-height: 32px;
 }
 
 /* 左组不加 overflow: hidden——AiWorktreeToggle 的分支菜单是向上弹的绝对定位元素，

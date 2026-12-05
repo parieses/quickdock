@@ -194,7 +194,7 @@ onMounted(load)
             <span class="sfe-path" :title="entry.path">{{ entry.path }}</span>
           </div>
           <button class="sfe-icon-btn qd-icon-btn" :title="t('close')" @click="requestClose">
-            <X :size="15" />
+            <X :size="14" />
           </button>
         </header>
 

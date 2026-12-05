@@ -369,7 +369,7 @@ func probeTCP(m *db.Monitor) (up bool, code int, latencyMs int, errMsg string) {
 	conn, err := net.DialTimeout("tcp", target, time.Duration(timeout)*time.Second)
 	latency := int(time.Since(start).Milliseconds())
 	if err != nil {
-		return false, 0, latency, "连接失败：" + err.Error()
+		return false, 0, latency, "连接失败：" + friendlyMonitorNetError(err)
 	}
 	_ = conn.Close()
 	return true, 0, latency, ""
@@ -717,7 +717,7 @@ func probeHTTP(m *db.Monitor) (up bool, code int, latencyMs int, errMsg string) 
 	resp, err := doMonitorRequest(client, req)
 	latency := int(time.Since(start).Milliseconds())
 	if err != nil {
-		return false, 0, latency, "请求失败：" + err.Error()
+		return false, 0, latency, "请求失败：" + friendlyMonitorNetError(err)
 	}
 	defer resp.Body.Close()
 	// 读取响应体（带 2MB 上限，用于内容匹配；其余丢弃）
@@ -765,6 +765,44 @@ func isStaleConnError(err error) bool {
 		strings.Contains(s, "connection reset") ||
 		strings.Contains(s, "broken pipe") ||
 		strings.Contains(s, "eof")
+}
+
+// friendlyMonitorNetError 把 Go 网络层的原始报错翻译成用户能看懂的白话。
+// last_error 会直接展示在监控列表、日志和告警通知里，"wsarecv: An existing
+// connection was forcibly closed by the remote host" 这种原文对普通用户
+// 等于乱码。只按错误文本的关键词匹配（错误措辞各平台不同，不引 syscall）；
+// 没命中就原样返回——宁可显示原文，也不能把未知故障翻译错。
+func friendlyMonitorNetError(err error) string {
+	raw := err.Error()
+	s := strings.ToLower(raw)
+	switch {
+	case strings.Contains(s, "forcibly closed by the remote host"),
+		strings.Contains(s, "connection reset by peer"),
+		strings.Contains(s, "broken pipe"):
+		// TCP RST / 管道断裂：对方（服务器或中间防火墙）主动掐断了连接
+		return "服务器断开了连接（对方主动重置，通常是服务重启、崩溃或防火墙拦截）"
+	case strings.Contains(s, "no such host"):
+		return "域名无法解析（找不到这台服务器，检查网址拼写或 DNS）"
+	case strings.Contains(s, "connection refused"):
+		return "服务器拒绝连接（端口没开放，或服务没启动）"
+	case strings.Contains(s, "i/o timeout"),
+		strings.Contains(s, "context deadline exceeded"),
+		strings.Contains(s, "client.timeout"):
+		return "请求超时（服务器在限时内没有响应）"
+	case strings.Contains(s, "certificate") && strings.Contains(s, "expired"):
+		return "HTTPS 证书已过期"
+	case strings.Contains(s, "certificate is valid for"):
+		return "HTTPS 证书域名不匹配"
+	case strings.Contains(s, "tls"), strings.Contains(s, "x509"), strings.Contains(s, "certificate"):
+		return "HTTPS 证书或握手失败"
+	case strings.Contains(s, "no route to host"),
+		strings.Contains(s, "network is unreachable"),
+		strings.Contains(s, "network unreachable"):
+		return "网络不可达（到服务器的路由不通，检查本机网络）"
+	case strings.Contains(s, "eof"):
+		return "服务器未返回响应就关闭了连接"
+	}
+	return raw
 }
 
 // parseHeaderLines 把 "Name: Value" 多行文本解析成 header 表。

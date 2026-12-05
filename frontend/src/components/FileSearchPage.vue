@@ -486,7 +486,7 @@ function onKeydown(e: KeyboardEvent) {
             :aria-expanded="showAdvanced"
             @click="showAdvanced = !showAdvanced"
           >
-            <SlidersHorizontal :size="13" />
+            <SlidersHorizontal :size="12" />
             {{ t('fsAdvanced') }}
             <span v-if="filtersDirty" class="fs-adv-dot" :title="t('fsFiltersCustom')" />
           </button>
@@ -621,10 +621,10 @@ function onKeydown(e: KeyboardEvent) {
                 <span class="fs-size">{{ formatBytes(r.size || 0, '—') }}</span>
                 <span class="fs-time">{{ fmtTime(r.modified) }}</span>
                 <span class="fs-row-actions">
-                  <button class="qd-icon-btn" :title="t('actCopyPath')" @click="r.path && copyText(r.path)"><Copy :size="12" /></button>
-                  <button class="qd-icon-btn" :title="t('actReveal')" @click="rowAction($event, r, 'reveal')"><FolderOpen :size="12" /></button>
-                  <button class="qd-icon-btn" :title="t('fileSearchOpenDefault')" @click="rowAction($event, r, 'open')"><ExternalLink :size="12" /></button>
-                  <button class="qd-icon-btn" :title="t('saveAsKB')" @click="addRowToKB($event, r)"><BookMarked :size="12" /></button>
+                  <button class="qd-icon-btn" :title="t('actCopyPath')" @click="r.path && copyText(r.path)"><Copy :size="14" /></button>
+                  <button class="qd-icon-btn" :title="t('actReveal')" @click="rowAction($event, r, 'reveal')"><FolderOpen :size="14" /></button>
+                  <button class="qd-icon-btn" :title="t('fileSearchOpenDefault')" @click="rowAction($event, r, 'open')"><ExternalLink :size="14" /></button>
+                  <button class="qd-icon-btn" :title="t('saveAsKB')" @click="addRowToKB($event, r)"><BookMarked :size="14" /></button>
                 </span>
               </div>
             </template>

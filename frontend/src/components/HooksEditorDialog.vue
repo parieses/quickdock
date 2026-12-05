@@ -98,7 +98,7 @@ async function save() {
         <input v-model="lists[k][i]" class="qd-input hooks-input" :placeholder="t('hooksEditorCmdPh')" />
         <button class="qd-icon-btn" :title="t('delete')" @click="removeCmd(k, i)"><Trash2 :size="14" /></button>
       </div>
-      <button class="qd-btn qd-btn-sm hooks-add" @click="addCmd(k)"><Plus :size="13" />{{ t('add') }}</button>
+      <button class="qd-btn qd-btn-sm hooks-add" @click="addCmd(k)"><Plus :size="12" />{{ t('add') }}</button>
     </div>
 
     <p v-if="err" class="hooks-err">{{ err }}</p>

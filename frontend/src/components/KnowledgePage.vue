@@ -42,6 +42,7 @@ import { unwrap } from '../utils/api'
 import { askOverStream } from '../utils/aiAskStream'
 import { formatBytes } from '../utils/bytes'
 import { getErrorMessage } from '../utils/error'
+import { friendlyAiError } from '../utils/aiError'
 import { logErr } from '../utils/logger'
 import { SelectLocalFiles, SelectLocalDirectory } from '../../bindings/quickdock/services/appservice'
 import {
@@ -902,8 +903,9 @@ async function sendQuestion() {
     if (seq !== askSeq) return
     reply.pending = false
     // 错误原文不塞进回答气泡：标 failed 走独立的错误样式 + 重试，避免被当成正常回答。
+    // 网关原文只进日志，toast 给可操作的提示（这类连接拒绝最常见）。
     reply.failed = true
-    reportError(e, 'kb')
+    reportError(e, 'kb', { message: friendlyAiError(getErrorMessage(e), t) })
   } finally {
     if (seq === askSeq) asking.value = false
     scrollAskToBottom()
@@ -1070,12 +1072,12 @@ onScopeDispose(() => {
            停止索引用 danger 色单独出现（它是「中断」而非普通动作），不进菜单。 -->
       <div class="qd-page-actions">
         <button v-if="status?.running" class="qd-btn qd-btn-danger" :disabled="indexStopping" @click="stopIndex">
-          <Square :size="12" />
+          <Square :size="13" />
           {{ t('kbStop') }}
         </button>
         <div class="qd-action-group">
           <button class="qd-btn qd-btn-ghost" :disabled="status?.running" @click="addFolder">
-            <FolderPlus :size="14" />
+            <FolderPlus :size="13" />
             {{ t('kbAddFolder') }}
           </button>
           <QdMoreMenu :title="t('moreActions')">
@@ -1092,7 +1094,7 @@ onScopeDispose(() => {
         </div>
         <span class="qd-action-sep"></span>
         <button class="qd-btn qd-btn-primary" :disabled="status?.running" @click="addFiles">
-          <Plus :size="14" />
+          <Plus :size="13" />
           {{ t('kbAddFiles') }}
         </button>
       </div>
@@ -1251,7 +1253,7 @@ onScopeDispose(() => {
               :disabled="!selectedSource"
               @click="togglePreview"
             >
-              <PanelRight :size="15" />
+              <PanelRight :size="14" />
             </button>
           </div>
         </div>
@@ -2835,6 +2837,8 @@ onScopeDispose(() => {
   align-items: center;
   gap: var(--space-2);
   flex-shrink: 0;
+  /* 纯图标的「新建库」没有文字行盒，不锁高度会比文字 chip 矮 2px */
+  min-height: 20px;
   max-width: 170px;
   padding: var(--space-1) var(--space-4);
   border: 1px solid var(--color-border);

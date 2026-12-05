@@ -270,7 +270,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: var(--space-2);
   height: 28px;
   padding: 0 11px;
   border: 1px solid var(--color-border);
@@ -714,20 +714,32 @@
 .ai-go-settings:hover { background: var(--color-accent-hover); }
 .ai-go-settings:active { transform: translateY(0.5px); }
 
+/* 加图 / 图片链接 / 增强提示词三枚图标钮：**正方形** 32×32。
+   以前是 40×32 的横条——同一排里唯一的长方形，和右边 32px 正圆的发送键
+   站一起，高度齐但宽度不齐，看着像「没对齐」。高度取 32 是为了和发送键
+   同一基线，宽度跟着取 32 才成正方形。
+   padding 必须归零：AiHero 那三枚还带 .qd-btn（padding: 0 11px），
+   32 宽里再吃掉 22px 内边距，17px 的 svg 会被 flex 挤窄成不规则形状。 */
 .ai-tool-btn {
   display: flex; align-items: center; justify-content: center;
-  width: 40px; height: 32px; border: 1px solid var(--color-border);
+  width: 32px; height: 32px; flex: none;
+  padding: 0; border: 1px solid var(--color-border);
   background: var(--color-bg-tertiary); color: var(--color-text-secondary);
   border-radius: var(--radius-md); cursor: pointer; font-family: inherit;
   transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
+/* svg 不参与 flex 收缩，图标恒为 17px 见方 */
+.ai-tool-btn > svg { flex: none; }
 
 .ai-tool-btn:hover { color: var(--color-accent-ink); border-color: var(--color-accent); }
 
 /* 运行中不让加图：图片要过一次闸门 + 落盘，插不进已经开始跑的那一轮。
-   灰掉而不是藏起来——藏起来会让人以为功能坏了。 */
-.ai-tool-btn:disabled { color: var(--color-text-disabled); cursor: default; }
-.ai-tool-btn:disabled:hover { color: var(--color-text-muted); border-color: var(--color-border); }
+   灰掉而不是藏起来——藏起来会让人以为功能坏了。
+   background / border 显式写回来：AiHero 那三枚还带 .qd-btn，它的
+   :disabled 会把底色清成 none，导致落地页（空输入时 ✨ 恒禁用）这几枚
+   看着是「半个空框」，和聊天区禁用态不是一个样。 */
+.ai-tool-btn:disabled { color: var(--color-text-disabled); background: var(--color-bg-tertiary); border-color: var(--color-border); cursor: default; }
+.ai-tool-btn:disabled:hover { color: var(--color-text-muted); border-color: var(--color-border); background: var(--color-bg-tertiary); }
 
 /* 增强提示词按钮的转圈态：跑一次增强是一发真实模型调用（几秒），
    用 spinner 占住图标位，避免按钮内容跳动。

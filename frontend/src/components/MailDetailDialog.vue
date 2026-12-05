@@ -267,7 +267,7 @@ onUnmounted(() => { if (copyTimer) clearTimeout(copyTimer) })
 
 .md-footer { flex: 0 0 auto; display: flex; justify-content: flex-end; gap: var(--space-4); margin-top: 10px; }
 .md-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
   height: 28px; padding: 0 var(--space-5); border: 1px solid var(--color-border);
   border-radius: var(--radius-sm); background: transparent;
   color: var(--color-text-secondary); font-family: inherit; font-size: var(--text-sm); cursor: pointer;

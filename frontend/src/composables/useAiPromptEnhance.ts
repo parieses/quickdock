@@ -2,6 +2,8 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AIAsk } from '../../bindings/quickdock/services/ai/aiservice'
 import { unwrap } from '../utils/api'
+import { getErrorMessage } from '../utils/error'
+import { friendlyAiError } from '../utils/aiError'
 import { reportError } from '../utils/reportError'
 
 /**
@@ -39,9 +41,12 @@ export function useAiPromptEnhance(opts: {
       // 空结果不动原输入：用户点了个寂寞总比被清空了强。
       if (out) opts.apply(out)
     } catch (e) {
-      // fallback 只在后端没给错误文本时生效；aiEnhanceFailed 双语已备好，
-      // 让失败至少有一条看得懂的本地化提示，而不是裸的网关错误。
-      reportError(e, 'AiPromptEnhance.enhancePrompt', { fallback: t('aiEnhanceFailed') })
+      // 网关原文只进日志；toast 展示可操作的本地化提示。
+      // message 为空时 reportError 会落到 aiEnhanceFailed 兜底。
+      reportError(e, 'AiPromptEnhance.enhancePrompt', {
+        fallback: t('aiEnhanceFailed'),
+        message: friendlyAiError(getErrorMessage(e), t),
+      })
     } finally {
       enhancing.value = false
     }

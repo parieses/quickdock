@@ -112,7 +112,7 @@ function openAISettings() {
       <!-- 底部操作 -->
       <div class="ob-footer">
         <button class="ob-link-btn qd-btn" @click="openSettings">
-          <Globe2 :size="14" />
+          <Globe2 :size="13" />
           {{ t('importFromSnapshot') }}
         </button>
       </div>

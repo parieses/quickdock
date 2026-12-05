@@ -184,10 +184,10 @@ function openCreate() {
       <span class="qd-panel-title">{{ t('scenes') }}</span>
       <div class="qd-panel-actions">
         <button class="qd-icon-btn" @click="openCreate" :title="t('addScene')">
-          <Plus :size="16" />
+          <Plus :size="14" />
         </button>
         <button class="qd-icon-btn" @click="openImport" :title="t('sceneImport')">
-          <FileUp :size="16" />
+          <FileUp :size="14" />
         </button>
       </div>
     </div>

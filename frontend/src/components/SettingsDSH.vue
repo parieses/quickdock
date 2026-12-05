@@ -713,7 +713,7 @@ watch(() => props.visible, async (v) => {
           {{ checkingUpdate ? t('dshCheckingUpdate') : t('dshCheckUpdate') }}
         </button>
         <button v-if="status?.dshUpdateAvailable" class="btn btn-primary" :disabled="updating || settingUp" @click="updateDSH">
-          <Download :size="14" />
+          <Download :size="13" />
           {{ updating ? t('dshUpdating') : t('dshUpdateNow') }}
         </button>
       </div>
@@ -736,11 +736,11 @@ watch(() => props.visible, async (v) => {
     <!-- 一键安装 / 打开 -->
     <div class="action-row qd-mt-4" >
       <button class="btn btn-primary" :disabled="settingUp || dshReady" @click="setup">
-        <Download :size="14" />
+        <Download :size="13" />
         {{ settingUp ? (stageText || t('dshSettingUp')) : (dshReady ? t('dshInstalled') : t('dshInstall')) }}
       </button>
       <button class="btn btn-secondary" :disabled="!dshReady" @click="openDSH">
-        <ExternalLink :size="14" />
+        <ExternalLink :size="13" />
         {{ t('dshOpen') }}
       </button>
     </div>
@@ -755,7 +755,7 @@ watch(() => props.visible, async (v) => {
         @keyup.enter="installPlugin"
       />
       <button class="btn btn-secondary" :disabled="!dshReady || installingPlugin" @click="installPlugin" :title="pluginBtnTitle">
-        <Plug :size="14" />
+        <Plug :size="13" />
         {{ installingPlugin ? t('dshPluginInstalling') : t('dshInstallPlugin') }}
       </button>
     </div>
@@ -797,7 +797,7 @@ watch(() => props.visible, async (v) => {
           {{ checkingPluginUpdates ? t('dshCheckingPluginUpdates') : t('dshCheckPluginUpdates') }}
         </button>
         <button class="btn btn-primary" :disabled="!dshReady || updatingPlugins" @click="updateAllPlugins">
-          <Download :size="14" />
+          <Download :size="13" />
           {{ updatingPlugins ? t('dshUpdatingPlugins') : t('dshUpdateAllPlugins') }}
         </button>
         <button class="btn btn-secondary" :disabled="!dshReady || updatingPlugins || !pluginBackup" @click="rollbackPlugins" :title="pluginBackup || ''">

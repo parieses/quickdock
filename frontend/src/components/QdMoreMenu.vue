@@ -62,7 +62,7 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
       aria-haspopup="menu"
       @click.stop="open = !open"
     >
-      <MoreHorizontal :size="15" />
+      <MoreHorizontal :size="14" />
     </button>
     <div
       v-if="open"

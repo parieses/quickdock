@@ -1192,17 +1192,17 @@ defineExpose({
           :title="t('sshTermSearchPrev')"
           @click="runSearch('prev')"
         >
-          <ChevronUp :size="12" />
+          <ChevronUp :size="14" />
         </button>
         <button
           class="term-search-btn qd-icon-btn"
           :title="t('sshTermSearchNext')"
           @click="runSearch('next')"
         >
-          <ChevronDown :size="12" />
+          <ChevronDown :size="14" />
         </button>
         <button class="term-search-btn qd-icon-btn" :title="t('cancel')" @click="closeSearch">
-          <X :size="12" />
+          <X :size="14" />
         </button>
       </div>
       <!-- 关键词词库：点 chip 即填入上面的搜索框并搜索，命中数沿用第一行计数。 -->

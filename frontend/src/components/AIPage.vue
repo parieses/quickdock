@@ -32,6 +32,7 @@ import { SetAIPageVisible, RunScheduledTaskNow, ListScheduledTasks } from '../..
 import type { ScheduledTask } from '../../bindings/quickdock/internal/db/models'
 import { copyToClipboard } from '../utils/clipboard'
 import { getErrorMessage } from '../utils/error'
+import { friendlyAiError } from '../utils/aiError'
 import { fmtCost, fmtTokens, tokenSegments } from '../utils/format'
 import { downloadText, safeFileName } from '../utils/download'
 import { useAiMarkdownBlocks } from '../composables/useAiMarkdownBlocks'
@@ -272,8 +273,9 @@ function setConvError(convId: string, msg: string) {
 }
 const errorMsg = computed(() => {
   const r = activeRun.value
-  if (r?.error) return r.error
-  return convErrors.value[activeId.value] || pageError.value || ''
+  const raw = r?.error || convErrors.value[activeId.value] || pageError.value || ''
+  // 网关原文（dial tcp / HTTP 401…）只进日志，界面上给能指导下一步的提示。
+  return friendlyAiError(raw, t)
 })
 /** 落地页错误横条的「重试」：重跑失败的那次加载，成功则横条自然消失。 */
 function retryPageLoad() {
@@ -4493,7 +4495,7 @@ onUnmounted(() => {
       <!-- 落地页错误横条：pageError 此前只传给「已进入会话」才渲染的 AiMessageList，
            落地页拉档案/会话失败时没有任何可见提示。这里补顶部横条 + 重试。 -->
       <div v-if="isNewTask && pageError" class="ai-landing-error" role="alert">
-        <span class="ai-landing-error-text">{{ pageError }}</span>
+        <span class="ai-landing-error-text">{{ friendlyAiError(pageError, t) }}</span>
         <button class="ai-landing-error-retry" @click="retryPageLoad">{{ t('aiRetry') }}</button>
       </div>
 
@@ -4729,7 +4731,7 @@ onUnmounted(() => {
                 <Copy :size="12" /> {{ t('copyCode') }}
               </button>
               <button class="qd-icon-btn" :title="t('close')" @click="closeHtmlPreview">
-                <X :size="14" />
+                <X :size="12" />
               </button>
             </div>
             <iframe
@@ -5190,6 +5192,8 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
+/* 关闭钮与旁边的 sm 文字按钮同高 24px、图标同档 12px */
+.ai-html-preview-bar .qd-icon-btn { width: 24px; height: 24px; }
 .ai-html-preview-bar {
   display: flex; align-items: center; gap: var(--space-4);
   padding: var(--space-3) var(--space-4) var(--space-3) 14px;

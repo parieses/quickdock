@@ -271,11 +271,11 @@ function onKeydown(e: KeyboardEvent) {
                 :title="showSecret ? t('credPromptHide') : t('credPromptShow')"
                 @click="showSecret = !showSecret"
               >
-                <EyeOff v-if="showSecret" :size="15" />
-                <Eye v-else :size="15" />
+                <EyeOff v-if="showSecret" :size="14" />
+                <Eye v-else :size="14" />
               </button>
               <button class="qd-icon-btn" type="button" :title="t('credPromptGenerate')" @click="genPassword">
-                <Wand2 :size="15" />
+                <Wand2 :size="14" />
               </button>
             </div>
           </label>

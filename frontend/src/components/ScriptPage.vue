@@ -1386,26 +1386,26 @@ onBeforeUnmount(() => {
           </button>
           <span class="scr-sep" aria-hidden="true"></span>
           <button class="scr-btn" :title="t('scr_trigger')" @click="openTrigger">
-            <Webhook :size="15" />
+            <Webhook :size="13" />
           </button>
           <!-- 文件变化监听：全局循环开关 + 多少个脚本在监听，右下角绿点表示运行中 -->
           <button class="scr-btn" :class="{ on: watchStatus.enabled }" :aria-pressed="watchStatus.enabled"
             :title="t('scr_watchToggle', { n: watchStatus.watchers })" @click="toggleWatch">
-            <Eye v-if="watchStatus.enabled" :size="15" />
-            <EyeOff v-else :size="15" />
+            <Eye v-if="watchStatus.enabled" :size="13" />
+            <EyeOff v-else :size="13" />
           </button>
           <!-- 导入 = 从磁盘拿进来。改用「进入方框的箭头」，不再是容易读成导出的向上箭头 -->
           <button class="scr-btn" :title="t('scr_import')" @click="importScript">
-            <Import :size="15" />
+            <Import :size="13" />
           </button>
         </template>
         <button class="scr-btn" :title="t('scr_refresh')" @click="loadScripts()">
-          <RefreshCw :size="15" :class="{ spin: loading }" />
+          <RefreshCw :size="13" :class="{ spin: loading }" />
         </button>
         <template v-if="scripts.length">
           <span class="scr-sep" aria-hidden="true"></span>
           <button class="scr-btn primary" @click="openCreate">
-            <Plus :size="15" /> {{ t('scr_new') }}
+            <Plus :size="13" /> {{ t('scr_new') }}
           </button>
         </template>
       </div>
@@ -1421,8 +1421,8 @@ onBeforeUnmount(() => {
         <p>{{ t('scr_listLoadFailed') }}</p>
         <p v-if="listErr" class="scr-list-fail-msg">{{ listErr }}</p>
         <button class="scr-btn primary sm" :disabled="loading" @click="loadScripts()">
-          <LoaderCircle v-if="loading" :size="13" class="spin" />
-          <RefreshCw v-else :size="13" />
+          <LoaderCircle v-if="loading" :size="12" class="spin" />
+          <RefreshCw v-else :size="12" />
           {{ t('scr_retry') }}
         </button>
       </div>
@@ -1544,7 +1544,7 @@ onBeforeUnmount(() => {
                 :title="t('scr_runArgsHint')"
               />
               <button v-if="!running" class="scr-btn primary" @click="runScript">
-                <Play :size="14" /> {{ t('scr_run') }}
+                <Play :size="13" /> {{ t('scr_run') }}
               </button>
               <button v-else class="scr-btn danger" @click="stopRun">
                 <Square :size="13" /> {{ t('scr_stop') }}
@@ -1553,22 +1553,22 @@ onBeforeUnmount(() => {
                 v-if="activeFile" class="scr-btn" :class="{ primary: fileDirty }"
                 :disabled="!fileDirty" :title="t('scr_saveHint')" @click="saveFile"
               >
-                <Save :size="14" /> {{ t('scr_save') }}<span v-if="fileDirty" class="scr-dirty-dot" />
+                <Save :size="13" /> {{ t('scr_save') }}<span v-if="fileDirty" class="scr-dirty-dot" />
               </button>
               <button v-if="deps.fileName" class="scr-btn" :title="t('scr_installDeps')" @click="installDeps">
-                <PackagePlus :size="14" />
+                <PackagePlus :size="13" />
               </button>
               <button class="scr-btn" :title="t('scr_openDir')" @click="OpenScriptDir(current.id)">
-                <FolderOpen :size="14" />
+                <FolderOpen :size="13" />
               </button>
               <button class="scr-btn" :title="t('scr_duplicate')" @click="duplicateScript">
-                <Copy :size="14" />
+                <Copy :size="13" />
               </button>
               <button class="scr-btn" :title="t('scr_export')" @click="exportCurrent">
-                <Download :size="14" />
+                <Download :size="13" />
               </button>
               <button class="scr-btn danger" :title="t('scr_delete')" @click="removeScript">
-                <Trash2 :size="14" />
+                <Trash2 :size="13" />
               </button>
             </div>
           </div>
@@ -1635,7 +1635,7 @@ onBeforeUnmount(() => {
                 <FileCode2 :size="18" />
                 <p>{{ t('scr_noFiles') }}</p>
                 <button class="scr-btn primary sm" @click="createEntryFile">
-                  <FilePlus2 :size="13" /> {{ t('scr_createEntry') }}
+                  <FilePlus2 :size="12" /> {{ t('scr_createEntry') }}
                 </button>
               </div>
               <ConfigEditor
@@ -1820,7 +1820,7 @@ onBeforeUnmount(() => {
             </div>
             <p class="scr-danger-hint"><AlertTriangle :size="13" /> {{ t('scr_securityHint') }}</p>
             <div class="scr-form-actions">
-              <button class="scr-btn primary" @click="saveSettings"><Save :size="14" /> {{ t('scr_save') }}</button>
+              <button class="scr-btn primary" @click="saveSettings"><Save :size="13" /> {{ t('scr_save') }}</button>
             </div>
             </template>
           </div>
@@ -2018,7 +2018,7 @@ onBeforeUnmount(() => {
    原来宽度是靠内部 input 的 width 撑开的，改组件后 input 是 flex:1，
    所以宽度必须落在盒子上，否则会在 flex 行里塌成 0。 */
 .scr-search { width: 150px; }
-.scr-btn { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: var(--text-sm); font-family: inherit; cursor: pointer; }
+.scr-btn { display: inline-flex; align-items: center; gap: var(--space-2); height: 28px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: var(--text-sm); font-family: inherit; cursor: pointer; }
 .scr-btn:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .scr-btn.primary { background: var(--color-accent-bg); border-color: var(--color-accent-border); color: var(--color-accent-ink); }
 .scr-btn.on { color: var(--color-accent-ink); border-color: var(--color-accent-border); }
@@ -2030,7 +2030,7 @@ onBeforeUnmount(() => {
 /* 筛选胶囊：语言下拉与「只看失败」共用一套外观，替代原来的裸 select + 复选框。
    高度跟页头搜索框（QdSearchBox 28px）齐平 —— 注释里写「齐平」但原值是 30px，是历史漂移。 */
 .scr-pill {
-  position: relative; display: inline-flex; align-items: center; gap: 5px;
+  position: relative; display: inline-flex; align-items: center; gap: var(--space-2);
   height: 28px; padding: 0 var(--space-4);
   border: 1px solid var(--color-border); border-radius: var(--radius-full);
   background: var(--color-bg-tertiary); color: var(--color-text-secondary);
@@ -2116,7 +2116,7 @@ onBeforeUnmount(() => {
 .scr-status { font-size: var(--text-xs); }
 
 .scr-tabs { display: flex; align-items: center; gap: var(--space-1); padding: var(--space-2) var(--space-5) 0; border-bottom: 1px solid var(--color-border); }
-.scr-tabs > button:not(.scr-btn) { padding: var(--space-2) var(--space-3); background: transparent; border: none; border-bottom: 2px solid transparent; color: var(--color-text-muted); font-size: var(--text-sm); font-family: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
+.scr-tabs > button:not(.scr-btn) { padding: var(--space-2) var(--space-3); background: transparent; border: none; border-bottom: 2px solid transparent; color: var(--color-text-muted); font-size: var(--text-sm); font-family: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: var(--space-2); }
 .scr-tabs > button:not(.scr-btn):hover { color: var(--color-text-primary); }
 .scr-tabs > button.active { color: var(--color-accent-ink); border-bottom-color: var(--color-accent); }
 .scr-badge { font-size: var(--text-2xs); background: var(--color-bg-tertiary); border-radius: var(--radius-md); padding: 0 5px; }
@@ -2127,7 +2127,7 @@ onBeforeUnmount(() => {
 .scr-files-head { display: flex; align-items: center; justify-content: space-between; font-size: var(--text-caption); color: var(--color-text-caption); padding: 0 var(--space-2) var(--space-2); }
 .scr-files-head button { background: transparent; border: none; color: var(--color-text-muted); cursor: pointer; }
 .scr-files-head button:hover { color: var(--color-accent-ink); }
-.scr-file { display: flex; align-items: center; gap: 5px; width: 100%; padding: 4px var(--space-2); background: transparent; border: none; border-radius: var(--radius-sm); color: var(--color-text-secondary); font-size: var(--text-xs); font-family: var(--font-mono); cursor: pointer; text-align: left; }
+.scr-file { display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: 4px var(--space-2); background: transparent; border: none; border-radius: var(--radius-sm); color: var(--color-text-secondary); font-size: var(--text-xs); font-family: var(--font-mono); cursor: pointer; text-align: left; }
 .scr-file:hover { background: var(--color-bg-hover); }
 .scr-file.active { background: var(--color-accent-bg); color: var(--color-accent-ink); }
 .scr-file-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

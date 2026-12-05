@@ -979,13 +979,13 @@ onUnmounted(() => {
   <div v-if="inlinePluginId" class="palette-root palette-plugin-mode" @click.self="closeInlinePlugin">
     <div class="palette-plugin-header">
       <button class="plugin-back-btn qd-btn" @click="closeInlinePlugin">
-        <ChevronLeft :size="16" />
+        <ChevronLeft :size="13" />
         <span>{{ t('back') }}</span>
       </button>
       <span class="plugin-title">{{ inlinePluginName }}</span>
       <div class="plugin-header-actions">
         <button class="plugin-detach-btn qd-btn" @click="detachPlugin" :title="t('pluginDetach')">
-          <ExternalLink :size="14" />
+          <ExternalLink :size="13" />
         </button>
       </div>
     </div>

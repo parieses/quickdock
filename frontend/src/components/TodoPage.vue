@@ -1589,9 +1589,9 @@ onUnmounted(() => {
       <div class="qd-page-fill">
         <QdSearchBox v-model="searchQuery" class="todo-search" :icon-size="14" :placeholder="t('todoSearchPh')" />
         <div class="cal-nav">
-          <button class="qd-icon-btn" @click="prevMonth" :title="t('prevMonth')"><ChevronLeft :size="16" /></button>
+          <button class="qd-icon-btn" @click="prevMonth" :title="t('prevMonth')"><ChevronLeft :size="14" /></button>
           <span class="cal-month">{{ monthLabel }}</span>
-          <button class="qd-icon-btn" @click="nextMonth" :title="t('nextMonth')"><ChevronRight :size="16" /></button>
+          <button class="qd-icon-btn" @click="nextMonth" :title="t('nextMonth')"><ChevronRight :size="14" /></button>
           <button v-if="!atToday" class="qd-btn qd-btn-ghost" @click="goToday">{{ t('todoToday') }}</button>
         </div>
       </div>
@@ -1599,7 +1599,7 @@ onUnmounted(() => {
         <!-- 多选：只在列表视图出现（看板/象限的信息密度不适合塞勾选框） -->
         <button v-if="viewMode === 'list'" class="qd-icon-btn" :class="{ active: selecting }"
           :title="t('todoBatchSelect')" :aria-pressed="selecting" @click="toggleSelectMode">
-          <ListChecks :size="15" />
+          <ListChecks :size="14" />
         </button>
         <!-- 专注时长：一排光秃秃的数字（25/45/60）猜不出含义，收成一个带秒表图标的下拉 -->
         <div class="focus-dur-wrap">
@@ -1631,13 +1631,13 @@ onUnmounted(() => {
         <div class="focus-hist-wrap">
           <button class="qd-icon-btn focus-hist-btn" :class="{ active: showFocusHist }"
             :title="t('todoFocusHistory')" @click.stop="toggleFocusHist">
-            <History :size="15" />
+            <History :size="14" />
             <span v-if="todayFocusStats.count" class="focus-hist-badge">{{ todayFocusStats.count }}</span>
           </button>
           <!-- 统计入口：与历史浮层互斥，v-if 挂载时 FocusStatsPanel 自行拉数 -->
           <button class="qd-icon-btn focus-stats-btn" :class="{ active: showFocusStats }"
             :title="t('focusStatsTitle')" @click.stop="toggleFocusStats">
-            <BarChart3 :size="15" />
+            <BarChart3 :size="14" />
           </button>
           <div v-key-click v-if="showFocusHist" class="focus-hist-pop" @click.stop>
             <div class="fh-head">{{ t('todoFocusTodayStat', { count: todayFocusStats.count, min: todayFocusStats.minutes }) }}</div>
@@ -1714,7 +1714,7 @@ onUnmounted(() => {
             <div class="panel-more-wrap">
               <button class="qd-icon-btn" :class="{ active: showMore }"
                 :title="t('todoMore')" @click.stop="showMore = !showMore">
-                <MoreHorizontal :size="16" />
+                <MoreHorizontal :size="14" />
               </button>
               <div v-key-click v-if="showMore" class="panel-more-pop" @click.stop>
                 <button class="pm-item danger" @click="clearCompleted(); showMore = false">

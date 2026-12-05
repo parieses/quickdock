@@ -37,6 +37,7 @@ import { useI18n } from 'vue-i18n'
 import { unwrap } from '../utils/api'
 import type { ApiResult } from '../../bindings/quickdock/services/models'
 import { getErrorMessage } from '../utils/error'
+import { friendlyAiError } from '../utils/aiError'
 import { removeStored, writeStored } from '../utils/storage'
 import { logErr } from '../utils/logger'
 import { useToast } from '../composables/useToast'
@@ -1046,7 +1047,8 @@ async function aiCommitMessage() {
       toast.success(t('git_ai_done', { scope: r.scope || '' }))
     }
   } catch (e) {
-    reportError(e, 'git.aiMessage')
+    // 模型网关原文只进日志；toast 给能指导下一步的提示。
+    reportError(e, 'git.aiMessage', { message: friendlyAiError(getErrorMessage(e), t) })
   } finally {
     aiWriting.value = false
   }
@@ -2859,7 +2861,7 @@ const dialogCtx = reactive({
       <button class="qd-btn" @click="goEnvInstall">{{ t('git_go_env') }}</button>
       <button class="qd-btn qd-btn-ghost" :class="{ 'is-spinning': envChecking }"
               :disabled="envChecking" @click="checkGitEnv">
-        <RefreshCw :size="12" />{{ t('git_recheck') }}
+        <RefreshCw :size="13" />{{ t('git_recheck') }}
       </button>
     </div>
 
@@ -3170,8 +3172,8 @@ const dialogCtx = reactive({
             <span class="cb-hint">{{ commitHint }}</span>
             <button class="qd-btn qd-btn-primary" :class="{ 'is-spinning': committing }"
                     :disabled="!canCommit" :title="commitBlockReason" @click="doCommit">
-              <Loader2 v-if="committing" :size="12" />
-              <Check v-else :size="12" />
+              <Loader2 v-if="committing" :size="13" />
+              <Check v-else :size="13" />
               {{ amendMode ? t('git_amend_btn') : t('git_commit_btn') }}
             </button>
           </div>
@@ -3622,8 +3624,9 @@ const dialogCtx = reactive({
   margin-left: auto; font-family: var(--font-mono); font-size: var(--text-caption); font-weight: 400;
   letter-spacing: 0; text-transform: none; color: var(--color-text-caption);
 }
+/* 与 .grp-toggle 同高：组头是一个 24px 的按钮行，两个尾部图标不能再矮 4px */
 .grp-act {
-  display: grid; place-items: center; width: 20px; height: 20px; flex-shrink: 0;
+  display: grid; place-items: center; width: 24px; height: 24px; flex-shrink: 0;
   background: none; border: 0; border-radius: var(--radius-xs); cursor: pointer;
   color: var(--color-text-muted);
 }

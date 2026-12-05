@@ -923,8 +923,8 @@ onUnmounted(() => {
             <span>{{ t('pluginMarketSources') }}</span>
           </button>
           <button class="qd-btn qd-btn-ghost" :disabled="checkingUpdates" @click="checkUpdates" :title="t('pluginCheckUpdates')">
-            <Loader2 v-if="checkingUpdates" :size="14" class="spin" />
-            <DownloadCloud v-else :size="14" />
+            <Loader2 v-if="checkingUpdates" :size="13" class="spin" />
+            <DownloadCloud v-else :size="13" />
             <span>{{ checkingUpdates ? t('checking') : t('pluginCheckUpdates') }}</span>
           </button>
           <button class="qd-icon-btn" @click="reloadPlugins" :title="t('refresh')">
@@ -933,8 +933,8 @@ onUnmounted(() => {
         </div>
         <span class="qd-action-sep"></span>
         <button class="qd-btn qd-btn-primary" @click="selectAndInstall" :title="t('pluginInstallFromFile')" :disabled="operating.has('_install_')">
-          <Loader2 v-if="operating.has('_install_')" :size="14" class="spin" />
-          <Upload v-else :size="14" />
+          <Loader2 v-if="operating.has('_install_')" :size="13" class="spin" />
+          <Upload v-else :size="13" />
           <span>{{ operating.has('_install_') ? t('pluginInstalling') : t('pluginInstallFromFile') }}</span>
         </button>
       </div>
@@ -1027,7 +1027,7 @@ onUnmounted(() => {
             @click.stop="togglePlugin(p)"
             :title="isEnabled(p) ? t('pluginDisable') : t('pluginEnable')"
           >
-            <component :is="isEnabled(p) ? PowerOff : Power" :size="12" />
+            <component :is="isEnabled(p) ? PowerOff : Power" :size="11" />
           </button>
           <button
             v-if="p.status === 'running' || p.status === 'crashed'"
@@ -1045,7 +1045,7 @@ onUnmounted(() => {
             @click.stop="openPluginPage(p)"
             :title="(p.status === 'running' || p.status === 'registered') ? t('pluginOpen') : t('pluginNotRunning')"
           >
-            <ExternalLink :size="12" />
+            <ExternalLink :size="11" />
           </button>
           <button
             class="action-top-btn btn-perm-top"
@@ -1053,7 +1053,7 @@ onUnmounted(() => {
             @click.stop="openPermPanel(p)"
             :title="t('pluginPermPanelTitle')"
           >
-            <ShieldCheck :size="12" />
+            <ShieldCheck :size="11" />
           </button>
           <button
             class="action-top-btn btn-reinstall-top"

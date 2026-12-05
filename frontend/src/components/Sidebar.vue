@@ -329,7 +329,7 @@ const hiddenHasActivity = computed(() => hiddenItems.value.some((it) => !!it.dot
         @click="openSettings"
         :title="settingsBadge ? t('settings') + ' · ' + t(settingsBadge.titleKey, { n: settingsBadge.count }) : t('settings')"
       >
-        <Settings :size="16" />
+        <Settings :size="14" />
         <span>{{ t('settings') }}</span>
         <span
           v-if="settingsBadge"
@@ -339,8 +339,8 @@ const hiddenHasActivity = computed(() => hiddenItems.value.some((it) => !!it.dot
         >{{ settingsBadge.count > 99 ? '99+' : settingsBadge.count }}</span>
       </button>
       <button class="collapse-btn qd-icon-btn" @click="toggleCollapse" :title="collapsed ? t('expandSidebar') : t('collapseSidebar')">
-        <ChevronLeft v-if="!collapsed" :size="16" />
-        <ChevronRight v-else :size="16" />
+        <ChevronLeft v-if="!collapsed" :size="14" />
+        <ChevronRight v-else :size="14" />
       </button>
     </div>
 
@@ -657,13 +657,15 @@ const hiddenHasActivity = computed(() => hiddenItems.value.some((it) => !!it.dot
   transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-fast), box-shadow var(--transition-fast);
 }
 .settings-btn:hover { color: var(--color-text-muted); background: var(--color-bg-tertiary); }
+/* 与 .settings-btn 同为 28px：中心本来已由 footer 的 align-items 对齐，
+   高度再差 4px 只会让 hover 底色块上下沿参差。 */
 .collapse-btn {
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 28px;
-  height: 32px;
+  height: 28px;
   border: none;
   background: transparent;
   color: var(--color-text-muted);

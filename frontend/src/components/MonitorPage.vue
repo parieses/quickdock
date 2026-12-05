@@ -1216,7 +1216,7 @@ onUnmounted(() => {
           </QdMoreMenu>
         </div>
         <span class="qd-action-sep"></span>
-        <button class="qd-btn qd-btn-primary" @click="openCreate"><Plus :size="14" /> {{ t('mon_add') }}</button>
+        <button class="qd-btn qd-btn-primary" @click="openCreate"><Plus :size="13" /> {{ t('mon_add') }}</button>
       </div>
     </PageHeader>
 
@@ -1742,7 +1742,7 @@ onUnmounted(() => {
             <small v-if="m.deletedAt">{{ t('mon_deletedAt', { time: m.deletedAt }) }}</small>
           </div>
           <button class="qd-btn qd-btn-sm" :disabled="deletedBusy" @click="restoreDeleted(m)">
-            <RotateCcw :size="13" />{{ t('recycleRestore') }}
+            <RotateCcw :size="12" />{{ t('recycleRestore') }}
           </button>
         </div>
       </div>

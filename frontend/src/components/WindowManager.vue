@@ -160,7 +160,7 @@ onUnmounted(() => {
         </span>
       </div>
       <button class="wm-icon-btn qd-icon-btn" title="Esc" @click="close">
-        <X :size="15" />
+        <X :size="14" />
       </button>
     </div>
 

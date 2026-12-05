@@ -856,7 +856,7 @@ defineExpose({
             <Plus :size="14" />
           </button>
           <button class="ssh-tool" :disabled="loading" :title="t('refresh')" @click="load">
-            <RefreshCw :size="13" :class="{ spinning: loading }" />
+            <RefreshCw :size="14" :class="{ spinning: loading }" />
           </button>
           <button class="ssh-tool" :title="t('sshTrustedTitle')" @click="trustedVisible = true">
             <ShieldCheck :size="14" />

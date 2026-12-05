@@ -324,14 +324,17 @@ function stepTarget(st: RunStep): string {
 }
 .qd-team-progress-sep { color: var(--color-text-muted); }
 .qd-team-progress-elapsed { font-family: var(--font-mono); }
-/* 展开后把成员卡包成一个整体面板：外壳用 bg-secondary（比成员卡的 card-bg
-   暗一档），避免和卡片同一层颜色糊在一起。 */
+/* 展开后把成员卡包成一个整体面板。
+   **外壳不铺底色**（原来铺 --color-bg-secondary）：那是「页面底」那一档的实色
+   #14171f，压在毛玻璃卡片（card-bg 只到 0.3x 透明度）里就是一块近墨的洞——
+   整组看起来比周围暗一整档。现在只留一圈极淡描边当分组框，成员卡自己带
+   card-bg，色阶和消息卡一致；再叠一层半透反而把透明度连乘得更实。 */
 .qd-team-body {
   display: flex; flex-direction: column; gap: 5px;
   margin-top: 6px; padding: var(--space-3);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  background: var(--color-bg-secondary);
+  background: transparent;
 }
 /* 成员行上的任务简介：紧跟名字，占满中间剩余宽度，超长省略；
    title 放完整 task，鼠标悬停能看全句。名字与状态都不让它挤变形。 */
@@ -342,10 +345,12 @@ function stepTarget(st: RunStep): string {
   font-size: var(--text-caption); color: var(--color-text-caption);
 }
 .qd-team .qd-run-member-status { flex-shrink: 0; }
+/* 成员结论正文：和成员卡同一档（card-bg），不再用 bg-secondary——
+   同 .qd-team-body 的理由，实色底在玻璃卡里会挖出一块暗块。 */
 .qd-team-result {
   margin: var(--space-2) 0 0; padding: var(--space-3) var(--space-4); max-height: 260px; overflow: auto;
   font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.5;
-  color: var(--color-text-secondary); background: var(--color-bg-secondary);
+  color: var(--color-text-secondary); background: var(--color-card-bg);
   border: 1px solid var(--color-border); border-radius: var(--radius-sm);
   white-space: pre-wrap; word-break: break-word;
 }

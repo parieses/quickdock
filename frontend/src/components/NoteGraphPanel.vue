@@ -467,16 +467,16 @@ onBeforeUnmount(() => {
       </label>
 
       <button type="button" class="qd-graph-icon-btn qd-icon-btn" :title="t('graphRefresh')" :disabled="loading" @click="refresh">
-        <RefreshCw :size="13" :class="{ 'qd-graph-spin': loading }" />
+        <RefreshCw :size="14" :class="{ 'qd-graph-spin': loading }" />
       </button>
       <button type="button" class="qd-graph-icon-btn qd-icon-btn" :title="t('graphFit')" @click="fit">
-        <Maximize2 :size="13" />
+        <Maximize2 :size="14" />
       </button>
       <button type="button" class="qd-graph-icon-btn qd-icon-btn" :title="t('graphReset')" @click="resetLayout">
-        <RotateCcw :size="13" />
+        <RotateCcw :size="14" />
       </button>
       <button type="button" class="qd-graph-icon-btn qd-icon-btn" @click="emit('close')">
-        <X :size="13" />
+        <X :size="14" />
       </button>
     </div>
 

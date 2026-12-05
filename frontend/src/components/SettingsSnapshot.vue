@@ -208,7 +208,7 @@ function formatDate(iso: string): string {
 
     <div class="snapshot-create-area">
       <button v-if="!showCreateSnapshotForm" class="btn btn-primary" @click="showCreateSnapshotForm = true">
-        <Plus :size="14" /> {{ t('createSnapshot') }}
+        <Plus :size="13" /> {{ t('createSnapshot') }}
       </button>
       <div v-else class="snapshot-create-form">
         <input v-model="snapshotLabel" class="snapshot-input" :placeholder="t('snapshotLabelPlaceholder')" />

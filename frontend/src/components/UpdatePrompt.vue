@@ -117,13 +117,13 @@ const noteItems = computed(() => parseReleaseNotes(props.releaseNotes))
           </div>
           <div class="up-footer">
             <button class="btn btn-primary" @click="emit('view')">
-              <Download :size="14" /> {{ t('updateView') }}
+              <Download :size="13" /> {{ t('updateView') }}
             </button>
             <button class="btn btn-secondary" @click="emit('later')">
-              <Clock :size="14" /> {{ t('updateLater') }}
+              <Clock :size="13" /> {{ t('updateLater') }}
             </button>
             <button class="btn btn-ghost" @click="emit('skip')">
-              <Ban :size="14" /> {{ t('updateSkip') }}
+              <Ban :size="13" /> {{ t('updateSkip') }}
             </button>
           </div>
         </div>

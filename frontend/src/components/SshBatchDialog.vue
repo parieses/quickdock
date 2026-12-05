@@ -891,7 +891,7 @@ onBeforeUnmount(() => {
                   class="batch-btn qd-btn batch-stop"
                   @click="stop"
                 >
-                  <Square :size="12" />
+                  <Square :size="13" />
                   <span>{{ t('sshBatchStop') }}</span>
                 </button>
                 <button
@@ -901,7 +901,7 @@ onBeforeUnmount(() => {
                   :disabled="!canRun"
                   @click="onRunClick"
                 >
-                  <Play :size="12" />
+                  <Play :size="13" />
                   <span>{{ t('sshBatchRun') }}</span>
                 </button>
               </div>

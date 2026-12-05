@@ -702,7 +702,7 @@ onUnmounted(() => {
             <span class="cred-switch-dot"></span>
           </button>
           <button class="qd-icon-btn" type="button" :title="t('refresh')" @click="refreshAll()">
-            <RefreshCw :size="15" />
+            <RefreshCw :size="14" />
           </button>
           <div class="cred-more-wrap">
             <button
@@ -714,7 +714,7 @@ onUnmounted(() => {
               @click.stop="toggleMore"
               @keydown.esc.stop="closeMore"
             >
-              <MoreHorizontal :size="16" />
+              <MoreHorizontal :size="14" />
             </button>
             <div
               v-if="moreOpen"
@@ -747,7 +747,7 @@ onUnmounted(() => {
              表单（等同重置），两个实心蓝并排会让人分不清哪个才是当下的动作。
              保留描边样式：位置、图标、文字都没变，只是不再抢焦点。 -->
         <button class="qd-btn cred-new-btn" @click="createNew">
-          <Plus :size="16" />{{ t('credNew') }}
+          <Plus :size="13" />{{ t('credNew') }}
         </button>
       </div>
     </PageHeader>
@@ -765,7 +765,7 @@ onUnmounted(() => {
           {{ status?.extensionConnected ? t('credExtAiLive') : t('credExtAiHeadless') }}
         </span>
         <button class="qd-btn qd-btn-sm" @click="copyExtKey">
-          <Copy :size="13" /> {{ t('credExtCopyKey') }}
+          <Copy :size="12" /> {{ t('credExtCopyKey') }}
         </button>
       </div>
       <p class="cred-ext-hint">{{ t('credExtKeyHint') }}</p>
@@ -843,7 +843,7 @@ onUnmounted(() => {
               <KeyRound :size="22" />
               <p class="cred-empty-title">{{ query ? t('credNoResult') : t('credEmpty') }}</p>
               <button v-if="!query" class="qd-btn qd-btn-sm" @click="createNew">
-                <Plus :size="13" /> {{ t('credNew') }}
+                <Plus :size="12" /> {{ t('credNew') }}
               </button>
             </div>
           </template>
@@ -915,8 +915,8 @@ onUnmounted(() => {
                 :placeholder="selected?.hasSecret ? t('credPasswordKeep') : ''"
               />
               <button class="cred-tool" type="button" :title="t('credShow')" @click="toggleReveal">
-                <EyeOff v-if="(selected ? showSecret : showCreatePwd)" :size="16" />
-                <Eye v-else :size="16" />
+                <EyeOff v-if="(selected ? showSecret : showCreatePwd)" :size="14" />
+                <Eye v-else :size="14" />
               </button>
               <button
                 class="cred-tool"
@@ -925,7 +925,7 @@ onUnmounted(() => {
                 :disabled="!selected?.hasSecret"
                 @click="copySecret"
               >
-                <Copy :size="16" />
+                <Copy :size="14" />
               </button>
               <!-- 同一行三个按钮必须是同一种盒子：同高 / 同描边 / 同底色的工具按钮。
                    生成密码原来单独用 .qd-btn（28px、另一套边框色），夹在两个 32px
@@ -963,11 +963,11 @@ onUnmounted(() => {
              删除降级为红色幽灵按钮，视觉权重让位给保存，也降低盲操误触。 -->
         <div class="cred-actions">
           <button v-if="selected" class="qd-btn cred-del" @click="remove">
-            <Trash2 :size="14" /> {{ t('delete') }}
+            <Trash2 :size="13" /> {{ t('delete') }}
           </button>
           <span class="cred-spacer"></span>
           <button class="qd-btn qd-btn-primary cred-save" :disabled="saving" @click="save">
-            <Check :size="15" /> {{ t('save') }}
+            <Check :size="13" /> {{ t('save') }}
           </button>
         </div>
       </section>
@@ -1029,7 +1029,9 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
+  /* 与旁边的 .qd-icon-btn 同为 28px 高：原来靠 padding 撑出 30px，同排底边差 2px */
+  height: 28px;
+  padding: 0 var(--space-4);
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
   background: transparent;

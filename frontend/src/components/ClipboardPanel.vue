@@ -1423,10 +1423,10 @@ onUnmounted(() => {
           :title="t('cbMultiSelect')"
           @click="toggleMultiSelect"
         >
-          <CheckSquare :size="13" /><span class="cb-select-label">{{ t('cbMultiSelect') }}</span>
+          <CheckSquare :size="12" /><span class="cb-select-label">{{ t('cbMultiSelect') }}</span>
         </button>
         <button class="qd-icon-btn" @click="loadEntries" :title="t('refresh')" :aria-label="t('refresh')">
-          <RefreshCw :size="14" />
+          <RefreshCw :size="12" />
         </button>
         <div class="save-wrap">
           <button
@@ -1437,7 +1437,7 @@ onUnmounted(() => {
             :aria-expanded="headerMenuOpen"
             @click.stop="toggleHeaderMenu"
           >
-            <MoreHorizontal :size="14" />
+            <MoreHorizontal :size="12" />
           </button>
           <div v-if="headerMenuOpen" class="save-menu cb-head-menu" @click.stop>
             <button class="save-menu-item" @click="exportClipboard(); closeTopMenus()">
@@ -1812,7 +1812,7 @@ onUnmounted(() => {
     <!-- 收藏分页：后端每页 50 条，滚动到底点「加载更多」，不再一次拉全量 -->
     <div v-if="!compact && activeTag === 'favorite' && pinnedHasMore" class="clipboard-more">
       <button class="qd-btn qd-btn-sm" :disabled="pinnedLoading" @click="loadMorePinned">
-        <Loader2 v-if="pinnedLoading" :size="13" class="clipboard-spin" />
+        <Loader2 v-if="pinnedLoading" :size="12" class="clipboard-spin" />
         <span>{{ pinnedLoading ? t('loading') : t('cbLoadMore') }}</span>
       </button>
     </div>
@@ -1824,7 +1824,7 @@ onUnmounted(() => {
     <div v-else-if="loadError && !entries.length" class="clipboard-loading clipboard-load-error">
       <AlertCircle :size="24" />
       <p>{{ t('loadFailed') }}：{{ loadError }}</p>
-      <button class="qd-btn qd-btn-sm" @click="retryLoad"><RefreshCw :size="13" />{{ t('retry') }}</button>
+      <button class="qd-btn qd-btn-sm" @click="retryLoad"><RefreshCw :size="12" />{{ t('retry') }}</button>
     </div>
 
     <!--
@@ -1974,6 +1974,8 @@ onUnmounted(() => {
 .cb-head-menu .save-menu-item.danger:hover { color: var(--color-danger-ink); background: var(--color-danger-bg); }
 
 /* 页头「选择」按钮：带文字，省得用户猜图标是干啥的 */
+/* 页头三枚同族：多选按钮是 sm 24px，刷新与更多也压到 24px、图标同为 12px */
+.qd-page-actions .qd-icon-btn { width: 24px; height: 24px; }
 .cb-select-toggle { gap: var(--space-2); }
 .cb-select-toggle.is-on { color: var(--color-accent-ink); border-color: var(--color-accent-border); background: var(--color-accent-bg); }
 

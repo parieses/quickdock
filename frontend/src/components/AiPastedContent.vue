@@ -70,8 +70,8 @@ function lineCount(full: string, lines: string): string {
       </div>
       <template #footer>
         <button class="qd-btn qd-btn-sm qd-btn-primary" @click="copyPreview">
-          <Check v-if="copied" :size="13" />
-          <Copy v-else :size="13" />
+          <Check v-if="copied" :size="12" />
+          <Copy v-else :size="12" />
           <span>{{ copied ? t('copied') : t('copy') }}</span>
         </button>
       </template>

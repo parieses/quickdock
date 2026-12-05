@@ -130,7 +130,7 @@ function goHotkeySettings() {
           <p class="cs-desc">{{ t('cheatSheetDesc') }}</p>
         </div>
         <button class="cs-icon-btn qd-icon-btn" :title="t('cancel')" :aria-label="t('cancel')" @click="emit('close')">
-          <X :size="16" />
+          <X :size="14" />
         </button>
       </div>
 

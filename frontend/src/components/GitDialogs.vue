@@ -258,14 +258,14 @@ const { t } = useI18n()
       <div class="ssh-actions">
         <button class="qd-btn qd-btn-primary" :class="{ 'is-spinning': ctx.sshBusy === 'gen' }"
                 :disabled="!!ctx.sshBusy" @click="ctx.doSSHGenerate">
-          <Loader2 v-if="ctx.sshBusy === 'gen'" :size="12" />
-          <KeyRound v-else :size="12" />
+          <Loader2 v-if="ctx.sshBusy === 'gen'" :size="13" />
+          <KeyRound v-else :size="13" />
           {{ ctx.sshBusy === 'gen' ? t('git_ssh_working') : t('git_ssh_gen') }}
         </button>
         <button class="qd-btn" :class="{ 'is-spinning': ctx.sshBusy === 'test' }"
                 :disabled="!!ctx.sshBusy" @click="ctx.doSSHTest">
-          <Loader2 v-if="ctx.sshBusy === 'test'" :size="12" />
-          <History v-else :size="12" />
+          <Loader2 v-if="ctx.sshBusy === 'test'" :size="13" />
+          <History v-else :size="13" />
           {{ t('git_ssh_test') }}
         </button>
       </div>
