@@ -14,8 +14,9 @@ import PageHeader from './PageHeader.vue'
  * 状态线上的读数」，后者才符合这一页「扫一眼」的用途。问候原本独占刻度带第一列，
  * 只剩一行大字、下面整片空白，所以挪进「今日」卡头部并配一句实时状态副句。
  *
- * 数据全部取自已有接口（不新增后端聚合方法）：各块内容独立请求、独立降级——
- * 某一块失败只让那块区域显示「加载失败」，不该因为端口枚举失败把整页拖成空白。
+ * 九路卡片数据由 services.DashboardSnapshot 一次取回：后端并发 fan-out、800ms
+ * 到点即回，前端只解一次 unwrap，再按各路的 error 独立降级——某一块失败只让
+ * 那块区域显示「加载失败」，不该因为端口枚举失败把整页拖成空白。
  * 「今日」卡是例外：农历/节气前端本地算，宜忌走离线规则库 lunar-typescript（民俗
  * 数据，不是天文数据，见 utils/huangli.ts）；天气由 Go 后台每 30 分钟自行刷新并持有
  * 唯一快照（Go 直连 Open-Meteo），前端只在挂载/每分钟读一次快照、配置变更时报给
@@ -33,7 +34,8 @@ import { logErr } from '../utils/logger'
 import { reportError } from '../utils/reportError'
 import { openExternal } from '../utils/externalLinks'
 import { navigate, navigateTo, pendingTarget, pendingOpenTodoId, pendingCreateTodo, pendingCreateNote, pendingNewAiTask, pendingCreateScript, pendingOpenScriptId } from '../composables/bridge'
-import { dashPrefs, DASH_CARDS, type DashCardId } from '../composables/useDashPrefs'
+import { dashPrefs, loadDashCards, DASH_CARD_TITLE_KEYS, type DashCardId } from '../composables/useDashPrefs'
+import { useDragSort } from '../composables/useDragSort'
 import { useToast } from '../composables/useToast'
 import { describeDay, localISO } from '../utils/lunar'
 import type { LunarDay } from '../utils/lunar'
@@ -45,23 +47,22 @@ import {
   fetchWeather, refreshWeather, setWeatherConfig, searchCities, weatherGroup,
 } from '../utils/weather'
 import type { WeatherConfig, WeatherData, CityHit, WeatherSource } from '../utils/weather'
-import { ListTodos, ToggleTodo } from '../../bindings/quickdock/services/todo/todoservice'
-import { ListScripts } from '../../bindings/quickdock/services/script/scriptservice'
+import { ToggleTodo } from '../../bindings/quickdock/services/todo/todoservice'
 import { ListMonitors, ListMonitorStats, GetMonitorLogsSince } from '../../bindings/quickdock/services/monitor/monitorservice'
-import { EnvList, EnvEverythingStatus } from '../../bindings/quickdock/services/env/environmentservice'
 import { DSHStatus } from '../../bindings/quickdock/services/dsh/dshservice'
-import { ListListeningPorts } from '../../bindings/quickdock/services/port/portservice'
-import { GetValue, GetMostUsedItems, SetValue, ListScheduledTasks, GetAllScheduleRuns } from '../../bindings/quickdock/services/appservice'
+// 首屏九路一次取回；下面保留的 ListMonitors/GetMonitorLogsSince 只服务 60s
+// 状态轮询与时间档切换，不再参与 refreshAll。
+import { DashboardSnapshot } from '../../bindings/quickdock/services/dashboard/dashboardservice'
+import { GetValue, SetValue } from '../../bindings/quickdock/services/appservice'
 import { OpenItem, OpenItemWithQuery } from '../../bindings/quickdock/services/collection/collectionservice'
-import { GitListRepos, GitRepoStatus } from '../../bindings/quickdock/services/git/gitservice'
 import {
   GetConfig, SetConfig, TestConnection, GetCodes, Refresh as RefreshMail, Dismiss, RemoveAccount,
 } from '../../bindings/quickdock/services/mailbox/mailboxservice'
 import {
-  List as ListShelf, AddPaths, Remove as RemoveShelf,
-  Open as OpenShelf, Reveal as RevealShelf,
+  List as ListShelf, AddPaths, Remove as RemoveShelf, Reorder as ReorderShelf,
+  Open as OpenShelf, Reveal as RevealShelf, SetGroup as SetShelfGroup,
+  RenameGroup as RenameShelfGroup, Clear as ClearShelf, Dedupe as DedupeShelf,
 } from '../../bindings/quickdock/services/shelf/shelfservice'
-import { AIListProfiles, AIUsageStats } from '../../bindings/quickdock/services/ai/aiservice'
 import type { Todo, Monitor, ScheduledTask } from '../../bindings/quickdock/internal/db/models'
 import type { CollectionItem } from '../types'
 import type { AIUsageStatsResult, AICostEntry } from '../types/ai'
@@ -70,8 +71,8 @@ import {
   FolderGit2, CalendarDays, Settings2, MapPin, X,
   Sun, CloudSun, Cloud, CloudFog, CloudRain, CloudSnow, CloudLightning, CloudOff,
   Mail, Layers, Copy, Trash2, Plus, File, Folder, AlertCircle, ShieldAlert,
-  Coins, ExternalLink, LayoutGrid, Eye, EyeOff, ArrowUp, ArrowDown, RotateCcw, Link,
-  NotebookPen, Sparkles, FileCode2,
+  Coins, ExternalLink, LayoutGrid, Eye, EyeOff, GripVertical, RotateCcw, Link,
+  NotebookPen, Sparkles, FileCode2, Pencil, Tags, FolderTree,
 } from '@lucide/vue'
 import TypeIcon from './TypeIcon.vue'
 import MailDetailDialog from './MailDetailDialog.vue'
@@ -110,6 +111,17 @@ interface MonitorStat {
 }
 /** 热力条只需要时间与结果两个字段，其余不取。 */
 interface CheckPoint { checkedTs: number; status: string }
+
+/** DashboardSnapshot 的单路结果：error 非空时该路 data 为 null */
+interface DashPart { data: any; error?: string }
+interface DashSnapshotData {
+  todos: DashPart; scripts: DashPart; monitors: DashPart; env: DashPart
+  ports: DashPart; items: DashPart; git: DashPart; ai: DashPart; activity: DashPart
+}
+interface GitStatusLite {
+  branch: string; ahead: number; behind: number; changes: unknown[] | null; error: string
+}
+interface ResidentStatus { running?: boolean; enabled?: boolean; port?: number }
 
 /** 常驻服务卡的一行：不仅 env 运行时，Everything / DSH 也按同一形状并进来。
  *  page + target 决定点进去落在哪：target 是目标页里的区块 id（空 = 只切页不定位）。 */
@@ -645,7 +657,7 @@ async function testMailConfig() {
 // 只记路径，永不搬动用户文件。拖入走 Wails 的 WindowFilesDropped 宿主事件
 // （WebView2 的 dataTransfer.files 只有文件名、拿不到绝对路径），后端入库后广播事件。
 interface ShelfItem {
-  id: string; path: string; name: string; kind: string
+  id: string; path: string; name: string; kind: string; group: string
   sort: number; createdTs: number; lastOpenedTs: number; exists: boolean
 }
 const shelfItems = ref<ShelfItem[]>([])
@@ -724,6 +736,117 @@ function onShelfDrag(e: DragEvent) {
   shelfDragOver.value = true
 }
 function onShelfLeave() { shelfDragOver.value = false }
+
+// ---- 置物架分组 ----
+// 分组只是归类标签，不存在独立的组表：组名由条目自己带着走，组空了自然消失
+// （也就没有「删空组」这个动作）。未分组(group='')永远排最前，等价于升级前的
+// 单层清单——老库补列后全部落在这一组，用户看到的顺序与以前一致。
+interface ShelfGroup { name: string; items: ShelfItem[] }
+
+function shelfSortKey(a: ShelfItem, b: ShelfItem): number {
+  if (a.group !== b.group) return a.group === '' ? -1 : b.group === '' ? 1 : a.group.localeCompare(b.group, 'zh-Hans-CN')
+  if (a.sort !== b.sort) return a.sort - b.sort
+  return a.createdTs - b.createdTs
+}
+
+const shelfGroups = computed<ShelfGroup[]>(() => {
+  const map = new Map<string, ShelfItem[]>()
+  for (const it of [...shelfItems.value].sort(shelfSortKey)) {
+    const g = it.group || ''
+    const arr = map.get(g)
+    if (arr) arr.push(it)
+    else map.set(g, [it])
+  }
+  return [...map.entries()].map(([name, items]) => ({ name, items }))
+})
+
+/** 行内编辑：mode=item 改某条属于哪个组；mode=group 改组名（组内条目一起改名）。 */
+const groupEdit = ref<{ mode: 'item' | 'group'; key: string; value: string } | null>(null)
+
+function startItemGroupEdit(it: ShelfItem) {
+  groupEdit.value = { mode: 'item', key: it.id, value: it.group || '' }
+}
+function startGroupRename(name: string) {
+  // 未分组没有名字可改：想让条目离开某个组，用行内的「改归组」逐条移出
+  if (!name) return
+  groupEdit.value = { mode: 'group', key: name, value: name }
+}
+function cancelGroupEdit() { groupEdit.value = null }
+
+async function commitGroupEdit() {
+  const st = groupEdit.value
+  if (!st) return
+  groupEdit.value = null
+  const v = st.value.trim()
+  try {
+    if (st.mode === 'item') {
+      const it = shelfItems.value.find(x => x.id === st.key)
+      if (!it || (it.group || '') === v) return
+      unwrap(await SetShelfGroup(it.id, v))
+    } else {
+      // 组名留空 = 取消（后端也拒绝空组名）：把一个组「解散」得靠逐条改归组，
+      // 否则一次误清空输入就把整组条目推进未分组，撤销不了。
+      if (!v || v === st.key) return
+      unwrap(await RenameShelfGroup(st.key, v))
+    }
+    await loadShelf()
+  } catch (e) { reportError(e, 'dashboard.shelfGroup') }
+}
+
+/** 组内拖拽排序：只在本组内重排，跨组改归类走「分组」按钮——误拖不该动数据归属。 */
+const shelfDragGroup = ref('')
+const shelfSort = useDragSort({
+  ids: () => (shelfGroups.value.find(g => g.name === shelfDragGroup.value)?.items || []).map(i => i.id),
+  onReorder: (ids) => { void reorderShelf(ids) },
+})
+
+function onShelfRowDragStart(group: string, id: string, e: DragEvent, index: number) {
+  shelfDragGroup.value = group
+  shelfSort.onDragStart(id, e, index)
+}
+function onShelfRowDragOver(group: string, index: number, e: DragEvent) {
+  if (group !== shelfDragGroup.value) return
+  shelfSort.onDragOver(index, e)
+}
+function onShelfRowDrop(group: string, id: string, e: DragEvent) {
+  if (group !== shelfDragGroup.value) { shelfSort.onDragEnd(); return }
+  shelfSort.onDrop(id, e)
+}
+
+/**
+ * 组内重排：先本地落顺序再发 IPC。
+ * 后端 ReorderShelf 把传入 id 的 sort 依次改成 0..n-1，只影响这一组；
+ * 不整表 reload 是因为 reload 会让整卡闪一下，而这条路径本来就是乐观更新。
+ */
+async function reorderShelf(ids: string[]) {
+  const pos = new Map(ids.map((id, i) => [id, i]))
+  for (const it of shelfItems.value) {
+    const p = pos.get(it.id)
+    if (p !== undefined) it.sort = p
+  }
+  shelfItems.value = [...shelfItems.value].sort(shelfSortKey)
+  try { unwrap(await ReorderShelf(ids)) } catch (e) { reportError(e, 'dashboard.shelfReorder') }
+}
+
+async function clearShelf() {
+  closeShelfMenu()
+  if (!(await toast.confirm(t('shelfClearConfirm')))) return
+  try {
+    unwrap(await ClearShelf())
+    await loadShelf()
+    toast.success(t('shelfCleared'))
+  } catch (e) { reportError(e, 'dashboard.shelfClear') }
+}
+
+/** 去重按 realpath 算，同一文件的不同写法（短路径 / 符号链接）合成一条。 */
+async function dedupeShelf() {
+  closeShelfMenu()
+  try {
+    const n = unwrap<number>(await DedupeShelf()) ?? 0
+    await loadShelf()
+    toast.success(n > 0 ? t('shelfDeduped', { n }) : t('shelfDedupeNone'))
+  } catch (e) { reportError(e, 'dashboard.shelfDedupe') }
+}
 
 /** 天气图标按 weatherGroup 的 8 类一一对应，不随主题存色值（颜色全用 token）。 */
 const WEATHER_ICONS = [Sun, CloudSun, Cloud, CloudFog, CloudRain, CloudSnow, CloudLightning, CloudOff]
@@ -824,6 +947,8 @@ const monLogs = ref<Record<string, CheckPoint[]>>({})
 // 冒充真实值（0 个待办 / 0 个端口和「还没读」在视觉上无法区分）。
 const loading = ref(true)
 const failed = ref<Record<string, boolean>>({})
+// 后端 800ms 没回来但仍在后台补数据的路：显示「加载中」而不是「加载失败」。
+const pending = ref<Record<string, boolean>>({})
 
 // 挂在 nowTick 上：60 秒定时器跨零点后这里会跟着重算，待办到期分布与逾期数
 // （todayStr 的消费方）不会再停在昨天。格式直接复用 lunar.ts 的 localISO。
@@ -888,20 +1013,39 @@ const readoutFailed = computed(() => ({
   git: !!failed.value.git,
   port: !!failed.value.port,
 }))
+const readoutPending = computed(() => ({
+  todo: !!pending.value.todo,
+  monitor: !!pending.value.monitor,
+  env: !!pending.value.env,
+  item: !!pending.value.item,
+  git: !!pending.value.git,
+  port: !!pending.value.port,
+}))
 
-// ---- 24h 可用率图表（纯 CSS 热力条，不引图表库：桌面端无外网，CDN 图表库不可用）----
-/** 热力格数：48 格 = 30 分钟/格，与后端 logWindowSec(24h) 对齐；mini 条共用同一份格。 */
+// ---- 可用率热力条（纯 CSS，不引图表库：桌面端无外网，CDN 图表库不可用）----
+/** 48 格固定不变，格宽随范围换算：1h=75s / 24h=30min / 7d=3.5h。 */
 const RIBBON_CELLS = 48
 const DAY_SEC = 86400
+const MONITOR_RANGES = [
+  { value: 3600, labelKey: 'dashRange1h' },
+  { value: DAY_SEC, labelKey: 'dashRange24h' },
+  { value: 7 * DAY_SEC, labelKey: 'dashRange7d' },
+] as const
+type MonitorRange = (typeof MONITOR_RANGES)[number]['value']
+const monitorRange = ref<MonitorRange>(DAY_SEC)
+const monitorRangeLabel = computed(() =>
+  t(MONITOR_RANGES.find((r) => r.value === monitorRange.value)!.labelKey))
+let monitorReqSeq = 0
 
-/** 一条监控的 24h 热力格。30 分钟内挂过一次就算 down（宁可红多不漏报）。 */
+/** 一条监控在当前时间窗内的热力格；某格挂过一次就算 down（宁可红多不漏报）。 */
 function bucketsOf(id: string): ('up' | 'down' | 'none')[] {
   const logs = monLogs.value[id]
   const out: ('up' | 'down' | 'none')[] = Array(RIBBON_CELLS).fill('none')
   if (!logs?.length) return out
-  const start = Math.floor(Date.now() / 1000) - DAY_SEC
+  const windowSec = monitorRange.value
+  const start = Math.floor(Date.now() / 1000) - windowSec
   for (const l of logs) {
-    const idx = Math.floor(((l.checkedTs - start) / DAY_SEC) * RIBBON_CELLS)
+    const idx = Math.floor(((l.checkedTs - start) / windowSec) * RIBBON_CELLS)
     if (idx < 0 || idx >= RIBBON_CELLS) continue
     if (l.status === 'down') out[idx] = 'down'
     else if (out[idx] === 'none') out[idx] = 'up'
@@ -926,7 +1070,7 @@ function bucketsFor(id: string): ('up' | 'down' | 'none')[] {
   return bucketMap.value.get(id) ?? Array(RIBBON_CELLS).fill('none')
 }
 
-/** 全局条：启用中的监控一起聚合——一格红 = 这半小时里至少有一个服务挂过。 */
+/** 全局条：启用中的监控一起聚合——一格红 = 这一格里至少有一个服务挂过。 */
 const globalRibbon = computed<( 'up' | 'down' | 'none' )[]>(() => {
   const ids = monitors.value.filter(m => m.enabled).map(m => m.id)
   if (!ids.length) return Array(RIBBON_CELLS).fill('none')
@@ -1096,27 +1240,144 @@ function lastRunText(s: string): string {
   return t2.slice(0, 10) === todayStr.value ? t2.slice(11) : t2.slice(5)
 }
 
-// ---- 加载 ----
-async function loadTodos() {
-  try {
-    todos.value = (unwrap(await ListTodos()) as Todo[] | null) || []
-    delete failed.value.todo
-  } catch (e) {
-    failed.value.todo = true
-    logErr('dashboard.todos', e)
-  }
+// ---- 首屏聚合 ----
+// 九路一次 IPC、一次 unwrap。后端 800ms 到点即回：
+// error='loading' = 后台还在补（稍后重试，不算失败）；stale = 用上次成功值照常显示；
+// 其余 error 才是真失败，只置那块的 failed 位，保留上次数据。
+const AI_USAGE_DAYS = 7
+const aiUsage = ref<AIUsageStatsResult | null>(null)
+const aiUsageFailed = ref(false)
+// 整张卡跟着「有没有配模型」显隐：没配 AI 的人看到一张「¥0.00 · 0 次」的卡，
+// 只会以为它坏了；而它本该回答的问题（我花了多少）对这个人根本不存在。
+const aiConfigured = ref(false)
+
+interface DashScheduleRun { taskId: string; runAt: string; status: string }
+const schedules = ref<ScheduledTask[]>([])
+const scheduleRuns = ref<DashScheduleRun[]>([])
+const activityFailed = ref(false)
+let snapshotSeq = 0
+let snapshotRetryTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 有路还在后台补数据时稍后再取一次：热缓存到位后就不用再走慢路径。 */
+function scheduleSnapshotRetry() {
+  if (snapshotRetryTimer !== null || disposed) return
+  snapshotRetryTimer = setTimeout(() => {
+    snapshotRetryTimer = null
+    if (!disposed) void loadSnapshot()
+  }, 1200)
 }
 
-async function loadScripts() {
+async function loadSnapshot() {
+  const seq = ++snapshotSeq
+  let snap: DashSnapshotData | null = null
   try {
-    scripts.value = (unwrap(await ListScripts()) as DashScript[] | null) || []
-    delete failed.value.scripts
+    snap = unwrap<DashSnapshotData>(await DashboardSnapshot())
   } catch (e) {
-    failed.value.scripts = true
-    logErr('dashboard.scripts', e)
+    logErr('dashboard.snapshot', e)
+    // 整次 IPC 失败：所有读数标注失败但不清空旧值，loading 仍由 refreshAll 收尾。
+    for (const key of ['todo', 'monitor', 'env', 'item', 'git', 'port', 'scripts', 'activity']) {
+      failed.value[key] = true
+      pending.value[key] = false
+    }
+    aiUsageFailed.value = true
+    lastRefresh.value = new Date()
+    return
   }
+  if (!snap || seq !== snapshotSeq || disposed) return
+
+  const part = (p: DashPart | undefined, key: string): any => {
+    if (!p) {
+      failed.value[key] = true
+      logErr(`dashboard.${key}`, 'no data')
+      return null
+    }
+    if (p.error === 'loading') {
+      pending.value[key] = true
+      delete failed.value[key]
+      scheduleSnapshotRetry()
+      return null
+    }
+    if (p.error) {
+      pending.value[key] = false
+      failed.value[key] = true
+      logErr(`dashboard.${key}`, p.error)
+      return null
+    }
+    pending.value[key] = false
+    delete failed.value[key]
+    return p.data
+  }
+
+  const todoData = part(snap.todos, 'todo') as Todo[] | null
+  if (todoData) todos.value = todoData
+  const scriptData = part(snap.scripts, 'scripts') as DashScript[] | null
+  if (scriptData) scripts.value = scriptData
+
+  const mon = part(snap.monitors, 'monitor') as {
+    monitors?: Monitor[]; stats?: MonitorStat[]; logs?: Record<string, CheckPoint[]>
+  } | null
+  if (mon) {
+    monitors.value = mon.monitors || []
+    const map: Record<string, MonitorStat> = {}
+    for (const s of mon.stats || []) map[s.monitorId] = s
+    monStats.value = map
+    // 快照固定 24h；用户切过档就别用 24h 日志覆盖当前档的条。
+    if (monitorRange.value === DAY_SEC) monLogs.value = mon.logs || {}
+  }
+
+  const env = part(snap.env, 'env') as {
+    runtimes?: RuntimeInfo[]; everything?: ResidentStatus | null; dsh?: ResidentStatus | null
+  } | null
+  if (env) {
+    runtimes.value = env.runtimes || []
+    fileSearch.value = env.everything
+      ? { running: !!env.everything.running, enabled: !!env.everything.enabled } : null
+    dsh.value = env.dsh ? { running: !!env.dsh.running, port: env.dsh.port || 0 } : null
+  }
+
+  const portData = part(snap.ports, 'port') as PortInfo[] | null
+  if (portData) ports.value = portData
+  const itemData = part(snap.items, 'item') as CollectionItem[] | null
+  if (itemData) items.value = itemData
+
+  const git = part(snap.git, 'git') as {
+    repos?: GitRepoRef[]; statuses?: Record<string, GitStatusLite>
+  } | null
+  if (git) {
+    gitRepos.value = (git.repos || []).map((r) => {
+      const st = git.statuses?.[r.path]
+      return {
+        name: r.name, path: r.path, branch: st?.branch || '',
+        ahead: st?.ahead || 0, behind: st?.behind || 0,
+        changes: st?.changes?.length || 0, error: st?.error || '',
+      } as GitRepoRow
+    })
+  }
+
+  const ai = part(snap.ai, 'ai') as { configured?: boolean; usage?: AIUsageStatsResult } | null
+  if (ai) {
+    aiConfigured.value = !!ai.configured
+    aiUsage.value = ai.usage ?? null
+    aiUsageFailed.value = false
+  } else {
+    aiConfigured.value = false
+    aiUsageFailed.value = true
+  }
+
+  const activity = part(snap.activity, 'activity') as {
+    tasks?: ScheduledTask[]; runs?: DashScheduleRun[]
+  } | null
+  if (activity) {
+    schedules.value = activity.tasks || []
+    scheduleRuns.value = activity.runs || []
+    activityFailed.value = false
+  } else {
+    activityFailed.value = true
+  }
+  lastRefresh.value = new Date()
 }
 
+/** 60s 状态轮询只走监控域：端口/运行时/端口枚举不值当每分钟刷一遍。 */
 async function loadMonitors() {
   try {
     monitors.value = (unwrap(await ListMonitors()) as Monitor[] | null) || []
@@ -1126,15 +1387,6 @@ async function loadMonitors() {
     logErr('dashboard.monitors', e)
     return
   }
-  await loadUptime()
-}
-
-/**
- * 24h 可用率：汇总一次（stats），再对启用中的监控逐个取检测日志画热力条。
- * 日志按监控独立请求（都是本地 IPC，监控通常个位数，全并发）；单项失败
- * 只让那一行的条是「无数据」，不拖垮整块。
- */
-async function loadUptime() {
   try {
     const st = (unwrap(await ListMonitorStats()) as MonitorStat[] | null) || []
     const map: Record<string, MonitorStat> = {}
@@ -1142,60 +1394,32 @@ async function loadUptime() {
     monStats.value = map
   } catch (e) {
     logErr('dashboard.monStats', e)
-    return
   }
+  await loadMonitorLogs()
+}
+
+/** 时间档切换直接复用已有的 sinceTs 参数，不另起后端接口。 */
+async function loadMonitorLogs() {
+  const seq = ++monitorReqSeq
   const enabled = monitors.value.filter(m => m.enabled).slice(0, 8)
-  const since = Math.floor(Date.now() / 1000) - DAY_SEC
+  const since = Math.floor(Date.now() / 1000) - monitorRange.value
   const pairs = await Promise.all(enabled.map(async m => {
     try {
       const logs = (unwrap(await GetMonitorLogsSince(m.id, since, 1000)) as CheckPoint[] | null) || []
       return [m.id, logs] as const
-    } catch {
+    } catch (e) {
+      logErr('dashboard.monLogs', e)
       return [m.id, [] as CheckPoint[]] as const
     }
   }))
+  if (seq !== monitorReqSeq || disposed) return // 快速连切时旧响应作废
   monLogs.value = Object.fromEntries(pairs)
 }
 
-async function loadRuntimes() {
-  try {
-    runtimes.value = (unwrap(await EnvList()) as RuntimeInfo[] | null) || []
-    delete failed.value.env
-  } catch (e) {
-    failed.value.env = true
-    logErr('dashboard.env', e)
-  }
-}
-
-/**
- * Everything / DSH 的常驻状态。两者都不在 EnvList 里，各走自己的状态接口。
- * 独立 catch：探测失败只让那一行不出现，不该把「常驻服务」卡整张拖成加载失败。
- */
-async function loadTools() {
-  // Promise.allSettled 只兜住 IPC 抛错；unwrap 对业务码非零仍会抛，必须在更外层再兜一次。
-  // 否则一次失败就让 refreshAll 的 Promise.all 挂掉，整页卡在 loading。
-  try {
-    const [es, ds] = await Promise.allSettled([EnvEverythingStatus(), DSHStatus()])
-    if (es.status === 'fulfilled') {
-      try {
-        const v = unwrap<{ running?: boolean; enabled?: boolean }>(es.value)
-        fileSearch.value = v ? { running: !!v.running, enabled: !!v.enabled } : null
-      } catch (e) { logErr('dashboard.everything', e) }
-    } else {
-      logErr('dashboard.everything', es.reason)
-    }
-    if (ds.status === 'fulfilled') {
-      try {
-        const v = unwrap<{ running?: boolean; port?: number }>(ds.value)
-        dsh.value = v ? { running: !!v.running, port: v.port || 0 } : null
-      } catch (e) { logErr('dashboard.dsh', e) }
-    } else {
-      logErr('dashboard.dsh', ds.reason)
-    }
-  } catch (e) {
-    // 兜底：任何未预料的异常也不能从这里漏到 refreshAll。
-    logErr('dashboard.tools', e)
-  }
+async function setMonitorRange(v: MonitorRange) {
+  if (monitorRange.value === v) return
+  monitorRange.value = v
+  await loadMonitorLogs()
 }
 
 /** 只刷 DSH 那一行：进程被杀 / 自动重拉时由事件触发，不值得整页重拉。 */
@@ -1205,117 +1429,6 @@ async function loadDshOnly() {
     dsh.value = v ? { running: !!v.running, port: v.port || 0 } : null
   } catch (e) {
     logErr('dashboard.dsh', e)
-  }
-}
-
-async function loadPorts() {
-  try {
-    ports.value = (unwrap(await ListListeningPorts()) as PortInfo[] | null) || []
-    delete failed.value.port
-  } catch (e) {
-    failed.value.port = true
-    logErr('dashboard.port', e)
-  }
-}
-
-async function loadItems() {
-  try {
-    items.value = (unwrap(await GetMostUsedItems(6)) as CollectionItem[] | null) || []
-    delete failed.value.item
-  } catch (e) {
-    failed.value.item = true
-    logErr('dashboard.items', e)
-  }
-}
-
-/** Git 仓库状态：先拿清单，再逐个查 status（仓库少、命令都是本地的，可以全并发）。 */
-async function loadGit() {
-  try {
-    const refs = (unwrap(await GitListRepos()) as GitRepoRef[] | null) || []
-    const rows = await Promise.all(refs.map(async r => {
-      try {
-        const st = unwrap<{ branch: string; ahead: number; behind: number; changes: unknown[] | null }>(
-          await GitRepoStatus(r.path))
-        return {
-          name: r.name, path: r.path,
-          branch: st?.branch || '', ahead: st?.ahead || 0, behind: st?.behind || 0,
-          changes: st?.changes?.length || 0, error: '',
-        } as GitRepoRow
-      } catch (e) {
-        logErr('dashboard.gitStatus', e)
-        // 出错也要带 path：这行照样能点开对应仓库，错误本身在 git 页里看得更全
-        return { name: r.name, path: r.path, branch: '', ahead: 0, behind: 0, changes: 0, error: t('dash_git_err') }
-      }
-    }))
-    gitRepos.value = rows
-    delete failed.value.git
-  } catch (e) {
-    failed.value.git = true
-    logErr('dashboard.git', e)
-  }
-}
-
-// ===== AI 用量 =====
-//
-// 读 ai_usage 明细表的按天聚合（一次分组查询喂给总额/按模型/按天/按来源四路，
-// 见 services/ai/ai_stats.go）。它要扫全表，所以不进 60 秒轮询的常驻队列，
-// 只在挂载与手动刷新时取一次。
-
-const AI_USAGE_DAYS = 7
-const aiUsage = ref<AIUsageStatsResult | null>(null)
-const aiUsageFailed = ref(false)
-// 整张卡跟着「有没有配模型」显隐：没配 AI 的人看到一张「¥0.00 · 0 次」的卡，
-// 只会以为它坏了；而它本该回答的问题（我花了多少）对这个人根本不存在。
-const aiConfigured = ref(false)
-
-/**
- * 只判 profiles 非空，不看 active 指向是否有效：档案在、active 失联属于
- * 「配置坏了」，那种情况反而更该把卡亮出来——点「全部」进设置就能看到问题。
- */
-async function loadAIConfig() {
-  try {
-    const res = unwrap(await AIListProfiles()) as { profiles?: unknown[] } | null
-    aiConfigured.value = (res?.profiles?.length ?? 0) > 0
-  } catch (e) {
-    aiConfigured.value = false
-    logErr('dashboard.aiConfig', e)
-  }
-}
-
-async function loadAIUsage() {
-  try {
-    aiUsage.value = unwrap<AIUsageStatsResult>(await AIUsageStats(AI_USAGE_DAYS)) ?? null
-    aiUsageFailed.value = false
-  } catch (e) {
-    aiUsageFailed.value = true
-    logErr('dashboard.aiUsage', e)
-  }
-}
-
-// ---- B1「接下来」+ B2「近 7 天活动」----
-// 都用已有绑定，不新增后端方法。定时任务nextRun由后端算好，直接读。
-interface DashScheduleRun { taskId: string; runAt: string; status: string }
-const schedules = ref<ScheduledTask[]>([])
-const scheduleRuns = ref<DashScheduleRun[]>([])
-const activityFailed = ref(false)
-async function loadActivity() {
-  activityFailed.value = false
-  try {
-    const [tasks, runs] = await Promise.allSettled([
-      ListScheduledTasks(), GetAllScheduleRuns(1000),
-    ])
-    schedules.value = tasks.status === 'fulfilled'
-      ? (unwrap<ScheduledTask[]>(tasks.value) ?? []) : []
-    scheduleRuns.value = runs.status === 'fulfilled'
-      ? ((unwrap<DashScheduleRun[]>(runs.value) ?? [])) : []
-    const failedOne = [tasks, runs].find(r => r.status === 'rejected')
-    if (failedOne?.status === 'rejected') {
-      activityFailed.value = true
-      logErr('dashboard.activity', failedOne.reason)
-    }
-  } catch (e) {
-    activityFailed.value = true
-    logErr('dashboard.activity', e)
   }
 }
 
@@ -1648,16 +1761,10 @@ function refreshDayIfNeeded() {
 
 async function refreshAll(silent = false) {
   if (!silent) loading.value = true
-  // AI 用量要扫 ai_usage 全表聚合，不进 60 秒轮询；但用户点的是「全部刷新」，
-  // 手动那一次得把它带上，否则卡片上的钱数会停在进来时的那个值。
   try {
-    await Promise.all([
-      loadTodos(), loadMonitors(), loadRuntimes(), loadTools(), loadPorts(), loadItems(), loadGit(),
-      loadAIConfig(), loadAIUsage(), loadActivity(), loadScripts(),
-    ])
+    // 一次 IPC 取回九路；单路失败在 loadSnapshot 内就地降级，这里只兜整体异常。
+    await loadSnapshot()
   } catch (e) {
-    // 兜底：只要有一个 loader 把异常漏出来，Promise.all 就会 reject。
-    // 绝不能让 loading 卡在 true——整页永久转圈比少几张卡片更伤信任。
     logErr('dashboard.refreshAll', e)
   } finally {
     loading.value = false
@@ -1689,15 +1796,23 @@ function cardOrder(id: DashCardId): number {
   // 排序走 CSS order（grid item 支持），避免重排 DOM 打断各卡内部状态（展开的菜单等）。
   return dashPrefs.orderedCards.value.indexOf(id)
 }
-function cardTitle(id: DashCardId): string {
-  const keys: Record<DashCardId, string> = {
-    next: 'dashNextTitle', recent: 'dash_recent_global', shelf: 'shelfTitle', todo: 'dash_today_todo', mail: 'mailTitle',
-    scripts: 'dash_scripts',
-    ports: 'dash_ports', resident: 'dash_env_resident', git: 'dash_git',
-    monitor: 'dash_health', ai: 'dash_ai_usage',
+function cardTitle(id: DashCardId): string { return t(DASH_CARD_TITLE_KEYS[id]) }
+
+function toggleCard(id: DashCardId) {
+  if (cardVisible(id)) {
+    if (!dashPrefs.hideCard(id)) toast.error(t('dashCardKeepOne'))
+  } else {
+    dashPrefs.showCard(id)
   }
-  return t(keys[id])
 }
+
+// 与 SettingsNav 同一条拖拽管道：ids() 给完整顺序（含隐藏项），
+// onReorder 落回 useDashPrefs（app_state KV），隐藏项恢复时仍在原位。
+const { dragId, dragOverIndex, onDragStart, onDragOver, onDrop, onDragEnd, moveByKey } = useDragSort({
+  ids: () => dashPrefs.orderedCards.value.slice(),
+  onReorder: (ids) => { dashPrefs.reorderCards(ids) },
+})
+
 function closeCardSettings() { showCardSettings.value = false }
 function onCardSettingsDocDown(e: MouseEvent) {
   if (!showCardSettings.value) return
@@ -1712,7 +1827,7 @@ function onCardSettingsKeydown(e: KeyboardEvent) {
 async function toggleTodo(x: Todo) {
   try {
     unwrap(await ToggleTodo(x.id))
-    await loadTodos()
+    await loadSnapshot()
   } catch (e) {
     reportError(e, 'dashboard.toggleTodo')
   }
@@ -1898,8 +2013,8 @@ function attachGlobal() {
   offShelfChanged = Events.On('shelf:changed', () => { void loadShelf() })
   offDshExited = Events.On('quickdock:dsh:exited', () => { if (!disposed) void loadDshOnly() })
   offDshStarted = Events.On('quickdock:dsh:started', () => { if (!disposed) void loadDshOnly() })
-  offScriptChanged = Events.On('quickdock:script:changed', () => { if (!disposed) void loadScripts() })
-  offScriptRun = Events.On('quickdock:script:run', () => { if (!disposed) void loadScripts() })
+  offScriptChanged = Events.On('quickdock:script:changed', () => { if (!disposed) void loadSnapshot() })
+  offScriptRun = Events.On('quickdock:script:run', () => { if (!disposed) void loadSnapshot() })
   if (!PREVIEW && timer === null) {
     timer = setInterval(() => {
       void loadMonitors()
@@ -1957,6 +2072,8 @@ onMounted(async () => {
     if (it && p?.icon) it.icon = p.icon
   })
   lastRefresh.value = new Date()
+  // 卡片顺序与显隐从 app_state 读一次（与总览齿轮共用同一份单例偏好）
+  void loadDashCards()
   if (PREVIEW) { seedPreview(); loading.value = false; startPage(); return }
   void refreshAll()
   startPage()
@@ -1973,6 +2090,7 @@ onActivated(startPage)
 onDeactivated(stopPage)
 onUnmounted(() => {
   disposed = true
+  if (snapshotRetryTimer !== null) { clearTimeout(snapshotRetryTimer); snapshotRetryTimer = null }
   detachGlobal()
 })
 </script>
@@ -2163,8 +2281,8 @@ onUnmounted(() => {
           <div class="band-grid">
             <button class="readout" :class="{ 'is-failed': readoutFailed.todo }" @click="goOverdue">
               <span class="r-label"><ListTodo :size="12" />{{ t('dash_stat_todo') }}</span>
-              <span class="r-num">{{ loading || readoutFailed.todo ? '—' : openTodos.length }}</span>
-              <span v-if="loading" class="r-foot">{{ t('loading') }}</span>
+              <span class="r-num">{{ loading || readoutPending.todo || readoutFailed.todo ? '—' : openTodos.length }}</span>
+              <span v-if="loading || readoutPending.todo" class="r-foot">{{ t('loading') }}</span>
               <span v-else-if="readoutFailed.todo" class="r-foot danger">{{ t('dash_load_failed') }}</span>
               <span v-else class="r-foot" :class="{ danger: overdue > 0 }">
                 <template v-if="overdue">{{ t('dash_stat_overdue', { n: overdue }) }}</template>
@@ -2175,32 +2293,32 @@ onUnmounted(() => {
             <button class="readout" :class="{ alert: downMonitors.length > 0, 'is-failed': readoutFailed.monitor }"
                     @click="go('monitor', downMonitors.length ? downMonitors[0].id : '')">
               <span class="r-label"><Activity :size="12" />{{ t('dash_stat_monitor') }}</span>
-              <span class="r-num">{{ loading || readoutFailed.monitor ? '—' : downMonitors.length }}</span>
-              <span v-if="loading" class="r-foot">{{ t('loading') }}</span>
+              <span class="r-num">{{ loading || readoutPending.monitor || readoutFailed.monitor ? '—' : downMonitors.length }}</span>
+              <span v-if="loading || readoutPending.monitor" class="r-foot">{{ t('loading') }}</span>
               <span v-else-if="readoutFailed.monitor" class="r-foot danger">{{ t('dash_load_failed') }}</span>
               <span v-else class="r-foot">{{ t('dash_stat_monitor_foot', { n: enabledMonitors.length }) }}</span>
             </button>
 
             <button class="readout" :class="{ 'is-failed': readoutFailed.env }" @click="go('environments')">
               <span class="r-label"><Server :size="12" />{{ t('dash_stat_env') }}</span>
-              <span class="r-num">{{ loading || readoutFailed.env ? '—' : residentServices.length }}</span>
-              <span v-if="loading" class="r-foot">{{ t('loading') }}</span>
+              <span class="r-num">{{ loading || readoutPending.env || readoutFailed.env ? '—' : residentServices.length }}</span>
+              <span v-if="loading || readoutPending.env" class="r-foot">{{ t('loading') }}</span>
               <span v-else-if="readoutFailed.env" class="r-foot danger">{{ t('dash_load_failed') }}</span>
               <span v-else class="r-foot">{{ t('dash_stat_env_foot', { n: installedRuntimes.length }) }}</span>
             </button>
 
             <button class="readout" :class="{ 'is-failed': readoutFailed.port }" @click="go('environments', 'ports')">
               <span class="r-label"><Plug :size="12" />{{ t('dash_stat_port') }}</span>
-              <span class="r-num">{{ loading || readoutFailed.port ? '—' : ports.length }}</span>
-              <span v-if="loading" class="r-foot">{{ t('loading') }}</span>
+              <span class="r-num">{{ loading || readoutPending.port || readoutFailed.port ? '—' : ports.length }}</span>
+              <span v-if="loading || readoutPending.port" class="r-foot">{{ t('loading') }}</span>
               <span v-else-if="readoutFailed.port" class="r-foot danger">{{ t('dash_load_failed') }}</span>
               <span v-else class="r-foot">{{ t('dash_stat_port_foot') }}</span>
             </button>
 
             <button class="readout" :class="{ 'is-failed': readoutFailed.item }" @click="go('workspace')">
               <span class="r-label"><FolderOpen :size="12" />{{ t('dash_stat_items') }}</span>
-              <span class="r-num">{{ loading || readoutFailed.item ? '—' : items.length }}</span>
-              <span v-if="loading" class="r-foot">{{ t('loading') }}</span>
+              <span class="r-num">{{ loading || readoutPending.item || readoutFailed.item ? '—' : items.length }}</span>
+              <span v-if="loading || readoutPending.item" class="r-foot">{{ t('loading') }}</span>
               <span v-else-if="readoutFailed.item" class="r-foot danger">{{ t('dash_load_failed') }}</span>
               <span v-else class="r-foot">{{ t('dash_stat_items_foot') }}</span>
             </button>
@@ -2208,8 +2326,8 @@ onUnmounted(() => {
             <button class="readout" :class="{ 'is-failed': readoutFailed.git }"
                     @click="go('git', firstDirtyRepoPath)">
               <span class="r-label"><FolderGit2 :size="12" />{{ t('dash_git') }}</span>
-              <span class="r-num">{{ loading || readoutFailed.git ? '—' : gitRepos.length }}</span>
-              <span v-if="loading" class="r-foot">{{ t('loading') }}</span>
+              <span class="r-num">{{ loading || readoutPending.git || readoutFailed.git ? '—' : gitRepos.length }}</span>
+              <span v-if="loading || readoutPending.git" class="r-foot">{{ t('loading') }}</span>
               <span v-else-if="readoutFailed.git" class="r-foot danger">{{ t('dash_load_failed') }}</span>
               <span v-else class="r-foot">{{ t('dash_git_dirty', { n: dirtyRepos }) }}</span>
             </button>
@@ -2228,18 +2346,22 @@ onUnmounted(() => {
             <button class="db-icon-btn" :title="t('daybarClose')" @click="closeCardSettings"><X :size="13" /></button>
           </div>
           <div class="dcs-list">
-            <div v-for="id in dashPrefs.orderedCards.value" :key="id" class="dcs-row"
-                 :class="{ 'is-hidden': !cardVisible(id) }">
+            <div v-for="(id, i) in dashPrefs.orderedCards.value" :key="id" class="dcs-row"
+                 draggable="true" tabindex="0" :title="t('navDragHint')"
+                 :class="{ 'is-hidden': !cardVisible(id), dragging: dragId === id, 'drop-before': dragOverIndex === i && dragId && dragId !== id }"
+                 @dragstart="onDragStart(id, $event, i)"
+                 @dragover="onDragOver(i, $event)"
+                 @drop="onDrop(id, $event)"
+                 @dragend="onDragEnd"
+                 @keydown.alt.up.prevent="moveByKey(id, -1)"
+                 @keydown.alt.down.prevent="moveByKey(id, 1)">
+              <GripVertical :size="12" class="dcs-grip" />
               <span class="dcs-name">{{ cardTitle(id) }}</span>
               <div class="dcs-actions">
-                <button class="db-icon-btn" :title="t('dashCardMoveUp')" :disabled="!dashPrefs.canMoveUp(id)"
-                        @click="dashPrefs.moveCard(id, -1)"><ArrowUp :size="12" /></button>
-                <button class="db-icon-btn" :title="t('dashCardMoveDown')" :disabled="!dashPrefs.canMoveDown(id)"
-                        @click="dashPrefs.moveCard(id, 1)"><ArrowDown :size="12" /></button>
                 <button v-if="cardVisible(id)" class="db-icon-btn" :title="t('dashCardHide')"
-                        @click="dashPrefs.hideCard(id)"><EyeOff :size="12" /></button>
+                        @click.stop="toggleCard(id)"><EyeOff :size="12" /></button>
                 <button v-else class="db-icon-btn" :title="t('dashCardShow')"
-                        @click="dashPrefs.showCard(id)"><Eye :size="12" /></button>
+                        @click.stop="toggleCard(id)"><Eye :size="12" /></button>
               </div>
             </div>
           </div>
@@ -2458,7 +2580,7 @@ onUnmounted(() => {
                 <span v-if="!activityFailed && !nextItems.length" class="card-count">{{ t('dashNextEmptyCount') }}</span>
               </header>
               <p v-if="activityFailed" class="empty">
-                {{ t('dash_load_failed') }} <button class="qc-link" @click="loadActivity()">{{ t('retry') }}</button>
+                {{ t('dash_load_failed') }} <button class="qc-link" @click="loadSnapshot()">{{ t('retry') }}</button>
               </p>
               <p v-else-if="!nextItems.length" class="empty">{{ t('dashNextEmpty') }}</p>
               <div v-else class="next-grid">
@@ -2491,7 +2613,7 @@ onUnmounted(() => {
                 </button>
               </header>
               <p v-if="failed.item" class="empty">
-                {{ t('dash_load_failed') }} <button class="qc-link" @click="loadItems()">{{ t('retry') }}</button>
+                {{ t('dash_load_failed') }} <button class="qc-link" @click="loadSnapshot()">{{ t('retry') }}</button>
               </p>
               <p v-else-if="!items.length" class="empty">{{ t('dash_recent_empty') }}</p>
               <!-- 命中带 {query} 的项时切到内联输入态（与命令面板同款），回车提交、Esc 取消 -->
@@ -2552,6 +2674,13 @@ onUnmounted(() => {
                   <button class="db-menu-item" @click="addShelf(true)">
                     <Folder :size="12" />{{ t('shelfAddDir') }}
                   </button>
+                  <div class="db-menu-sep" />
+                  <button class="db-menu-item" :disabled="!shelfItems.length" @click="dedupeShelf()">
+                    <Copy :size="12" />{{ t('shelfDedupe') }}
+                  </button>
+                  <button class="db-menu-item" :disabled="!shelfItems.length" @click="clearShelf()">
+                    <Trash2 :size="12" />{{ t('shelfClear') }}
+                  </button>
                 </div>
               </Teleport>
               <!-- id + data-file-drop-target 是 Wails WindowFilesDropped 的投递目标：
@@ -2561,22 +2690,64 @@ onUnmounted(() => {
                    @dragenter="onShelfDrag" @dragover="onShelfDrag"
                    @dragleave="onShelfLeave" @drop="onShelfLeave">
                 <p v-if="!shelfItems.length" class="empty qc-empty">{{ t('shelfEmpty') }}</p>
-                <ul v-else class="qc-list">
-                  <li v-for="it in shelfItems" :key="it.id" class="qc-row" :class="{ expired: !it.exists }">
-                    <span class="qc-file-ic"><Folder v-if="it.kind === 'dir'" :size="14" /><File v-else :size="14" /></span>
-                    <div class="qc-meta">
-                      <span class="qc-name" :title="it.path">{{ it.name }}</span>
-                      <span class="qc-sub" :title="it.path">{{ it.exists ? it.path : t('shelfMissing') }}</span>
+                <div v-else class="shelf-groups">
+                  <!-- 分组头只在「有名字」或「已经不止一组」时出现：
+                       全是未分组时整块与升级前的单层清单长得一模一样。 -->
+                  <div v-for="g in shelfGroups" :key="g.name || '__ungrouped'" class="shelf-group">
+                    <div v-if="g.name || shelfGroups.length > 1" class="shelf-group-head">
+                      <FolderTree :size="11" class="shelf-group-ic" />
+                      <input v-if="groupEdit?.mode === 'group' && groupEdit.key === g.name"
+                             v-model="groupEdit.value" class="shelf-group-input"
+                             :placeholder="t('shelfUngrouped')"
+                             @keydown.enter.prevent="commitGroupEdit()"
+                             @keydown.esc.prevent="cancelGroupEdit()"
+                             @blur="commitGroupEdit()" />
+                      <template v-else>
+                        <span class="shelf-group-name" :class="{ muted: !g.name }"
+                              :title="g.name ? t('shelfGroupRename') : ''" @dblclick="startGroupRename(g.name)">
+                          {{ g.name || t('shelfUngrouped') }}
+                        </span>
+                        <span class="shelf-group-count">{{ g.items.length }}</span>
+                        <span class="shelf-group-fill" />
+                        <button v-if="g.name" class="db-icon-btn" :title="t('shelfGroupRename')"
+                                @click="startGroupRename(g.name)"><Pencil :size="11" /></button>
+                      </template>
                     </div>
-                    <button class="db-icon-btn" :title="t('shelfOpen')" @click="openShelfItem(it)">
-                      <FolderOpen :size="13" />
-                    </button>
-                    <button class="db-icon-btn" :title="t('shelfReveal')" @click="revealShelfItem(it)">
-                      <MapPin :size="13" />
-                    </button>
-                    <button class="db-icon-btn" :title="t('shelfRemove')" @click="removeShelfItem(it)"><X :size="13" /></button>
-                  </li>
-                </ul>
+                    <ul class="qc-list">
+                      <li v-for="(it, i) in g.items" :key="it.id" class="qc-row shelf-row"
+                          :class="{ expired: !it.exists, dragging: shelfSort.dragId.value === it.id }"
+                          draggable="true"
+                          @dragstart="onShelfRowDragStart(g.name, it.id, $event, i)"
+                          @dragover="onShelfRowDragOver(g.name, i, $event)"
+                          @drop="onShelfRowDrop(g.name, it.id, $event)"
+                          @dragend="shelfSort.onDragEnd()">
+                        <span class="qc-file-ic"><Folder v-if="it.kind === 'dir'" :size="14" /><File v-else :size="14" /></span>
+                        <div class="qc-meta">
+                          <span class="qc-name" :title="it.path">{{ it.name }}</span>
+                          <!-- 改归组：这一行临时换成输入框，回车提交、Esc 取消，
+                               空白提交 = 退回未分组（组名不必先建，打了就存在）。 -->
+                          <input v-if="groupEdit?.mode === 'item' && groupEdit.key === it.id"
+                                 v-model="groupEdit.value" class="shelf-group-input"
+                                 :placeholder="t('shelfUngrouped')"
+                                 @keydown.enter.prevent="commitGroupEdit()"
+                                 @keydown.esc.prevent="cancelGroupEdit()"
+                                 @blur="commitGroupEdit()" />
+                          <span v-else class="qc-sub" :title="it.path">{{ it.exists ? it.path : t('shelfMissing') }}</span>
+                        </div>
+                        <button class="db-icon-btn" :title="t('shelfMoveGroup')" @click="startItemGroupEdit(it)">
+                          <Tags :size="13" />
+                        </button>
+                        <button class="db-icon-btn" :title="t('shelfOpen')" @click="openShelfItem(it)">
+                          <FolderOpen :size="13" />
+                        </button>
+                        <button class="db-icon-btn" :title="t('shelfReveal')" @click="revealShelfItem(it)">
+                          <MapPin :size="13" />
+                        </button>
+                        <button class="db-icon-btn" :title="t('shelfRemove')" @click="removeShelfItem(it)"><X :size="13" /></button>
+                      </li>
+                    </ul>
+                  </div>
+                </div>
               </div>
             </section>
 
@@ -2591,7 +2762,7 @@ onUnmounted(() => {
                 </button>
               </header>
               <p v-if="failed.todo" class="empty">
-                {{ t('dash_load_failed') }} <button class="qc-link" @click="loadTodos()">{{ t('retry') }}</button>
+                {{ t('dash_load_failed') }} <button class="qc-link" @click="loadSnapshot()">{{ t('retry') }}</button>
               </p>
               <p v-else-if="!todoList.length" class="empty">{{ t('dash_todo_empty') }}</p>
               <template v-else>
@@ -2624,7 +2795,7 @@ onUnmounted(() => {
                   <button class="db-icon-btn" :title="t('dashQuickNewScript')" @click="quickNewScript">
                     <Plus :size="13" />
                   </button>
-                  <button class="db-icon-btn" :title="t('dash_refresh')" @click="loadScripts()">
+                  <button class="db-icon-btn" :title="t('dash_refresh')" @click="loadSnapshot()">
                     <RefreshCw :size="13" />
                   </button>
                   <!-- 「全部」和图标同在一个 auto 容器里：两个并列的 margin-left:auto
@@ -2635,7 +2806,7 @@ onUnmounted(() => {
                 </div>
               </header>
               <p v-if="failed.scripts" class="empty">
-                {{ t('dash_load_failed') }} <button class="qc-link" @click="loadScripts()">{{ t('retry') }}</button>
+                {{ t('dash_load_failed') }} <button class="qc-link" @click="loadSnapshot()">{{ t('retry') }}</button>
               </p>
               <p v-else-if="!scripts.length" class="empty">
                 {{ t('dash_scripts_empty') }}
@@ -2741,7 +2912,7 @@ onUnmounted(() => {
                 </button>
               </header>
               <p v-if="failed.port" class="empty">
-                {{ t('dash_load_failed') }} <button class="qc-link" @click="loadPorts()">{{ t('retry') }}</button>
+                {{ t('dash_load_failed') }} <button class="qc-link" @click="loadSnapshot()">{{ t('retry') }}</button>
               </p>
               <p v-else-if="!portList.length" class="empty">{{ t('dash_ports_empty') }}</p>
               <ul v-else class="rows">
@@ -2768,7 +2939,7 @@ onUnmounted(() => {
               </header>
               <p v-if="!residentList.length" class="empty">
                 <template v-if="failed.env">
-                  {{ t('dash_load_failed') }} <button class="qc-link" @click="loadRuntimes()">{{ t('retry') }}</button>
+                  {{ t('dash_load_failed') }} <button class="qc-link" @click="loadSnapshot()">{{ t('retry') }}</button>
                 </template>
                 <template v-else>{{ t('dash_env_empty') }}</template>
               </p>
@@ -2793,7 +2964,7 @@ onUnmounted(() => {
                 </button>
               </header>
               <p v-if="failed.git" class="empty">
-                {{ t('dash_load_failed') }} <button class="qc-link" @click="loadGit()">{{ t('retry') }}</button>
+                {{ t('dash_load_failed') }} <button class="qc-link" @click="loadSnapshot()">{{ t('retry') }}</button>
               </p>
               <p v-else-if="!gitList.length" class="empty">{{ t('dash_git_empty') }}</p>
               <ul v-else class="rows">
@@ -2811,8 +2982,8 @@ onUnmounted(() => {
                 </li>
               </ul>
             </section>
-            <!-- 健康卡：顶部一条 24h 全局热力条（整段时间里谁挂过一眼可见），
-                 每行再给单项的 24h 条与可用率，列表就有了时间维度。
+            <!-- 健康卡：顶部一条全局热力条（1h/24h/7d 可切，谁挂过一眼可见），
+                 每行再给单项的同档条与 24h 可用率，列表就有了时间维度。
                  与 AI 卡配对占一行；AI 卡不显示（没配模型）时它独占整行，
                  否则右边会空半格。 -->
             <section v-if="cardVisible('monitor')" :class="['card', aiConfigured && cardVisible('ai') ? 'span-3' : 'span-6']"
@@ -2821,9 +2992,16 @@ onUnmounted(() => {
                 <Activity :size="13" class="t-ic" />
                 <span class="card-title">{{ t('dash_health') }}</span>
                 <span v-if="downMonitors.length" class="card-count bad">{{ t('dash_down_n', { n: downMonitors.length }) }}</span>
-                <button class="card-link" @click="go('monitor')">
-                  {{ t('dash_view_all') }}<ChevronRight :size="11" />
-                </button>
+                <div class="qc-actions">
+                  <div class="ribbon-range" :title="t('dashRangeHint')">
+                    <button v-for="r in MONITOR_RANGES" :key="r.value"
+                            :class="{ active: monitorRange === r.value }"
+                            @click="setMonitorRange(r.value)">{{ t(r.labelKey) }}</button>
+                  </div>
+                  <button class="card-link" @click="go('monitor')">
+                    {{ t('dash_view_all') }}<ChevronRight :size="11" />
+                  </button>
+                </div>
               </header>
               <p v-if="failed.monitor" class="empty">
                 {{ t('dash_load_failed') }} <button class="qc-link" @click="loadMonitors()">{{ t('retry') }}</button>
@@ -2833,6 +3011,7 @@ onUnmounted(() => {
                 <div class="ribbon-wrap" :title="t('dash_uptime_24h')">
                   <div class="ribbon-meta">
                     <span class="ribbon-label">{{ t('dash_uptime_24h') }}</span>
+                    <span class="ribbon-window">{{ monitorRangeLabel }}</span>
                     <span :class="['ribbon-pct', 'mono', { bad: globalUptime >= 0 && globalUptime < 99 }]">{{ globalUptimeText }}</span>
                   </div>
                   <div class="ribbon">
@@ -3051,8 +3230,15 @@ onUnmounted(() => {
   display: flex; align-items: center; gap: var(--space-2);
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--color-border-light); border-radius: var(--radius-sm);
+  cursor: grab;
+  transition: opacity var(--transition-fast), box-shadow var(--transition-fast);
 }
+.dcs-row:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.dcs-row.dragging { opacity: 0.45; }
+/* 落点指示线沿用 SettingsNav 的 inset 画法，不加额外 DOM */
+.dcs-row.drop-before { box-shadow: inset 0 2px 0 0 var(--color-accent); }
 .dcs-row.is-hidden { opacity: 0.55; }
+.dcs-grip { color: var(--color-text-muted); flex-shrink: 0; }
 .dcs-name { flex: 1; font-size: var(--text-sm); color: var(--color-text-primary); }
 .dcs-actions { display: flex; align-items: center; gap: 2px; }
 
@@ -3108,9 +3294,23 @@ onUnmounted(() => {
 .empty { margin: 0; padding: var(--space-8) var(--space-6); font-size: var(--text-sm); line-height: 1.6; color: var(--color-text-muted); }
 .card > .empty { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; }
 
-/* ---- 24h 可用率热力条 ----
- * 一格 = 30 分钟：绿=全程在线、红=挂过、暗=没有数据。放在卡头之下、列表之上，
- * 「整体一眼 → 逐项细看」的阅读顺序由它领起。 */
+/* ---- 可用率热力条 ----
+ * 48 格固定，格宽随卡头选的 1h/24h/7d 换算：绿=全程在线、红=挂过、暗=无数据。 */
+.ribbon-range {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 2px; border-radius: var(--radius-sm); background: var(--color-bg-tertiary);
+}
+.ribbon-range button {
+  border: 0; background: transparent; cursor: pointer;
+  padding: 2px var(--space-2); border-radius: var(--radius-sm);
+  font-size: var(--text-2xs); color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  transition: color var(--transition-fast), background-color var(--transition-fast);
+}
+.ribbon-range button:hover { color: var(--color-text-primary); }
+.ribbon-range button.active { color: var(--color-accent-ink); background: var(--color-bg-active); }
+.ribbon-range button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+
 .ribbon-wrap {
   padding: var(--space-3) 14px var(--space-4);
   border-bottom: 1px solid var(--color-border);
@@ -3174,6 +3374,36 @@ onUnmounted(() => {
   transition: background var(--transition-fast), color var(--transition-fast);
 }
 .db-menu-item:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.db-menu-item:disabled { opacity: .45; cursor: default; background: none; color: var(--color-text-secondary); }
+.db-menu-sep { height: 1px; margin: var(--space-2) var(--space-3); background: var(--color-border); }
+/* ---- 置物架分组 ---- */
+.shelf-group + .shelf-group { margin-top: var(--space-3); }
+.shelf-group-head {
+  display: flex; align-items: center; gap: var(--space-2);
+  min-height: 26px; padding: var(--space-2) 0 var(--space-1);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-caption); font-size: var(--text-caption);
+}
+.shelf-group-ic { flex-shrink: 0; color: var(--color-text-muted); }
+.shelf-group-name { font-weight: 600; color: var(--color-text-secondary); cursor: text; }
+.shelf-group-name.muted { font-weight: 400; color: var(--color-text-caption); }
+.shelf-group-count {
+  min-width: 16px; padding: 0 var(--space-2);
+  border-radius: var(--radius-full); background: var(--color-bg-secondary);
+  font-size: var(--text-caption); text-align: center;
+}
+.shelf-group-fill { flex: 1; }
+.shelf-group-input {
+  flex: 1; min-width: 0; height: 22px; padding: 0 var(--space-2);
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-primary);
+  font-size: var(--text-caption); font-family: inherit;
+}
+.shelf-group-input:focus { outline: none; border-color: var(--color-accent); }
+.shelf-row { cursor: grab; }
+.shelf-row.dragging { opacity: .45; }
 .qc-body { padding: 0 var(--space-5) var(--space-3); min-height: 106px; }
 .qc-empty {
   display: flex; flex-direction: column; align-items: center; justify-content: center;

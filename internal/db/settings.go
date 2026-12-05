@@ -108,6 +108,8 @@ var publicSettingKeys = map[string]bool{
 	"locale":          true,
 	"lastWorkspaceId": true,
 	"lastSceneId":     true,
+	// 总览卡片的顺序与显隐（单一 JSON，由前端 useDashPrefs 读写）
+	"dashboard_cards": true,
 }
 
 // publicSettingPrefixes 前端可读写的动态键前缀：
