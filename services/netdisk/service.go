@@ -720,6 +720,62 @@ func (s *NetdiskService) NetdiskRename(remotePath, newName string) *services.Api
 	return services.Ok(target)
 }
 
+// NetdiskMove 把选中的条目批量移动到目标目录。
+//
+// 与 NetdiskRename 同一条通道（WebDAV/OpenList 都是 MOVE），区别只在于目标路径
+// 是从别处拼出来的而不是「同目录改名」——所以这里不能复用 Rename（它强制保留
+// 原名、只换目录内的名字）。
+//
+// 逐个搬、失败收集后一起回报：一条被占用或没权限不该让其余选中项跟着不动。
+// 搬到自身所在目录的项直接跳过（MOVE 到一个已存在的同一路径在某些网关上是 409，
+// 而用户拖拽时经常整块选中、其中一部分本来就在目标目录里）。
+func (s *NetdiskService) NetdiskMove(pathsJSON, targetDir string) *services.ApiResult {
+	paths, err := decodePaths(pathsJSON)
+	if err != nil {
+		return services.FailMsg("路径列表格式不正确")
+	}
+	if len(paths) == 0 {
+		return services.FailMsg("没有选中任何项目")
+	}
+	targetDir = strings.TrimRight(strings.TrimSpace(targetDir), "/")
+	if targetDir == "" {
+		targetDir = "/"
+	}
+	c, r := s.client()
+	if r != nil {
+		return r
+	}
+
+	moved, skipped := 0, 0
+	failed := make([]string, 0, len(paths))
+	for _, p := range paths {
+		p = strings.TrimRight(p, "/")
+		if p == "" {
+			continue
+		}
+		// 目标与源同目录：视为已就位，不算失败也不算移动
+		if strings.TrimRight(path.Dir(p), "/") == strings.TrimRight(targetDir, "/") {
+			skipped++
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		merr := c.Move(ctx, p, joinRemote(targetDir, baseName(p)))
+		cancel()
+		if merr != nil {
+			if errors.Is(merr, netdisk.ErrUnauthorized) {
+				return services.FailMsg(s.hint(merr))
+			}
+			failed = append(failed, baseName(p)+"："+merr.Error())
+			continue
+		}
+		moved++
+	}
+	if moved == 0 && len(failed) > 0 {
+		return services.FailMsg(strings.Join(failed, "；"))
+	}
+	return services.OkMsg(map[string]any{"moved": moved, "skipped": skipped, "failed": failed}, "已移动")
+}
+
 // NetdiskDelete 批量删除。逐个删，失败的收集起来一起回报——
 // 一个文件删不掉（被占用/权限）不该让其余选中项也跟着失败。
 func (s *NetdiskService) NetdiskDelete(pathsJSON string) *services.ApiResult {

@@ -310,6 +310,58 @@ func (s *GitService) GitDiscardChanges(path string, files []string, includeStage
 	return services.OkMsg(nil, "已丢弃改动")
 }
 
+// GitReset 把当前分支回退到某个提交，三档语义与 git reset 一致。
+//
+// 与 GitDiscardChanges 的分工：那个是「丢掉某几个文件的改动」，这个是「把 HEAD
+// 挪到某处」——影响的是提交历史，不是文件。与 GitCheckoutCommit 的分工：checkout
+// 进 detached HEAD 不动分支指针，reset 会把当前分支真的往回拨。
+//
+// hard 是唯一会抹掉工作区改动的档，所以这里在动手前先 `git stash create`
+// 留一个快照 ref 一起返回：
+//   - stash create 只造一个 commit，不写进 stash 栈、不改工作区，失败也只是没有 ref；
+//   - 真有东西被抹掉，用户可以 `git reset --hard <ref>` 原样捞回来。
+//
+// 快照不能代替确认框：前端仍必须先弹确认，这里是"已经确认之后的保险"。
+func (s *GitService) GitReset(path, mode, rev string) *services.ApiResult {
+	switch mode {
+	case "soft", "mixed", "hard":
+	default:
+		return services.FailMsg("mode 只能是 soft / mixed / hard")
+	}
+	rev = strings.TrimSpace(rev)
+	if rev == "" {
+		rev = "HEAD~1"
+	}
+	// rev 会被原样塞进命令行：挡住 `-h` 这种参数注入和带空格的复合参数。
+	if strings.HasPrefix(rev, "-") || strings.ContainsAny(rev, " \t\r\n") {
+		return services.FailMsg("版本参数不合法")
+	}
+
+	bin, err := findGit()
+	if err != nil {
+		return services.Fail(err)
+	}
+
+	snapRef := ""
+	if mode == "hard" {
+		// 工作区本来就干净时 stash create 输出空串，没有快照是对的。
+		if out, _, e := run(bin, path, cmdTimeout, "stash", "create"); e == nil {
+			snapRef = strings.TrimSpace(out)
+		}
+	}
+
+	if _, errOut, e := run(bin, path, cmdTimeout, "reset", "--"+mode, rev); e != nil {
+		msg := clip(strings.TrimSpace(errOut), 300)
+		// 空仓库没有 HEAD~1 这种相对引用：说清楚比丢一句 "unknown revision" 有用。
+		if isEmptyHeadErr(errOut) {
+			return services.FailMsg("这个仓库还没有任何提交，无法回退")
+		}
+		return services.FailMsg("回退失败：" + msg)
+	}
+
+	return services.Ok(map[string]any{"ref": snapRef, "mode": mode, "rev": rev})
+}
+
 // GitAddIgnore 把选中文件写成 .gitignore 规则。
 //
 // mode 决定粒度（对应 SourceTree 右键里的三种「忽略」）：

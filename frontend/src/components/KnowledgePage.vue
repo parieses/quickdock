@@ -30,7 +30,7 @@ import {
   Plus, FolderPlus, RefreshCw, Trash2, Loader2, Settings2, X,
   Search, Sparkles, FileText, FileSpreadsheet, File as FileIcon, Send, Square, AlertCircle, Info,
   Layers, Pencil, PanelRight, ChevronDown, ChevronUp, Eraser,
-  ListTree, Lightbulb, MessageSquare, Quote, CornerDownLeft,
+  ListTree, Lightbulb, MessageSquare, Quote, CornerDownLeft, Link2,
 } from '@lucide/vue'
 import QdModal from './QdModal.vue'
 import QdTabs from './QdTabs.vue'
@@ -46,7 +46,7 @@ import { friendlyAiError } from '../utils/aiError'
 import { logErr } from '../utils/logger'
 import { SelectLocalFiles, SelectLocalDirectory } from '../../bindings/quickdock/services/appservice'
 import {
-  ListKBSources, AddKBFiles, AddKBFolder, RemoveKBSource, ScanKB, ReindexKBSource,
+  ListKBSources, AddKBFiles, AddKBFolder, AddKBUrl, RemoveKBSource, ScanKB, ReindexKBSource,
   ReindexAll, GetKBStatus, ListKBChunks, SearchKB, GetKBSettings, SaveKBSettings, CancelKBIndex,
   ListKBLibraries, CreateKBLibrary, RenameKBLibrary, DeleteKBLibrary, MoveKBSource,
 } from '../../bindings/quickdock/services/kb/kbservice'
@@ -552,6 +552,38 @@ async function addFiles() {
     await refreshAll()
   } catch (e) {
     reportError(e, 'kb')
+  }
+}
+
+// ---- 网页入库 ----
+// 输入框与弹框状态放在这一块：URL 收录是一次网络请求（可能几十秒），
+// 需要 loading 态与错误原样回显，走 toast 一闪而过的话用户不知道是网慢还是被挡。
+const urlModal = ref({ open: false, url: '', busy: false, error: '' })
+
+function openAddUrl() {
+  urlModal.value = { open: true, url: '', busy: false, error: '' }
+}
+
+async function submitAddUrl() {
+  const u = urlModal.value.url.trim()
+  if (!u || urlModal.value.busy) return
+  urlModal.value.busy = true
+  urlModal.value.error = ''
+  try {
+    const res = unwrap<{ added: number; skipped: number }>(await AddKBUrl(libId.value, u))
+    if (res && res.added > 0) {
+      toast.success(t('kbAddedCount', { n: res.added }))
+      urlModal.value.open = false
+      await refreshAll()
+    } else {
+      // 没新增通常是同一 URL 已收录（落盘路径带内容 hash，同内容不会重复入索引）
+      urlModal.value.error = t('kbUrlDup')
+    }
+  } catch (e) {
+    urlModal.value.error = getErrorMessage(e)
+    reportError(e, 'kb.addUrl', { silent: true })
+  } finally {
+    urlModal.value.busy = false
   }
 }
 
@@ -1081,6 +1113,9 @@ onScopeDispose(() => {
             {{ t('kbAddFolder') }}
           </button>
           <QdMoreMenu :title="t('moreActions')">
+            <button class="qd-more-item" :disabled="status?.running" @click="openAddUrl">
+              <Link2 :size="13" />{{ t('kbAddUrl') }}
+            </button>
             <button class="qd-more-item" :disabled="status?.running" @click="rescan">
               <RefreshCw :size="13" />{{ t('kbRescan') }}
             </button>
@@ -1521,6 +1556,44 @@ onScopeDispose(() => {
         </div>
       </aside>
     </div>
+
+    <QdModal
+      v-if="urlModal.open"
+      :model-value="true"
+      :title="t('kbAddUrl')"
+      width="480px"
+      :close-on-mask="!urlModal.busy"
+      @update:model-value="urlModal.open = $event"
+    >
+      <div class="kb-modal-body">
+        <label class="kb-field">
+          <span class="kb-field-label">{{ t('kbUrlLabel') }}</span>
+          <input
+            v-model="urlModal.url"
+            class="kb-input"
+            placeholder="https://example.com/article"
+            spellcheck="false"
+            :disabled="urlModal.busy"
+            @keydown.enter.prevent="submitAddUrl"
+          />
+          <span class="kb-field-hint">{{ t('kbUrlHint') }}</span>
+        </label>
+        <p v-if="urlModal.error" class="kb-hint warn">
+          <AlertCircle :size="12" />{{ urlModal.error }}
+        </p>
+      </div>
+      <template #footer>
+        <button class="qd-btn" :disabled="urlModal.busy" @click="urlModal.open = false">{{ t('cancel') }}</button>
+        <button
+          class="qd-btn qd-btn-primary"
+          :disabled="urlModal.busy || !urlModal.url.trim()"
+          @click="submitAddUrl"
+        >
+          <Loader2 v-if="urlModal.busy" :size="13" class="kb-spin" />
+          {{ urlModal.busy ? t('kbUrlFetching') : t('add') }}
+        </button>
+      </template>
+    </QdModal>
 
     <QdModal
       v-if="settingsOpen"

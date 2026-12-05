@@ -52,7 +52,7 @@ import {
   GitWorkingTree, GitWorkingDiff, GitStage, GitUnstage, GitCommit, GitCommitAmend, GitCommitMessageAI,
   GitDiscardChanges, GitAddIgnore, GitUntrack,
   GitCreateBranch, GitDeleteBranch, GitRenameBranch, GitMerge,
-  GitCreateTag, GitRevertCommit, GitCheckoutCommit,
+  GitCreateTag, GitRevertCommit, GitCheckoutCommit, GitReset,
   GitPushBranch, GitPushTag, GitDeleteTag,
   GitCherryPick, GitArchive, GitFileHistory, GitFileBlame, GitShowFile,
   GitSearchLog, GitRestoreFile,
@@ -1899,6 +1899,33 @@ function confirmCheckoutCommit(c: Commit) {
   )
 }
 
+/**
+ * 回退到某条提交。三档的差别只在「改动怎么办」：
+ *   soft  → 改动全留在暂存区（适合「上一条提交漏了文件，退回去补上再提交」）
+ *   mixed → 改动留在工作区、不暂存（适合「提交拆错了，退回来重新分组」）
+ *   hard  → 改动直接丢弃（唯一危险的一档，必须确认）
+ * hard 走的是自定义提示而不是 runGitOp：后端会带回一个 stash 快照 ref，
+ * 直接把「怎么找回」写进成功提示，比通用的「操作成功」有用得多。
+ */
+function confirmReset(c: Commit, mode: 'soft' | 'mixed' | 'hard') {
+  const hard = mode === 'hard'
+  askConfirm(
+    t(hard ? 'git_ctx_reset_hard_confirm' : 'git_ctx_reset_confirm', { h: c.short }),
+    async () => {
+      try {
+        const r = await GitReset(activePath.value, mode, c.hash)
+        const data = unwrap<{ ref: string }>(r)
+        await loadRepo(true)
+        if (data?.ref) toast.success(t('git_ctx_reset_hard_done', { r: data.ref.slice(0, 10) }))
+        else toast.success(t('git_ctx_reset_done'))
+      } catch (e) {
+        reportError(e, 'git.reset')
+      }
+    },
+    [hard ? t('git_ctx_reset_hard_detail') : t('git_ctx_reset_detail')],
+  )
+}
+
 // ---- 分支级动作 ----
 
 function promptBranchFrom(b: BranchInfo) {
@@ -1956,6 +1983,9 @@ const ctxActions = computed<MenuAction[]>(() => {
     const cm = c.commit
     return [
       { id: 'co', label: t('git_ctx_checkout_commit'), run: () => confirmCheckoutCommit(cm) },
+      { id: 'rs', label: t('git_ctx_reset_soft'), run: () => confirmReset(cm, 'soft') },
+      { id: 'rm', label: t('git_ctx_reset_mixed'), run: () => confirmReset(cm, 'mixed') },
+      { id: 'rh', label: t('git_ctx_reset_hard'), danger: true, run: () => confirmReset(cm, 'hard') },
       { id: 'br', label: t('git_ctx_branch_here'), run: () => promptBranchAt(cm) },
       { id: 'tag', label: t('git_ctx_tag_here'), run: () => promptTagAt(cm) },
       sep('s1'),

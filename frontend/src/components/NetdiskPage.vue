@@ -15,7 +15,7 @@ import PageHeader from './PageHeader.vue'
  *  3. 下载走系统保存对话框 + 后端写盘，进度经事件推送。前端自己拼路径会绕过
  *     用户对目录的选择权，也拿不到真实写盘进度。
  */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ArrowUp,
@@ -24,6 +24,7 @@ import {
   Download,
   FileText,
   Folder,
+  FolderInput,
   FolderPlus,
   HelpCircle,
   Pencil,
@@ -46,6 +47,7 @@ import { openExternal } from '../utils/externalLinks'
 import { formatBytes } from '../utils/bytes'
 import { RUNTIME_DOCS } from '../utils/runtimeDocs'
 import ConfirmDialog from './ConfirmDialog.vue'
+import QdModal from './QdModal.vue'
 import QdSearchBox from './QdSearchBox.vue'
 import CreateDialog from './CreateDialog.vue'
 import type { CreateField } from './CreateDialog.vue'
@@ -65,6 +67,7 @@ import {
   NetdiskDownloadBatch,
   NetdiskListDir,
   NetdiskMkdir,
+  NetdiskMove,
   NetdiskRename,
   NetdiskSearch,
   NetdiskSendToDownloader,
@@ -500,6 +503,80 @@ async function submitRename(values: Record<string, string>) {
 function openDelete(entriesToList: Entry[]) {
   if (!entriesToList.length) return
   deleteTargets.value = entriesToList
+}
+
+// ---- 移动到 ----
+// 目标目录用一个小目录浏览器，而不是让用户手输路径：网盘路径是远端原始路径
+// （可能含编码字符），手输几乎不可能对。只列子目录 + 「上一级」，与主列表同一
+// 套直觉。打开时从当前所在目录起步，就地能用。
+const moveModal = reactive({
+  open: false,
+  paths: [] as string[],
+  cwd: '/',
+  dirs: [] as Entry[],
+  loading: false,
+  busy: false,
+  err: '',
+})
+
+function openMove() {
+  if (!selected.value.length) return
+  moveModal.open = true
+  moveModal.paths = [...selected.value]
+  moveModal.busy = false
+  moveModal.err = ''
+  void browseMove(dir.value)
+}
+
+async function browseMove(p: string) {
+  moveModal.loading = true
+  moveModal.err = ''
+  try {
+    const list = unwrap<Entry[]>(await NetdiskListDir(p)) ?? []
+    moveModal.cwd = p
+    // 只要目录：移动的目标只能是目录，混着文件会让人以为能移进一个文件里
+    moveModal.dirs = list.filter((e) => e.isDir)
+  } catch (e) {
+    moveModal.err = getErrorMessage(e)
+    reportError(e, 'NetdiskPage.moveBrowse', { silent: true })
+  } finally {
+    moveModal.loading = false
+  }
+}
+
+function moveUp() {
+  const cur = moveModal.cwd.replace(/\/+$/, '')
+  if (!cur) return
+  const idx = cur.lastIndexOf('/')
+  void browseMove(idx <= 0 ? '/' : cur.slice(0, idx))
+}
+
+async function submitMove() {
+  if (moveModal.busy || !moveModal.paths.length) return
+  moveModal.busy = true
+  moveModal.err = ''
+  try {
+    const res = unwrap<{ moved: number; skipped: number; failed: string[] }>(
+      await NetdiskMove(JSON.stringify(moveModal.paths), moveModal.cwd),
+    )
+    moveModal.open = false
+    selected.value = []
+    await refreshAfterChange()
+    const n = res?.moved ?? 0
+    // 部分失败要列出文件名：只说「3 项失败」用户没法定位是哪几个
+    if (res?.failed?.length) {
+      const names = res.failed.slice(0, 10)
+      const more = res.failed.length > 10 ? t('netdiskMoreItems', { count: res.failed.length - 10 }) : ''
+      toast.error(t('netdiskMovePartial', { n, f: res.failed.length }) + '：' + [...names, more].filter(Boolean).join('、'))
+    } else {
+      toast.success(t('netdiskMoveDone', { n }))
+    }
+  } catch (e) {
+    moveModal.err = getErrorMessage(e)
+    reportError(e, 'NetdiskPage.move', { silent: true })
+  } finally {
+    moveModal.busy = false
+  }
 }
 
 /** 确认框里最多列 10 个名字，剩下的折成一行计数——列表再长也不能把弹框撑破。 */
@@ -1168,6 +1245,9 @@ function shortTime(s: string): string {
         <button class="qd-btn qd-btn-sm qd-btn-ghost nd-tool" @click="sendToDownloader(selectedEntries)">
           <Send :size="12" />{{ t('netdiskToDownloader') }}
         </button>
+        <button class="qd-btn qd-btn-sm qd-btn-ghost nd-tool" @click="openMove">
+          <FolderInput :size="12" />{{ t('netdiskMoveTo') }}
+        </button>
         <button class="qd-btn qd-btn-sm qd-btn-ghost nd-tool is-danger" @click="openDelete(selectedEntries)">
           <Trash2 :size="12" />{{ t('netdiskDelete') }}
         </button>
@@ -1344,6 +1424,40 @@ function shortTime(s: string): string {
       @confirm="submitRename"
       @cancel="renameTarget = null"
     />
+
+    <!-- 移动到目标目录：小型目录浏览器（只列子目录 + 上一级）。
+         不做树形展开是因为网盘目录可能很大，逐层浏览既有明确的「当前在哪」，
+         也不会一次拉全树。 -->
+    <QdModal
+      v-if="moveModal.open"
+      :model-value="true"
+      :title="t('netdiskMoveTitle', { n: moveModal.paths.length })"
+      width="460px"
+      @update:model-value="moveModal.open = $event"
+    >
+      <div class="nd-move">
+        <div class="nd-move-bar">
+          <button class="qd-btn qd-btn-sm" :disabled="moveModal.loading || moveModal.cwd === '/'" @click="moveUp">
+            <ArrowUp :size="12" />{{ t('netdiskMoveParent') }}
+          </button>
+          <span class="nd-move-path" :title="moveModal.cwd">{{ moveModal.cwd }}</span>
+        </div>
+        <div class="nd-move-list">
+          <div v-if="moveModal.loading" class="nd-move-tip">{{ t('netdiskLoading') }}</div>
+          <div v-else-if="!moveModal.dirs.length" class="nd-move-tip">{{ t('netdiskMoveNoSubdir') }}</div>
+          <button v-for="d in moveModal.dirs" :key="d.path" class="nd-move-dir" @click="browseMove(d.path)">
+            <Folder :size="14" class="nd-icon-dir" />{{ d.name }}
+          </button>
+        </div>
+        <p v-if="moveModal.err" class="nd-move-err">{{ moveModal.err }}</p>
+      </div>
+      <template #footer>
+        <button class="qd-btn" :disabled="moveModal.busy" @click="moveModal.open = false">{{ t('cancel') }}</button>
+        <button class="qd-btn qd-btn-primary" :disabled="moveModal.busy || !moveModal.cwd" @click="submitMove">
+          {{ t('netdiskMoveHere') }}
+        </button>
+      </template>
+    </QdModal>
 
     <!-- 删除确认：把要删的名字列出来。批量删是最容易误操作的一步 -->
     <ConfirmDialog
@@ -1762,6 +1876,30 @@ function shortTime(s: string): string {
 .nd-act-btn.is-danger:hover {
   color: var(--color-danger-ink);
 }
+/* ---- 移动到 ---- */
+.nd-move { display: flex; flex-direction: column; gap: var(--space-3); }
+.nd-move-bar { display: flex; align-items: center; gap: var(--space-3); }
+/* 路径可能很长：单行省略 + title 看全文，不要把弹框撑破 */
+.nd-move-path {
+  flex: 1; min-width: 0; font-family: var(--font-mono); font-size: var(--text-xs);
+  color: var(--color-text-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: var(--color-bg-tertiary); border-radius: var(--radius-xs); padding: 4px 8px;
+}
+.nd-move-list {
+  max-height: 260px; overflow-y: auto;
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+}
+.nd-move-dir {
+  display: flex; align-items: center; gap: var(--space-3); width: 100%;
+  padding: 7px var(--space-4); border: none; background: transparent;
+  color: var(--color-text-secondary); font: inherit; font-size: var(--text-sm);
+  text-align: left; cursor: pointer;
+}
+.nd-move-dir:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.nd-move-dir + .nd-move-dir { border-top: 1px solid var(--color-border); }
+.nd-move-tip { padding: var(--space-6); text-align: center; font-size: var(--text-sm); color: var(--color-text-muted); }
+.nd-move-err { margin: 0; font-size: var(--text-xs); color: var(--color-danger-ink); }
+
 .nd-tip {
   padding: var(--space-9);
   text-align: center;
