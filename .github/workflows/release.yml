@@ -66,6 +66,13 @@ jobs:
           "WAILS3_BIN=$wailsBin" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8NoBOM
           (go env GOPATH).Trim() + "\bin" | Out-File -Append -FilePath $env:GITHUB_PATH -Encoding utf8NoBOM
 
+      - name: Go unit tests (services)
+        # navigablePages（Go 白名单）与 frontend/src/pages/registry.ts（前端注册表）
+        # 是两份手工同步清单，只能靠 palette_nav_test.go 对账。这条测试此前没有任何
+        # CI 入口——本地不跑就永远发现不了「Ctrl+K 能搜到、回车打不开」。
+        # 只跑 services 包：其它包的测试需要真实文件系统/网络环境，不适合放进发版流程。
+        run: go test ./services/ -count=1
+
       - name: Plugin bridge self-check
         # BRIDGE_SCRIPT 是内联在 pluginBridge.ts 里的压缩 JS，注入到**每个**插件 iframe 的
         # <head>。它没有类型检查、没有构建期校验，改坏一个引号就是「所有 none 类插件的
