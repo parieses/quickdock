@@ -20,13 +20,9 @@ const stdinWriteTimeout = 2 * time.Second
 // 8 是经验值：正常插件极少并发发起超过几个 host 调用，而 8 个并发 IO 对宿主无压力。
 var pluginCallbackSem = make(chan struct{}, 8)
 
-// Call 发送 JSON-RPC 请求并等待响应
-// method: 方法名（如 "initialize"、"plugin.execute"）
-// params: 参数（会被序列化为 JSON）
-// timeout: 超时时间（0 使用默认值）
-
+// Call 发送 JSON-RPC 请求并等待响应，timeout <= 0 时取 30s。
+// 写超时过的实例会置 writeBroken，此后拒绝一切新请求，否则 stdin 帧会交错。
 func (inst *PluginInstance) Call(method string, params interface{}, timeout time.Duration) (json.RawMessage, error) {
-	// 检查进程是否已退出
 	select {
 	case <-inst.doneCh:
 		return nil, ErrPluginCrashed
@@ -47,7 +43,6 @@ func (inst *PluginInstance) Call(method string, params interface{}, timeout time
 	inst.Pending[idKey] = ch
 	inst.readMu.Unlock()
 
-	// 构建请求
 	paramsJSON, err := json.Marshal(params)
 	if err != nil {
 		inst.readMu.Lock()
@@ -81,12 +76,10 @@ func (inst *PluginInstance) Call(method string, params interface{}, timeout time
 		return nil, werr
 	}
 
-	// 默认超时
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
 
-	// 等待响应
 	select {
 	case resp := <-ch:
 		if resp.Error != nil {
@@ -222,7 +215,6 @@ func (inst *PluginInstance) readLoop(manager *Manager) {
 						}
 					}
 				} else {
-					// 再尝试解析为响应
 					var resp RPCResponse
 					if jerr := json.Unmarshal(b, &resp); jerr != nil {
 						// 非 JSON-RPC 的原始 stdout 行（插件 SDK 之外的 console.log 类调试打印）：

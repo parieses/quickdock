@@ -16,7 +16,6 @@ const (
 	ErrCodeZipSlipDetected    = -10040
 )
 
-// 预定义错误
 var (
 	ErrPluginNotFound     = errors.New("插件未加载")
 	ErrPluginCrashed      = errors.New("插件进程已崩溃")

@@ -39,9 +39,13 @@ func initPluginJob() {
 		return
 	}
 
+	// ACTIVE_PROCESS_LIMIT 把整棵插件进程树（含孙进程）压在 16 个以内，
+	// 防止插件 fork 炸弹拖垮宿主。它不是目录级沙箱——Job Object 没有路径约束，
+	// 真正的「只能碰声明目录」需要 AppContainer + 对声明目录做 ACL 授权。
 	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{
 		BasicLimitInformation: windows.JOBOBJECT_BASIC_LIMIT_INFORMATION{
-			LimitFlags: windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+			LimitFlags:         windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | windows.JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+			ActiveProcessLimit: 16,
 		},
 	}
 	if _, err := windows.SetInformationJobObject(

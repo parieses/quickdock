@@ -66,45 +66,26 @@ type Permissions struct {
 	ProcessKill ProcessKillPerm `json:"processKill,omitempty"` // 详见 prockillperm.go：bool（任意非系统进程）或目标进程名白名单
 	MCP         MCPPerm         `json:"mcp,omitempty"`         // 详见 mcpperm.go：bool（全放行）或 MCP 工具名白名单
 
-	// SelfAudit 是否跳过 native 插件的权限自证审计（安装期静态比对）。
-	// 取值 "audit"（默认）/ "skip"。skip 时必须同时填 SkipReason。
-	//
-	// 为什么需要逃生舱：静态分析对「路径动态拼接」「程序名来自配置」
-	// 这类写法必然漏判，一律拦截会把正常插件挡在门外。
-	// 但逃生舱必须可见、可审计——因此 SkipReason 是必填项，
-	// 且安装日志里会明确记录「本插件跳过了权限自证」。
+	// SelfAudit / SkipReason 是旧清单里的「自证免检」字段，现已废弃。
+	// native 插件是独立子进程，运行期拦不住 os.Remove / exec.Command / net.Dial，
+	// 安装期静态审计是唯一能核对「声明 vs 实际能力」的关口，不允许跳过。
+	// 保留字段只为识别旧清单并给出明确报错（见 Validate），不提供任何免检语义。
 	SelfAudit  string `json:"selfAudit,omitempty"`
 	SkipReason string `json:"skipReason,omitempty"`
 }
 
-// AuditSkip 是 SelfAudit 的合法取值之一：跳过安装期权限自证。
-const AuditSkip = "skip"
-
-// AuditRun 是 SelfAudit 的默认取值：执行安装期权限自证。
-const AuditRun = "audit"
-
-// SelfAuditSkip 返回是否声明跳过权限自证。
-// 只有精确等于 "skip" 才算，其余值（含空串、大小写变体）一律按「执行审计」处理——
-// 宁可多审一次，也不让一个拼写错误悄悄关掉这道检查。
-func (p *Permissions) SelfAuditSkip() bool {
-	return strings.TrimSpace(p.SelfAudit) == AuditSkip
-}
-
-// Validate 校验逃生舱自身：声明 skip 就必须给理由，
-// 理由不得为空、不得是占位性质的糊弄文字。
+// Validate 校验权限声明本身。
+// 旧版本的 selfAudit="skip" + skipReason 逃生舱已移除：插件自带的报告与
+// sha256 只是自证，没有独立信任锚，挡不住「把报告和二进制一起打包」。
+// 静态分析漏判时的正确做法是补全 permissions 声明，而不是关掉检查。
 func (p *Permissions) Validate() error {
-	switch strings.TrimSpace(p.SelfAudit) {
-	case "", AuditRun:
-	case AuditSkip:
-		r := strings.TrimSpace(p.SkipReason)
-		if r == "" {
-			return fmt.Errorf("%w: permissions.selfAudit=skip 必须同时填写 permissions.skipReason（说明为何跳过权限自证）", ErrInvalidManifest)
-		}
-		if len([]rune(r)) < 4 {
-			return fmt.Errorf("%w: permissions.skipReason 过于简单（至少 4 个字符），请如实说明原因", ErrInvalidManifest)
-		}
-	default:
-		return fmt.Errorf(`%w: permissions.selfAudit 只能是 "audit" 或 "skip"，当前值 %q`, ErrInvalidManifest, p.SelfAudit)
+	// selfAudit:"audit" 只是显式重申默认行为，兼容保留；其余值（含 "skip"）
+	// 以及单独出现的 skipReason 一律拒绝。
+	if audit := strings.TrimSpace(p.SelfAudit); audit != "" && audit != "audit" {
+		return fmt.Errorf("%w: native 插件安装期权限自证不可跳过；请移除 permissions.selfAudit=%q，并补全 permissions 声明使静态审计通过", ErrInvalidManifest, p.SelfAudit)
+	}
+	if strings.TrimSpace(p.SkipReason) != "" {
+		return fmt.Errorf("%w: native 插件安装期权限自证不可跳过；请移除 permissions.skipReason，并补全 permissions 声明使静态审计通过", ErrInvalidManifest)
 	}
 	if err := p.MCP.Validate(); err != nil {
 		return err

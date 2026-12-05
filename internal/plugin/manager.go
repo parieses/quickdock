@@ -415,7 +415,11 @@ func (m *Manager) LoadPlugin(manifest PluginManifest, dir string) error {
 			return fmt.Errorf("插件进程启动失败: %w", err)
 		}
 
-		// 挂入 Job Object：主进程异常退出时由内核一并回收，不留孤儿进程。
+		// 挂入 Job Object：主进程异常退出时由内核一并回收，不留孤儿进程；
+		// 同时限制整棵进程树的进程数（见 job_windows.go）。
+		// 边界说明：Job Object 与受限 token 都做不到「只能访问声明目录」——
+		// cmd.Dir 只是工作目录，不是沙箱。目录级隔离需要 AppContainer +
+		// 对 permissions.filesystem 的 scope 目录做 ACL 授权，属另一套方案。
 		assignProcessToJob(uintptr(cmd.Process.Pid))
 
 		inst := NewPluginInstance(manifest, dir)
@@ -688,7 +692,6 @@ func (m *Manager) StopPlugin(id string) error {
 		return ErrPluginNotFound
 	}
 	m.stopPlugin(inst, true)
-	// 注意：stopPlugin 已将 inst.Status 设置为 "stopped"
 	return nil
 }
 
@@ -822,7 +825,6 @@ func (m *Manager) watchPlugin(inst *PluginInstance) {
 			return
 		}
 
-		// 重新加载插件
 		if err := m.LoadPlugin(inst.Manifest, inst.Dir); err != nil {
 			logger.E("插件 %s 重启第 %d 次失败: %v", inst.Manifest.ID, attempt, err)
 			continue
@@ -1150,7 +1152,6 @@ func (m *Manager) cleanupOrphans() {
 		go func(p *os.Process) { _, _ = p.Wait() }(proc)
 	}
 
-	// 删除 PID 文件
 	os.Remove(pidFile)
 }
 

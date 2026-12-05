@@ -49,7 +49,6 @@ func LoadManifestFromDir(dir string) (*PluginManifest, error) {
 
 // validateManifest 校验插件清单字段完整性
 func validateManifest(m *PluginManifest) error {
-	// 必填字段
 	if strings.TrimSpace(m.ID) == "" {
 		return fmt.Errorf("%w: id 不能为空", ErrInvalidManifest)
 	}
@@ -106,8 +105,8 @@ func validateManifest(m *PluginManifest) error {
 	if err := m.Permissions.ProcessKill.Validate(); err != nil {
 		return err
 	}
-	// 权限自证逃生舱：selfAudit=skip 时 skipReason 必填，
-	// 否则任何人都能用一个空壳理由静默关掉安装期审计。
+	// 权限声明自校验：旧的 selfAudit=skip 免检字段一律拒绝加载，
+	// native 插件的安装期静态审计不可跳过（见 types.go 的 Validate）。
 	if err := m.Permissions.Validate(); err != nil {
 		return err
 	}

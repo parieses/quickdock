@@ -3,6 +3,7 @@ package fsguard
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -138,16 +139,51 @@ func TestOutside(t *testing.T) {
 
 // 凭据类文件按名字判：内容判据要读完才知道，而读完就已经进了日志。
 func TestSecretFile(t *testing.T) {
-	yes := []string{"id_rsa", "/home/u/.ssh/id_ed25519", "a/b/server.pem", "cert.P12", ".git-credentials", "credentials.json"}
+	yes := []string{
+		"id_rsa", "/home/u/.ssh/id_ed25519", "a/b/server.pem", "cert.P12", ".git-credentials", "credentials.json",
+		".env", ".env.local", "/proj/.env.production", ".npmrc", ".pypirc",
+		"/home/u/.aws/credentials", "/home/u/.aws/config", "/home/u/.ssh/config", "/home/u/.docker/config.json",
+	}
 	for _, p := range yes {
 		if !SecretFile(p) {
 			t.Fatalf("%s 应判为凭据文件", p)
 		}
 	}
-	no := []string{"main.go", "config.json", "keyboard.txt", "pem.md"}
+	no := []string{"main.go", "config.json", "keyboard.txt", "pem.md", "environment.env", "myenv.local"}
 	for _, p := range no {
 		if SecretFile(p) {
 			t.Fatalf("%s 不该判为凭据文件", p)
 		}
+	}
+}
+
+// 家目录下的点路径默认拒绝，只有显式授权目录能覆盖它。
+func TestCheckHomeDotPath(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", home)
+	} else {
+		t.Setenv("HOME", home)
+	}
+	dot := filepath.Join(home, ".ssh", "config")
+	if err := checkHomeDotPath(dot, nil); err == nil {
+		t.Fatal("家目录下的点文件默认应拒绝")
+	}
+	if err := checkHomeDotPath(dot, []string{home}); err == nil {
+		t.Fatal("家目录本身不算显式授权")
+	}
+	if err := checkHomeDotPath(dot, []string{filepath.Join(home, ".ssh")}); err != nil {
+		t.Fatalf("显式登记 .ssh 目录后应放行: %v", err)
+	}
+	plain := filepath.Join(home, "notes", "readme.md")
+	if err := checkHomeDotPath(plain, nil); err != nil {
+		t.Fatalf("普通文件不应被拦: %v", err)
+	}
+	outside := filepath.Join(t.TempDir(), ".env")
+	if err := checkHomeDotPath(outside, nil); err != nil {
+		t.Fatalf("家目录之外的文件不归这条规则管: %v", err)
 	}
 }

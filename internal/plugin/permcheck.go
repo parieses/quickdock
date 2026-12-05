@@ -7,11 +7,12 @@ package plugin
 // 宿主在运行期拦不住。清单声明与代码实际行为不符时，permissions 这份授权就失效了。
 //
 // 这里不改运行期行为，只读源码统计实际用到的危险能力，再与 manifest 比对。
-// 目前只告警不拦截（拦截由 CheckAgainst 的调用方决定）。
+// 比对结果由 CheckAgainst 给出，安装期不符即拒绝（见 installer.go）。
 //
-// 用 go/ast 而非正则：正则分不清 os.Remove 和 mypkg.Remove。静态分析必然漏判
-// （路径动态拼接等），所以留了 permissions.selfAudit="skip" 逃生舱，但必须填
-// skipReason。goja 插件不需要审计，它的 host.* 调用天然受控。
+// 用 go/ast 而非正则：正则分不清 os.Remove 和 mypkg.Remove。静态分析确实会漏判
+// （路径动态拼接等），但 native 插件运行期拦不住，放行漏判等于把边界交给插件自己，
+// 因此没有 skip 逃生舱：声明补全或源码修正后才可安装。goja 插件不需要审计，
+// 它的 host.* 调用天然受控。
 
 import (
 	"fmt"
@@ -46,6 +47,8 @@ type PermissionAudit struct {
 	Findings []AuditFinding
 	// NeedsWrite 是否直接写/删文件
 	NeedsWrite bool
+	// NeedsRead 是否直接读文件/遍历目录
+	NeedsRead bool
 	// NeedsExec 是否启动子进程
 	NeedsExec bool
 	// ExecPrograms 源码中出现过的可执行程序名（去重，仅取字符串字面量参数）
@@ -68,6 +71,10 @@ type PermissionAudit struct {
 	WritePaths []string
 	// Skipped 解析失败而跳过的文件（不阻断，但要让「审计少扫了」可见）
 	Skipped []string
+	// ScannedFiles 实际纳入审计的源码文件（相对路径）。
+	// 空列表意味着「没有可审计的源码」，不是「源码干净」——只发二进制的
+	// native 插件无法做静态自证，安装期同样要拒绝。
+	ScannedFiles []string
 }
 
 // 危险能力类别常量
@@ -211,6 +218,7 @@ func AuditPermissions(pluginDir string) (*PermissionAudit, error) {
 			a.Skipped = append(a.Skipped, rel+"（解析失败: "+err.Error()+"）")
 			return nil
 		}
+		a.ScannedFiles = append(a.ScannedFiles, rel)
 		ast.Inspect(f, func(n ast.Node) bool {
 			// 只在调用表达式上处理，才能同时拿到被调用的 API 与实参
 			call, ok := n.(*ast.CallExpr)
@@ -275,6 +283,7 @@ func AuditPermissions(pluginDir string) (*PermissionAudit, error) {
 					a.ShellTargets = append(a.ShellTargets, fd.PathLiteral)
 				}
 			case AuditKindFSRead:
+				a.NeedsRead = true
 				if fd.PathLiteral != "" {
 					a.ReadPaths = append(a.ReadPaths, fd.PathLiteral)
 				}
@@ -300,6 +309,8 @@ func AuditPermissions(pluginDir string) (*PermissionAudit, error) {
 	a.ShellTargets = dedupStrings(a.ShellTargets)
 	sort.Strings(a.Skipped)
 	a.Skipped = dedupStrings(a.Skipped)
+	sort.Strings(a.ScannedFiles)
+	a.ScannedFiles = dedupStrings(a.ScannedFiles)
 	return a, nil
 }
 
@@ -369,10 +380,11 @@ func dedupStrings(in []string) []string {
 var ErrPermissionMismatch = fmt.Errorf("插件权限声明与实现不符")
 
 // CheckAgainst 把审计结果与 manifest 的权限声明比对，返回缺失项描述。
-// 阶段一仅用于生成告警文案，阶段二可作为拒绝安装的依据。
+// 安装期不符即拒绝安装（见 installer.go），没有 skip 免检分支。
 //
-// 比对规则刻意保守——宁可漏报也不误报：
-//   - filesystem 声明为 bool（true/false）时无法做路径级比对，只做能力级判断；
+// 比对口径：只按「能覆盖实际行为」的声明放行，不按「声明过某类权限」放行。
+//   - filesystem:true 只表示能弹文件对话框，不包含读写，不能覆盖 os.Remove/os.ReadFile；
+//   - network:[...] 是 host.http 的域名白名单，约束不了原生 socket，直连必须 network:true；
 //   - 只有声明了 scope 对象时才逐路径比对，且只比对源码里出现的字面量路径。
 //
 // 关于「启动子进程」：对应 permissions.process（详见 procperm.go）。
@@ -390,21 +402,32 @@ func (p *Permissions) CheckAgainst(a *PermissionAudit) error {
 	}
 	var missing []string
 
-	// ---- 能力级比对 ----
-	// 直接写/删文件：需要 filesystem 具备任一授权（弹框或 scope 读写皆可，
-	// 因为弹框返回的路径同样会被 scope 约束，写入行为并未被放宽）。
-	if a.NeedsWrite && !p.Filesystem.Granted() {
-		missing = append(missing, "filesystem（插件直接写/删文件）")
+	// ---- 未审计源码：审计不完整即视为不通过 ----
+	// 解析/读取失败的文件没有进入比对，却和「干净」共享同一个结果对象；
+	// 不在这里拦住，等于给插件留了一条「把代码写成解析不了」的绕过路径。
+	if len(a.Skipped) > 0 {
+		missing = append(missing, "存在未能审计的源码："+strings.Join(a.Skipped, "、"))
 	}
 
-	// 启动子进程：需要声明 process
+	// ---- 能力级比对 ----
+	// 直接写/删文件：filesystem:true 只有对话框权限，必须显式声明 write scope。
+	if a.NeedsWrite && len(p.Filesystem.Write) == 0 {
+		missing = append(missing, "filesystem.write（插件直接写/删文件；filesystem:true 不覆盖此行为）")
+	}
+
+	// 直接读文件/遍历目录：同样需要显式 read scope。
+	if a.NeedsRead && len(p.Filesystem.Read) == 0 {
+		missing = append(missing, "filesystem.read（插件直接读文件/遍历目录）")
+	}
+
+	// 启动子进程：需要声明 process（bool 全放行或程序白名单）
 	if a.NeedsExec && !p.Process.Granted() {
 		missing = append(missing, "process（插件直接启动子进程）")
 	}
 
-	// 直连网络：需要 network 授权
-	if a.NeedsRawNet && !p.Network.Granted() {
-		missing = append(missing, "network（插件直连网络，绕过 host.http 白名单）")
+	// 直连网络：域名白名单只约束 host.http，管不到原生 socket，必须 network:true。
+	if a.NeedsRawNet && !p.Network.All {
+		missing = append(missing, "network:true（插件直连网络，域名白名单无法约束原生 socket）")
 	}
 
 	// 直接读写剪贴板：需要 clipboard 授权
@@ -466,8 +489,9 @@ func (p *Permissions) CheckAgainst(a *PermissionAudit) error {
 // pathAllowed 判断一个字面量路径是否落在 scope 列表内。
 //
 // 与运行期的 FilesystemPerm.Allows 保持一致的口径：先把路径解析为绝对真实路径
-// （含 ~ 展开与符号链接解析），再逐条 scope 匹配。解析失败时保守放行——
-// 静态审计只是辅助提示，不应因为路径解析不了就断言插件越权。
+// （含 ~ 展开与符号链接解析），再逐条 scope 匹配。解析失败时不判定越权——
+// 符号链接状态依赖用户机器，静态审计无法还原；这类不确定性已由
+// 「必须显式声明 read/write scope」的能力级检查兜住。
 func pathAllowed(scope []string, literal string) bool {
 	if literal == "" {
 		return true
@@ -498,6 +522,9 @@ func DescribeAudit(pluginID string, a *PermissionAudit) string {
 	fmt.Fprintf(&sb, "[plugin-perm] %s 发现 %d 处危险 API 使用", pluginID, len(a.Findings))
 	if a.NeedsWrite {
 		sb.WriteString(" [直接写/删文件]")
+	}
+	if a.NeedsRead {
+		sb.WriteString(" [直接读文件/遍历目录]")
 	}
 	if a.NeedsExec {
 		sb.WriteString(" [启动子进程]")

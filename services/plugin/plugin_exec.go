@@ -96,7 +96,7 @@ func (p *PluginService) ExecutePluginCommandFrom(pluginID, commandID, trigger st
 	result, err := p.App.PluginMgr.ExecuteCommand(pluginID, commandID, input)
 	// 记录执行日志（5.2：忽略错误，不影响主流程）
 	p.recordPluginExecLog(pluginID, commandID, trigger, start, result, err)
-	// 记录插件使用次数
+	// 使用量写入失败不影响命令结果，不能用空 input 覆盖前端已存的 input。
 	if p.App.DB != nil {
 		usageKey := "plugin:" + pluginID + "." + commandID
 		// 记录插件使用并保留命令面板传入的附加输入（如端口号），避免用空 input 覆盖前端已存的 input

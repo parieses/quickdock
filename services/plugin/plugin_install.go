@@ -389,13 +389,7 @@ func permSummary(mf *pluginmgr.PluginManifest) []string {
 	if pm.ProcessKill.Granted() {
 		add("processKill", pm.ProcessKill)
 	}
-	// selfAudit=skip 会关掉 native 插件的安装期静态自证（installer.go 只记日志），
-	// 是声明里最需要用户知情的一条：连同 skipReason 一起如实摆出来，不替用户判断。
-	if strings.TrimSpace(pm.SelfAudit) != "" {
-		add("selfAudit", pm.SelfAudit)
-	}
-	if strings.TrimSpace(pm.SkipReason) != "" {
-		add("skipReason", pm.SkipReason)
-	}
+	// 旧的 selfAudit/skipReason 免检字段已在清单校验阶段拒绝，
+	// 安装确认里不再展示——能走到这里的插件都必须通过安装期静态审计。
 	return out
 }

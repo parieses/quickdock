@@ -81,7 +81,6 @@ func (p *PluginService) GetPluginIcon(pluginID string, theme string) *services.A
 	if err != nil {
 		return services.Ok(nil) // 图标文件不存在不是致命错误
 	}
-	// 根据扩展名推断 MIME
 	mime := platform.IconMIME(filepath.Ext(iconPath))
 	dataURI := fmt.Sprintf("data:%s;base64,%s", mime, base64Encode(data))
 
@@ -186,7 +185,6 @@ func (p *PluginService) GetPluginFrontendPage(pluginID string, theme string, loc
 		logger.E("[plugin-frontend] 读取 common.css 失败，插件页将缺少通用主题变量: %v", err)
 	}
 
-	// 注入 common.js
 	commonJSPath := filepath.Join(p.App.PluginsDir, "builtin", "common.js")
 	if commonJSData, err := os.ReadFile(commonJSPath); err == nil {
 		commonJS := "<script id=\"quickdock-common-js\">\n" + string(commonJSData) + "\n</script>\n"
@@ -199,7 +197,6 @@ func (p *PluginService) GetPluginFrontendPage(pluginID string, theme string, loc
 		logger.E("[plugin-frontend] 读取 common.js 失败，插件页将缺少复制/i18n 兜底能力: %v", err)
 	}
 
-	// 注入 QuickDock 运行时脚本
 	safeTheme := "dark"
 	if theme == "light" {
 		safeTheme = "light"
@@ -234,7 +231,6 @@ func (p *PluginService) GetPluginFrontendPage(pluginID string, theme string, loc
 		html += runtimeScript
 	}
 
-	// 内联 CSS
 	html = inlineFileRefs(html, baseDir, inlineCSSRe, func(match string) string {
 		href := extractAttrValue(match, "href")
 		if href == "" {
@@ -256,7 +252,6 @@ func (p *PluginService) GetPluginFrontendPage(pluginID string, theme string, loc
 		return "<style>\n" + string(data) + "\n</style>"
 	})
 
-	// 内联 JS
 	html = inlineFileRefs(html, baseDir, inlineJSRe, func(match string) string {
 		src := extractAttrValue(match, "src")
 		if src == "" {
@@ -278,7 +273,6 @@ func (p *PluginService) GetPluginFrontendPage(pluginID string, theme string, loc
 		return "<script>\n" + string(data) + "\n</script>"
 	})
 
-	// 写入缓存
 	p.frontendCacheMu.Lock()
 	p.frontendCache[pluginID] = &frontendCacheEntry{html: html, htmlMtime: fi.ModTime(), commonMtime: commonMtime}
 	p.frontendCacheMu.Unlock()

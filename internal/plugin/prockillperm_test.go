@@ -111,56 +111,34 @@ func TestProcessKillPermValidate(t *testing.T) {
 	}
 }
 
-// ---- selfAudit 逃生舱 ----
+// ---- selfAudit 免检已移除 ----
 
-func TestSelfAuditValues(t *testing.T) {
+func TestSelfAuditRejected(t *testing.T) {
 	cases := []struct {
-		in   string
-		want bool
+		name   string
+		audit  string
+		reason string
+		ok     bool
 	}{
-		{"", false},
-		{"audit", false},
-		{"skip", true},
-		{" skip ", true},   // 前后空白应被容忍
-		{"SKIP", false},    // 大小写不归一：拼错就按「执行审计」处理，宁可多审
-		{"skipped", false}, // 近似词不算
-		{"none", false},
-	}
-	for _, c := range cases {
-		p := Permissions{SelfAudit: c.in}
-		if got := p.SelfAuditSkip(); got != c.want {
-			t.Errorf("SelfAudit=%q → SelfAuditSkip()=%v, 期望 %v", c.in, got, c.want)
-		}
-	}
-}
-
-func TestSelfAuditValidate(t *testing.T) {
-	cases := []struct {
-		name    string
-		audit   string
-		reason  string
-		wantErr bool
-	}{
-		{"缺省合法", "", "", false},
-		{"显式 audit 合法", "audit", "", false},
-		{"skip 但无理由", "skip", "", true},
-		{"skip 理由过短", "skip", "嗯", true},
-		{"skip 带合法理由", "skip", "路径来自配置文件，静态分析必然漏判", false},
-		{"skip 理由前后空白", "skip", "   合法理由在这里   ", false},
-		{"未知值", "skip-all", "", true},
+		{"缺省合法", "", "", true},
+		{"显式 audit 合法", "audit", "", true},
+		{"skip 一律拒绝", "skip", "路径来自配置，静态分析必然漏判", false},
+		{"大小写变体也拒绝", "SKIP", "", false},
+		{"未知值拒绝", "skip-all", "", false},
+		{"单独 skipReason 也拒绝", "", "曾跳过审计", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			p := Permissions{SelfAudit: c.audit, SkipReason: c.reason}
 			err := p.Validate()
-			if c.wantErr {
-				if !errors.Is(err, ErrInvalidManifest) {
-					t.Fatalf("期望 ErrInvalidManifest，得到: %v", err)
+			if c.ok {
+				if err != nil {
+					t.Fatalf("不应报错: %v", err)
 				}
 				return
 			}
-			if err != nil {
-				t.Fatalf("不应报错: %v", err)
+			if !errors.Is(err, ErrInvalidManifest) {
+				t.Fatalf("期望 ErrInvalidManifest，得到: %v", err)
 			}
 		})
 	}
@@ -217,6 +195,90 @@ func TestCheckAgainstNewKinds(t *testing.T) {
 			perms:   Permissions{},
 			audit:   &PermissionAudit{},
 			wantErr: false,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := c.perms.CheckAgainst(c.audit)
+			if c.wantErr {
+				if err == nil {
+					t.Fatal("期望报错，得到 nil")
+				}
+				if !strings.Contains(err.Error(), c.expect) {
+					t.Errorf("错误信息应含 %q，实际: %v", c.expect, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("不应报错: %v", err)
+			}
+		})
+	}
+}
+
+// ---- 三类高危 API 的能力边界必须能覆盖实际行为 ----
+
+func TestCheckAgainstDirectAPIs(t *testing.T) {
+	cases := []struct {
+		name    string
+		perms   Permissions
+		audit   *PermissionAudit
+		wantErr bool
+		expect  string
+	}{
+		{
+			name:    "os.Remove 不能靠 filesystem:true 放行",
+			perms:   Permissions{Filesystem: FilesystemPerm{Dialog: true}},
+			audit:   &PermissionAudit{NeedsWrite: true},
+			wantErr: true, expect: "filesystem.write",
+		},
+		{
+			name:    "os.Remove 有 write scope 才放行",
+			perms:   Permissions{Filesystem: FilesystemPerm{Write: []string{"~/Documents/x"}}},
+			audit:   &PermissionAudit{NeedsWrite: true},
+			wantErr: false,
+		},
+		{
+			name:    "os.ReadFile 需要显式 read scope",
+			perms:   Permissions{Filesystem: FilesystemPerm{Dialog: true}},
+			audit:   &PermissionAudit{NeedsRead: true},
+			wantErr: true, expect: "filesystem.read",
+		},
+		{
+			name:    "os.ReadFile 有 read scope 才放行",
+			perms:   Permissions{Filesystem: FilesystemPerm{Read: []string{"~/Documents/x"}}},
+			audit:   &PermissionAudit{NeedsRead: true},
+			wantErr: false,
+		},
+		{
+			name:    "net.Dial 不能靠域名白名单放行",
+			perms:   Permissions{Network: NetworkPerm{Hosts: []string{"https://api.example.com"}}},
+			audit:   &PermissionAudit{NeedsRawNet: true},
+			wantErr: true, expect: "network:true",
+		},
+		{
+			name:    "net.Dial 需要 network:true",
+			perms:   Permissions{Network: NetworkPerm{All: true}},
+			audit:   &PermissionAudit{NeedsRawNet: true},
+			wantErr: false,
+		},
+		{
+			name:    "exec 白名单覆盖程序",
+			perms:   Permissions{Process: ProcessPerm{Programs: []string{"git"}}},
+			audit:   &PermissionAudit{NeedsExec: true, ExecPrograms: []string{"git"}},
+			wantErr: false,
+		},
+		{
+			name:    "exec 白名单未覆盖程序",
+			perms:   Permissions{Process: ProcessPerm{Programs: []string{"git"}}},
+			audit:   &PermissionAudit{NeedsExec: true, ExecPrograms: []string{"curl"}},
+			wantErr: true, expect: "白名单未覆盖",
+		},
+		{
+			name:    "有源码未审计即拒绝",
+			perms:   Permissions{},
+			audit:   &PermissionAudit{Skipped: []string{"main.go（解析失败）"}},
+			wantErr: true, expect: "未能审计",
 		},
 	}
 	for _, c := range cases {

@@ -9,7 +9,9 @@
 //
 //   - 读（ReadRoots）：家目录 + 数据目录 + 快捷项里登记的目录/工作目录 + AI 空间与
 //     会话绑定过的目录（同样是在界面上亲手选的）。用户让 AI 看一眼某个文件是很自然的
-//     诉求，拦掉会逼他去复制粘贴。但这只是「这次对话没声明范围」时的兜底：
+//     诉求，拦掉会逼他去复制粘贴。家目录下的点文件/点目录默认拒绝（~/.ssh、~/.aws、
+//     项目里的 .env 等），除非所在目录被显式登记为快捷项或工作目录。但这只是
+//     「这次对话没声明范围」时的兜底：
 //     绑定了用户选的项目目录时，实际判据换成 ResolveReadScoped（只许该目录内），
 //     否则模型会顺着报错文本里的路径去读另一个项目的源码。
 //   - 写（WriteRoots）：只有用户显式登记过的位置（快捷项目录、工作目录、AI 空间/会话
@@ -72,6 +74,14 @@ func SkipDir(name string) bool {
 var secretFileNames = map[string]bool{
 	"id_rsa": true, "id_dsa": true, "id_ecdsa": true, "id_ed25519": true,
 	".git-credentials": true, ".netrc": true, "credentials.json": true,
+	".env": true, ".npmrc": true, ".pypirc": true,
+}
+
+// 路径型凭据：只看父目录名 + 文件名，避免把整条绝对路径写进匹配式
+// （家目录名因人而异，而且路径里任何一层叫 config 的目录都会误伤）。
+var secretParentFiles = map[string]bool{
+	".aws/credentials": true, ".aws/config": true,
+	".ssh/config": true, ".docker/config.json": true,
 }
 
 var secretFileExts = []string{".pem", ".key", ".pfx", ".p12", ".ppk", ".keystore"}
@@ -83,6 +93,14 @@ var secretFileExts = []string{".pem", ".key", ".pfx", ".p12", ".ppk", ".keystore
 func SecretFile(path string) bool {
 	base := strings.ToLower(filepath.Base(path))
 	if secretFileNames[base] {
+		return true
+	}
+	// .env.local / .env.production 等变体同样是一整类环境变量文件。
+	if strings.HasPrefix(base, ".env.") {
+		return true
+	}
+	parent := strings.ToLower(filepath.Base(filepath.Dir(path)))
+	if secretParentFiles[parent+"/"+base] {
 		return true
 	}
 	ext := strings.ToLower(filepath.Ext(base))
@@ -108,11 +126,17 @@ func ResolveRead(database *db.Database, raw, cwd string, mustBeFile bool) (strin
 		return "", err
 	}
 	roots := ReadRoots(database)
+	// 家目录本身不算「显式授权」：能覆盖点路径的只有快捷项、工作目录和用户当场授权。
+	explicit := authorizedDirs(database)
 	if r := strings.TrimSpace(cwd); r != "" {
 		roots = append(roots, r)
+		explicit = append(explicit, r)
 	}
 	for _, root := range roots {
 		if within(abs, root) {
+			if err := checkHomeDotPath(abs, explicit); err != nil {
+				return "", err
+			}
 			return abs, nil
 		}
 	}
@@ -164,7 +188,13 @@ func ResolveReadScopedExtra(database *db.Database, raw, scope string, extra []st
 	if err := checkFileTarget(abs, mustBeFile); err != nil {
 		return "", err
 	}
+	// 绑定了工作目录时，它就是用户显式授权的范围，可覆盖家目录下的点路径；
+	// 但 scope 恰好等于家目录时不算（见 checkHomeDotPath）。
+	explicit := append([]string{root}, extra...)
 	if within(abs, root) {
+		if err := checkHomeDotPath(abs, explicit); err != nil {
+			return "", err
+		}
 		return abs, nil
 	}
 	for _, e := range extra {
@@ -172,6 +202,9 @@ func ResolveReadScopedExtra(database *db.Database, raw, scope string, extra []st
 			continue
 		}
 		if r, cerr := clean(e, ""); cerr == nil && within(abs, r) {
+			if err := checkHomeDotPath(abs, explicit); err != nil {
+				return "", err
+			}
 			return abs, nil
 		}
 	}
@@ -214,6 +247,55 @@ func checkFileTarget(abs string, mustBeFile bool) error {
 		return fmt.Errorf("%s 是目录，不是文件；要列目录内容请用 dir_list", abs)
 	}
 	return nil
+}
+
+// checkHomeDotPath 家目录下的点文件/点目录默认拒绝读取。
+//
+// ReadRoots 把家目录整个放进来是为了「看一眼用户随手提到的文件」这类自然诉求，
+// 但这也顺手放开了 ~/.ssh、~/.aws、~/.gitconfig、~/.config 以及项目里的 .env。
+// 这些位置靠文件名拦不全（比如 ~/.ssh/known_hosts、自定义名字的密钥），
+// 所以按「家目录下的点路径」整体收紧：只有用户显式登记过的目录
+// （快捷项 / 工作目录 / 本次对话授权）能覆盖它，家目录本身不算显式授权。
+func checkHomeDotPath(abs string, explicit []string) error {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return nil
+	}
+	home = filepath.Clean(home)
+	rel, err := filepath.Rel(home, abs)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return nil // 不在家目录下
+	}
+	hasDot := false
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		if strings.HasPrefix(part, ".") && part != "." && part != ".." {
+			hasDot = true
+			break
+		}
+	}
+	if !hasDot {
+		return nil
+	}
+	for _, r := range explicit {
+		r = strings.TrimSpace(r)
+		if r == "" || samePath(r, home) {
+			continue
+		}
+		if within(abs, r) {
+			return nil
+		}
+	}
+	return fmt.Errorf("路径 %s 位于家目录下的点文件/点目录，默认拒绝读取。"+
+		"请让用户在 QuickDock 里把所在目录添加为快捷项（或设为本次对话工作目录）后再读", abs)
+}
+
+// samePath 比较两个路径是否指向同一处（Windows 大小写不敏感）。
+func samePath(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
 
 // ResolveWrite 解析并校验一个可写的路径。raw 为空时回落到对话工作目录。

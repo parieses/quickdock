@@ -20,11 +20,8 @@ const (
 	maxSingleFileSize   = 50 << 20  // 单文件解压大小上限 50MB
 )
 
-// InstallFromZip 从 zip 包安装插件
-// zipPath: zip 文件路径
-// 返回安装目录路径
+// InstallFromZip 从 zip 包安装插件，返回安装目录路径。
 func (m *Manager) InstallFromZip(zipPath string) (string, error) {
-	// 打开 zip 文件
 	zipReader, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return "", fmt.Errorf("打开 zip 包失败: %w", err)
@@ -53,7 +50,7 @@ func (m *Manager) InstallFromZip(zipPath string) (string, error) {
 			}
 
 			// 安装路径不走 LoadManifest，因此这里必须调用同一个 validateManifest，
-			// 否则 platforms / permissions（含 selfAudit=skip 必须带 skipReason）等
+			// 否则 platforms / permissions（含旧的 selfAudit 免检字段）等
 			// 全部被跳过：装完能跑、下次启动校验失败变「插件消失」。
 			// ID 格式校验也在 validateManifest 里（pluginIDRe，天然阻止 "../"）。
 			if err := validateManifest(&mf); err != nil {
@@ -133,7 +130,6 @@ func (m *Manager) InstallFromZip(zipPath string) (string, error) {
 		os.WriteFile(rollbackMark, []byte(backupDir), 0644)
 	}
 
-	// 创建目标目录
 	if err := os.MkdirAll(targetDir, 0755); err != nil {
 		_ = rollbackInstall(targetDir, backupDir, rollbackMark)
 		return "", fmt.Errorf("创建插件目录失败: %w", err)
@@ -209,48 +205,35 @@ func (m *Manager) InstallFromZip(zipPath string) (string, error) {
 
 	os.Chmod(targetDir, 0755)
 
-	// 权限自证（native 插件专属）。
+	// 权限自证（native 插件专属，不可跳过）。
 	// native 插件在自己的进程里直接调标准库（os.Remove / exec.Command / net.Dial），
 	// 这些调用不经过 host.* 桥接，宿主在运行期无法拦截；因此只能核对
 	// 「清单声明的权限」是否覆盖「源码实际用到的危险能力」，把清单撒谎暴露出来。
 	//
-	// 阶段一（仅告警）→ 阶段二（不符即拒绝安装）的切换在下方 selfAudit 分支：
-	//   - selfAudit=skip  ：跳过比对，但必须在安装日志里留痕（含 skipReason）
-	//   - 默认 audit      ：比对不符即中断安装并回滚
+	// fail-closed：审计跑不起来、有源码未审计、或声明与实现不符，一律拒绝安装。
+	// 旧的 selfAudit=skip 免检字段已在 validateManifest 阶段拒绝，这里不再分支放行。
 	if manifest.Backend.Runtime == "native" {
 		audit, auditErr := AuditPermissions(targetDir)
-		switch {
-		case auditErr != nil:
-			// 审计自身失败（目录读不到、遍历出错）。这不代表插件越权，
-			// 但代表「这道检查没跑成」——必须显式告知，不能静默放行。
-			// 处置为告警而非拒绝：审计器故障不该让用户装不上正常插件。
-			logger.W("[plugin-perm] %s 权限自证未能执行（%v）；"+
-				"该插件的清单声明未经过静态核对", manifest.ID, auditErr)
-		case manifest.Permissions.SelfAuditSkip():
-			// 逃生舱：插件的写法让静态分析必然漏判（动态拼接路径/配置驱动程序名）。
-			// 允许跳过，但理由必须写进日志，让「谁绕过了这道检查、为什么」可追溯。
-			//
-			// 运行期拦不住 native 插件，安装前是唯一能让用户说「不」的时机：
-			// 插件管理页的确认框会把清单里的 permissions（含 mcp，以及这里的
-			// selfAudit / skipReason）逐项原样列出，用户确认后才继续安装。
-			// 这里保持只记日志，既不擅自替用户放行，也不改 host.mcp.call 的运行期
-			// 三道闸（声明 mcp → 等级门 → 插件路径硬拒 LevelRisk）——那是「拦得住」，
-			// 与安装期的「看得见」互不替代。
-			logger.W("[plugin-perm] %s 声明 selfAudit=skip，已跳过权限自证；原因：%s",
-				manifest.ID, strings.TrimSpace(manifest.Permissions.SkipReason))
-		default:
-			if msg := DescribeAudit(manifest.ID, audit); msg != "" {
-				logger.W("%s", msg)
-			}
-			if err := manifest.Permissions.CheckAgainst(audit); err != nil {
-				// 阶段二：声明与实现不符 → 拒绝安装。
-				// 已落盘的文件由 defer 的 rollbackInstall 清理（committed 仍为 false）。
-				return "", fmt.Errorf("安装被拒绝：%w\n"+
-					"插件 %s 声明的权限未覆盖源码里实际用到的能力。\n"+
-					"请补全 plugin.json 的 permissions 后重试；"+
-					"若确认是静态分析误判，可声明 permissions.selfAudit=\"skip\" 并填写 permissions.skipReason 说明原因",
-					err, manifest.ID)
-			}
+		if auditErr != nil {
+			// 审计器自身故障不代表插件越权，但代表「这道检查没跑成」。
+			// 既然运行期拦不住，就不能在没审计的情况下放行。
+			return "", fmt.Errorf("安装被拒绝：权限自证未能执行（%w）；已落盘文件将回滚", auditErr)
+		}
+		if msg := DescribeAudit(manifest.ID, audit); msg != "" {
+			logger.W("%s", msg)
+		}
+		// 只发二进制、不带 Go 源码的 native 插件，静态审计无事可做，
+		// 「零发现」并不等于「没有越权行为」——和没审一样，拒绝安装。
+		if len(audit.ScannedFiles) == 0 {
+			return "", fmt.Errorf("安装被拒绝：native 插件未随包提供可审计的 Go 源码，无法完成安装期权限自证；已落盘文件将回滚")
+		}
+		if err := manifest.Permissions.CheckAgainst(audit); err != nil {
+			// 声明与实现不符（或存在未审计源码）→ 拒绝安装。
+			// 已落盘的文件由 defer 的 rollbackInstall 清理（committed 仍为 false）。
+			return "", fmt.Errorf("安装被拒绝：%w\n"+
+				"插件 %s 的权限声明未覆盖源码里实际用到的能力，或有源码未能纳入审计。\n"+
+				"请补全 plugin.json 的 permissions 后重试；native 插件的安装期审计不可跳过",
+				err, manifest.ID)
 		}
 	}
 
@@ -258,7 +241,6 @@ func (m *Manager) InstallFromZip(zipPath string) (string, error) {
 	committed = true
 	os.Remove(rollbackMark)
 
-	// 加载插件
 	if err := m.LoadPlugin(*manifest, targetDir); err != nil {
 		return targetDir, fmt.Errorf("插件安装成功但加载失败（可手动重启）: %w", err)
 	}
@@ -270,9 +252,7 @@ func (m *Manager) InstallFromZip(zipPath string) (string, error) {
 func rollbackInstall(targetDir, backupDir, markFile string) error {
 	// 清理 rollback 标记
 	os.Remove(markFile)
-	// 删除残缺的新安装
 	os.RemoveAll(targetDir)
-	// 恢复备份
 	if backupDir != "" {
 		// 最多重试 3 次，避免 Windows 文件句柄延迟
 		var err error
