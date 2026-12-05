@@ -296,8 +296,8 @@ func (a *AIService) handleSpawnAgent(ctx context.Context, args map[string]any) (
 	if task == "" {
 		return nil, errors.New("task 不能为空：子 agent 看不到当前对话，任务必须自带全部背景")
 	}
-	if n := utf8.RuneCountInString(task); n > agentTaskMaxRune {
-		return nil, fmt.Errorf("任务描述 %d 字，超过上限 %d：请只保留目标、范围与期望产出，不要复述上下文", n, agentTaskMaxRune)
+	if n := utf8.RuneCountInString(task); n > agentTaskInputMaxRune {
+		return nil, fmt.Errorf("任务描述 %d 字，超过上限 %d：请只保留目标、范围与期望产出，不要复述上下文", n, agentTaskInputMaxRune)
 	}
 	// 深度与预算的拒绝都给出「接下来该怎么办」，否则模型会换个说法重试，
 	// 把一个注定失败的调用重复到轮次用尽。

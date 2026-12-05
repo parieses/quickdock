@@ -63,8 +63,8 @@ func validateDAG(nodes []dagNodeSpec) ([][]int, error) {
 		if task == "" {
 			return nil, fmt.Errorf("节点 %q 的 task 不能为空", id)
 		}
-		if r := utf8.RuneCountInString(task); r > agentTaskMaxRune {
-			return nil, fmt.Errorf("节点 %q 的任务 %d 字，超过上限 %d", id, r, agentTaskMaxRune)
+		if r := utf8.RuneCountInString(task); r > agentTaskInputMaxRune {
+			return nil, fmt.Errorf("节点 %q 的任务 %d 字，超过上限 %d", id, r, agentTaskInputMaxRune)
 		}
 		if n.Stage < 0 {
 			return nil, fmt.Errorf("节点 %q 的 stage 不能为负数", id)
@@ -264,7 +264,7 @@ func (a *AIService) handleDAGRun(ctx context.Context, args map[string]any) (any,
 					text = strings.TrimSpace(out.Result.Text)
 				}
 				res.Completed[n.ID] = "done"
-				res.Results[n.ID] = clipRunes(text, agentTaskMaxRune)
+				res.Results[n.ID] = clipRunes(text, agentResultMaxRune)
 			}(n)
 		}
 		wg.Wait()

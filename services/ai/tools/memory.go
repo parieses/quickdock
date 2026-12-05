@@ -200,8 +200,7 @@ func projectMemory(d Deps, args map[string]any) (any, error) {
 }
 
 // TopicFileFor 供宿主的记忆蒸馏（services/ai/ai_memory_distill.go）复用：
-// 按主题找或建分册文件（同名复用编号、新主题自动续号，见 memoryTopicPath），
-// 返回文件路径。
+// 按主题找或建分册文件（同名复用编号、新主题自动续号，见 memoryTopicPath）。
 func TopicFileFor(rootAbs, topic string) (string, error) {
 	return memoryTopicPath(rootAbs, topic)
 }

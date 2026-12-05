@@ -291,7 +291,11 @@ func checkpointFilesOf(raw string) []db.AICheckpointFile {
 	if raw == "" {
 		return out
 	}
-	_ = json.Unmarshal([]byte(raw), &out)
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		// 坏数据退化为空列表是刻意的（不能让整条对比失败），
+		// 但必须留痕：否则「这个 checkpoint 没有文件」和「Files 字段烂了」无法区分。
+		logger.W("[ai-checkpoint] Files 字段解析失败，已按空列表处理: %v", err)
+	}
 	return out
 }
 
@@ -359,7 +363,12 @@ func (a *AIService) AIListCheckpoints(convID string) *services.ApiResult {
 		v := AICheckpointView{ID: c.ID, Seq: c.Seq, Tool: c.Tool, ToolCallID: c.ToolCallID,
 			CreatedAt: c.CreatedAt, Files: []db.AICheckpointFile{}}
 		if c.Files != "" {
-			_ = json.Unmarshal([]byte(c.Files), &v.Files)
+			if err := json.Unmarshal([]byte(c.Files), &v.Files); err != nil {
+				// 列表展示仍返回该检查点（不能因为一行坏数据让整个列表消失），
+				// 但必须留痕：静默吞掉会让界面显示「无文件」，用户以为可以安全回滚。
+				logger.W("[ai-checkpoint] 检查点 %s 的 Files 解析失败: %v", c.ID, err)
+				v.Files = []db.AICheckpointFile{}
+			}
 		}
 		out = append(out, v)
 	}
@@ -436,7 +445,12 @@ func (a *AIService) AIRestoreCheckpoint(convID string, seq int) *services.ApiRes
 	for _, c := range targets {
 		var files []db.AICheckpointFile
 		if c.Files != "" {
-			_ = json.Unmarshal([]byte(c.Files), &files)
+			// 回滚路径不能吞解析错误：Files 坏了却继续，等于只回滚了
+			// 解析出来的那几个文件，用户还以为整步都撤了。
+			if err := json.Unmarshal([]byte(c.Files), &files); err != nil {
+				return services.FailMsg(fmt.Sprintf(
+					"检查点 %s 的文件清单损坏，已取消回滚（安全点已建立，可继续撤销本次回滚）：%v", c.ID, err))
+			}
 		}
 		dir := filepath.Join(checkpointRoot(), c.ConvID, c.ID)
 		for _, f := range files {

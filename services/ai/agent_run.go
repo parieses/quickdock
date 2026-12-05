@@ -859,7 +859,10 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 		if utf8.RuneCountInString(title) > 30 {
 			title = string([]rune(title)[:30]) + "…"
 		}
-		_ = a.App.DB.UpdateAIConversationMeta(res.ConvID, title, "")
+		// 标题只是列表展示用的派生数据，写失败不该打断本轮回答，但必须留痕。
+		if err := a.App.DB.UpdateAIConversationMeta(res.ConvID, title, ""); err != nil {
+			logger.W("[ai] 自动生成标题写库失败 conv=%s: %v", res.ConvID, err)
+		}
 		sink.Event("conv", map[string]any{"id": res.ConvID, "title": title})
 	}
 
@@ -2154,7 +2157,11 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	if !req.Fresh {
 		// 只对顶层刷会话更新时间：子 agent 结束时改父会话的 updated_at 会让
 		// 侧栏那条对话无缘无故跳到最前面，看起来像用户刚刚发过言。
-		_ = a.App.DB.UpdateAIConversationMeta(res.ConvID, "", "")
+		if err := a.App.DB.UpdateAIConversationMeta(res.ConvID, "", ""); err != nil {
+			// 更新时间写失败只影响侧栏排序，不影响回答落库；静默吞掉会让
+			// 「会话再也不置顶」这类问题完全无从查起。
+			logger.W("[ai] 会话更新时间写库失败 conv=%s: %v", res.ConvID, err)
+		}
 	}
 	// 清单收口落库：与前端 settlePlanCard 对齐，避免刷新后 doing 又转起来。
 	// 子 agent 与父会话共用 ConvID、plan_update 也写父清单，所以同样要收口。

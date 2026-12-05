@@ -12,11 +12,13 @@ package ai
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"time"
 
 	"quickdock/internal/db"
+	"quickdock/internal/logger"
 	"quickdock/services"
 	aitools "quickdock/services/ai/tools"
 )
@@ -104,8 +106,14 @@ func (a *AIService) AIJobKill(id string) *services.ApiResult {
 			// 等到了上限、进程句柄已经没了、行却还挂着 running：收尾那条路没走完
 			// （比如进程组里有孙进程让它一直 Wait 不到）。这种幽灵行会让模型
 			// 一直等一个不存在的任务，直接按已终止收掉。
-			_ = a.App.DB.FinishAIJob(id, db.AIJobKilled, 0, "进程已退出，状态由界面兜底修正")
-			settled, _ = a.App.DB.GetAIJob(id)
+			if err := a.App.DB.FinishAIJob(id, db.AIJobKilled, 0, "进程已退出，状态由界面兜底修正"); err != nil {
+				// 幽灵行写不回去会让模型一直等一个不存在的任务，必须留痕。
+				logger.W("[ai-jobs] 收尾幽灵任务写库失败 id=%s: %v", id, err)
+			} else if fresh, gerr := a.App.DB.GetAIJob(id); gerr != nil {
+				logger.W("[ai-jobs] 复核任务状态失败 id=%s: %v", id, gerr)
+			} else {
+				settled = fresh
+			}
 		}
 		status := ""
 		if settled != nil {
@@ -119,7 +127,11 @@ func (a *AIService) AIJobKill(id string) *services.ApiResult {
 		}
 		return services.Ok(res)
 	}
-	_ = a.App.DB.FinishAIJob(id, db.AIJobKilled, 0, "")
+	// 进程已不在，但状态行还挂着 running：这里写失败就不能声称「已修正」，
+	// 否则前端会一直等一个永远不会变的 running。
+	if err := a.App.DB.FinishAIJob(id, db.AIJobKilled, 0, ""); err != nil {
+		return services.FailMsg(fmt.Sprintf("任务进程已退出，但修正状态失败：%v", err))
+	}
 	return services.Ok(map[string]any{"killed": false, "status": db.AIJobKilled, "note": "进程已不在，状态已修正为已终止"})
 }
 

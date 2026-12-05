@@ -29,9 +29,14 @@ const (
 	// 用 DAG（阶段 3）显式编排比让模型临场递归可控得多。
 	agentMaxDepth = 2
 
-	// agentMaxNodes 单次 run 的节点上限（含根节点）。
+	// agentMaxNodes 单次 run 的节点上限（含根节点），改 11 = 10 个子任务。
 	// 超限后拒绝派活并给出明确文本：静默失败会让模型反复重试，把预算烧在重试上。
-	agentMaxNodes = 8
+	//
+	// 10 是预算算出来的安全值：agentRunTokenBudget = 主对话 72 万 + 10×20 万
+	// = 272 万，仍在 agentRunBudgetMax（300 万）之内，每个子任务拿得到足额配额。
+	// 再往上（12 个起）公式会撞硬顶，子任务额度被悄悄压到 19 万以下——
+	// 要改就得连 agentRunBudgetMax 一起抬，别只改这一个数。
+	agentMaxNodes = 11
 
 	// agentMaxParallel 同一轮里最多几个子 agent 并发。
 	//
@@ -44,10 +49,16 @@ const (
 	// 改这里文案会跟着变，不用另找地方同步。
 	agentMaxParallel = 5
 
-	// agentTaskMaxRune 单个任务描述的字数上限。
-	// 子 agent 看不到父对话，任务描述就是它的全部输入；太短做不对，太长则
-	// 复述一遍上下文、把父对话的 token 又付一次。4000 字足够写清范围与期望产出。
-	agentTaskMaxRune = 4000
+	// agentTaskInputMaxRune 派活时 task 描述的字数上限。
+	// 子 agent 看不到父对话，task 必须自带全部背景：目标、文件清单、git diff 摘要、
+	// 验收标准。原来 4000 字在中文语境下塞不下，逼模型省略背景，子任务跑偏。
+	// 放宽不烧钱（只在派活那一次付），比让模型猜哪些能省划算。
+	agentTaskInputMaxRune = 8000
+
+	// agentResultMaxRune 子 agent 结果回传给父 agent 时的截断长度。
+	// 与输入上限是两件事：这里防的是一个长输出淹没父 agent 的汇总上下文。
+	// 提示词另有「结论 800 字以内」的软要求（见 agent_spawn.go），这里 4000 是硬兜底。
+	agentResultMaxRune = 4000
 
 	// agentRunBudgetMax run 级预算的硬顶。
 	//

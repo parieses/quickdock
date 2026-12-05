@@ -48,6 +48,9 @@ func (s *sseSink) Push(kind, text string) {
 
 // Event 同步写出结构事件，失败只吞掉：连接已断时没人接收错误，
 // 而这里返回 error 会逼调用方给每个事件加一层无意义的判断。
+//
+// 这里的「吞」仅限 SSE 传输层——断线状态由 s.Failed() 暴露，外层循环据此
+// 停发后续事件；写库 / 解析类的失败一律不能照此办理（见 ai_jobs / ai_checkpoint）。
 func (s *sseSink) Event(kind string, data map[string]any) {
 	_ = s.fl.writeEvent(kind, data)
 }
