@@ -15,6 +15,7 @@ import { copyToClipboard } from '../utils/clipboard'
 import { formatBytes } from '../utils/bytes'
 import { useToast } from '../composables/useToast'
 import { navigateTo, pendingAskText } from '../composables/bridge'
+import { usePollScheduler } from '../composables/usePollScheduler'
 
 const { t } = useI18n()
 // 破坏性动作的确认走全局 toast.confirm（useToast 是模块级单例，不依赖注入点）。
@@ -52,11 +53,32 @@ const keyword = ref('')
 const levels = ref<Record<string, boolean>>({ I: true, W: true, E: true })
 const follow = ref(false)
 const loading = ref(false)
-let followTimer: ReturnType<typeof setInterval> | null = null
 let lastCount = 0
 let lastFollowContent = '' // 跟随轮询用的「上次内容」快照，避免每 2s 整段 join 比对
 const LOG_FOLLOW_INTERVAL_MS = 2000
 const LOG_TAIL_LINES = 3000
+
+// 跟随轮询用统一调度器：一轮读文件没结束时不叠加下一轮，窗口后台自动暂停。
+const followPoll = usePollScheduler(async () => {
+  if (!selected.value) return
+  try {
+    const res = unwrap<string[]>(await ReadLogFile(currentPath(), LOG_TAIL_LINES))
+    const lines = res || []
+    const joined = lines.join('\n')
+    // 内容没变就什么都不做：不重绘、不抢滚动条。后端 ReadLogFile 已对未变更文件做
+    // 整文件读缓存，这里只在内容真正变化时才 join 一次并决定要不要滚到底部。
+    if (joined === lastFollowContent) return
+    staticLines.value = lines
+    lastCount = lines.length
+    lastFollowContent = joined
+    await nextTick()
+    scrollToBottom()
+  } catch (e) {
+    // 【刻意静默】跟随轮询每 2s 一次，文件轮转 / 暂时不可读是常态；
+    // 弹 toast 会每 2s 刷一条，也不改 follow 状态（下一轮自愈），只留日志。
+    logErr('LogViewer:follow', e)
+  }
+}, { interval: LOG_FOLLOW_INTERVAL_MS })
 
 const logFiles = computed(() => files.value.filter((f) => !f.name.startsWith('crash/')))
 
@@ -352,29 +374,9 @@ function scrollToBottom() {
 function toggleFollow() {
   follow.value = !follow.value
   if (follow.value) {
-    followTimer = setInterval(async () => {
-      if (!selected.value) return
-      try {
-        const res = unwrap<string[]>(await ReadLogFile(currentPath(), LOG_TAIL_LINES))
-        const lines = res || []
-        const joined = lines.join('\n')
-        // 内容没变就什么都不做：不重绘、不抢滚动条。后端 ReadLogFile 已对未变更文件做
-        // 整文件读缓存，这里只在内容真正变化时才 join 一次并决定要不要滚到底部。
-        if (joined === lastFollowContent) return
-        staticLines.value = lines
-        lastCount = lines.length
-        lastFollowContent = joined
-        await nextTick()
-        scrollToBottom()
-      } catch (e) {
-        // 【刻意静默】跟随轮询每 2s 一次，文件轮转 / 暂时不可读是常态；
-        // 弹 toast 会每 2s 刷一条，也不改 follow 状态（下一轮自愈），只留日志。
-        logErr('LogViewer:follow', e)
-      }
-    }, LOG_FOLLOW_INTERVAL_MS)
-  } else if (followTimer) {
-    clearInterval(followTimer)
-    followTimer = null
+    followPoll.start()
+  } else {
+    followPoll.stop()
   }
 }
 
@@ -412,7 +414,10 @@ const activeTab = computed(() => tailTabs.value.find((x) => x.id === tailId.valu
 interface LogTailStatsInfo { lines: number; size: number; rotate: number }
 const tailStats = ref<LogTailStatsInfo | null>(null)
 const TAIL_STATS_INTERVAL_MS = 1500
-let tailStatsTimer: ReturnType<typeof setInterval> | null = null
+// 尾随读数轮询：非尾随来源时 run 是空转，统一调度器负责后台暂停与串行化。
+const tailStatsPoll = usePollScheduler(() => {
+  if (isTail.value && activeTab.value) void loadTailStats()
+}, { interval: TAIL_STATS_INTERVAL_MS })
 
 async function loadTailStats() {
   const id = activeTab.value?.id
@@ -588,9 +593,7 @@ function copyLine(l: string) { copyText(l) }
 onMounted(async () => {
   offTail = Events.On('logtail:line', onTailLine)
   // 尾随读数每 1.5s 拉一次后端权威统计；非尾随来源时是廉价的空转。
-  tailStatsTimer = setInterval(() => {
-    if (isTail.value && activeTab.value) void loadTailStats()
-  }, TAIL_STATS_INTERVAL_MS)
+  tailStatsPoll.start()
   await loadFiles()
   // 占用统计与正文互不相依，串行会白等一次 IPC 往返——进日志页那一下的卡顿
   // 有相当一部分就是这三个请求排队。正文仍必须在 loadFiles 之后（要拿 selected）。
@@ -600,8 +603,8 @@ onUnmounted(() => {
   // stopAllTails 是异步的，卸载时不 await：停止请求已经发出，
   // 后端按 id 幂等处理，页面先消失也不影响结果。
   void stopAllTails()
-  if (followTimer) clearInterval(followTimer)
-  if (tailStatsTimer) clearInterval(tailStatsTimer)
+  followPoll.stop()
+  tailStatsPoll.stop()
   if (toastTimer) clearTimeout(toastTimer)
 })
 </script>

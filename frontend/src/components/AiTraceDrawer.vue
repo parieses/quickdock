@@ -20,6 +20,7 @@ import { getErrorMessage } from '../utils/error'
 import { logErr } from '../utils/logger'
 import { agentRoleLabel, toolTarget, toolVerb } from '../utils/aiTools'
 import { compactPastedBlocks } from '../utils/aiPaste'
+import { usePollScheduler } from '../composables/usePollScheduler'
 import type { AIToolCall } from '../types/ai'
 import {
   childTasksFromNodes,
@@ -441,13 +442,23 @@ async function load(silent = false) {
 // running——用户运行中打开抽屉，看到的步骤数永远停在打开那一刻，必须关掉重开。
 // `AIAgentRunTree` 早就留了 afterSeq 增量参数（agent_view.go 的注释也写着
 // 「前端 500ms 轮询用」），只是前端一直没接。
-let pollTimer: ReturnType<typeof setInterval> | null = null
+// 统一轮询调度器：一轮没跑完时不会叠加下一轮，后台标签页自动暂停。
+const poll = usePollScheduler(() => {
+  if (!props.open) {
+    stopPolling()
+    return
+  }
+  // 每个 tick 只拉一次 timeline：session 子和顶部子任务共用这一份数据，
+  // 原来 session 模式一秒拉两次（顶部一次 + 分支一次），pure IO 浪费。
+  void loadTimeline(true)
+  // 当前视图所需的数据：children 视图只用 timeline，run 视图还要拉 run 树。
+  if (props.view !== 'children' && mode.value === 'run') void load(true)
+  // 当前视图的数据源拿到终态就停表：跑完的 run 不会再变，继续每秒拉只是白花 IO。
+  if (!shouldKeepPolling()) stopPolling()
+}, { interval: 1000 })
 
 function stopPolling() {
-  if (pollTimer) {
-    clearInterval(pollTimer)
-    pollTimer = null
-  }
+  poll.stop()
 }
 
 /**
@@ -471,20 +482,8 @@ function shouldKeepPolling(): boolean {
 
 function startPolling() {
   stopPolling()
-  pollTimer = setInterval(() => {
-    if (!props.open) {
-      stopPolling()
-      return
-    }
-    // 每个 tick 只拉一次 timeline：session 子和顶部子任务共用这一份数据，
-    // 原来 session 模式一秒拉两次（顶部一次 + 分支一次），pure IO 浪费。
-    void loadTimeline(true)
-    // 当前视图所需的数据：children 视图只用 timeline，run 视图还要拉 run 树。
-    if (props.view !== 'children' && mode.value === 'run') void load(true)
-    // 当前视图的数据源拿到终态就停表：跑完的 run 不会再变，继续每秒拉只是白花 IO。
-    // run 终态现在由后端统一写库（finalRunStatus），这里能真正收到 done。
-    if (!shouldKeepPolling()) stopPolling()
-  }, 1000)
+  // run 终态由后端统一写库（finalRunStatus），轮询里能真正收到 done。
+  poll.start()
 }
 
 // 打开时拉一次；运行中 runId 可能变化（新的一轮换了 run），跟着重拉。

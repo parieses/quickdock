@@ -15,6 +15,7 @@ import { AIJobKill, AIJobLog, AIJobsList } from '../../bindings/quickdock/servic
 import { unwrap } from '../utils/api'
 import { useToast } from '../composables/useToast'
 import { reportError } from '../utils/reportError'
+import { usePollScheduler } from '../composables/usePollScheduler'
 
 /** 后端返回的一行（services/ai/ai_jobs.go 的 AIJobView）。 */
 interface AIJobView {
@@ -71,15 +72,13 @@ const STATUS_LABEL = computed<Record<string, string>>(() => ({
   killed: t('aiJobKilled'),
 }))
 
-let timer: ReturnType<typeof setInterval> | undefined
+// 用统一调度器：一轮比 2.5s 长时不会叠加请求，后台标签页自动暂停。
+const poll = usePollScheduler(() => load(true), { interval: 2500 })
 /** 轮询连续失败次数：一旦失败就停轮询，别让后端挂掉时每 2.5s 刷一次错误。 */
 const pollFailures = ref(0)
 
 function stopPoll() {
-  if (timer) {
-    clearInterval(timer)
-    timer = undefined
-  }
+  poll.stop()
 }
 
 /**
@@ -92,7 +91,8 @@ function syncPoll() {
     return
   }
   if (runningCount.value > 0) {
-    if (!timer) timer = setInterval(() => void load(true), 2500)
+    // start 幂等：load 的 finally 每次都会调到这里，不会叠加定时器。
+    poll.start()
   } else {
     stopPoll()
   }
