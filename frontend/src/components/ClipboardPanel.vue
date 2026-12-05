@@ -1963,7 +1963,16 @@ onUnmounted(() => {
 .cb-src-btn:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
 .cb-src-btn.active { color: var(--color-accent-ink); border-color: var(--color-accent-border); background: var(--color-accent-bg); }
 .cb-src-name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cb-src-menu { max-width: 320px; }
+/* 来源下拉：按钮在筛选栏最左，而通用 .save-menu 是 right:0 右对齐——
+   菜单会向左溢出面板被裁掉，长标题只剩「…C...」这种残字。
+   这里改左对齐 + 固定宽度，并给个最大高度（来源可能是几十个窗口标题）。
+   ⚠️ 必须写成 .save-menu.cb-src-menu：单类同名优先级相同，而 .save-menu
+   定义在本文件更靠后，只写 .cb-src-menu 的话 right:0 会赢回去。 */
+.save-menu.cb-src-menu {
+  left: 0; right: auto;
+  width: 280px; max-width: min(320px, calc(100vw - 40px));
+  max-height: 340px; overflow-y: auto;
+}
 .cb-src-menu-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cb-menu-check { color: var(--color-accent-ink); margin-left: var(--space-3); flex-shrink: 0; }
 .save-menu-item.is-active { color: var(--color-accent-ink); }

@@ -7,6 +7,8 @@ import { unwrap } from '../utils/api'
 import { EnvList, EnvSetActive, EnvProjectVersions } from '../../bindings/quickdock/services/env/environmentservice'
 // 「应用」类型的目标值复用应用选择器：手输自定义路径 / 浏览文件 / 系统扫描的已装应用
 import AppTargetPicker from './AppTargetPicker.vue'
+// 「目录 / 文件」类型的目标值走纯路径选择器（浏览文件夹 / 浏览文件）
+import PathTargetPicker from './PathTargetPicker.vue'
 import EntityLinkPicker from './EntityLinkPicker.vue'
 import type { CollectionItem, OpenTool, EnvRuntimeInfo, ToastAPI } from '../types';
 import { ITEM_TYPE, ITEM_TYPES } from '../constants/itemTypes'
@@ -339,12 +341,14 @@ function onKeydown(e: KeyboardEvent) {
             <label class="field">
               <span class="field-label">{{ t('itemValue') }}</span>
               <AppTargetPicker v-if="type === ITEM_TYPE.APP" v-model="value" :placeholder="t('itemValue')" />
+              <PathTargetPicker v-else-if="type === ITEM_TYPE.DIR" v-model="value" mode="dir" :placeholder="t('itemValue')" />
+              <PathTargetPicker v-else-if="type === ITEM_TYPE.FILE" v-model="value" mode="file" :placeholder="t('itemValue')" />
               <input v-else v-model="value" type="text" :placeholder="type === ITEM_TYPE.URL ? 'https://...' : type === ITEM_TYPE.LINK ? t('quicklinkUrlPlaceholder') : t('itemValue')" class="field-input" />
               <p class="field-hint">{{ type === ITEM_TYPE.LINK ? t('quicklinkDesc') : t('itemValueHint') }}</p>
             </label>
             <label class="field">
               <span class="field-label">{{ t('workingDir') }}</span>
-              <input v-model="workingDirectory" type="text" :placeholder="t('workingDir')" class="field-input" />
+              <PathTargetPicker v-model="workingDirectory" mode="dir" :placeholder="t('workingDir')" />
             </label>
             <label class="field">
               <span class="field-label">{{ t('openTool') }}</span>
@@ -467,7 +471,7 @@ function onKeydown(e: KeyboardEvent) {
 }
 .editor-panel {
   width: 480px; max-height: 80vh;
-  background: var(--color-popover-bg); border: 1px solid var(--popover-border-color); border-radius: var(--radius-lg);
+  background: var(--color-modal-bg); border: 1px solid var(--popover-border-color); border-radius: var(--radius-lg);
   display: flex; flex-direction: column; overflow: hidden;
   box-shadow: 0 12px 40px var(--color-bg-overlay);
 }

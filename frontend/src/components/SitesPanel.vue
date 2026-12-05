@@ -866,7 +866,7 @@ onMounted(() => { load(); loadCert() })
 .gen-panel {
   width: 720px; max-width: 92vw; max-height: 84vh; overflow: hidden;
   display: flex; flex-direction: column; gap: 10px; padding: var(--space-6) 18px;
-  background: var(--color-popover-bg); border: 1px solid var(--popover-border-color);
+  background: var(--color-modal-bg); border: 1px solid var(--popover-border-color);
   border-radius: var(--radius-lg); box-shadow: 0 12px 40px var(--color-bg-overlay);
 }
 .gen-head { display: flex; align-items: center; justify-content: space-between; flex: 0 0 auto; }

@@ -368,6 +368,14 @@
      卡片半透后，浮层如果也半透同样多，它盖住的卡片内容就会从底下透上来——
      像两层界面叠在一起。所以浮层比卡片实一档（0.88 vs 0.62），并且模糊更重。 */
   --color-popover-bg: rgba(30, 35, 45, 0.88);
+  /* --color-modal-bg：模态框（二级弹框）比浮层再亮一档，是面层的第四级。
+     浮层的参照物是卡片——只差一档，用户还看得见「下面压着什么」；
+     模态的参照物是**遮罩**（黑 58% 压过整页），同样的 popover 色叠上去
+     只剩 #1c212a，跟卡片比只亮 15 级，看起来像贴在底色上、没浮起来。
+     所以模态单独提一档基色（41,49,63 vs 30,35,45），叠遮罩后约 #272e3c：
+     与卡片（#171b22）拉开 16 级，又与浮层同族，不会跳成另一种皮肤。
+     不要改成 var(--color-popover-bg) 的别名——那正是「都太深」的原因。 */
+  --color-modal-bg: rgba(41, 49, 63, 0.94);
   --popover-border-color: rgba(255, 255, 255, 0.08);
 
   /* 阴影只保留三层视觉用途（变量名不删：删了存量引用会静默失效）：
@@ -570,6 +578,9 @@
   --color-check-border: #c2c9d4;
   /* 浅色浮层：半透白 + 更重的模糊，压在卡片上时底下的文字不会透上来。 */
   --color-popover-bg: rgba(255, 255, 255, 0.94);
+  /* 浅色模态：白已经到顶，只能靠「更接近纯白 + 更实的白」与卡片区分。
+     .98 与 .94 肉眼看不出差，但叠上页脚/输入框的浅灰底之后边界会清楚一档。 */
+  --color-modal-bg: rgba(255, 255, 255, 0.98);
   --popover-border-color: var(--color-border);
 
   --shadow-border: 0 1px 0 rgba(15, 18, 24, 0.06);
@@ -1359,12 +1370,16 @@ html.qd-backdrop {
   --color-card-bg: rgba(26, 32, 44, 0.32);
   --card-border-color: rgba(255, 255, 255, 0.11);
   --color-popover-bg: rgba(30, 35, 45, 0.90);
+  /* 模态在材质档下不跟着浮层降到 0.90：它要整块盖住遮罩后的页面，
+     透太多会让底下的字从弹框里浮上来。比浮层亮一档但略实（0.92）。 */
+  --color-modal-bg: rgba(41, 49, 63, 0.92);
 }
 
 html.qd-backdrop[data-theme="light"] {
   --color-card-bg: rgba(255, 255, 255, 0.45);
   --card-border-color: rgba(0, 0, 0, 0.06);
   --color-popover-bg: rgba(255, 255, 255, 0.96);
+  --color-modal-bg: rgba(255, 255, 255, 0.97);
 }
 
 /* 不支持 backdrop-filter 的引擎（旧 WebView2 / 远程桌面软件渲染）：半透卡片
@@ -1377,12 +1392,43 @@ html.qd-backdrop[data-theme="light"] {
   html.qd-backdrop {
     --color-card-bg: #171b22;
     --color-popover-bg: #1e232d;
+    --color-modal-bg: #272e3c;
     --card-border-color: transparent;
   }
   [data-theme="light"],
   html.qd-backdrop[data-theme="light"] {
     --color-card-bg: #fafbfc;
     --color-popover-bg: #ffffff;
+    --color-modal-bg: #ffffff;
     --card-border-color: var(--color-border);
   }
+}
+
+/* ==================== 模态内的控件层（深色档） ====================
+   模态底（--color-modal-bg）比页面档亮一档，但内部控件还在用页面档的
+   --color-bg-tertiary（#1b202a）：提亮后输入框、分区块变成嵌在亮底上的黑洞，
+   整个弹框看着"不平"——这就是「提亮了还是不协调」的原因，不是亮度本身。
+   这几个 token 是继承的，在模态容器上重定义一次，里面所有用它的控件
+   （.modal-input / .field-input / .dialog-footer / .project-env …）自动跟随，
+   不用逐个组件改，新写的弹框也天然对齐。
+
+   只在 [data-theme="dark"] 下重定义：浅色弹框是白底，原有的浅灰凹槽
+   （#e9ecf1）本来就是对的，跟着改反而会把输入框提到和白底一样白。
+   选择器 0,2,0 必须压过 :root 的 0,1,0；写成裸 .qd-modal-card 无法覆盖浅色档。 */
+[data-theme="dark"] .qd-modal-card,
+[data-theme="dark"] .dialog-panel,
+[data-theme="dark"] .editor-panel,
+[data-theme="dark"] .confirm-panel,
+[data-theme="dark"] .cs-modal,
+[data-theme="dark"] .ctx-dialog,
+[data-theme="dark"] .md-panel,
+[data-theme="dark"] .sstat-dialog,
+[data-theme="dark"] .gen-panel,
+[data-theme="dark"] .cred-panel {
+  /* 取值以模态实渲色 #272e3c 为基准：凹槽压 6~8 级、hover/active 提 6~12 级。
+     差太多会重新变成"挖洞"，差太少按钮会糊在底色里分不出边界。 */
+  --color-bg-secondary: #232936;
+  --color-bg-tertiary: #1f2530;
+  --color-bg-hover: #2f3746;
+  --color-bg-active: #343d4e;
 }

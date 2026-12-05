@@ -109,7 +109,8 @@ function onMask() {
   max-height: 88vh;
   display: flex;
   flex-direction: column;
-  background: var(--color-popover-bg);
+  /* 模态单独一档（比浮层亮）：详见 style.css 里 --color-modal-bg 的注释。 */
+  background: var(--color-modal-bg);
   border: 1px solid var(--popover-border-color);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-pop);

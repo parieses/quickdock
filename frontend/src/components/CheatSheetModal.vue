@@ -188,7 +188,7 @@ function goHotkeySettings() {
   width: 520px;
   max-width: calc(100vw - 48px);
   max-height: calc(100vh - 64px);
-  background: var(--color-popover-bg);
+  background: var(--color-modal-bg);
   border: 1px solid var(--popover-border-color);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);

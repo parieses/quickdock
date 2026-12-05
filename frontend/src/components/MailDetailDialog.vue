@@ -190,7 +190,7 @@ onUnmounted(() => { if (copyTimer) clearTimeout(copyTimer) })
 .md-panel {
   display: flex; flex-direction: column;
   width: min(760px, 92vw); height: min(620px, 78vh);
-  background: var(--color-popover-bg);
+  background: var(--color-modal-bg);
   border: 1px solid var(--popover-border-color);
   border-radius: var(--radius-md);
   box-shadow: 0 12px 48px var(--color-bg-overlay);

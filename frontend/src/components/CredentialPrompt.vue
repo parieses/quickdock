@@ -311,13 +311,14 @@ function onKeydown(e: KeyboardEvent) {
   backdrop-filter: blur(2px);
 }
 
-/* 浮层必须用 popover-bg：三级面层是 bg-primary → card-bg → popover-bg，
-   用 bg-secondary 会比底下的卡片更暗，看起来像挖了个洞。 */
+/* 浮层必须用 popover-bg / modal-bg：三级面层是 bg-primary → card-bg → popover-bg，
+   用 bg-secondary 会比底下的卡片更暗，看起来像挖了个洞。这里的问答框是模态，
+   取 modal-bg（比浮层再亮一档，与其它新建弹框同一张脸）。 */
 .cred-panel {
   width: 420px;
   max-width: 92vw;
   padding: 18px var(--space-7) var(--space-6);
-  background: var(--color-popover-bg);
+  background: var(--color-modal-bg);
   border: 1px solid var(--popover-border-color);
   border-radius: var(--radius-md);
   box-shadow: 0 16px 56px var(--color-bg-overlay);

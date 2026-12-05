@@ -251,7 +251,7 @@ onBeforeUnmount(() => window.document.removeEventListener('keydown', onKeydown, 
   max-height: 86vh;
   display: flex;
   flex-direction: column;
-  background: var(--color-popover-bg);
+  background: var(--color-modal-bg);
   border: 1px solid var(--popover-border-color);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);

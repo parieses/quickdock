@@ -173,7 +173,7 @@ function onKeydown(e: KeyboardEvent) {
   display: flex; align-items: center; justify-content: center;
 }
 .dialog-panel {
-  background: var(--color-popover-bg); border: 1px solid var(--popover-border-color);
+  background: var(--color-modal-bg); border: 1px solid var(--popover-border-color);
   border-radius: var(--radius-md); width: 380px; max-width: 92vw;
   box-shadow: 0 12px 48px var(--color-bg-overlay);
   overflow: hidden; max-height: 86vh;
@@ -222,9 +222,11 @@ function onKeydown(e: KeyboardEvent) {
   font-size: var(--text-caption); color: var(--color-text-caption); margin: var(--space-1) 0 0; padding: 0;
   line-height: 1.5;
 }
+/* 页脚用 secondary 而不是 tertiary：弹框底提亮后，tertiary 会成一条明显更黑的
+   横带（像另一块面层），secondary 只比底暗 4 级，是"操作栏"该有的重量。 */
 .dialog-footer {
   display: flex; justify-content: flex-end; gap: 10px;
-  padding: 14px var(--space-7); border-top: 1px solid var(--color-border); background: var(--color-bg-tertiary);
+  padding: 14px var(--space-7); border-top: 1px solid var(--color-border); background: var(--color-bg-secondary);
 }
 .btn {display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); 
   height: 32px; padding: 0 var(--space-6); border-radius: var(--radius-sm); font-size: var(--text-md);

@@ -72,7 +72,7 @@ function onConfirm() {
   display: flex; align-items: center; justify-content: center;
 }
 .confirm-panel {
-  background: var(--color-popover-bg); border: 1px solid var(--popover-border-color);
+  background: var(--color-modal-bg); border: 1px solid var(--popover-border-color);
   border-radius: var(--radius-md); width: 360px; max-width: 90vw;
   padding: var(--space-8); text-align: center;
   box-shadow: 0 12px 48px var(--color-bg-overlay);
