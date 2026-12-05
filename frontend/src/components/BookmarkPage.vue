@@ -761,18 +761,29 @@ async function confirmImport() {
 // 文件夹层级、ADD_DATE、ICON 都在，浏览器能直接导入回来。
 const moreOpen = ref(false)
 const exporting = ref(false)
-async function exportBookmarks() {
+
+/** 导出格式 → (MIME, 扩展名)。三种都只是「把同一批数据换个封装」，落盘一律走 Blob。 */
+const EXPORT_FORMATS = {
+  html: { mime: 'text/html;charset=utf-8', ext: 'html' },
+  json: { mime: 'application/json;charset=utf-8', ext: 'json' },
+  md: { mime: 'text/markdown;charset=utf-8', ext: 'md' },
+} as const
+type ExportFormat = keyof typeof EXPORT_FORMATS
+
+async function exportBookmarks(format: ExportFormat = 'html') {
   moreOpen.value = false
   if (!rows.value.length || exporting.value) return
   exporting.value = true
   try {
-    const res = unwrap<{ html: string; name: string; count: number }>(await ExportBookmarks())
-    if (!res?.html) {
+    // 后端返回 content 而不是各格式一个字段：格式只决定封装，数据源是同一份。
+    const res = unwrap<{ content: string; name: string; count: number }>(await ExportBookmarks(format))
+    if (!res?.content) {
       toast.error(t('bmExportEmpty'))
       return
     }
-    const name = res.name || `quickdock-bookmarks-${dateStamp()}.html`
-    downloadBlob(name, new Blob([res.html], { type: 'text/html;charset=utf-8' }))
+    const spec = EXPORT_FORMATS[format]
+    const name = res.name || `quickdock-bookmarks-${dateStamp()}.${spec.ext}`
+    downloadBlob(name, new Blob([res.content], { type: spec.mime }))
     toast.success(t('bmExportDone', { count: res.count ?? rows.value.length }))
   } catch (e) {
     reportError(e, 'bookmark')
@@ -940,9 +951,25 @@ onMounted(() => {
                 class="bm-menu-item"
                 role="menuitem"
                 :disabled="!rows.length || exporting"
-                @click="exportBookmarks"
+                @click="exportBookmarks('html')"
               >
-                <span class="bm-menu-tick"><Download :size="12" /></span>{{ t('bmExport') }}
+                <span class="bm-menu-tick"><Download :size="12" /></span>{{ t('bmExportHtml') }}
+              </button>
+              <button
+                class="bm-menu-item"
+                role="menuitem"
+                :disabled="!rows.length || exporting"
+                @click="exportBookmarks('json')"
+              >
+                <span class="bm-menu-tick"><Download :size="12" /></span>{{ t('bmExportJson') }}
+              </button>
+              <button
+                class="bm-menu-item"
+                role="menuitem"
+                :disabled="!rows.length || exporting"
+                @click="exportBookmarks('md')"
+              >
+                <span class="bm-menu-tick"><Download :size="12" /></span>{{ t('bmExportMd') }}
               </button>
             </div>
           </template>

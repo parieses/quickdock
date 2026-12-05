@@ -85,6 +85,53 @@ func (s *ShelfService) Reorder(ids []string) *services.ApiResult {
 	return services.Wrap(true, s.App.DB.ReorderShelf(ids))
 }
 
+// SetGroup 把一条移进分组（空串 = 未分组）。
+//
+// 分组只是给人看的归类，不影响路径、打开方式与去重规则；名字不落独立表，
+// 由条目自己带着走 —— 组空了就自然消失，不需要「删除空分组」这种清理动作。
+func (s *ShelfService) SetGroup(id, group string) *services.ApiResult {
+	group = strings.TrimSpace(group)
+	if len([]rune(group)) > 40 {
+		return services.FailMsg("分组名过长")
+	}
+	return services.Wrap(true, s.App.DB.SetShelfGroup(id, group))
+}
+
+// RenameGroup 改分组名（组内条目一起改）。
+func (s *ShelfService) RenameGroup(from, to string) *services.ApiResult {
+	from, to = strings.TrimSpace(from), strings.TrimSpace(to)
+	if to == "" {
+		return services.FailMsg("分组名不能为空")
+	}
+	if len([]rune(to)) > 40 {
+		return services.FailMsg("分组名过长")
+	}
+	return services.Wrap(true, s.App.DB.RenameShelfGroup(from, to))
+}
+
+// Clear 清空清单。只删记录，不碰磁盘上的文件——这个边界从第一天起就不越。
+func (s *ShelfService) Clear() *services.ApiResult {
+	return services.Wrap(true, s.App.DB.ClearShelf())
+}
+
+// Dedupe 按 realpath 去重：同一文件经符号链接 / 短路径（PROGRA~1）/
+// 大小写不同的写法进过两次时，只留先放的那条。
+//
+// realpath 解析在这里做而不是 db 层：它要碰文件系统，且 Windows 上
+// EvalSymlinks 会解析 junction，失败（文件已删）时退回清理后的路径。
+func (s *ShelfService) Dedupe() *services.ApiResult {
+	n, err := s.App.DB.DedupeShelf(func(p string) string {
+		if rp, e := filepath.EvalSymlinks(p); e == nil {
+			return strings.ToLower(filepath.Clean(rp))
+		}
+		return strings.ToLower(filepath.Clean(p))
+	})
+	if err != nil {
+		return services.Fail(err)
+	}
+	return services.Ok(n)
+}
+
 // Open 打开条目，同时记一次使用时间。
 //
 // 目录不走 ShellOpen：后者依赖系统文件关联，而「目录」在部分机器上没有稳定关联

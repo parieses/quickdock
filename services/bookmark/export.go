@@ -10,6 +10,7 @@
 package bookmark
 
 import (
+	"encoding/json"
 	"fmt"
 	"html"
 	"strings"
@@ -54,13 +55,24 @@ func (f *exportFolder) child(name string) *exportFolder {
 	return c
 }
 
-// ExportBookmarks 导出全部书签为 Netscape HTML。
+// ExportBookmarks 导出全部书签。
 //
-// 返回 html（全文）、name（建议文件名）、count（条目数）：由前端落盘，
+// format：html（Netscape，可直接拖回浏览器导入）/ json（含层级与时间的完整字段，
+// 给脚本与迁移用）/ md（按文件夹分节的清单，给人看与贴进笔记）。
+// 默认 html：这是本方法多年唯一的行为，不能因为多一个参数就让老调用方拿到别的格式。
+//
+// 返回 content（全文）、name（建议文件名）、count（条目数）：由前端落盘，
 // 后端不弹保存对话框、也不写临时文件——与笔记导出保持同一分工。
-func (s *BookmarkService) ExportBookmarks() *services.ApiResult {
+func (s *BookmarkService) ExportBookmarks(format string) *services.ApiResult {
 	if r := s.dbOK(); r != nil {
 		return r
+	}
+	format = strings.ToLower(strings.TrimSpace(format))
+	if format == "" {
+		format = "html"
+	}
+	if format != "html" && format != "json" && format != "md" {
+		return services.FailMsg("不支持的导出格式: " + format)
 	}
 	rows, err := s.App.DB.Query(
 		// 列名全部起别名：scanRows 按 rows.Columns() 建 map，两个裸 name 会互相覆盖。
@@ -102,8 +114,17 @@ func (s *BookmarkService) ExportBookmarks() *services.ApiResult {
 
 	// 多个场景（= 从多个浏览器导入过）时才把场景名做成一级文件夹：
 	// 单场景再包一层「Chrome」等于给所有条目平白多一级，往返一次结构就变。
-	root := newExportFolder("")
 	withScene := len(scenes) > 1
+	stamp := time.Now().Format("20060102")
+
+	switch format {
+	case "json":
+		return s.exportJSON(all, withScene, stamp)
+	case "md":
+		return s.exportMarkdown(all, withScene, stamp)
+	}
+
+	root := newExportFolder("")
 	for _, row := range all {
 		f := root
 		if withScene {
@@ -133,11 +154,110 @@ func (s *BookmarkService) ExportBookmarks() *services.ApiResult {
 	writeExportFolder(&b, root, 1)
 	b.WriteString("</DL><p>\n")
 
-	logger.I("QuickDock: 书签导出完成 条数=%d 场景数=%d", len(all), len(scenes))
+	logger.I("QuickDock: 书签导出完成 格式=html 条数=%d 场景数=%d", len(all), len(scenes))
 	return services.Ok(map[string]interface{}{
+		"format":  "html",
+		"content": b.String(),
+		// 老字段名保留：html 格式的历史调用方只认它。
 		"html":  b.String(),
-		"name":  fmt.Sprintf("quickdock-bookmarks-%s.html", time.Now().Format("20060102")),
+		"name":  fmt.Sprintf("quickdock-bookmarks-%s.html", stamp),
 		"count": len(all),
+	})
+}
+
+// exportJSONRow 是 JSON 导出的单条形状。
+//
+// 字段名直接用英文短名（而不是照搬 items 表列名）：导出文件是给外部脚本与
+// 另一个工具读的，表结构随时可改，文件格式不该跟着漂。层级拍平成三个字符串
+// （scene / group / collection），重建时按顺序恢复即可，比嵌套树好处理。
+type exportJSONRow struct {
+	Name       string `json:"name"`
+	URL        string `json:"url"`
+	Remark     string `json:"remark,omitempty"`
+	Icon       string `json:"icon,omitempty"`
+	Scene      string `json:"scene,omitempty"`
+	Group      string `json:"group,omitempty"`
+	Collection string `json:"collection,omitempty"`
+	CreatedAt  string `json:"createdAt,omitempty"`
+}
+
+func (s *BookmarkService) exportJSON(rows []bookmarkExportRow, withScene bool, stamp string) *services.ApiResult {
+	out := make([]exportJSONRow, 0, len(rows))
+	for _, r := range rows {
+		row := exportJSONRow{
+			Name:       displayTitleOf(r),
+			URL:        r.url,
+			Remark:     strings.TrimSpace(r.remark),
+			Icon:       r.icon,
+			Group:      strings.TrimSpace(r.group),
+			Collection: strings.TrimSpace(r.collection),
+			CreatedAt:  strings.TrimSpace(r.createdAt),
+		}
+		if withScene {
+			row.Scene = defaultSceneLabel(r.scene)
+		}
+		out = append(out, row)
+	}
+	body, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return services.Fail(err)
+	}
+	logger.I("QuickDock: 书签导出完成 格式=json 条数=%d", len(out))
+	return services.Ok(map[string]interface{}{
+		"format":  "json",
+		"content": string(body),
+		"name":    fmt.Sprintf("quickdock-bookmarks-%s.json", stamp),
+		"count":   len(out),
+	})
+}
+
+// exportMarkdown 按「场景 / 上级分组 / 集合」分节输出清单。
+//
+// 不写死成一张大表：文件夹层级正是书签里最有信息量的部分，抹平之后这份导出
+// 就只能用来搜 URL 了。条目用 [标题](URL)，看起来也顺手能贴进笔记。
+func (s *BookmarkService) exportMarkdown(rows []bookmarkExportRow, withScene bool, stamp string) *services.ApiResult {
+	var b strings.Builder
+	b.WriteString("# Bookmarks\n\n")
+	fmt.Fprintf(&b, "_Exported %s · %d entries_\n\n", time.Now().Format("2006-01-02"), len(rows))
+
+	lastSection := ""
+	for _, r := range rows {
+		parts := make([]string, 0, 3)
+		if withScene {
+			parts = append(parts, defaultSceneLabel(r.scene))
+		}
+		for _, seg := range strings.Split(r.group, "/") {
+			if seg = strings.TrimSpace(seg); seg != "" {
+				parts = append(parts, seg)
+			}
+		}
+		if col := strings.TrimSpace(r.collection); col != "" {
+			parts = append(parts, col)
+		}
+		section := strings.Join(parts, " / ")
+		if section != lastSection {
+			if section == "" {
+				b.WriteString("## Uncategorized\n\n")
+			} else {
+				fmt.Fprintf(&b, "## %s\n\n", section)
+			}
+			lastSection = section
+		}
+		title := strings.ReplaceAll(strings.ReplaceAll(displayTitleOf(r), "[", "\\["), "]", "\\]")
+		fmt.Fprintf(&b, "- [%s](%s)", title, r.url)
+		if remark := strings.TrimSpace(r.remark); remark != "" {
+			// 备注压成一行：多行备注会把列表项拆散
+			fmt.Fprintf(&b, " — %s", strings.Join(strings.Fields(remark), " "))
+		}
+		b.WriteString("\n")
+	}
+
+	logger.I("QuickDock: 书签导出完成 格式=md 条数=%d", len(rows))
+	return services.Ok(map[string]interface{}{
+		"format":  "md",
+		"content": b.String(),
+		"name":    fmt.Sprintf("quickdock-bookmarks-%s.md", stamp),
+		"count":   len(rows),
 	})
 }
 

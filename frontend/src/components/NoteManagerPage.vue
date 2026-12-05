@@ -55,7 +55,7 @@ import {
   Copy as CopyIcon, PanelLeft, PanelLeftClose, ChevronDown, Sparkles, FileDown, List,
   FileSearch, Square, CheckSquare, Code2, Columns2, Eye, Link2, Network, PanelRight,
   Download, Upload, History, FilePlus2, Loader2, Check, AlertTriangle, RefreshCw, CircleHelp,
-  MoreHorizontal, ListTodo, Save,
+  MoreHorizontal, ListTodo, Save, Heading2, Bold, Table, Code,
 } from '@lucide/vue'
 import type { ToastAPI, Note, WikiTarget, LinkTargetGroups, EntityType } from '../types'
 
@@ -1332,6 +1332,48 @@ function openAi() {
 // 在笔记内查找：复用编辑器自带的查找栏（Ctrl+F 同款），给一个可见按钮入口。
 function findInDoc() { docEditor?.openFind() }
 
+// —— 轻量 markdown 工具条 ——
+//
+// 只做「把选区包一层标记 / 在光标处插一段骨架」，不引入富文本编辑器：
+// 正文仍是纯 markdown 源，预览、导出、双链、AI 写回这些既有链路一个都不用改。
+// 目标是省掉「手打 ** 和 ``` 」这一步，而不是把编辑器变成 Word。
+//
+// insertAtCursor 的语义是「替换选区」，所以选中文字点加粗会包住原文，
+// 没选中则插入一段占位符——比只插两个星号、让光标卡在标记中间更省事。
+type MdAction = 'heading' | 'bold' | 'list' | 'table' | 'code'
+
+function applyMarkdown(action: MdAction) {
+  const ed = docEditor
+  if (!ed) return
+  // 预览视图下编辑器是隐藏的，插入看不见也收不到焦点：先切到分屏
+  if (noteView.value === 'preview') setNoteView('split')
+  const sel = ed.getSelection()
+  const text = sel.text
+  switch (action) {
+    case 'heading':
+      ed.insertAtCursor(text ? `## ${text}` : '## ')
+      break
+    case 'bold':
+      ed.insertAtCursor(text ? `**${text}**` : `**${t('notesMdBoldPh')}**`)
+      break
+    case 'list':
+      // 多行选区逐行加 "- "：先清掉行首已有的列表标记，避免出现 "- - 项目"
+      ed.insertAtCursor(
+        text
+          ? text.split('\n').map(l => `- ${l.replace(/^\s*(?:[-*+]|\d+\.)\s+/, '')}`).join('\n')
+          : '- ',
+      )
+      break
+    case 'table':
+      ed.insertAtCursor('| A | B |\n| --- | --- |\n|  |  |')
+      break
+    case 'code':
+      ed.insertAtCursor(text ? '```\n' + text + '\n```' : '```\n\n```')
+      break
+  }
+  ed.focus()
+}
+
 // 选中段落 → 待办 / 另存为。CM 的选区存在 state 里，点工具条按钮丢了焦点也能取到
 // （见 openAi 的注释）；共享层自己按首行生成标题，这里只取正文。
 function currentSelection(): string {
@@ -2054,6 +2096,15 @@ onActivated(() => {
               <button :class="{ active: selectedDoc.format !== 'text' }" @click="setFormat('markdown')">{{ t('notesFormatMd') }}</button>
               <button :class="{ active: selectedDoc.format === 'text' }" @click="setFormat('text')">{{ t('notesFormatText') }}</button>
             </div>
+            <!-- 轻量 markdown 工具条：标题 / 加粗 / 列表 / 表格 / 代码块。
+                 纯文本格式不出现——那里写标记只会变成字面量。 -->
+            <div v-if="selectedDoc.format !== 'text'" class="ne-md-tools">
+              <button :title="t('notesMdHeading')" @click="applyMarkdown('heading')"><Heading2 :size="13" /></button>
+              <button :title="t('notesMdBold')" @click="applyMarkdown('bold')"><Bold :size="13" /></button>
+              <button :title="t('notesMdList')" @click="applyMarkdown('list')"><List :size="13" /></button>
+              <button :title="t('notesMdTable')" @click="applyMarkdown('table')"><Table :size="13" /></button>
+              <button :title="t('notesMdCode')" @click="applyMarkdown('code')"><Code :size="13" /></button>
+            </div>
             <span class="ne-toolbar-spacer"></span>
             <!-- Markdown 视图三段切换：源码 / 分屏 / 预览（默认分屏）。纯文本格式没有预览，不显示。 -->
             <div v-if="selectedDoc.format !== 'text'" class="ne-view">
@@ -2203,6 +2254,17 @@ onActivated(() => {
   flex-shrink: 0;
 }
 .ne-toolbar-spacer { flex: 1; }
+/* 轻量 markdown 工具条：与格式分段、视图分段同排，样式复用同一套描边语言。
+   图标按钮不是分段控件，各自独立圆角，不共享描边。 */
+.ne-md-tools { display: flex; gap: var(--space-1); flex-shrink: 0; }
+.ne-md-tools button {
+  width: 26px; height: 26px; display: flex; align-items: center; justify-content: center;
+  border: 1px solid var(--color-border); background: var(--color-bg-tertiary);
+  color: var(--color-text-muted); cursor: pointer; font-family: inherit;
+  border-radius: var(--radius-sm);
+  transition: color var(--transition-fast), background var(--transition-fast);
+}
+.ne-md-tools button:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
 /* Markdown 视图三段切换（源码 / 分屏 / 预览）：仅 markdown 格式出现，与格式按钮同排 */
 .ne-view { display: flex; gap: var(--space-1); flex-shrink: 0; }
 .ne-view button { width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--color-border); background: var(--color-bg-tertiary); color: var(--color-text-muted); cursor: pointer; font-family: inherit; border-radius: var(--radius-sm); }

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { ref, computed, watch, inject } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Plus, Pen, Trash2, Check } from '@lucide/vue'
+import { Plus, Pen, Trash2, Check, Flame } from '@lucide/vue'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
+import { logErr } from '../utils/logger'
 import { ListTools, CreateTool, UpdateTool, DeleteTool } from '../../bindings/quickdock/services/appservice'
+import { GetTopUsage, ClearUsage } from '../../bindings/quickdock/services/frecency/frecencyservice'
 import type { OpenTool } from '../types'
 import type { ToastAPI } from '../types'
 import QdModal from './QdModal.vue'
@@ -68,7 +70,11 @@ const groupedTools = computed(() => {
     .filter((g) => g.items.length > 0)
 })
 
-watch(() => props.visible, (v) => { if (v) load() }, { immediate: true })
+watch(() => props.visible, (v) => {
+  if (!v) return
+  void load()
+  void loadUsage()
+}, { immediate: true })
 
 function openCreate() {
   isNew.value = true
@@ -139,6 +145,62 @@ async function setDefault(tool: OpenTool) {
     toast.error(t('updateFailed') + ': ' + getErrorMessage(e))
   }
 }
+
+// ---- 使用频率 ----
+// frecency 表此前只有写、没有读：用户在命令面板看到「最近使用」的排序，
+// 却看不到依据也改不了。这里把前 10 名摊开，并给一键清空——
+// 清空只影响排序权重，不删条目本身，面板下次用起来会重新记。
+interface UsageRow {
+  key: string; type: string; label: string; description: string
+  count: number; lastUsed: number
+}
+
+const usage = ref<UsageRow[]>([])
+const usageLoading = ref(false)
+const usageError = ref('')
+
+async function loadUsage() {
+  usageLoading.value = true
+  usageError.value = ''
+  try {
+    usage.value = unwrap<UsageRow[]>(await GetTopUsage(10)) || []
+  } catch (e) {
+    usageError.value = getErrorMessage(e)
+    logErr('settings.usage', e)
+  } finally {
+    usageLoading.value = false
+  }
+}
+
+async function clearUsage() {
+  if (!(await toast.confirm(t('usageClearConfirm')))) return
+  try {
+    unwrap(await ClearUsage())
+    toast.success(t('usageCleared'))
+    await loadUsage()
+  } catch (e) {
+    toast.error(getErrorMessage(e))
+    logErr('settings.usage.clear', e)
+  }
+}
+
+function usageTitle(r: UsageRow): string {
+  return r.label || r.description || r.key
+}
+/** 副标题：有 label 时给 description（没的话退回 key），让 key 始终可查。 */
+function usageMeta(r: UsageRow): string {
+  return r.label && r.description ? r.description : r.key
+}
+
+function usageAgo(ts: number): string {
+  if (!ts) return ''
+  const min = Math.floor((Date.now() - ts) / 60000)
+  if (min < 1) return t('activityJustNow')
+  if (min < 60) return t('activityMinAgo', { n: min })
+  const hour = Math.floor(min / 60)
+  if (hour < 24) return t('activityHourAgo', { n: hour })
+  return t('activityDayAgo', { n: Math.floor(hour / 24) })
+}
 </script>
 
 <template>
@@ -197,6 +259,35 @@ async function setDefault(tool: OpenTool) {
         </div>
       </div>
     </div>
+
+    <!-- 使用频率：命令面板的排序依据，此前只写不读 -->
+    <section class="usage-block">
+      <div class="usage-header">
+        <div>
+          <h3 class="tool-title">{{ t('usageTitle') }}</h3>
+          <p class="tool-desc">{{ t('usageDesc') }}</p>
+        </div>
+        <button class="btn btn-secondary" :disabled="usageLoading || !usage.length" @click="clearUsage">
+          <Trash2 :size="13" /> {{ t('usageClear') }}
+        </button>
+      </div>
+
+      <p v-if="usageError" class="tool-error">{{ usageError }}</p>
+      <div v-else-if="usageLoading" class="tool-loading">{{ t('loading') }}…</div>
+      <div v-else-if="!usage.length" class="tool-empty qd-empty">{{ t('usageEmpty') }}</div>
+      <div v-else class="usage-list">
+        <div v-for="(r, i) in usage" :key="r.key" class="usage-row">
+          <span class="usage-rank">{{ i + 1 }}</span>
+          <div class="usage-main">
+            <span class="usage-name">{{ usageTitle(r) }}</span>
+            <span class="usage-key" :title="r.key">{{ usageMeta(r) }}</span>
+          </div>
+          <span class="usage-type">{{ r.type }}</span>
+          <span class="usage-count" :title="t('usageTimes')"><Flame :size="11" />{{ r.count }}</span>
+          <span class="usage-ago">{{ usageAgo(r.lastUsed) }}</span>
+        </div>
+      </div>
+    </section>
 
     <!-- 编辑 / 新增模态框。v-if 而非 model-value 驱动：内容里有 20 处 editing.xxx，
          TS 只有在 v-if 分支内才认得 editing 非空；关闭一律走 closeEditor 清空状态。 -->
@@ -493,4 +584,86 @@ async function setDefault(tool: OpenTool) {
   cursor: pointer;
 }
 .tool-default-toggle input { cursor: pointer; }
+
+/* ---- 使用频率 ---- */
+.usage-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--color-border);
+}
+.usage-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-5);
+}
+.usage-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.usage-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-5);
+  background: var(--color-card-bg);
+  border: 1px solid var(--card-border-color);
+  border-radius: var(--radius-md);
+}
+.usage-rank {
+  flex-shrink: 0;
+  width: 20px;
+  text-align: right;
+  font-size: var(--text-xs);
+  color: var(--color-text-caption);
+  font-variant-numeric: tabular-nums;
+}
+.usage-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+.usage-name {
+  font-size: var(--text-md);
+  color: var(--color-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usage-key {
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usage-type {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  padding: 1px var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-active);
+  color: var(--color-text-muted);
+}
+.usage-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+  font-size: var(--text-caption);
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.usage-ago {
+  flex-shrink: 0;
+  min-width: 68px;
+  text-align: right;
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
+}
 </style>
