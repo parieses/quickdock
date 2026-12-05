@@ -15,30 +15,29 @@ package db
 // 全量数据，过滤掉会变成「明明在库里却打不开」。
 
 const (
-	settingSearchExcludeWorkspaces = "search.exclude.workspaces"
-	settingSearchExcludeScenes     = "search.exclude.scenes"
-	settingSearchExcludeItems      = "search.exclude.items"
+	settingSearchExcludeScenes = "search.exclude.scenes"
+	settingSearchExcludeItems  = "search.exclude.items"
 	// showHidden 是隐藏项的「逃生口」：打开后资源树/AI/MCP 仍显示被标记 no_search
 	// 的项，让用户能点进去把勾选取消。没有它，勾一下就等于把数据锁进黑洞。
 	settingSearchShowHidden = "search.showHidden"
 )
 
-// SearchExclusions 三类实体是否整体不进 Ctrl+K 搜索。
+// SearchExclusions 两类实体是否整体不进 Ctrl+K 搜索。
 //
 // 场景与集合共用一个开关：命令面板里它们本来就是相邻的两组结果，用户想摘掉的
 // 是「侧栏那棵树」，而不是严格区分场景和集合。
+// 原来还有 Workspaces 一档，工作空间从产品里移除后一并删除；老值若还留在
+// app_state 里不会有人读，等于自动失效。
 type SearchExclusions struct {
-	Workspaces bool `json:"workspaces"`
-	Scenes     bool `json:"scenes"`
-	Items      bool `json:"items"`
+	Scenes bool `json:"scenes"`
+	Items  bool `json:"items"`
 }
 
 // GetSearchExclusions 读取全局排除设置（缺省全部为 false = 都参与搜索）。
 func (d *Database) GetSearchExclusions() SearchExclusions {
 	return SearchExclusions{
-		Workspaces: d.settingBool(settingSearchExcludeWorkspaces),
-		Scenes:     d.settingBool(settingSearchExcludeScenes),
-		Items:      d.settingBool(settingSearchExcludeItems),
+		Scenes: d.settingBool(settingSearchExcludeScenes),
+		Items:  d.settingBool(settingSearchExcludeItems),
 	}
 }
 
@@ -48,7 +47,6 @@ func (d *Database) SetSearchExclusions(p SearchExclusions) error {
 		key string
 		on  bool
 	}{
-		{settingSearchExcludeWorkspaces, p.Workspaces},
 		{settingSearchExcludeScenes, p.Scenes},
 		{settingSearchExcludeItems, p.Items},
 	} {

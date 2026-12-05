@@ -52,21 +52,21 @@ func (s *SceneService) dbOK() *services.ApiResult {
 	return services.CheckDB(s.App.DB)
 }
 
-// ListScenes 列出某工作空间下的全部场景。
-func (s *SceneService) ListScenes(workspaceID string) *services.ApiResult {
+// ListScenes 列出全部场景。应用只剩一个空间，不再按 workspace 过滤。
+func (s *SceneService) ListScenes() *services.ApiResult {
 	if r := s.dbOK(); r != nil {
 		return r
 	}
-	data, err := s.App.DB.ListScenes(workspaceID)
+	data, err := s.App.DB.ListScenes()
 	return services.Wrap(data, err)
 }
 
-// CreateScene 新建场景。
-func (s *SceneService) CreateScene(workspaceID, name, sceneType, group string) *services.ApiResult {
+// CreateScene 新建场景（归属由默认空间决定，调用方不传 workspaceID）。
+func (s *SceneService) CreateScene(name, sceneType, group string) *services.ApiResult {
 	if r := s.dbOK(); r != nil {
 		return r
 	}
-	data, err := s.App.DB.CreateScene(workspaceID, name, sceneType, group)
+	data, err := s.App.DB.CreateScene(name, sceneType, group)
 	return services.Wrap(data, err)
 }
 
@@ -192,8 +192,8 @@ func (s *SceneService) SceneEnvApply(sceneID string) *services.ApiResult {
 		wantSet[env.Runtime(e.Runtime)] = e.Version
 	}
 
-	// 被场景托管的运行时全集 = 同工作空间所有场景绑定的并集
-	all, err := s.App.DB.ListScenes(sc.WorkspaceID)
+	// 被场景托管的运行时全集 = 所有场景绑定的并集
+	all, err := s.App.DB.ListScenes()
 	if err != nil {
 		return services.Fail(err)
 	}

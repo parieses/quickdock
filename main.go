@@ -28,6 +28,7 @@ import (
 	clipboardsvc "quickdock/services/clipboard"
 	collectionsvc "quickdock/services/collection"
 	credentialssvc "quickdock/services/credentials"
+	dashboardsvc "quickdock/services/dashboard"
 	diagsvc "quickdock/services/diag"
 	downloadsvc "quickdock/services/download"
 	dshsvc "quickdock/services/dsh"
@@ -55,7 +56,6 @@ import (
 	todosvc "quickdock/services/todo"
 	updatesvc "quickdock/services/update"
 	weathersvc "quickdock/services/weather"
-	workspacesvc "quickdock/services/workspace"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -714,10 +714,9 @@ func main() {
 	// 剪贴板服务门面：承载剪贴板历史领域方法（宿主保留系统监听层），单独绑定为独立 Wails service
 	clipSvc := clipboardsvc.NewClipboardService(appService)
 
-	// 诊断/系统/工作空间/待办/监控 门面：承载对应领域 CRUD（宿主保留常驻循环），单独绑定为独立 Wails service
+	// 诊断/系统/待办/监控 门面：承载对应领域 CRUD（宿主保留常驻循环），单独绑定为独立 Wails service
 	diagSvc := diagsvc.NewDiagService(appService)
 	systemSvc := systemsvc.NewSystemService(appService)
-	workspaceSvc := workspacesvc.NewWorkspaceService(appService)
 	todoSvc := todosvc.NewTodoService(appService)
 	monitorSvc := monitorsvc.NewMonitorService(appService)
 
@@ -812,10 +811,17 @@ func main() {
 	// 依赖剪贴板/工作空间/待办/诊断/系统/笔记/收藏/端口/集合/监控/知识库/下载器门面
 	// （工具复用其能力，且必须复用同一实例而非另建），故在其后创建。
 	envengine.SetMCPAppVersion(appVersion)
-	mcpSvc := mcpsvc.NewMCPService(appService, clipSvc, pluginSvc, workspaceSvc, todoSvc, diagSvc, systemSvc, noteSvc, frecencySvc, portSvc, collectionSvc, monitorSvc, kbSvc, downloadSvc, sshSvc, envSvc, netdiskSvc, mailboxSvc, credentialsSvc, shelfSvc, sceneSvc, itemSvc, appVersion)
+	mcpSvc := mcpsvc.NewMCPService(appService, clipSvc, pluginSvc, todoSvc, diagSvc, systemSvc, noteSvc, frecencySvc, portSvc, collectionSvc, monitorSvc, kbSvc, downloadSvc, sshSvc, envSvc, netdiskSvc, mailboxSvc, credentialsSvc, shelfSvc, sceneSvc, itemSvc, appVersion)
 	// 脚本域工具（script_list / script_runs / script_log / script_run）复用同一实例，
 	// 不另建一份：并发闸门（同一脚本不许并发）在实例内部，另建等于开了后门。
 	mcpSvc.Script = scriptSvc
+
+	// 总览聚合门面：九路首屏数据一次返回，800ms 内回多少给多少。
+	// 依赖上面的领域门面实例，顺序不能提前到它们创建之前。
+	dashboardSvc := dashboardsvc.NewDashboardService(
+		appService, todoSvc, scriptSvc, monitorSvc, envSvc, dshSvc, portSvc,
+		gitSvc, aiSvc, appService,
+	)
 
 	// 系统通知服务（用于待办定时提醒）
 	notifier := notifications.New()
@@ -863,9 +869,9 @@ func main() {
 			application.NewService(clipSvc),
 			application.NewService(diagSvc),
 			application.NewService(systemSvc),
-			application.NewService(workspaceSvc),
 			application.NewService(todoSvc),
 			application.NewService(monitorSvc),
+			application.NewService(dashboardSvc),
 			application.NewService(logtailSvc),
 			application.NewService(notifySvc),
 			application.NewService(recycleSvc),

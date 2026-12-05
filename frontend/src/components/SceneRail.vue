@@ -147,17 +147,15 @@ async function handleDeleteScene(sceneId: string) {
 // 场景导入：后端 SceneImport 只做「新建」不做合并（见 services/scene/portable.go），
 // 入口放在场景栏头部，与「新建」并排；导入后刷新列表并选中刚建的场景。
 async function openImport() {
-  const ws = store.activeWorkspaceId
-  if (!ws) { toast.error(t('sceneImportNoWorkspace')); return }
   try {
-    const r = await pickImportScene(ws, t('sceneImportTitle'), t('sceneFileFilter'))
+    const r = await pickImportScene(t('sceneImportTitle'), t('sceneFileFilter'))
     if (!r) return
-    await store.fetchScenes(ws)
+    await store.fetchScenes()
     store.selectScene(r.sceneId)
     const skipped = r.skippedEnv?.length
       ? ' ' + t('sceneImportSkipped', { envs: r.skippedEnv.join('、') })
       : ''
-    toast.success(t('sceneImportDone', { name: r.sceneName, collections: r.collections, items: r.items }) + skipped)
+    toast.success(t('sceneImportDone', { name: r.finalName || r.sceneName, collections: r.collections, items: r.items }) + skipped)
   } catch (e) {
     // 打开对话框点取消不是失败；其余按统一错误口径上报
     if (isDialogCanceled(e)) return

@@ -295,13 +295,20 @@ func toIFaceSlice(s []string) []interface{} {
 	return out
 }
 
-func (d *Database) CreateItem(workspaceID, collectionID, name, itemType, value string) (*CollectionItem, error) {
+// CreateItem 新建条目；workspace_id 由唯一默认空间决定，调用方不再传。
+func (d *Database) CreateItem(collectionID, name, itemType, value string) (*CollectionItem, error) {
 	name = validateName(name)
 	if name == "" {
 		return nil, fmt.Errorf("项目名称不能为空")
 	}
 	if collectionID == "" {
 		return nil, fmt.Errorf("集合 ID 不能为空")
+	}
+	// 条目挂集合，workspace_id 只是冗余归属（导出 / 备份 / 反查会读），仍要写实，
+	// 否则那些按空间取的路径会漏掉这一条。
+	workspaceID, err := d.defaultWorkspaceID()
+	if err != nil {
+		return nil, err
 	}
 	exists, err := d.nameExists("items", "collection_id = ? AND name = ?", collectionID, name)
 	if err != nil {
@@ -363,28 +370,27 @@ func (d *Database) fillItemIconAsync(itemID, itemType, value string) {
 	}()
 }
 
-// SaveUrlAsItem 将 URL 保存为「网页」项目，落入专用「剪贴板收藏」工作空间/
-// 场景/集合（find-or-create）。命令面板为独立窗口，无法感知主窗口当前选中的
-// 工作空间，故使用固定落点，避免跨窗口状态传递。各辅助方法内部已加锁，此处不持锁。
+// SaveUrlAsItem 将 URL 保存为「网页」项目，落入默认空间下的
+// 「默认」场景 / 「网页」集合（find-or-create）。命令面板为独立窗口，
+// 无法感知主窗口当前选中的集合，故使用固定落点，避免跨窗口状态传递。
+// 各辅助方法内部已加锁，此处不持锁。
 func (d *Database) SaveUrlAsItem(rawURL string) (*CollectionItem, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, fmt.Errorf("不是有效的 http/https URL")
 	}
 
-	wsID, err := d.ensureWorkspace("剪贴板收藏")
+	// 早期这里会 ensureWorkspace("剪贴板收藏")，等于凭空造出第二个空间——
+	// 侧栏没有切空间的入口，这些收藏品等于失联。统一落默认空间。
+	sceneID, err := d.ensureScene("默认")
 	if err != nil {
 		return nil, err
 	}
-	sceneID, err := d.ensureScene(wsID, "默认")
+	colID, err := d.ensureCollection(sceneID, "网页")
 	if err != nil {
 		return nil, err
 	}
-	colID, err := d.ensureCollection(wsID, sceneID, "网页")
-	if err != nil {
-		return nil, err
-	}
-	return d.CreateItem(wsID, colID, u.Host, "网页", rawURL)
+	return d.CreateItem(colID, u.Host, "网页", rawURL)
 }
 
 // 以下 ensure* 均为幂等 find-or-create：并发下若创建因重名失败，回退为查询已有记录。
@@ -406,17 +412,17 @@ func (d *Database) ensureWorkspace(name string) (string, error) {
 	return ws.ID, nil
 }
 
-func (d *Database) ensureScene(workspaceID, name string) (string, error) {
-	scenes, err := d.ListScenes(workspaceID)
+func (d *Database) ensureScene(name string) (string, error) {
+	scenes, err := d.ListScenes()
 	if err != nil {
 		return "", err
 	}
 	if len(scenes) > 0 {
 		return scenes[0].ID, nil
 	}
-	sc, err := d.CreateScene(workspaceID, name, "通用", "")
+	sc, err := d.CreateScene(name, "通用", "")
 	if err != nil {
-		if scenes2, e2 := d.ListScenes(workspaceID); e2 == nil && len(scenes2) > 0 {
+		if scenes2, e2 := d.ListScenes(); e2 == nil && len(scenes2) > 0 {
 			return scenes2[0].ID, nil
 		}
 		return "", err
@@ -424,7 +430,7 @@ func (d *Database) ensureScene(workspaceID, name string) (string, error) {
 	return sc.ID, nil
 }
 
-func (d *Database) ensureCollection(workspaceID, sceneID, name string) (string, error) {
+func (d *Database) ensureCollection(sceneID, name string) (string, error) {
 	cols, err := d.ListCollections(sceneID)
 	if err != nil {
 		return "", err
@@ -432,7 +438,7 @@ func (d *Database) ensureCollection(workspaceID, sceneID, name string) (string, 
 	if len(cols) > 0 {
 		return cols[0].ID, nil
 	}
-	col, err := d.CreateCollection(workspaceID, sceneID, name, "目录集合", "", "")
+	col, err := d.CreateCollection(sceneID, name, "目录集合", "", "")
 	if err != nil {
 		if cols2, e2 := d.ListCollections(sceneID); e2 == nil && len(cols2) > 0 {
 			return cols2[0].ID, nil
@@ -579,6 +585,82 @@ func (d *Database) DeleteItem(id string) error {
 		return err
 	}
 	return d.DeleteWhere("items", "id = ?", id)
+}
+
+// BatchMoveItems 把 ids 里的条目移动到目标集合，返回成功数与因同名跳过的名字。
+//
+// items.name 在集合内是业务唯一键（CreateItem 也按它拒绝重名）。批量移动时
+// 同名项一律跳过、不覆盖目标端已有内容；否则一次勾选移动就会静默造出两条
+// 同名条目，搜索[[item:名字]]也分不清指哪条。已经在目标集合里的项走同一分支。
+func (d *Database) BatchMoveItems(ids []string, targetCollectionID string) (int, []string, error) {
+	if targetCollectionID == "" {
+		return 0, nil, fmt.Errorf("目标集合 ID 不能为空")
+	}
+	row, err := d.QueryOne("SELECT id FROM collections WHERE id = ?", targetCollectionID)
+	if err != nil {
+		return 0, nil, err
+	}
+	if row == nil {
+		return 0, nil, fmt.Errorf("目标集合不存在")
+	}
+	targets, err := d.ListItems(targetCollectionID)
+	if err != nil {
+		return 0, nil, err
+	}
+	taken := make(map[string]bool, len(targets))
+	nextSort := 0
+	for _, it := range targets {
+		taken[it.Name] = true
+		if it.Sort > nextSort {
+			nextSort = it.Sort
+		}
+	}
+
+	moved := 0
+	skipped := []string{}
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		r, err := d.QueryOne("SELECT name FROM items WHERE id = ?", id)
+		if err != nil {
+			return moved, skipped, err
+		}
+		if r == nil {
+			continue // 已被其它路径删掉，批量操作不该因此中断
+		}
+		name := str(r["name"])
+		if taken[name] {
+			skipped = append(skipped, name)
+			continue
+		}
+		nextSort++
+		if err := d.UpdateItem(id, map[string]interface{}{
+			"collection_id": targetCollectionID,
+			"sort":          nextSort,
+		}); err != nil {
+			return moved, skipped, err
+		}
+		taken[name] = true
+		moved++
+	}
+	return moved, skipped, nil
+}
+
+// BatchDeleteItems 逐条删除（每条都先拍墓碑进回收站，成本与单条删除相同）。
+// 单条失败即停：回收站必须能完整还原这一批，删一半再报错最难收拾。
+func (d *Database) BatchDeleteItems(ids []string) (int, error) {
+	deleted := 0
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if err := d.DeleteItem(id); err != nil {
+			return deleted, err
+		}
+		deleted++
+	}
+	return deleted, nil
 }
 
 // ---- 打开项目 ----

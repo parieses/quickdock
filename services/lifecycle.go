@@ -64,19 +64,9 @@ func (a *AppService) ServiceStartup(ctx context.Context, options application.Ser
 		logger.W("[db] PRAGMA foreign_keys = %s（期望 1）：级联删除与约束校验将失效", v)
 	}
 
-	workspaces, err := a.DB.ListWorkspaces()
-	if err != nil {
-		return fmt.Errorf("工作空间列表获取失败: %w", err)
-	}
-
-	if len(workspaces) == 0 {
-		ws, err := a.DB.CreateWorkspace(DefaultWorkspaceName)
-		if err != nil {
-			logger.W("QuickDock: 创建默认工作空间失败: %v", err)
-		} else {
-			logger.I("QuickDock: 默认工作空间已创建, id=%v", ws.ID)
-		}
-	}
+	// 工作空间已从产品里移除，启动时不再预建任何空间行：
+	// scenes/collections/items 的 workspace_id 是 NOT NULL 外键，需要一行宿主，
+	// 由 db.defaultWorkspaceID 在「第一次创建」时按需补建（那一行不出现在任何界面上）。
 
 	if err := a.DB.EnsureDefaultTools(); err != nil {
 		logger.W("QuickDock: 默认工具初始化失败: %v", err)

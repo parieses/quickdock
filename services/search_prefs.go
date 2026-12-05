@@ -5,9 +5,9 @@ import (
 	"quickdock/internal/logger"
 )
 
-// 下面四个 Visible 函数是「资源树 / AI / MCP 读取」的统一过滤口径。
+// 下面三个 Visible 函数是「资源树 / AI / MCP 读取」的统一过滤口径。
 //
-// 为什么不放在 DB 层：ListWorkspaces/ListScenes/ListCollections/ListItems 同时被
+// 为什么不放在 DB 层：ListScenes/ListCollections/ListItems 同时被
 // 资源树的编辑界面使用——库层直接过滤会让勾了「不参与搜索」的项从界面消失，用户
 // 再也点不到它、无法取消勾选（等于给自己造了一条数据黑洞）。过滤放在服务层，
 // 由「展示 / 喂给模型」的调用方主动选择，编辑链路仍走原始全量读取。
@@ -16,7 +16,6 @@ import (
 //   - 类别总开关关掉 → 该类整体不返回
 //   - 单条 no_search=1 → 该条不返回
 //   - 场景被排除时其下的集合、条目也一并排除（集合/条目挂在场景树上）
-//   - 工作空间被排除时整个树都不返回
 //   - showHidden 打开时全部放行（逃生口，见 internal/db/search.go）
 //
 // 方法导出供 MCP 子包调用：MCP 工具拿到的是「展示/喂给模型」的结果，必须过滤；
@@ -25,28 +24,12 @@ func (a *AppService) searchHidden() bool {
 	return a.DB != nil && a.DB.GetSearchShowHidden()
 }
 
-func (a *AppService) VisibleWorkspaces(in []db.Workspace) []db.Workspace {
-	if a.searchHidden() {
-		return in
-	}
-	if a.DB.GetSearchExclusions().Workspaces {
-		return []db.Workspace{}
-	}
-	out := make([]db.Workspace, 0, len(in))
-	for _, w := range in {
-		if w.NoSearch == 0 {
-			out = append(out, w)
-		}
-	}
-	return out
-}
-
 func (a *AppService) VisibleScenes(in []db.Scene) []db.Scene {
 	if a.searchHidden() {
 		return in
 	}
 	ex := a.DB.GetSearchExclusions()
-	if ex.Workspaces || ex.Scenes {
+	if ex.Scenes {
 		return []db.Scene{}
 	}
 	out := make([]db.Scene, 0, len(in))
@@ -63,7 +46,7 @@ func (a *AppService) VisibleCollections(in []db.Collection) []db.Collection {
 		return in
 	}
 	ex := a.DB.GetSearchExclusions()
-	if ex.Workspaces || ex.Scenes {
+	if ex.Scenes {
 		return []db.Collection{}
 	}
 	out := make([]db.Collection, 0, len(in))
@@ -108,8 +91,7 @@ func (a *AppService) SaveSearchExclusions(p db.SearchExclusions) *ApiResult {
 	if err := a.DB.SetSearchExclusions(p); err != nil {
 		return Fail(err)
 	}
-	logger.I("[搜索] 全局搜索排除已更新：工作空间=%v 场景集合=%v 项目=%v",
-		p.Workspaces, p.Scenes, p.Items)
+	logger.I("[搜索] 全局搜索排除已更新：场景集合=%v 项目=%v", p.Scenes, p.Items)
 	return Ok(a.DB.GetSearchExclusions())
 }
 

@@ -1282,8 +1282,8 @@ onMounted(async () => {
     autoStart.value = unwrap<boolean>(await GetAutoStart()) ?? false
   } catch (e) { logErr('SettingsModal', e) }
   try {
-    const ex = unwrap<{ workspaces?: boolean; scenes?: boolean; items?: boolean }>(await GetSearchExclusions())
-    if (ex) searchExclusions.value = { workspaces: !!ex.workspaces, scenes: !!ex.scenes, items: !!ex.items }
+    const ex = unwrap<{ scenes?: boolean; items?: boolean }>(await GetSearchExclusions())
+    if (ex) searchExclusions.value = { scenes: !!ex.scenes, items: !!ex.items }
   } catch (e) { logErr('SettingsModal', e) }
   try {
     showHidden.value = !!unwrap<boolean>(await GetSearchShowHidden())
@@ -1344,18 +1344,19 @@ async function cleanNow() {
 }
 
 // ---- Ctrl+K 搜索排除 ----
-// 三类实体各一个总开关；单条排除在各自的编辑表单里（场景/集合/项目）。
+// 两类实体各一个总开关；单条排除在各自的编辑表单里（场景/集合/项目）。
 // 只影响命令面板（Ctrl+K）的检索，不影响资源树与 MCP/AI 工具的全量读取。
-const searchExclusions = ref({ workspaces: false, scenes: false, items: false })
+// 工作空间已从产品里移除，原来的「工作空间」开关随之去掉。
+const searchExclusions = ref({ scenes: false, items: false })
 const searchPrefsBusy = ref(false)
 
-async function toggleSearchExclusion(kind: 'workspaces' | 'scenes' | 'items') {
+async function toggleSearchExclusion(kind: 'scenes' | 'items') {
   if (searchPrefsBusy.value) return
   const next = { ...searchExclusions.value, [kind]: !searchExclusions.value[kind] }
   searchPrefsBusy.value = true
   try {
-    const saved = unwrap<{ workspaces?: boolean; scenes?: boolean; items?: boolean }>(await SaveSearchExclusions(next))
-    if (saved) searchExclusions.value = { workspaces: !!saved.workspaces, scenes: !!saved.scenes, items: !!saved.items }
+    const saved = unwrap<{ scenes?: boolean; items?: boolean }>(await SaveSearchExclusions(next))
+    if (saved) searchExclusions.value = { scenes: !!saved.scenes, items: !!saved.items }
   } catch (e) {
     toast.error(t('saveFailed2') + ': ' + getErrorMessage(e))
   } finally {
@@ -1704,20 +1705,12 @@ async function toggleAutoStart() {
                 <button class="btn btn-secondary" :disabled="backdropBusy" @click="restartForWindowBackdrop">{{ t('windowBackdropRestart') }}</button>
               </div>
             </div>
-            <!-- Ctrl+K 搜索排除：三类实体各一个总开关，关掉后整类不再出现在
-                 命令面板结果里。单条排除在各自的编辑表单中（场景/集合/项目）。
+            <!-- Ctrl+K 搜索排除：场景 / 项目各一个总开关，关掉后整类不再出现在
+                 命令面板结果里。单条排除在各自的编辑表单中。
                  放在页尾：它是低频的高级设置，不挡在主题/缩放这些常用项前面。 -->
             <div class="section" data-setting-anchor="pref-search-scope">
               <h3 class="section-title">{{ t('searchScopeTitle') }}</h3>
               <p class="section-desc">{{ t('searchScopeDesc') }}</p>
-              <div class="setting-row">
-                <label class="setting-label">{{ t('searchScopeWorkspaces') }}</label>
-                <div class="setting-control">
-                  <QdSwitch :model-value="searchExclusions.workspaces" :label="t('searchScopeWorkspaces')"
-                            @update:model-value="toggleSearchExclusion('workspaces')" />
-                  <span class="toggle-label">{{ searchExclusions.workspaces ? t('searchScopeExcluded') : t('searchScopeIncluded') }}</span>
-                </div>
-              </div>
               <div class="setting-row">
                 <label class="setting-label">{{ t('searchScopeScenes') }}</label>
                 <div class="setting-control">

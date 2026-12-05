@@ -13,20 +13,16 @@ import "testing"
 func TestPersistExtractedIconsOnlyWritesFresh(t *testing.T) {
 	d := openTestDB(t)
 
-	ws, err := d.CreateWorkspace("perf")
-	if err != nil {
-		t.Fatalf("创建工作空间失败: %v", err)
-	}
-	sc, err := d.CreateScene(ws.ID, "scene", "normal", "")
+	sc, err := d.CreateScene("scene", "normal", "")
 	if err != nil {
 		t.Fatalf("创建场景失败: %v", err)
 	}
-	coll, err := d.CreateCollection(ws.ID, sc.ID, "coll", "", "", "")
+	coll, err := d.CreateCollection(sc.ID, "coll", "", "", "")
 	if err != nil {
 		t.Fatalf("创建集合失败: %v", err)
 	}
 	// 类型/值都不触发图标提取，保证 icon 落库为空，模拟「还没回填过图标」的历史条目。
-	it, err := d.CreateItem(ws.ID, coll.ID, "notepad", "命令", "notepad")
+	it, err := d.CreateItem(coll.ID, "notepad", "命令", "notepad")
 	if err != nil {
 		t.Fatalf("创建条目失败: %v", err)
 	}

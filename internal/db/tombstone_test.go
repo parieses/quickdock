@@ -8,21 +8,17 @@ import (
 func TestTombstoneItemDeleteRestore(t *testing.T) {
 	d := openTestDB(t)
 
-	// 造数据：workspace → scene → collection → item（走正常创建路径，
-	// 避开裸 INSERT 的 NOT NULL 列遗漏）
-	ws, err := d.CreateWorkspace("默认空间")
-	if err != nil {
-		t.Fatalf("建 workspace 失败: %v", err)
-	}
-	sc, err := d.CreateScene(ws.ID, "场景一", "通用", "")
+	// 造数据：scene → collection → item（走正常创建路径，
+	// 避开裸 INSERT 的 NOT NULL 列遗漏）；工作空间那一行由 CreateScene 隐式保证。
+	sc, err := d.CreateScene("场景一", "通用", "")
 	if err != nil {
 		t.Fatalf("建 scene 失败: %v", err)
 	}
-	col, err := d.CreateCollection(ws.ID, sc.ID, "集合一", "目录集合", "single", "")
+	col, err := d.CreateCollection(sc.ID, "集合一", "目录集合", "single", "")
 	if err != nil {
 		t.Fatalf("建 collection 失败: %v", err)
 	}
-	it, err := d.CreateItem(ws.ID, col.ID, "项目甲", "网页", "https://example.com")
+	it, err := d.CreateItem(col.ID, "项目甲", "网页", "https://example.com")
 	if err != nil {
 		t.Fatalf("建 item 失败: %v", err)
 	}
@@ -65,24 +61,20 @@ func TestTombstoneItemDeleteRestore(t *testing.T) {
 func TestTombstoneSceneCascade(t *testing.T) {
 	d := openTestDB(t)
 
-	ws, err := d.CreateWorkspace("默认空间")
-	if err != nil {
-		t.Fatalf("建 workspace 失败: %v", err)
-	}
-	sc, err := d.CreateScene(ws.ID, "场景一", "通用", "")
+	sc, err := d.CreateScene("场景一", "通用", "")
 	if err != nil {
 		t.Fatalf("建 scene 失败: %v", err)
 	}
-	col, err := d.CreateCollection(ws.ID, sc.ID, "集合一", "目录集合", "single", "")
+	col, err := d.CreateCollection(sc.ID, "集合一", "目录集合", "single", "")
 	if err != nil {
 		t.Fatalf("建 collection 失败: %v", err)
 	}
-	if _, err := d.CreateItem(ws.ID, col.ID, "项目甲", "命令", "echo hi"); err != nil {
+	if _, err := d.CreateItem(col.ID, "项目甲", "命令", "echo hi"); err != nil {
 		t.Fatalf("建 item 失败: %v", err)
 	}
 
 	// 无子集合的场景也不能炸（IN () 空串陷阱）
-	empty, err := d.CreateScene(ws.ID, "空场景", "通用", "")
+	empty, err := d.CreateScene("空场景", "通用", "")
 	if err != nil {
 		t.Fatalf("建空 scene 失败: %v", err)
 	}

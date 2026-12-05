@@ -7,7 +7,6 @@ import { toCamelCase } from '../utils/caseConversion'
 import { ListScenes } from '../../bindings/quickdock/services/scene/sceneservice'
 import { ListCollections } from '../../bindings/quickdock/services/collection/collectionservice'
 import { ListItems } from '../../bindings/quickdock/services/item/itemservice'
-import { useWorkspaceStore } from '../stores/workspace'
 import type { CollectionItem, Collection, Scene } from '../types'
 import TypeIcon from './TypeIcon.vue'
 import QdModal from './QdModal.vue'
@@ -17,9 +16,8 @@ const props = defineProps<{ visible: boolean }>()
 const emit = defineEmits<{ select: [item: CollectionItem]; cancel: [] }>()
 
 const { t } = useI18n()
-const store = useWorkspaceStore()
 
-// 三级层级：场景 → 集合 → 项目。选择器自带加载逻辑，不依赖/不污染工作区全局 store 的
+// 三级层级：场景 → 集合 → 项目。选择器自带加载逻辑，不依赖/不污染启动台全局 store 的
 // 单一激活态（store 的 scenes/collections/items 是「当前激活场景/集合」懒加载的，
 // 直接复用既会破坏用户导航态、数据又不齐）。
 const scenes = ref<Scene[]>([])
@@ -36,11 +34,9 @@ function normalize(rows: any[] | null): any[] {
 }
 
 async function loadScenes() {
-  const wsId = store.activeWorkspaceId
-  if (!wsId) { err.value = t('sched_picker_no_scene'); return }
   loading.value = true; err.value = ''
   try {
-    scenes.value = normalize(unwrap<any[]>(await ListScenes(wsId))) as Scene[]
+    scenes.value = normalize(unwrap<any[]>(await ListScenes())) as Scene[]
   } catch (e) { err.value = getErrorMessage(e) }
   finally { loading.value = false }
 }

@@ -337,22 +337,17 @@ func (d *Database) RestoreTombstoneToDefault(collection, id string) error {
 	return d.DeleteTombstone(collection, id)
 }
 
-// ensureRestoreCollection 返回「回收站恢复」集合的 id（不存在则在首个工作空间/场景下建一个）。
+// ensureRestoreCollection 返回「回收站恢复」集合的 id（不存在则在默认场景下建一个）。
 func (d *Database) ensureRestoreCollection() (string, error) {
 	const name = "回收站恢复"
 	if row, err := d.QueryOne("SELECT id FROM collections WHERE name = ? ORDER BY created_at LIMIT 1", name); err == nil && row != nil {
 		return str(row["id"]), nil
 	}
-	ws, err := d.QueryOne("SELECT id FROM workspaces ORDER BY created_at LIMIT 1")
-	if err != nil || ws == nil {
-		return "", fmt.Errorf("没有可用的工作空间，无法恢复到默认集合")
-	}
-	wsID := str(ws["id"])
-	sceneID, err := d.ensureScene(wsID, "默认")
+	sceneID, err := d.ensureScene("默认")
 	if err != nil {
 		return "", err
 	}
-	col, err := d.CreateCollection(wsID, sceneID, name, "目录集合", "", "")
+	col, err := d.CreateCollection(sceneID, name, "目录集合", "", "")
 	if err != nil {
 		// 并发下另一个 goroutine 刚建好同名集合：回查一次，别把恢复判成失败
 		if row, qerr := d.QueryOne("SELECT id FROM collections WHERE name = ? ORDER BY created_at LIMIT 1", name); qerr == nil && row != nil {

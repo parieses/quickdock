@@ -1,16 +1,17 @@
 import { logErr } from '../utils/logger'
-// QuickDock - 工作区 Pinia Store
-// 管理场景、集合、项、打开工具、搜索的全局状态
+// QuickDock - 启动台 Store
+// 管理场景、集合、项、打开工具、搜索的全局状态。
+// 工作空间概念已移除：只有一个隐式空间，所有查询/创建都不再携带 workspaceId，
+// 那一行记录只作为 DB 外键锚点存在，前端看不到也不需要知道。
 
 import { defineStore } from 'pinia'
 import { Events } from '@wailsio/runtime'
 import { ref, computed, watch } from 'vue'
-import { ListWorkspaces, CreateWorkspace, DeleteWorkspace, UpdateWorkspace, GetWorkspace, ReorderWorkspaces } from '../../bindings/quickdock/services/workspace/workspaceservice'
 import { ListScenes, CreateScene, UpdateScene, DeleteScene, ReorderScenes } from '../../bindings/quickdock/services/scene/sceneservice'
 import { ListCollections, CreateCollection, UpdateCollection, DeleteCollection, ReorderCollections, OpenItem, OpenAllInCollection } from '../../bindings/quickdock/services/collection/collectionservice'
 import { ListItems, CreateItem, UpdateItem, DeleteItem, ReorderItems } from '../../bindings/quickdock/services/item/itemservice'
 import { ListTools, GetValue, SetValue, SearchPalette } from '../../bindings/quickdock/services/appservice'
-import type { Workspace, Scene, Collection, CollectionItem, OpenTool } from '../types'
+import type { Scene, Collection, CollectionItem, OpenTool } from '../types'
 import { getErrorMessage } from '../utils/error'
 import { unwrap } from '../utils/api'
 import { toSnakeCase, toCamelCase } from '../utils/caseConversion'
@@ -37,7 +38,6 @@ function isSentinelTool(t: OpenTool): boolean {
 }
 
 export const useWorkspaceStore = defineStore('workspace', () => {
-  const activeWorkspaceId = ref('')
   const activeSceneId = ref('')
   const activeCollectionId = ref('')
   const openedSceneIds = ref<string[]>([]) // 已打开的场景标签页
@@ -45,24 +45,21 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   // ---- 场景标签页持久化 ----
   //
   // 标签页是用户的「工作台」：关掉应用再回来，昨天开着的几个场景应该还在。
-  // 之前它只是内存里的 ref，切工作空间/重启即清空，这个功能的价值基本为零。
-  // 按工作空间分别存（key 带 wsId），因为不同工作空间的场景 id 互不相干。
-  const openedTabsKey = (wsId: string) => 'openedSceneIds:' + wsId
+  // 键不再带 workspaceId：全应用只有一个空间，带 id 的键在空间 id 变化后会变成孤儿。
+  const openedTabsKey = 'openedSceneIds'
 
   const saveOpenedTabs = debounce(() => {
-    const wsId = activeWorkspaceId.value
-    if (!wsId) return
     // 写库失败不该影响交互（标签页已经在前端生效了），只记日志
-    SetValue(openedTabsKey(wsId), JSON.stringify(openedSceneIds.value))
+    SetValue(openedTabsKey, JSON.stringify(openedSceneIds.value))
       .catch((e) => logErr('workspace:saveTabs', e))
   }, 300)
 
-  async function restoreOpenedTabs(wsId: string) {
+  async function restoreOpenedTabs() {
     try {
       // GetValue 返回的是 ApiResult 包装（{code,data,msg}），不是裸字符串。
       // 直接 String(raw) 会得到 "[object Object]"，JSON.parse 抛错被 catch 吞掉，
       // 表现就是「标签页从来不恢复」——必须先 unwrap 拿 data。
-      const raw = unwrap<string>(await GetValue(openedTabsKey(wsId)))
+      const raw = unwrap<string>(await GetValue(openedTabsKey))
       const ids = JSON.parse(raw || '[]')
       if (!Array.isArray(ids)) return
       // 只保留当前仍存在的场景：场景可能已被删除，留下点不开的空标签更糟
@@ -73,7 +70,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
-  const workspaces = ref<Workspace[]>([])
   const scenes = ref<Scene[]>([])
   const collections = ref<Collection[]>([])
   const items = ref<CollectionItem[]>([])
@@ -98,9 +94,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const error = ref('')
 
   // ---- 请求世代计数器（防止异步请求竞争） ----
-  // 每次 selectWorkspace/selectScene/selectCollection 递增对应计数器，
+  // 每次 selectScene/selectCollection、重新拉场景列表时递增对应计数器，
   // fetch 回调检查世代号是否匹配，不匹配则丢弃过期结果。
-  let workspaceGen = 0
   let sceneGen = 0
   let collectionGen = 0
 
@@ -110,24 +105,23 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const searchLoading = ref(false)
 
   /**
-   * 当前工作空间内的条目搜索。
+   * 条目搜索（全库范围）。
    *
    * 两条来源缺一不可：
    *   - 内存匹配：覆盖已加载的条目，并且支持拼音（FTS5 只做前缀匹配，不认拼音、不认中文子串）；
    *   - 后端 FTS：覆盖没点开过的集合里的条目——条目是按集合懒加载的，
    *     只扫内存会让人以为"我明明存过这条"。
-   * 结果按 workspaceId 过滤，避免把别的工作空间的条目混进来。
+   * 只有一个空间之后不再按 workspaceId 过滤，所以「没加载过的集合」也能被搜到。
    */
-  async function searchItemsEverywhere(q: string, wsId: string): Promise<CollectionItem[]> {
+  async function searchItemsEverywhere(q: string): Promise<CollectionItem[]> {
     const local = items.value.filter((i) => matchesTextOrPinyin([i.name, i.value], q, 'i:' + i.id))
-    if (!wsId) return local
     try {
-      // 后端 FTS 收口到 SearchPalette：只取 items，笔记/待办不属于工作区条目。
+      // 后端 FTS 收口到 SearchPalette：只取 items，笔记/待办不属于启动台条目。
       // runSearch 已对空词提前 return（见下方），所以这里不会拿到空查询的空载荷。
       const payload = unwrap<{ items?: CollectionItem[] }>(await SearchPalette(q))
       const remote = (payload?.items || []) as CollectionItem[]
       const seen = new Set(local.map((i) => i.id))
-      const extra = remote.filter((i) => i.workspaceId === wsId && !seen.has(i.id))
+      const extra = remote.filter((i) => !seen.has(i.id))
       return [...local, ...extra]
     } catch (e) {
       // 搜索失败只降级为内存结果，不要弹错打断输入
@@ -169,7 +163,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
     searchLoading.value = true
     try {
-      const matchedItems = await searchItemsEverywhere(q, activeWorkspaceId.value)
+      const matchedItems = await searchItemsEverywhere(q)
       const matchedScenes = matchScenes(q, matchedItems)
       const matchedCollections = collections.value.filter((c) => matchesTextOrPinyin([c.name], q, 'c:' + c.id))
       // 期间用户又敲了字：丢弃这次的结果，避免旧结果覆盖新查询
@@ -194,9 +188,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   // ---- 计算属性 ----
 
-  const activeWorkspace = computed(() =>
-    workspaces.value.find(w => w.id === activeWorkspaceId.value) ?? null
-  )
   const activeScene = computed(() =>
     scenes.value.find(s => s.id === activeSceneId.value) ?? null
   )
@@ -256,21 +247,29 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   // ---- 数据加载 ----
 
+  /**
+   * 启动加载：工具清单 + 全部场景，恢复上次打开的场景标签，最后复用「只有一个就选中」。
+   *
+   * 不再有工作空间这一层：既不需要先读 lastWorkspaceId 再挑空间，也不必担心
+   * 「活跃空间为空 → 创建时带空 id」这类问题——后端根本不收这个参数了。
+   */
   async function initialize() {
-    await Promise.all([fetchTools(), fetchWorkspaces()])
-    // 恢复上次选中的工作空间和场景
+    loading.value = true
     try {
-      const lastWs = unwrap<string>(await GetValue('lastWorkspaceId'))
+      await Promise.all([fetchTools(), fetchScenes()])
+    } finally {
+      loading.value = false
+    }
+    await restoreOpenedTabs()
+    try {
       const lastScene = unwrap<string>(await GetValue('lastSceneId'))
-      if (lastWs && workspaces.value.find(w => w.id === lastWs)) {
-        await selectWorkspace(lastWs)
-        // selectWorkspace 可能已自动选中唯一场景；此时不必再走一遍
-        // （重复 selectScene 会多两次后端查询，且会把刚打开的场景标签重排）
-        if (lastScene && lastScene !== activeSceneId.value && scenes.value.find(s => s.id === lastScene)) {
-          await selectScene(lastScene)
-        }
+      if (lastScene && scenes.value.some(s => s.id === lastScene)) {
+        await selectScene(lastScene)
       }
-    } catch (e) { logErr('workspace', e) }
+    } catch (e) { logErr('workspace:lastScene', e) }
+    // 只有一个场景时直接选中：否则用户进来看到的是「请先选择一个集合」的空页面，
+    // 还得再点一次唯一的那一行才有内容
+    await autoSelectSingleScene()
   }
 
   async function fetchTools() {
@@ -283,52 +282,19 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
-  async function fetchWorkspaces() {
-    loading.value = true
-    error.value = ''
-    try {
-      const result = unwrap(await ListWorkspaces())
-      workspaces.value = normalizeRows(result) as Workspace[]
-    } catch (e) {
-      error.value = getErrorMessage(e)
-      logErr('fetchWorkspaces', e)
-    } finally {
-      loading.value = false
-    }
-  }
-
-  async function selectWorkspace(id: string) {
-    workspaceGen++
-    activeWorkspaceId.value = id
-    activeSceneId.value = ''
-    activeCollectionId.value = ''
-    openedSceneIds.value = []
-    scenes.value = []
-    collections.value = []
-    items.value = []
-    searchQuery.value = ''
-    const gen = workspaceGen
-    await fetchScenes(id, gen)
-    await restoreOpenedTabs(id)
-    try { unwrap(await SetValue('lastWorkspaceId', id)) } catch (e) { logErr('workspace', e) }
-    // 只有一个场景时直接选中：否则用户进来看到的是「请先选择一个集合」的空页面，
-    // 还得再点一次唯一的那一行才有内容
-    await autoSelectSingleScene()
-  }
-
-  async function fetchScenes(workspaceId: string, gen?: number) {
+  async function fetchScenes(gen?: number) {
     scenesLoading.value = true
     error.value = ''
     try {
-      const result = unwrap(await ListScenes(workspaceId))
-      if (gen !== undefined && gen !== workspaceGen) return
+      const result = unwrap(await ListScenes())
+      if (gen !== undefined && gen !== sceneGen) return
       scenes.value = normalizeRows(result) as Scene[]
     } catch (e) {
       error.value = getErrorMessage(e)
       logErr('fetchScenes', e)
     } finally {
       // 过期请求不能把新一代请求的 loading 关掉
-      if (gen === undefined || gen === workspaceGen) scenesLoading.value = false
+      if (gen === undefined || gen === sceneGen) scenesLoading.value = false
     }
   }
 
@@ -440,7 +406,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     try {
       await ReorderScenes(orderedIDs)
     } catch (e) {
-      if (activeWorkspaceId.value) await fetchScenes(activeWorkspaceId.value)
+      await fetchScenes()
     }
   }
 
@@ -514,57 +480,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   // ---- 创建 ----
-
-  async function addWorkspace(name: string) {
-    const w = unwrap(await CreateWorkspace(name))
-    const normalized = normalizeRows([w])[0] as Workspace
-    workspaces.value.push(normalized)
-    return normalized
-  }
-
-  async function removeWorkspace(id: string) {
-    unwrap(await DeleteWorkspace(id))
-    workspaces.value = workspaces.value.filter(w => w.id !== id)
-    if (activeWorkspaceId.value === id) {
-      if (workspaces.value.length > 0) {
-        await selectWorkspace(workspaces.value[0].id)
-      } else {
-        activeWorkspaceId.value = ''
-        activeSceneId.value = ''
-        activeCollectionId.value = ''
-        scenes.value = []
-        collections.value = []
-        items.value = []
-      }
-    }
-  }
-
-  async function updateWorkspaceAction(id: string, name: string) {
-    unwrap(await UpdateWorkspace(id, name))
-    const w = workspaces.value.find(w => w.id === id)
-    if (w) w.name = name
-  }
-
-  async function reorderWorkspaces(orderedIDs: string[]) {
-    workspaces.value.sort((a, b) => {
-      const ai = orderedIDs.indexOf(a.id), bi = orderedIDs.indexOf(b.id)
-      if (ai >= 0 && bi >= 0) return ai - bi
-      if (ai >= 0) return -1
-      if (bi >= 0) return 1
-      return 0
-    })
-    try {
-      // 绑定返回 ApiResult：不 unwrap 的话后端 code!=0 只是「成功返回了一个失败对象」，
-      // catch 不触发，前端会一直停在乐观排序后的错序上。解包后才会走下面的回拉。
-      unwrap(await ReorderWorkspaces(orderedIDs))
-    } catch (e) {
-      const result = unwrap(await ListWorkspaces())
-      workspaces.value = normalizeRows(result) as Workspace[]
-    }
-  }
-
+  // 工作空间概念已移除：创建只需「挂在哪个场景/集合下」，归属由后端补。
   async function addScene(name: string, type: string, group = '', noSearch = 0) {
-    const s = unwrap(await CreateScene(activeWorkspaceId.value, name, type, group))
+    const s = unwrap(await CreateScene(name, type, group))
     const normalized = normalizeRows([s])[0] as Scene
     scenes.value.push(normalized)
     // CreateScene 绑定只接 group，没有 noSearch 入参；勾选了「不参与搜索」就
@@ -578,7 +496,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   async function addCollection(name: string, type: string, openStrategy = 'single', group = '') {
-    const c = unwrap(await CreateCollection(activeWorkspaceId.value, activeSceneId.value, name, type, openStrategy, group))
+    const c = unwrap(await CreateCollection(activeSceneId.value, name, type, openStrategy, group))
     const normalized = normalizeRows([c])[0] as Collection
     collections.value.push(normalized)
     await autoSelectSingleCollection()
@@ -586,7 +504,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   async function addItem(name: string, itemType: string, value: string) {
-    const i = unwrap(await CreateItem(activeWorkspaceId.value, activeCollectionId.value, name, itemType, value))
+    const i = unwrap(await CreateItem(activeCollectionId.value, name, itemType, value))
     const normalized = normalizeRows([i])[0] as CollectionItem
     items.value.push(normalized)
     invalidateLinkTargets() // 新条目立刻可当互链目标，不等候选缓存 TTL
@@ -704,21 +622,18 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   return {
-    activeWorkspaceId, activeSceneId, activeCollectionId, openedSceneIds,
-    workspaces, scenes, collections, items, tools,
+    activeSceneId, activeCollectionId, openedSceneIds,
+    scenes, collections, items, tools,
     loading, error,
     scenesLoading, collectionsLoading,
     searchQuery, hasSearch, searchResults, searchLoading,
-    activeWorkspace, activeScene, activeCollection,
+    activeScene, activeCollection,
     sortedScenes, filteredCollections, filteredItems,
-    initialize, fetchTools, fetchWorkspaces, fetchScenes, fetchCollections, fetchItems,
-    selectWorkspace, selectScene, selectCollection, closeSceneTab,
+    initialize, fetchTools, fetchScenes, fetchCollections, fetchItems,
+    selectScene, selectCollection, closeSceneTab,
     closeTabsToLeft, closeTabsToRight, closeOtherTabs,
     reorderScenes, reorderCollections, reorderItems, reorderOpenedTabs,
-    addWorkspace, addScene, addCollection, addItem,
-    removeWorkspace,
-    updateWorkspaceAction,
-    reorderWorkspaces,
+    addScene, addCollection, addItem,
     updateSceneAction, updateCollectionAction, updateItemAction,
     removeScene, removeCollection, removeItem,
     openItem, openAllInCollection, openCollectionByStrategy,

@@ -3,10 +3,11 @@ import { copyToClipboard } from '../utils/clipboard'
 import { ref, inject, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useWorkspaceStore } from '../stores/workspace'
-import { Plus, Pencil, Trash2, Play, Link, ArrowLeft } from '@lucide/vue'
+import { Plus, Pencil, Trash2, Play, Link, ArrowLeft, CheckSquare } from '@lucide/vue'
 import TypeIcon from './TypeIcon.vue'
 import QdSearchBox from './QdSearchBox.vue'
 import ItemEditor from './ItemEditor.vue'
+import ItemOpenHistoryDialog from './ItemOpenHistoryDialog.vue'
 import CreateDialog, { type CreateField } from './CreateDialog.vue'
 import { useCollectionFields } from '../composables/useCollectionFields'
 import { getErrorMessage } from '../utils/error'
@@ -14,7 +15,8 @@ import { logErr } from '../utils/logger'
 import { unwrap } from '../utils/api'
 import { ITEM_TYPE } from '../constants/itemTypes'
 import { RevealInExplorer } from '../../bindings/quickdock/services/system/systemservice'
-import { DeleteItem, UpdateItem } from '../../bindings/quickdock/services/item/itemservice'
+import { DeleteItem } from '../../bindings/quickdock/services/item/itemservice'
+import { ItemsBatchDelete, ItemsBatchMove } from '../../bindings/quickdock/services/collection/collectionservice'
 import { matchesTextOrPinyin } from '../utils/pinyin'
 import type { CollectionItem, ToastAPI } from '../types'
 
@@ -184,83 +186,84 @@ async function handleDeleteItem(itemId: string) {
 }
 
 // ---- 多选批量删除 / 批量移动 ----
-// 十几条过期路径想一起清掉，逐条右键删除要点十几轮；移动同理。
+// 复用 ClipboardPanel 的多选模式：默认不显示勾选框，点页头「选择」才进入多选态；
+// 存 id 数组而不是对象（列表会整体刷新，持对象会指向已失效的旧数据）。
 // 选择只在当前集合内生效（切集合清空），移动目标也只在同一场景的其它集合里选——
 // 跨场景移动会连带 workspace 变化，语义上不是「移动」而是「迁移」，不做。
-const selIds = ref<Set<string>>(new Set())
-const batchBusy = ref(false)
-const allSel = computed(
-  () => visibleItems.value.length > 0 && visibleItems.value.every(i => selIds.value.has(i.id)),
+const multiSelect = ref(false)
+const checkedIds = ref<string[]>([])
+function toggleMultiSelect() {
+  multiSelect.value = !multiSelect.value
+  if (!multiSelect.value) checkedIds.value = []
+}
+function toggleChecked(id: string) {
+  const i = checkedIds.value.indexOf(id)
+  if (i >= 0) checkedIds.value.splice(i, 1)
+  else checkedIds.value.push(id)
+}
+function isSel(id: string): boolean { return checkedIds.value.includes(id) }
+const allSel = computed(() =>
+  visibleItems.value.length > 0 && visibleItems.value.every(i => isSel(i.id)),
 )
-function isSel(id: string): boolean { return selIds.value.has(id) }
-function toggleSel(id: string) {
-  const next = new Set(selIds.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
-  selIds.value = next
-}
-function toggleSelAll() {
-  const on = !allSel.value
-  const next = new Set(selIds.value)
-  for (const it of visibleItems.value) {
-    if (on) next.add(it.id)
-    else next.delete(it.id)
-  }
-  selIds.value = next
-}
-function clearSel() { if (selIds.value.size) selIds.value = new Set() }
+function selectAllPage() { checkedIds.value = visibleItems.value.map(i => i.id) }
+function clearSel() { checkedIds.value = []; multiSelect.value = false }
 // 换集合清空选择：上一个集合的勾选不该带到下一个集合
-watch(() => store.activeCollectionId, () => { selIds.value = new Set() })
+watch(() => store.activeCollectionId, () => { checkedIds.value = []; multiSelect.value = false })
 
 /** 除当前集合外的移动目标（同一场景内）。 */
 const otherCollections = computed(() => store.collections.filter(c => c.id !== store.activeCollectionId))
 
+const batchBusy = ref(false)
+
 async function batchDelete() {
-  const ids = [...selIds.value]
+  const ids = [...checkedIds.value]
   if (!ids.length || batchBusy.value) return
   if (!(await toast.confirm(t('wsBatchDeleteConfirm', { n: ids.length })))) return
   batchBusy.value = true
-  const failures: string[] = []
-  for (const id of ids) {
-    try {
-      unwrap(await DeleteItem(id))
-    } catch (e) {
-      const reason = getErrorMessage(e)
-      failures.push(`${id}: ${reason}`)
-      logErr('ItemList.batchDelete', e)
-    }
+  try {
+    // 一次 IPC 完成整批；逐条进回收站，中途失败会停下并回报，已删的可从回收站还原。
+    const res = unwrap<{ deleted: number }>(await ItemsBatchDelete(ids))
+    clearSel()
+    if (store.activeCollectionId) await store.fetchItems(store.activeCollectionId)
+    toast.success(t('wsBatchDeleted', { n: res?.deleted ?? ids.length }))
+  } catch (e) {
+    logErr('ItemList.batchDelete', e)
+    toast.error(t('wsBatchPartial', { n: ids.length }) + ' — ' + getErrorMessage(e))
+  } finally {
+    batchBusy.value = false
   }
-  batchBusy.value = false
-  clearSel()
-  if (store.activeCollectionId) await store.fetchItems(store.activeCollectionId)
-  if (!failures.length) toast.success(t('wsBatchDeleted', { n: ids.length }))
-  else toast.error(t('wsBatchPartial', { n: failures.length }) + ' — ' + failures.join('; '))
 }
 
 const moveMenuOpen = ref(false)
 async function batchMove(targetId: string) {
-  const ids = [...selIds.value]
+  const ids = [...checkedIds.value]
   moveMenuOpen.value = false
   if (!ids.length || batchBusy.value) return
   batchBusy.value = true
-  const failures: string[] = []
-  for (const id of ids) {
-    try {
-      unwrap(await UpdateItem(id, { collection_id: targetId }))
-    } catch (e) {
-      const reason = getErrorMessage(e)
-      failures.push(`${id}: ${reason}`)
-      logErr('ItemList.batchMove', e)
-    }
+  try {
+    const res = unwrap<{ moved: number; skipped: string[] }>(await ItemsBatchMove(ids, targetId))
+    clearSel()
+    if (store.activeCollectionId) await store.fetchItems(store.activeCollectionId)
+    toast.success(t('wsBatchMoved', { n: res?.moved ?? ids.length }))
+    // 同名条目不覆盖目标端已有内容，单独提示被跳过的是哪几条
+    if (res?.skipped?.length) toast.error(t('wsBatchSkipped', { n: res.skipped.length }))
+  } catch (e) {
+    logErr('ItemList.batchMove', e)
+    toast.error(t('wsBatchPartial', { n: ids.length }) + ' — ' + getErrorMessage(e))
+  } finally {
+    batchBusy.value = false
   }
-  batchBusy.value = false
-  clearSel()
-  if (store.activeCollectionId) await store.fetchItems(store.activeCollectionId)
-  if (!failures.length) toast.success(t('wsBatchMoved', { n: ids.length }))
-  else toast.error(t('wsBatchPartial', { n: failures.length }) + ' — ' + failures.join('; '))
 }
 
 // ---- 右键菜单 ----
+// 打开历史：读 ListActivity 后在前端按 refID 过滤，后端没有按条目查流水的接口。
+const historyItem = ref<{ id: string; name: string } | null>(null)
+const showHistory = ref(false)
+function openHistory(it: CollectionItem) {
+  historyItem.value = { id: it.id, name: it.name }
+  showHistory.value = true
+}
+
 // 三栏此前完全没有右键：想看"这条到底存的是什么路径"、想直接跳到资源管理器，
 // 都得先打开编辑框。菜单项按类型给：只有值看起来像本地路径时才出现「在资源管理器显示」。
 interface CtxAction {
@@ -279,7 +282,7 @@ function openContextMenu(e: MouseEvent, item: CollectionItem) {
     const c = ctx.value
     if (!c) return
     c.x = Math.min(c.x, window.innerWidth - 184)
-    c.y = Math.min(c.y, window.innerHeight - 196)
+    c.y = Math.min(c.y, window.innerHeight - 224)
   })
 }
 
@@ -320,6 +323,7 @@ const ctxActions = computed<CtxAction[]>(() => {
   if (isLocalPath(it.value || '')) {
     acts.push({ id: 'reveal', label: t('actReveal'), run: () => void revealItemPath(it) })
   }
+  acts.push({ id: 'history', label: t('itemOpenHistory'), run: () => openHistory(it) })
   acts.push({ id: 'edit', label: t('edit'), run: () => handleEditItem(it) })
   acts.push({ id: 'del', label: t('delete'), danger: true, run: () => void handleDeleteItem(it.id) })
   return acts
@@ -440,6 +444,15 @@ defineExpose({ flashItemById })
       <span v-if="store.activeCollection" class="qd-panel-chip">{{ store.activeCollection.name }}</span>
       <div class="qd-panel-actions">
         <button
+          class="qd-btn qd-btn-sm qd-select-toggle"
+          :class="{ 'is-on': multiSelect }"
+          :aria-pressed="multiSelect"
+          :title="t('wsMultiSelect')"
+          @click="toggleMultiSelect"
+        >
+          <CheckSquare :size="12" /><span>{{ t('wsMultiSelect') }}</span>
+        </button>
+        <button
           class="qd-icon-btn"
           :disabled="!store.activeCollectionId || !visibleItems.length || store.hasSearch || filtering"
           @click="handleOpenAll"
@@ -468,11 +481,8 @@ defineExpose({ flashItemById })
       :clear-title="t('clear')"
     />
     <!-- 批量操作条：勾选任意条目后出现。移动目标限同场景其它集合 -->
-    <div v-if="selIds.size" class="item-batch">
-      <label class="item-selall" :title="t('wsSelAll')">
-        <input type="checkbox" :checked="allSel" @change="toggleSelAll" />
-      </label>
-      <span class="item-batch-count">{{ t('wsSelCount', { n: selIds.size }) }}</span>
+    <div v-if="checkedIds.length" class="item-batch">
+      <span class="item-batch-count">{{ t('wsSelCount', { n: checkedIds.length }) }}</span>
       <span class="item-batch-fill" />
       <div class="batch-move-wrap">
         <button class="qd-btn qd-btn-sm" :disabled="batchBusy || !otherCollections.length"
@@ -487,6 +497,7 @@ defineExpose({ flashItemById })
         </div>
       </div>
       <button class="qd-btn qd-btn-sm qd-btn-danger" :disabled="batchBusy" @click="batchDelete">{{ t('delete') }}</button>
+      <button class="qd-btn qd-btn-sm" :disabled="allSel" @click="selectAllPage">{{ t('wsSelAll') }}</button>
       <button class="qd-btn qd-btn-ghost qd-btn-sm" @click="clearSel">{{ t('cancel') }}</button>
     </div>
     <div class="qd-panel-body" ref="scrollEl" @scroll.passive="onScroll">
@@ -497,7 +508,7 @@ defineExpose({ flashItemById })
           :key="item.id"
           :data-item-id="item.id"
           class="qd-row"
-          :class="{ dragging: dragItemId === item.id, picked: isSel(item.id) }"
+          :class="{ dragging: dragItemId === item.id, picked: isSel(item.id), multi: multiSelect }"
           :style="item.color ? { boxShadow: 'inset 3px 0 0 ' + item.color } : undefined"
           :draggable="!store.hasSearch && !filtering"
           @click="handleItemClick(item)"
@@ -508,8 +519,8 @@ defineExpose({ flashItemById })
           @dragover="onDragOverItem"
           @drop="onDropItem($event, item.id)"
         >
-          <input type="checkbox" class="item-check" :checked="isSel(item.id)"
-                 :title="t('wsSelHint')" @click.stop @change="toggleSel(item.id)" />
+          <input v-if="multiSelect" type="checkbox" class="item-check" :checked="isSel(item.id)"
+                 :title="t('wsSelHint')" @click.stop @change="toggleChecked(item.id)" />
           <span class="qd-row-icon">
             <img v-if="item.icon" :src="item.icon" class="item-app-icon-img" alt="" />
             <TypeIcon v-else :type="item.type" :size="17" />
@@ -545,7 +556,7 @@ defineExpose({ flashItemById })
           :key="item.id"
           :data-item-id="item.id"
           class="qd-row"
-          :class="{ dragging: dragItemId === item.id, picked: isSel(item.id) }"
+          :class="{ dragging: dragItemId === item.id, picked: isSel(item.id), multi: multiSelect }"
           :style="item.color ? { boxShadow: 'inset 3px 0 0 ' + item.color } : undefined"
           :draggable="!store.hasSearch && !filtering"
           @click="handleItemClick(item)"
@@ -556,8 +567,8 @@ defineExpose({ flashItemById })
           @dragover="onDragOverItem"
           @drop="onDropItem($event, item.id)"
         >
-          <input type="checkbox" class="item-check" :checked="isSel(item.id)"
-                 :title="t('wsSelHint')" @click.stop @change="toggleSel(item.id)" />
+          <input v-if="multiSelect" type="checkbox" class="item-check" :checked="isSel(item.id)"
+                 :title="t('wsSelHint')" @click.stop @change="toggleChecked(item.id)" />
           <span class="qd-row-icon">
             <img v-if="item.icon" :src="item.icon" class="item-app-icon-img" alt="" />
             <TypeIcon v-else :type="item.type" :size="17" />
@@ -623,6 +634,12 @@ defineExpose({ flashItemById })
         >{{ a.label }}</button>
       </div>
     </div>
+
+    <ItemOpenHistoryDialog
+      :visible="showHistory"
+      :item="historyItem"
+      @cancel="showHistory = false; historyItem = null"
+    />
 
     <ItemEditor
       :visible="showEditor"
@@ -739,8 +756,11 @@ defineExpose({ flashItemById })
 }
 
 /* ---- 多选批量 ---- */
+/* 勾选框只在多选态出现（与 ClipboardPanel 同口径），此时常显不必靠 hover 找 */
 .item-check { flex-shrink: 0; width: 14px; height: 14px; opacity: 0; cursor: pointer; }
-.qd-row:hover .item-check, .item-check:checked { opacity: 1; }
+.qd-row.multi .item-check, .item-check:checked { opacity: 1; }
+.qd-select-toggle { gap: var(--space-2); }
+.qd-select-toggle.is-on { color: var(--color-accent-ink); border-color: var(--color-accent-border); background: var(--color-accent-bg); }
 /* 勾选行的高亮（WebView2 不支持 :has()，勾选态用行上的 picked 类表达）。
    必须和 hover 分开：勾选是持久状态，用 select-bg + 左缘竖条（同 .qd-row.active），
    hover 只是临时指向，用更淡的 bg-hover。共用底色时看不出哪些行已勾选。 */

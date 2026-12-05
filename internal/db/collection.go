@@ -15,13 +15,18 @@ func (d *Database) ListCollections(sceneID string) ([]Collection, error) {
 	return mapSlice(rows, mapToCollection), nil
 }
 
-func (d *Database) CreateCollection(workspaceID, sceneID, name, collType, openStrategy, group string) (*Collection, error) {
+// CreateCollection 新建集合；workspace_id 由唯一默认空间决定，调用方不再传。
+func (d *Database) CreateCollection(sceneID, name, collType, openStrategy, group string) (*Collection, error) {
 	name = validateName(name)
 	if name == "" {
 		return nil, fmt.Errorf("集合名称不能为空")
 	}
-	if workspaceID == "" {
-		return nil, fmt.Errorf("工作空间 ID 不能为空")
+	if sceneID == "" {
+		return nil, fmt.Errorf("场景 ID 不能为空")
+	}
+	workspaceID, err := d.defaultWorkspaceID()
+	if err != nil {
+		return nil, err
 	}
 
 	exists, err := d.nameExists("collections", "scene_id = ? AND name = ?", sceneID, name)

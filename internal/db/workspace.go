@@ -9,10 +9,11 @@ import (
 
 // ---- 工作空间 ----
 
-// defaultWorkspaceName 唯一工作空间的名字。
+// defaultWorkspaceName 唯一「宿主」空间的名字。
 //
-// 与 services.DefaultWorkspaceName 同一个字面量：应用里不再支持新建/切换工作空间，
-// 只剩这一个空间，书签导入、默认工具等需要「往哪儿放」的地方统一落到它身上。
+// 应用里已没有工作空间这个概念（无新建/切换/列表入口），scenes/collections/items
+// 的 workspace_id 又是 NOT NULL + 外键，必须有一行可挂：defaultWorkspaceID 会在
+// 第一次创建时按需补建，书签导入、回收站恢复等「往哪儿放」的路径都落到它身上。
 const defaultWorkspaceName = "默认工作空间"
 
 func (d *Database) ListWorkspaces() ([]Workspace, error) {
@@ -183,24 +184,34 @@ func (d *Database) GetScene(id string) (*Scene, error) {
 	return &sc, nil
 }
 
-func (d *Database) ListScenes(workspaceID string) ([]Scene, error) {
-	rows, err := d.ListTableWhere("scenes", "workspace_id = ?", workspaceID)
+// ListScenes 列出全部场景。
+//
+// 不再按工作空间过滤：应用只剩一个空间，workspace_id 只是外键所需的冗余归属，
+// 前端也没有「切空间」这个动作。早期版本按 id 过滤，一旦调用方手里那个 id 过期，
+// 整个场景栏就空白，看着像数据被删了。
+func (d *Database) ListScenes() ([]Scene, error) {
+	rows, err := d.ListTable("scenes")
 	if err != nil {
 		return nil, err
 	}
 	return mapSlice(rows, mapToScene), nil
 }
 
-func (d *Database) CreateScene(workspaceID, name, sceneType, group string) (*Scene, error) {
+// CreateScene 新建场景，归属自动落到唯一的默认空间。
+func (d *Database) CreateScene(name, sceneType, group string) (*Scene, error) {
 	name = validateName(name)
 	if name == "" {
 		return nil, fmt.Errorf("场景名称不能为空")
 	}
-	if workspaceID == "" {
-		return nil, fmt.Errorf("工作空间 ID 不能为空")
+	// workspace_id 是 NOT NULL + 外键，必须有一行宿主：由 defaultWorkspaceID 保证
+	// （没有就补建一行），这一行不出现在任何接口返回值以外的地方。
+	workspaceID, err := d.defaultWorkspaceID()
+	if err != nil {
+		return nil, err
 	}
 
-	exists, err := d.nameExists("scenes", "workspace_id = ? AND name = ?", workspaceID, name)
+	// 唯一空间语义下同名就是冲突，不必再看 workspace_id
+	exists, err := d.nameExists("scenes", "name = ?", name)
 	if err != nil {
 		return nil, err
 	}

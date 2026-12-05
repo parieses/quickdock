@@ -138,9 +138,9 @@ func domainCatalog() []mcpsrv.Domain {
 		},
 		{
 			ID: mcpsrv.CategoryItem, LabelKey: "mcpCatItem", Order: orderItem, External: true,
-			Summary: "快捷项、最近使用、工作空间",
-			Hint: "**启动台**：workspace_list 看工作空间/场景/集合/项目，item_search 按名字找快捷项，recent_items 看最近用过什么。" +
-				"要按层级浏览用 workspace_list_all → scene_list → collection_list → item_list，shelf_list 看常用路径分块。\n",
+			Summary: "快捷项、最近使用、场景层级",
+			Hint: "**启动台**：scene_list 看场景/集合/项目，item_search 按名字找快捷项，recent_items 看最近用过什么。" +
+				"要按层级浏览用 scene_list → collection_list → item_list，shelf_list 看常用路径分块。\n",
 			WriteHint: "item_open 真的会在用户机器上打开那个项目（窗口 / 网页 / 命令），先确认是哪一个再打开。\n",
 			Scenes:    readScenes(),
 		},

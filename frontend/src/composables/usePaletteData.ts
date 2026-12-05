@@ -17,7 +17,6 @@ import { ListAllItems, ScanInstalledApps, ResetInstalledAppsCache, GetSearchExcl
 import { ListPlugins, GetPluginIcon } from '../../bindings/quickdock/services/plugin/pluginservice'
 import { ListNotesTree } from '../../bindings/quickdock/services/note/noteservice'
 import { GetRecentUsage } from '../../bindings/quickdock/services/frecency/frecencyservice'
-import { ListWorkspaces } from '../../bindings/quickdock/services/workspace/workspaceservice'
 import { ListScenes } from '../../bindings/quickdock/services/scene/sceneservice'
 import { ListCollections } from '../../bindings/quickdock/services/collection/collectionservice'
 import { GitListRepos } from '../../bindings/quickdock/services/git/gitservice'
@@ -169,17 +168,16 @@ export function usePaletteData(deps: PaletteDataDeps) {
     }
   }
 
-  // Ctrl+K 搜索排除（设置页三个类别开关）。面板是独立窗口，localStorage 与主窗口
+  // Ctrl+K 搜索排除（设置页两个类别开关）。面板是独立窗口，localStorage 与主窗口
   // 不共享，所以每次唤起都从库里读一次（app_state 有内存缓存，成本约等于一次 map 查）。
   // 读失败按「都不排除」处理：搜索少显示东西比凭空搜不到更让人困惑。
-  const exclusions = { workspaces: false, scenes: false, items: false }
+  const exclusions = { scenes: false, items: false }
   // showHidden 逃生口：设置页打开后隐藏项在命令面板也应放行，与资源树/AI/MCP 口径一致。
   let showHidden = false
   async function loadExclusions() {
     try {
-      const v = unwrap<{ workspaces?: boolean; scenes?: boolean; items?: boolean }>(await GetSearchExclusions())
+      const v = unwrap<{ scenes?: boolean; items?: boolean }>(await GetSearchExclusions())
       if (v) {
-        exclusions.workspaces = !!v.workspaces
         exclusions.scenes = !!v.scenes
         exclusions.items = !!v.items
       }
@@ -190,21 +188,18 @@ export function usePaletteData(deps: PaletteDataDeps) {
   }
 
   // 场景 / 集合全量池：面板是独立浮窗，与主窗口的 Pinia store 不共享状态，
-  // 读不到 workspace store 里的 scenes/collections，只能自己拉一份。
-  // 后端只按 workspaceId / sceneId 提供列表，故按 工作空间 → 场景 → 集合 逐层展开；
-  // 每层用 Promise.all 并行，且只在面板唤起时跑一次，不随每次按键打后端。
-  // 单层请求失败只让那层缺失，不拖垮其它层；整条链路失败则清空本地池。
-  async function loadWorkspaceNodes(gen: number) {
+  // 读不到 store 里的 scenes/collections，只能自己拉一份。
+  // 已无工作空间层级：场景一次全量取回，再按 sceneId 并行展开集合；
+  // 只在面板唤起时跑一次，不随每次按键打后端。单层失败只让那层缺失。
+  async function loadLaunchpadNodes(gen: number) {
     try {
-      const workspaces = unwrap<any[]>(await ListWorkspaces()) || []
-      if (!showHidden && (exclusions.workspaces || exclusions.scenes)) {
-        // 整个工作空间关掉 = 侧栏那棵树整体不参与搜索：场景与集合一起清空
+      if (!showHidden && exclusions.scenes) {
+        // 场景整类关掉 = 那棵树整体不参与搜索：场景与集合一起清空
         if (gen === itemsLoadGen) { scenes.value = []; collections.value = [] }
         return
       }
-      const sceneRows = (await Promise.all(
-        workspaces.map(async w => { try { return await ListScenes(w.id) } catch { return null } }),
-      )).flatMap(r => (unwrap<any[]>(r) || [])).filter((s: any) => showHidden || !s.noSearch)
+      const sceneRows = (unwrap<any[]>(await ListScenes()) || [])
+        .filter((s: any) => showHidden || !s.noSearch)
       const collectionRows = (await Promise.all(
         sceneRows.map(async s => { try { return await ListCollections(s.id) } catch { return null } }),
       )).flatMap(r => (unwrap<any[]>(r) || [])).filter((c: any) => showHidden || !c.noSearch)
@@ -217,7 +212,7 @@ export function usePaletteData(deps: PaletteDataDeps) {
         workspaceId: c.workspaceId, sceneId: c.sceneId,
       }))
     } catch (e) {
-      logErr('CommandPalette:loadWorkspaceNodes', e)
+      logErr('CommandPalette:loadLaunchpadNodes', e)
       if (gen === itemsLoadGen) { scenes.value = []; collections.value = [] }
     }
   }
@@ -261,7 +256,7 @@ export function usePaletteData(deps: PaletteDataDeps) {
     await loadExclusions()
     await deps.loadFrecency()
     // 与 items / notes 的全量池一起拉：面板打开一次即可，后续匹配都在前端做
-    await loadWorkspaceNodes(gen)
+    await loadLaunchpadNodes(gen)
     await loadRepos(gen)
     await loadSshHosts(gen)
     try {

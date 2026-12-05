@@ -72,7 +72,7 @@ func (d *Database) ImportBookmarks(sceneName string, items []BookmarkItem) (*Boo
 	if err != nil {
 		return nil, fmt.Errorf("读取默认工作空间失败: %w", err)
 	}
-	sceneID, err := d.ensureSceneByName(wsID, sceneName, bookmarkSceneType)
+	sceneID, err := d.ensureSceneByName(sceneName, bookmarkSceneType)
 	if err != nil {
 		return nil, fmt.Errorf("准备场景失败: %w", err)
 	}
@@ -124,7 +124,7 @@ func (d *Database) ImportBookmarks(sceneName string, items []BookmarkItem) (*Boo
 		if !ok {
 			// 书签集合用「网页集合」而不是「目录集合」：它装的是网页链接而非本机目录，
 			// 侧栏图标（Globe）与集合类型标签一眼能和普通目录集合区分。
-			created, cerr := d.CreateCollection(wsID, sceneID, name, "网页集合", "single", group)
+			created, cerr := d.CreateCollection(sceneID, name, "网页集合", "single", group)
 			if cerr != nil {
 				// 并发下同名集合可能刚被建出来，回查一次；仍失败就跳过这条
 				if r, e := d.QueryOne("SELECT id FROM collections WHERE scene_id = ? AND name = ? AND group_name = ?", sceneID, name, group); e == nil && r != nil {
@@ -380,7 +380,7 @@ func (d *Database) mergeOneWorkspaceLocked(oldID, oldName, defID string) error {
 //
 // sceneType 只在新建时生效：已有同名场景可能是用户自己建的（类型是他选的），
 // 复用时不该被改写。
-func (d *Database) ensureSceneByName(workspaceID, name, sceneType string) (string, error) {
+func (d *Database) ensureSceneByName(name, sceneType string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		name = "书签"
@@ -388,12 +388,12 @@ func (d *Database) ensureSceneByName(workspaceID, name, sceneType string) (strin
 	if sceneType == "" {
 		sceneType = "通用"
 	}
-	if r, err := d.QueryOne("SELECT id FROM scenes WHERE workspace_id = ? AND name = ?", workspaceID, name); err == nil && r != nil {
+	if r, err := d.QueryOne("SELECT id FROM scenes WHERE name = ?", name); err == nil && r != nil {
 		return str(r["id"]), nil
 	}
-	sc, err := d.CreateScene(workspaceID, name, sceneType, "")
+	sc, err := d.CreateScene(name, sceneType, "")
 	if err != nil {
-		if r, e := d.QueryOne("SELECT id FROM scenes WHERE workspace_id = ? AND name = ?", workspaceID, name); e == nil && r != nil {
+		if r, e := d.QueryOne("SELECT id FROM scenes WHERE name = ?", name); e == nil && r != nil {
 			return str(r["id"]), nil
 		}
 		return "", err

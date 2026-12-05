@@ -41,11 +41,7 @@ func mustOK(t *testing.T, r *services.ApiResult, what string) interface{} {
 func TestSceneExportImportRoundTrip(t *testing.T) {
 	svc, d := newTestService(t)
 
-	ws, err := d.CreateWorkspace("测试空间")
-	if err != nil {
-		t.Fatalf("建工作空间失败: %v", err)
-	}
-	sc, err := d.CreateScene(ws.ID, "后端开发", "通用", "")
+	sc, err := d.CreateScene("后端开发", "通用", "")
 	if err != nil {
 		t.Fatalf("建场景失败: %v", err)
 	}
@@ -55,14 +51,14 @@ func TestSceneExportImportRoundTrip(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("更新场景失败: %v", err)
 	}
-	c, err := d.CreateCollection(ws.ID, sc.ID, "项目", "目录集合", "ask", "")
+	c, err := d.CreateCollection(sc.ID, "项目", "目录集合", "ask", "")
 	if err != nil {
 		t.Fatalf("建集合失败: %v", err)
 	}
 	if err := d.UpdateCollection(c.ID, map[string]interface{}{"icon": "folder", "description": "主要项目"}); err != nil {
 		t.Fatalf("更新集合失败: %v", err)
 	}
-	it, err := d.CreateItem(ws.ID, c.ID, "API 服务", "目录", "D:/proj/api")
+	it, err := d.CreateItem(c.ID, "API 服务", "目录", "D:/proj/api")
 	if err != nil {
 		t.Fatalf("建条目失败: %v", err)
 	}
@@ -78,7 +74,7 @@ func TestSceneExportImportRoundTrip(t *testing.T) {
 		name string
 		sort int
 	}{{"先插但排最后", 9}, {"后插但排最前", 0}} {
-		x, err := d.CreateItem(ws.ID, c.ID, spec.name, "目录", "D:/proj/"+spec.name)
+		x, err := d.CreateItem(c.ID, spec.name, "目录", "D:/proj/"+spec.name)
 		if err != nil {
 			t.Fatalf("建条目 %s 失败: %v", spec.name, err)
 		}
@@ -106,12 +102,8 @@ func TestSceneExportImportRoundTrip(t *testing.T) {
 		t.Errorf("环境绑定未正确导出: %+v", pkg.Scene.Env)
 	}
 
-	// 导入到一个全新的工作空间，模拟「同事拿到文件」
-	ws2, err := d.CreateWorkspace("同事的空间")
-	if err != nil {
-		t.Fatalf("建第二个工作空间失败: %v", err)
-	}
-	data := mustOK(t, svc.SceneImport(ws2.ID, out), "导入场景")
+	// 再导入一次，模拟「同事拿到文件」
+	data := mustOK(t, svc.SceneImport(out), "导入场景")
 	res, ok := data.(SceneImportResult)
 	if !ok {
 		t.Fatalf("导入结果类型异常: %T", data)
@@ -146,8 +138,8 @@ func TestSceneExportImportRoundTrip(t *testing.T) {
 		got.Icon != "folder" || got.Description != "主要项目" {
 		t.Errorf("集合字段未完整还原: %+v", got)
 	}
-	if got.WorkspaceID != ws2.ID || got.SceneID != res.SceneID {
-		t.Errorf("集合未挂到目标工作空间/新场景: %+v", got)
+	if got.SceneID != res.SceneID {
+		t.Errorf("集合未挂到新场景: %+v", got)
 	}
 
 	items, err := d.ListItems(got.ID)
@@ -184,11 +176,7 @@ func TestSceneExportImportRoundTrip(t *testing.T) {
 // 一个文件导入两次是完全正常的操作（换机器、试错），不该报「名称已存在」。
 func TestSceneImportNameConflict(t *testing.T) {
 	svc, d := newTestService(t)
-	ws, err := d.CreateWorkspace("空间")
-	if err != nil {
-		t.Fatalf("建工作空间失败: %v", err)
-	}
-	sc, err := d.CreateScene(ws.ID, "重复场景", "通用", "")
+	sc, err := d.CreateScene("重复场景", "通用", "")
 	if err != nil {
 		t.Fatalf("建场景失败: %v", err)
 	}
@@ -196,7 +184,7 @@ func TestSceneImportNameConflict(t *testing.T) {
 	mustOK(t, svc.SceneExport(sc.ID, out), "导出")
 
 	for _, want := range []string{"重复场景 (导入)", "重复场景 (导入 2)"} {
-		data := mustOK(t, svc.SceneImport(ws.ID, out), "导入")
+		data := mustOK(t, svc.SceneImport(out), "导入")
 		res, ok := data.(SceneImportResult)
 		if !ok {
 			t.Fatalf("导入结果类型异常: %T", data)
@@ -213,11 +201,7 @@ func TestSceneImportNameConflict(t *testing.T) {
 
 // TestSceneImportRejectsBadInput 坏输入要给出明确错误而不是 panic 或半成功。
 func TestSceneImportRejectsBadInput(t *testing.T) {
-	svc, d := newTestService(t)
-	ws, err := d.CreateWorkspace("空间")
-	if err != nil {
-		t.Fatalf("建工作空间失败: %v", err)
-	}
+	svc, _ := newTestService(t)
 
 	dir := t.TempDir()
 	notJSON := filepath.Join(dir, "bad.json")
@@ -247,7 +231,7 @@ func TestSceneImportRejectsBadInput(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			r := svc.SceneImport(ws.ID, c.path)
+			r := svc.SceneImport(c.path)
 			if r == nil || r.Code == 0 {
 				t.Fatalf("期望失败，实际: %+v", r)
 			}
@@ -257,10 +241,7 @@ func TestSceneImportRejectsBadInput(t *testing.T) {
 		})
 	}
 
-	if r := svc.SceneImport("", dir); r == nil || r.Code == 0 {
-		t.Error("未指定工作空间应失败")
-	}
-	if r := svc.SceneImport(ws.ID, "not-exist.json"); r == nil || r.Code == 0 {
-		t.Error("未知工作空间/不存在文件应失败")
+	if r := svc.SceneImport("not-exist.json"); r == nil || r.Code == 0 {
+		t.Error("不存在的文件应失败")
 	}
 }

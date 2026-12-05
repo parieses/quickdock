@@ -3,6 +3,7 @@ package collection
 
 import (
 	"quickdock/internal/db"
+	"quickdock/internal/fsguard"
 	"quickdock/internal/logger"
 	"quickdock/services"
 )
@@ -30,12 +31,12 @@ func (s *CollectionService) ListCollections(sceneID string) *services.ApiResult 
 	return services.Wrap(data, err)
 }
 
-// CreateCollection 新建集合。
-func (s *CollectionService) CreateCollection(workspaceID, sceneID, name, collType, openStrategy, group string) *services.ApiResult {
+// CreateCollection 新建集合（归属空间由后端决定，调用方不传 workspaceID）。
+func (s *CollectionService) CreateCollection(sceneID, name, collType, openStrategy, group string) *services.ApiResult {
 	if r := s.dbOK(); r != nil {
 		return r
 	}
-	data, err := s.App.DB.CreateCollection(workspaceID, sceneID, name, collType, openStrategy, group)
+	data, err := s.App.DB.CreateCollection(sceneID, name, collType, openStrategy, group)
 	return services.Wrap(data, err)
 }
 
@@ -70,6 +71,43 @@ func (s *CollectionService) ReorderCollections(orderedIDs []string) *services.Ap
 		return services.Fail(err)
 	}
 	return services.Ok(nil)
+}
+
+// ItemsBatchMove 批量把条目移到目标集合。同名条目跳过（不覆盖），
+// 返回 moved 与 skipped 名单供前端分别提示。
+func (s *CollectionService) ItemsBatchMove(ids []string, targetCollectionID string) *services.ApiResult {
+	if r := s.dbOK(); r != nil {
+		return r
+	}
+	if len(ids) == 0 {
+		return services.FailMsg("未选择要移动的条目")
+	}
+	moved, skipped, err := s.App.DB.BatchMoveItems(ids, targetCollectionID)
+	if err != nil {
+		return services.Fail(err)
+	}
+	if moved > 0 {
+		fsguard.InvalidateRoots()
+	}
+	return services.Ok(map[string]interface{}{"moved": moved, "skipped": skipped})
+}
+
+// ItemsBatchDelete 批量删除条目（逐条进回收站）。
+func (s *CollectionService) ItemsBatchDelete(ids []string) *services.ApiResult {
+	if r := s.dbOK(); r != nil {
+		return r
+	}
+	if len(ids) == 0 {
+		return services.FailMsg("未选择要删除的条目")
+	}
+	deleted, err := s.App.DB.BatchDeleteItems(ids)
+	if err != nil {
+		return services.Fail(err)
+	}
+	if deleted > 0 {
+		fsguard.InvalidateRoots()
+	}
+	return services.Ok(map[string]interface{}{"deleted": deleted})
 }
 
 // OpenItem 按 id 打开集合内单项。

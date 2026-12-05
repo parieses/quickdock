@@ -37,7 +37,8 @@ const busyKey = ref('') // 正在恢复/删除的那一条，避免整列表按�
 // 按类型切一刀比在几十条里翻快。
 const TYPE_FILTERS: { value: string; labelKey: string }[] = [
   { value: '', labelKey: 'recycleTypeAll' },
-  { value: 'workspaces', labelKey: 'recycleTypeWorkspace' },
+  // 工作空间已从产品里移除，不再提供这一档筛选；老库里若有历史墓碑，
+  // 仍会出现在「全部」里并保留图标，不丢数据。
   { value: 'scenes', labelKey: 'recycleTypeScene' },
   { value: 'collections', labelKey: 'recycleTypeCollection' },
   { value: 'items', labelKey: 'recycleTypeItem' },
@@ -143,11 +144,9 @@ async function load() {
 // 不动工作空间选择状态（恢复不该把用户当前视野踢走）。
 async function refreshWorkspace() {
   try {
-    if (store.activeWorkspaceId) await store.fetchScenes(store.activeWorkspaceId)
+    await store.fetchScenes()
     if (store.activeSceneId) await store.fetchCollections(store.activeSceneId)
     if (store.activeCollectionId) await store.fetchItems(store.activeCollectionId)
-    // 恢复的可能是一个被整个删掉的工作空间 → 列表本身也要重取
-    await store.fetchWorkspaces()
   } catch { /* 刷新失败不影响恢复结果，下次进入自动重载 */ }
 }
 

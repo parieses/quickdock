@@ -8,7 +8,7 @@
 // 约定：导入导出只含声明，可放进项目仓库随代码走。
 
 import { Dialogs } from '@wailsio/runtime'
-import { SceneExport, SceneImport } from '../../bindings/quickdock/services/scene/sceneservice'
+import { SceneExport, SceneImport, SceneImportMerge } from '../../bindings/quickdock/services/scene/sceneservice'
 import { unwrap } from './api'
 
 export interface SceneExportResult {
@@ -16,12 +16,19 @@ export interface SceneExportResult {
   items: number
 }
 
+export type SceneImportStrategy = 'skip' | 'rename'
+
 export interface SceneImportResult {
   sceneId: string
   sceneName: string
+  /** dedupeName 后的最终名（重名导入会带后缀）；UI 回显用这个，不用包里的原始名。 */
+  finalName: string
   collections: number
   items: number
   skippedEnv: string[]
+  merged?: boolean
+  skippedNames?: string[]
+  renamedNames?: string[]
 }
 
 /** 弹出保存对话框并导出；用户取消时返回 null。 */
@@ -40,9 +47,8 @@ export async function pickExportScene(
   return unwrap<SceneExportResult>(await SceneExport(sceneId, picked)) ?? null
 }
 
-/** 弹出打开对话框选场景 JSON 并导入到指定工作空间；取消时返回 null。 */
+/** 弹出打开对话框选场景 JSON 并导入；取消时返回 null。 */
 export async function pickImportScene(
-  workspaceId: string,
   title: string,
   filterName: string,
 ): Promise<SceneImportResult | null> {
@@ -53,5 +59,16 @@ export async function pickImportScene(
   })
   const path = Array.isArray(picked) ? picked[0] : picked
   if (!path) return null
-  return unwrap<SceneImportResult>(await SceneImport(workspaceId, path)) ?? null
+  return unwrap<SceneImportResult>(await SceneImport(path)) ?? null
+}
+
+/**
+ * 按名字合并导入；strategy 只允许 skip / rename（后端同口径，无字段级取舍）。
+ * 这是可选入口：默认导入仍走 pickImportScene，始终新建。
+ */
+export async function importSceneMerge(
+  path: string,
+  strategy: SceneImportStrategy,
+): Promise<SceneImportResult | null> {
+  return unwrap<SceneImportResult>(await SceneImportMerge(path, strategy)) ?? null
 }

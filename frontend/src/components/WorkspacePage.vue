@@ -35,15 +35,16 @@ try {
 
 <script setup lang="ts">
 /**
- * 工作空间复合页：首次引导 / 无场景 / 无集合 / 常规三栏 四档状态。
+ * 启动台复合页：无场景 / 无集合 / 常规三栏 三档状态。
  *
- * 为什么四档留在一个组件里而不是拆四个：它们共用同一份状态（store 的
- * workspaces / scenes / collections 与两个 loading 标记），拆开就得把
- * 4 个 computed 传进来传出去，而每档之间的切换条件正是那些 computed。
+ * 为什么几档留在一个组件里而不是拆开：它们共用同一份状态（store 的
+ * scenes / collections 与两个 loading 标记），拆开就得把
+ * computed 传进来传出去，而每档之间的切换条件正是那些 computed。
+ * 工作空间概念已移除，原来的「首次使用」档随之消失：空库直接进「无场景」引导。
  *
- * 为什么从 App.vue 搬出来：App 的内容区原本是「workspace 专属分支 + 注册页
+ * 为什么从 App.vue 搬出来：App 的内容区原本是「专属分支 + 注册页
  * <component :is>」两套写法，前者有 4 层嵌套。搬出来之后 App 只剩一套通用渲染，
- * 工作空间在注册表里跟 notes / monitor 等页完全同权 —— 差别只在本组件内部。
+ * 启动台在注册表里跟 notes / monitor 等页完全同权 —— 差别只在本组件内部。
  *
  * 布局注意：外层 .page-shell 是 display:contents（见 App.vue），所以本组件的
  * 根节点会直接成为 .app-content（flex column）的子项，得自己撑满并管好纵向排列。
@@ -65,8 +66,7 @@ import SceneRail from './SceneRail.vue'
 import CollectionList from './CollectionList.vue'
 import ItemList from './ItemList.vue'
 
-// 两档整页引导 + 首次引导只在工作空间出现，异步化避免进主 chunk
-const OnboardingPage = defineAsyncComponent(() => import('./OnboardingPage.vue'))
+// 两档整页引导：无场景 / 无集合，异步化避免进主 chunk
 const EmptyGuide = defineAsyncComponent(() => import('./EmptyGuide.vue'))
 
 const store = useWorkspaceStore()
@@ -76,10 +76,12 @@ const emit = defineEmits<{ (e: 'open-settings', page?: string): void }>()
 // 已选到工作空间、场景列表加载完毕、但一个场景都没有。
 // 必须带 !scenesLoading，否则切换工作空间时 scenes 先被清空，引导页会闪一下。
 // 这一档要占满整个内容区（连场景栏一起收掉），否则会留下一个空荡荡的场景列。
+// 场景列表加载完毕、但一个场景都没有 → 整页引导（连场景栏一起收掉）。
+// 必须带 !scenesLoading，否则首拉 / 刷新时 scenes 先是空的，引导页会闪一下。
 const showWorkspaceGuide = computed(() =>
-  store.workspaces.length > 0 &&
   store.scenes.length === 0 &&
   !store.scenesLoading &&
+  !store.loading &&
   !store.hasSearch
 )
 
@@ -87,24 +89,21 @@ const showWorkspaceGuide = computed(() =>
 // 只有两个空列表并排、各自写一句「点击上方 +」时，用户看到的是两片空白。
 // 同样要带 !collectionsLoading，否则切换场景时 collections 先被清空会闪。
 const showCollectionsGuide = computed(() =>
-  store.workspaces.length > 0 &&
   !!store.activeSceneId &&
   store.collections.length === 0 &&
   !store.collectionsLoading &&
   !store.hasSearch
 )
 
-// 场景标签并入常驻页头，只在「有工作空间且不是无场景引导」时渲染。
+// 场景标签并入常驻页头，只在「有场景且不是无场景引导」时渲染。
 // 与 showHeaderActions 的差别：无集合引导态仍要保留标签（场景是可切/可关的），
-// 只是集合栏那块换成引导页；首次使用 / 无场景两档才完全不渲染标签。
-const showSceneTabs = computed(() =>
-  store.workspaces.length > 0 && !showWorkspaceGuide.value
-)
+// 只是集合栏那块换成引导页；无场景那一档才完全不渲染标签。
+const showSceneTabs = computed(() => !showWorkspaceGuide.value)
 
-// 常驻页头只在「常规三栏」态放操作按钮；三档引导态（首次使用 / 无场景 / 无集合）
+// 常驻页头只在「常规三栏」态放操作按钮；两档引导态（无场景 / 无集合）
 // 只显示标题 —— 那几档不渲染集合栏，折叠按钮放上去没有对象可切。
 const showHeaderActions = computed(() =>
-  store.workspaces.length > 0 && !showWorkspaceGuide.value && !showCollectionsGuide.value
+  !showWorkspaceGuide.value && !showCollectionsGuide.value
 )
 
 // 集合栏抽屉开关（<900px 生效，见下方模板与 CSS）。默认 false = 抽屉收起，
@@ -172,12 +171,7 @@ function consumePendingTarget() {
 /** store.initialize() 在 App.vue.onMounted 里跑，子页更早挂载 → 清单可能还没拉回来。 */
 async function tryApply() {
   if (!activeLocate || locating) return
-  if (store.loading) return // 清单还在拉，等下面的 watch 在数据到位后重试
-  if (store.workspaces.length === 0) {
-    // 数据已到位且确实一个工作空间都没有：目标不可能存在，静默放弃（别把请求一直挂着）
-    activeLocate = null
-    return
-  }
+  if (store.loading || store.scenesLoading) return // 清单还在拉，等下面的 watch 在数据到位后重试
   const req = activeLocate
   locating = true
   try {
@@ -192,17 +186,13 @@ async function tryApply() {
 async function applyLocate(req: LocateReq) {
   // 搜索态下三栏显示的是搜索结果，不是常规树，先退回常规视图
   store.clearSearch()
-  // item:<id> 由 wiki 链接直接发起，没有 palette:locate 事件载荷（workspaceId 为空），
-  // 必须在下面那条「workspaceId 必须有值」的早退之前单独处理，否则永远走不到。
+  // item:<id> 由 wiki 链接直接发起，没有 palette:locate 事件载荷，单独处理。
   if (req.kind === 'item') {
     await applyItemLocate(req.id)
     return
   }
-  // 工作空间已删 / id 对不上：静默忽略，不切到一个不存在的工作空间
-  if (!req.workspaceId || !store.workspaces.some(w => w.id === req.workspaceId)) return
-  if (store.activeWorkspaceId !== req.workspaceId) await store.selectWorkspace(req.workspaceId)
+  // 已无工作空间层级：直接落到场景。目标场景不在清单里（已删）→ 静默忽略。
   if (req.kind === 'scene') {
-    // 目标场景不在清单里（已删）→ 静默忽略；selectWorkspace 可能已自动选中唯一场景
     if (store.scenes.some(s => s.id === req.id)) await store.selectScene(req.id)
     return
   }
@@ -215,22 +205,16 @@ async function applyLocate(req: LocateReq) {
 
 /**
  * item:<id>：wiki 链接跳到具体条目。条目按集合懒加载，内存里只有当前集合，
- * 故用 ListAllItems 的全量池反查 collectionId/workspaceId，再按
- * 「工作空间 → 场景 → 集合」逐级落下（与 scene/collection 分支同一套 store 动作）。
- * 任一级查不到就静默返回，不弹错、也不切到不存在的层级。
+ * 故用 ListAllItems 的全量池反查 collectionId，再按「场景 → 集合」逐级落下
+ * （与 scene/collection 分支同一套 store 动作）。任一环查不到就静默返回。
  */
 async function applyItemLocate(id: string) {
   store.clearSearch()
   const all = unwrap<CollectionItem[]>(await ListAllItems()) || []
   const item = all.find(x => x.id === id)
   if (!item) return
-  const wsId = item.workspaceId || store.activeWorkspaceId
-  if (!wsId) return
-  if (store.workspaces.some(w => w.id === wsId) && store.activeWorkspaceId !== wsId) {
-    await store.selectWorkspace(wsId)
-  }
-  // 该集合可能不在当前场景：展开工作空间的场景逐个找，找到才继续。
-  const scenes = unwrap<any[]>(await ListScenes(wsId)) || []
+  // 该集合可能不在当前场景：逐个场景找，找到才继续。
+  const scenes = unwrap<any[]>(await ListScenes()) || []
   let sceneId = ''
   for (const s of scenes) {
     const cols = unwrap<any[]>(await ListCollections(s.id)) || []
@@ -249,7 +233,7 @@ watch(pendingTarget, consumePendingTarget, { immediate: true })
 // 双重兜底：异步组件竞态下若 immediate 那次因数据未就绪被跳过，挂载后再补一次
 onMounted(consumePendingTarget)
 // initialize() 晚于子页挂载 / 清单回填时，数据就绪后再触发一次定位
-watch([() => store.loading, () => store.workspaces.length], () => { void tryApply() })
+watch([() => store.loading, () => store.scenesLoading], () => { void tryApply() })
 </script>
 
 <template>
@@ -278,28 +262,19 @@ watch([() => store.loading, () => store.workspaces.length], () => { void tryAppl
       </div>
     </PageHeader>
 
-    <!-- 加载失败错误态：必须排在引导之前。此前 store.error 只在常规内容分支有条横幅，
-         而首屏加载失败时 workspaces 为空，会先命中下面的 OnboardingPage，
-         把「连不上后端」误显示成「欢迎使用 / 首次使用」。 -->
+    <!-- 加载失败错误态：必须排在引导之前，否则会先把「连不上后端」显示成「还没有场景」 -->
     <div v-if="store.error" class="ws-load-error">
       <div class="ws-load-error-inner">
         <p class="ws-load-error-title">{{ t('loadFailed') }}</p>
         <p class="ws-load-error-msg">{{ store.error }}</p>
-        <button class="qd-btn qd-btn-primary" :disabled="store.loading" @click="store.fetchWorkspaces()">
+        <button class="qd-btn qd-btn-primary" :disabled="store.loading" @click="store.initialize()">
           {{ t('retry') }}
         </button>
       </div>
     </div>
 
-    <!-- 空状态引导页（加载成功但确实没有工作空间）：整页占满页头以下的剩余区域。
-         加 !store.loading 是为了重试/首拉期间不闪出「欢迎使用」。 -->
-    <OnboardingPage
-      v-else-if="!store.loading && store.workspaces.length === 0"
-      class="ws-guide"
-      @open-settings="emit('open-settings', $event)"
-    />
-
-    <!-- 空状态引导页（已有工作空间，但里面一个场景都没有）：占满整个内容区 -->
+    <!-- 空状态引导页（加载成功但确实一个场景都没有）：整页占满页头以下的剩余区域。
+         加 !store.loading 是为了重试/首拉期间不闪出引导。 -->
     <EmptyGuide
       v-else-if="showWorkspaceGuide"
       class="ws-guide"
@@ -341,7 +316,7 @@ watch([() => store.loading, () => store.workspaces.length], () => { void tryAppl
   flex-direction: column;
   overflow: hidden;
 }
-/* 整页引导态：占满页头以下的剩余区域（OnboardingPage 自带 height:100%，
+/* 整页引导态：占满页头以下的剩余区域（EmptyGuide 自带 height:100%，
    min-height:0 保证它在 flex column 里能收缩到剩余高度而不撑破 .ws-root）。 */
 .ws-guide { flex: 1; min-height: 0; }
 

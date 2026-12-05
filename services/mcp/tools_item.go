@@ -18,15 +18,8 @@ func registerItemTools(s *MCPService, r *toolRegistrar) {
 
 	// ---- 只读 ----
 
-	// workspace_list 与 workspace_list_all 行为完全相同；后者是目录 Hint 与 scene_list
-	// 描述里引用的规范名。这里保留前者作为兼容别名，不删除——外部 MCP 客户端可能已在调用它。
-	r.add(func(args map[string]any) (any, error) {
-		if s.Workspace == nil {
-			return nil, errors.New("工作空间服务未就绪")
-		}
-		return s.unwrapVisible(s.Workspace.ListWorkspaces(), "workspaces")
-	}, mcpsrv.LevelRead, "workspace_list", "列出所有工作空间（workspace_list_all 的兼容别名，返回相同结果；新调用建议用 workspace_list_all）", nil, nil)
-
+	// 工作空间概念已从应用里移除（只剩唯一隐式空间），workspace_list /
+	// workspace_list_all 两个工具一并下线：留着只会让 AI 去引用一个不存在的维度。
 	r.add(func(args map[string]any) (any, error) {
 		q := mcpsrv.Arg(args, "query")
 		if q == "" {
@@ -54,19 +47,11 @@ func registerItemTools(s *MCPService, r *toolRegistrar) {
 	// 以下四条补齐「工作空间里到底有什么」的结构化列举：此前只有模糊搜索
 	// item_search，AI 想按 场景→集合→项目 的层级浏览时只能靠猜 id。
 	r.add(func(args map[string]any) (any, error) {
-		if s.Workspace == nil {
-			return nil, errors.New("工作空间服务未就绪")
-		}
-		return s.unwrapVisible(s.Workspace.ListWorkspaces(), "workspaces")
-	}, mcpsrv.LevelRead, "workspace_list_all", "列出所有工作空间（含 id、名称）。scene_list / collection_list 要用这里的 workspaceId 作过滤", nil, nil)
-
-	r.add(func(args map[string]any) (any, error) {
 		if s.Scene == nil {
 			return nil, errors.New("场景服务未就绪")
 		}
-		return s.unwrapVisible(s.Scene.ListScenes(mcpsrv.Arg(args, "workspaceId")), "scenes")
-	}, mcpsrv.LevelRead, "scene_list", "列出场景（可按 workspaceId 过滤）。用户问「我有哪些场景」时用", nil,
-		map[string]any{"workspaceId": str("工作空间 id，来自 workspace_list_all；留空返回全部")})
+		return s.unwrapVisible(s.Scene.ListScenes(), "scenes")
+	}, mcpsrv.LevelRead, "scene_list", "列出全部场景。用户问「我有哪些场景」时用", nil, nil)
 
 	r.add(func(args map[string]any) (any, error) {
 		if s.Collection == nil {

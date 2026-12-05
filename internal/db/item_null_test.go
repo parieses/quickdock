@@ -7,19 +7,15 @@ import "testing"
 // （Ctrl+K 全量池和最近使用一起空掉）。这条回归锁住 Null* 兜底行为。
 func TestScanItemsWithNullableColumns(t *testing.T) {
 	d := openTestDB(t)
-	ws, err := d.CreateWorkspace("默认工作空间")
+	sc, err := d.CreateScene("浏览器", "书签", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	sc, err := d.CreateScene(ws.ID, "浏览器", "书签", "")
+	co, err := d.CreateCollection(sc.ID, "收藏夹", "网页集合", "system", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	co, err := d.CreateCollection(ws.ID, sc.ID, "收藏夹", "网页集合", "system", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := d.CreateItem(ws.ID, co.ID, "null-columns", "网页", "https://example.com"); err != nil {
+	if _, err := d.CreateItem(co.ID, "null-columns", "网页", "https://example.com"); err != nil {
 		t.Fatal(err)
 	}
 	// 显式把可空列写成 NULL（模拟旧包合并 / 第三方写入）。

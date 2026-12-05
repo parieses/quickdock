@@ -7,11 +7,14 @@ import (
 // 升级迁移的正确性直接关系到「老库数据会不会丢」：应用去掉工作空间切换后，
 // 非默认空间再也点不到，里面几十上百条数据只能靠这次合并救回来。
 // 这里验证三件最容易出错的事：全部空间都并过来、同名场景不重复、书签场景补类型。
+//
+// 造数据走裸 INSERT：CreateScene / CreateCollection 现在只往唯一空间写，
+// 已经造不出「两个空间各有一个同名场景」这种老库布局了。
 func TestMergeWorkspacesIntoDefault(t *testing.T) {
 	d := openTestDB(t)
 
-	// openTestDB 的 Open() 已跑过 migrate；此时库里没有工作空间（services 才补建），
-	// 手动建一个默认空间 + 两个非默认空间，模拟老库的真实布局。
+	// openTestDB 的 Open() 已跑过 migrate；那时库里没有工作空间（services 才补建），
+	// 这里手动建默认空间 + 两个非默认空间，模拟老库的真实布局。
 	defID, err := d.CreateWorkspace(defaultWorkspaceName)
 	if err != nil {
 		t.Fatalf("建默认空间失败: %v", err)
@@ -25,34 +28,36 @@ func TestMergeWorkspacesIntoDefault(t *testing.T) {
 		t.Fatalf("建旧空间失败: %v", err)
 	}
 
-	// 书签空间：一个 Chrome 场景（默认空间没有同名）→ 场景类型应被补成「书签」
-	bmScene, err := d.CreateScene(bmID.ID, "Chrome", "通用", "")
-	if err != nil {
-		t.Fatalf("建书签场景失败: %v", err)
+	ts := now()
+	exec := func(q string, args ...interface{}) {
+		t.Helper()
+		if err := d.ExecuteParams(q, args); err != nil {
+			t.Fatalf("造数据失败: %v", err)
+		}
 	}
-	bmCol, err := d.CreateCollection(bmID.ID, bmScene.ID, "技术", "目录集合", "single", "")
-	if err != nil {
-		t.Fatalf("建书签集合失败: %v", err)
+	addScene := func(id, wsID, name, typ string) {
+		exec(`INSERT INTO scenes (id, workspace_id, name, type, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			id, wsID, name, typ, ts, ts)
 	}
-	if _, err := d.CreateItem(bmID.ID, bmCol.ID, "MDN", "网页", "https://developer.mozilla.org/"); err != nil {
-		t.Fatalf("建书签条目失败: %v", err)
+	addCollection := func(id, wsID, sceneID, name string) {
+		exec(`INSERT INTO collections (id, workspace_id, scene_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			id, wsID, sceneID, name, ts, ts)
+	}
+	addItem := func(id, wsID, colID, name, value string) {
+		exec(`INSERT INTO items (id, workspace_id, collection_id, name, value, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			id, wsID, colID, name, value, ts, ts)
 	}
 
+	// 书签空间：一个 Chrome 场景（默认空间没有同名）→ 场景类型应被补成「书签」
+	addScene("s_bm_chrome", bmID.ID, "Chrome", "通用")
+	addCollection("c_bm_tech", bmID.ID, "s_bm_chrome", "技术")
+	addItem("i_bm_mdn", bmID.ID, "c_bm_tech", "MDN", "https://developer.mozilla.org/")
+
 	// 旧项目空间：一个与默认空间同名的场景 → 合并后不重复，集合改挂过去
-	defScene, err := d.CreateScene(defID.ID, "工作", "项目", "")
-	if err != nil {
-		t.Fatalf("建默认场景失败: %v", err)
-	}
-	if _, err := d.CreateCollection(defID.ID, defScene.ID, "默认集合", "目录集合", "single", ""); err != nil {
-		t.Fatalf("建默认集合失败: %v", err)
-	}
-	dupScene, err := d.CreateScene(otherID.ID, "工作", "项目", "")
-	if err != nil {
-		t.Fatalf("建旧场景失败: %v", err)
-	}
-	if _, err := d.CreateCollection(otherID.ID, dupScene.ID, "旧集合", "目录集合", "single", ""); err != nil {
-		t.Fatalf("建旧集合失败: %v", err)
-	}
+	addScene("s_def_work", defID.ID, "工作", "项目")
+	addCollection("c_def_default", defID.ID, "s_def_work", "默认集合")
+	addScene("s_old_work", otherID.ID, "工作", "项目")
+	addCollection("c_old_legacy", otherID.ID, "s_old_work", "旧集合")
 
 	// 执行迁移（migrate 内部已跑过一次但当时没有这些空间，这里重跑模拟升级）
 	if err := d.mergeWorkspacesIntoDefaultLocked(); err != nil {
@@ -66,7 +71,7 @@ func TestMergeWorkspacesIntoDefault(t *testing.T) {
 	}
 
 	// 书签场景已挂到默认空间，类型补成「书签」
-	scenes, _ := d.ListScenes(defID.ID)
+	scenes, _ := d.ListScenes()
 	foundChrome, workCount := false, 0
 	for _, s := range scenes {
 		if s.Name == "Chrome" {

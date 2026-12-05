@@ -15,7 +15,9 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
-const DefaultWorkspaceName = "默认工作空间"
+// 工作空间表仍需一行「宿主」记录（scenes/collections/items 的 workspace_id 是
+// NOT NULL 外键），这一行由 internal/db 的 defaultWorkspaceID 按需补建，
+// 不出现在任何界面与接口参数里。产品层面已无「工作空间」概念。
 
 // envVersionsEvent 上游版本列表刷新完成的事件载荷（quickdock:env:versions）。
 // 前端收到后直接替换该运行时的可选版本，不必自己再发一次查询。

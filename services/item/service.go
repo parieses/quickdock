@@ -115,12 +115,12 @@ func (s *ItemService) ListItems(collectionID string) *services.ApiResult {
 	return services.Wrap(data, err)
 }
 
-// CreateItem 新建项。
-func (s *ItemService) CreateItem(workspaceID, collectionID, name, itemType, value string) *services.ApiResult {
+// CreateItem 新建项（归属空间由后端决定，调用方不传 workspaceID）。
+func (s *ItemService) CreateItem(collectionID, name, itemType, value string) *services.ApiResult {
 	if r := s.dbOK(); r != nil {
 		return r
 	}
-	data, err := s.App.DB.CreateItem(workspaceID, collectionID, name, itemType, value)
+	data, err := s.App.DB.CreateItem(collectionID, name, itemType, value)
 	itemsChanged()
 	return services.Wrap(data, err)
 }
