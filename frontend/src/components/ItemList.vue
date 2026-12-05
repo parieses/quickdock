@@ -352,7 +352,6 @@ onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocPointerDown)
 })
 
-// 拖拽排序
 const dragItemId = ref<string | null>(null)
 
 function onDragStartItem(e: DragEvent, itemId: string) {

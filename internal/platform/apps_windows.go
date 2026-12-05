@@ -86,14 +86,12 @@ func addBuiltinApps(apps []InstalledApp, seen map[string]bool) []InstalledApp {
 			continue
 		}
 		fullPath := filepath.Join(sysDir, b.exeName)
-		// 检查文件是否存在
 		if _, err := os.Stat(fullPath); err != nil {
 			continue
 		}
 		seen[strings.ToLower(b.name)] = true
 		seen[strings.ToLower(b.exeName)] = true
 
-		// 提取图标
 		icon := ExtractIconBase64(fullPath)
 
 		apps = append(apps, InstalledApp{
@@ -146,7 +144,7 @@ func ScanInstalledApps() ([]InstalledApp, error) {
 			}
 			seen[key] = true
 
-			// 计算分类
+			// 开始菜单子目录名即分类，根目录下的快捷方式归入「其他」。
 			rel, _ := filepath.Rel(root, filepath.Dir(path))
 			category := "其他"
 			if rel != "." && rel != "" {

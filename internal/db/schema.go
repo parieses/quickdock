@@ -1081,7 +1081,6 @@ func (d *Database) migrate() error {
 		}
 	}
 
-	// 创建所有表
 	for _, sql := range baseTables {
 		if _, err := d.conn.Exec(sql); err != nil {
 			return fmt.Errorf("创建表失败: %w", err)
@@ -1094,7 +1093,6 @@ func (d *Database) migrate() error {
 		return fmt.Errorf("写入内置提示词失败: %w", err)
 	}
 
-	// 创建 FTS5 虚拟表
 	for _, sql := range ftsTables {
 		if _, err := d.conn.Exec(sql); err != nil {
 			return fmt.Errorf("FTS5 创建失败: %w", err)
@@ -1140,7 +1138,7 @@ func (d *Database) migrate() error {
 		logger.I("[db] 笔记全文索引结构升级：external content → 普通内容表")
 	}
 
-	// 填充已有的 items 数据到 FTS5 索引
+	// 回填存量条目：只补索引里缺的 rowid，重复启动不会重灌。
 	d.conn.Exec(`INSERT INTO items_fts(rowid, id, name, value)
 		SELECT rowid, id, name, value FROM items
 		WHERE NOT EXISTS (SELECT 1 FROM items_fts WHERE items_fts.rowid = items.rowid)`)

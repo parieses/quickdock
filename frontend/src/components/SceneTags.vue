@@ -32,7 +32,6 @@ async function menuExport() {
 
 // 导入入口在场景栏头部（SceneRail），与标签右键菜单无关——导入是新建场景，不作用于某个标签。
 
-// 已打开的场景标签页列表
 const openedTabs = computed(() => {
   return store.openedSceneIds
     .map(id => store.scenes.find(s => s.id === id))
@@ -57,20 +56,18 @@ const {
 const ctxMenu = useFloatMenu({ offset: 0 })
 const menuSceneId = ref('')
 
-// 点击标签切换场景
 function selectTab(sceneId: string) {
   if (sceneId !== store.activeSceneId) {
     store.selectScene(sceneId)
   }
 }
 
-// 关闭标签
 function closeTab(sceneId: string, event: Event) {
   event.stopPropagation()
   store.closeSceneTab(sceneId)
 }
 
-// 右键菜单
+// 记下被右键的场景，下面几个 menu* 都按它操作。
 function onContextMenu(sceneId: string, event: MouseEvent) {
   event.preventDefault()
   menuSceneId.value = sceneId
@@ -97,7 +94,7 @@ function menuCloseOthers() {
   ctxMenu.hide()
 }
 
-// 菜单项是否可用
+// 左/右/其它三项的可用性取决于该标签在列表中的位置。
 const menuSceneIdx = computed(() => {
   return store.openedSceneIds.indexOf(menuSceneId.value)
 })
@@ -105,7 +102,6 @@ const canCloseLeft = computed(() => menuSceneIdx.value > 0)
 const canCloseRight = computed(() => menuSceneIdx.value >= 0 && menuSceneIdx.value < store.openedSceneIds.length - 1)
 const canCloseOthers = computed(() => store.openedSceneIds.length > 1)
 
-// 点击任意位置关闭菜单
 function onClickAway() {
   ctxMenu.hide()
 }

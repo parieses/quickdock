@@ -356,19 +356,16 @@ func normalizeNotifyPolicy(s string) string {
 // validateScheduledTask 基础字段校验。d 可为 nil（跑在无 DB 的单元测试里），
 // 为空时跳过需要查库的「脚本是否存在」这一条。
 func validateScheduledTask(d *db.Database, t *db.ScheduledTask) error {
-	// 验证名称
 	if err := validators.ValidateName(t.Name, 1, 100); err != nil {
 		return err
 	}
 
-	// 验证动作类型
 	switch t.Action {
 	case "app", "dir", "url", "command", "http", "ai":
 	default:
 		return fmt.Errorf("未知的动作类型: %s", t.Action)
 	}
 
-	// 验证调度类型
 	switch t.ScheduleKind {
 	case "once", "interval", "daily", "weekly", "monthly", "cron":
 	default:
@@ -412,7 +409,6 @@ func validateScheduledTask(d *db.Database, t *db.ScheduledTask) error {
 		t.RetryCount = 0
 	}
 
-	// 验证间隔时间
 	if t.ScheduleKind == "interval" {
 		if t.IntervalSec < 5 {
 			return fmt.Errorf("间隔不能小于 5 秒")
@@ -424,7 +420,6 @@ func validateScheduledTask(d *db.Database, t *db.ScheduledTask) error {
 		}
 	}
 
-	// 验证目标路径/URL
 	switch t.Action {
 	case "app", "dir":
 		if t.Target == "" {
@@ -469,7 +464,6 @@ func validateScheduledTask(d *db.Database, t *db.ScheduledTask) error {
 		}
 	}
 
-	// 验证工作时间
 	if t.TimeOfDay != "" {
 		if _, err := validators.ParseTimeOfDay(t.TimeOfDay); err != nil {
 			return err
@@ -511,7 +505,6 @@ func validateScheduledTask(d *db.Database, t *db.ScheduledTask) error {
 		}
 	}
 
-	// 验证 HTTP 方法
 	if t.Action == "http" && t.HTTPMethod == "" {
 		t.HTTPMethod = "GET"
 	}

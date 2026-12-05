@@ -46,7 +46,6 @@ func (c *HotkeyConfig) Validate() error {
 		return &ValidationErr{Field: "vk", Msg: fmt.Sprintf("值 %d 超出范围 (0-255)", c.VK)}
 	}
 
-	// 标签非空检查
 	if c.Label == "" {
 		return &ValidationErr{Field: "label", Msg: "标签不能为空"}
 	}
@@ -126,12 +125,10 @@ func ValidatePath(path string) error {
 		return &ValidationErr{Field: "path", Msg: "路径不能为空"}
 	}
 
-	// 检查是否是绝对路径
 	if !reAbsPath.MatchString(path) && !strings.HasPrefix(path, "/") {
 		return &ValidationErr{Field: "path", Msg: "必须是绝对路径"}
 	}
 
-	// 检查路径穿越
 	cleanPath := strings.ReplaceAll(path, "\\", "/")
 	parts := strings.Split(cleanPath, "/")
 	for _, part := range parts {
@@ -160,7 +157,6 @@ func ValidateName(name string, minLen, maxLen int) error {
 		return &ValidationErr{Field: "name", Msg: fmt.Sprintf("名称长度不能超过 %d 个字符", maxLen)}
 	}
 
-	// 检查非法字符
 	if reNameChars.MatchString(name) {
 		return &ValidationErr{Field: "name", Msg: "名称包含非法字符"}
 	}

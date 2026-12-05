@@ -31,7 +31,7 @@ internal/**       引擎 / 基础设施：DB、平台 API、外部协议、算�
 
 ## 3. Wails 绑定规范
 
-- 注册入口 `main.go:304-325`（`application.NewService(...)`，当前 22 个）。
+- 注册入口 `main.go:857-893`（`application.NewService(...)`，当前 37 个）。
 - 注册服务的**所有导出方法**都会暴露给前端，因此：
   - 返回值统一 `*services.ApiResult`（`Code=0` 成功、`1` 失败）；
   - 参数用扁平基本类型，复杂更新用 `map[string]interface{}`；

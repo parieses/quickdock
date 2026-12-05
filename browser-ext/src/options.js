@@ -65,7 +65,7 @@ async function probe() {
           return
         }
       } catch {
-        // 继续试下一个
+        // 该端口没有 QuickDock，吞掉异常继续扫下一个
       }
     }
     setMsg('9240~9249 都没有找到 QuickDock', 'err')

@@ -68,7 +68,6 @@ const groupedTools = computed(() => {
     .filter((g) => g.items.length > 0)
 })
 
-// 打开设置页时加载一次
 watch(() => props.visible, (v) => { if (v) load() }, { immediate: true })
 
 function openCreate() {

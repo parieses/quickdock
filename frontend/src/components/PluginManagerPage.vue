@@ -365,7 +365,6 @@ const offlineTime = computed(() => {
   return ts ? new Date(ts * 1000).toLocaleString() : '—'
 })
 
-// 卸载确认
 const showUninstallConfirm = ref(false)
 const uninstallingId = ref('')
 const uninstallingName = ref('')

@@ -15,7 +15,6 @@ type Workspace struct {
 	UpdatedAt string `json:"updatedAt"`
 }
 
-// Scene 场景
 type Scene struct {
 	ID          string `json:"id"`
 	WorkspaceID string `json:"workspaceId"`

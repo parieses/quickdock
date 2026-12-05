@@ -21,7 +21,6 @@ func (a *AppService) ServiceStartup(ctx context.Context, options application.Ser
 	startupAt := time.Now()
 	// 创建剪贴板监听上下文，用于管理剪贴板处理 goroutine 的生命周期
 	a.ClipboardCtx, a.ClipboardCancel = context.WithCancel(ctx)
-	// 打开数据库
 	dbDir := platform.DefaultDataDir()
 	os.MkdirAll(dbDir, 0755)
 	dbPath := filepath.Join(dbDir, "quickdock.db")
@@ -65,7 +64,6 @@ func (a *AppService) ServiceStartup(ctx context.Context, options application.Ser
 		logger.W("[db] PRAGMA foreign_keys = %s（期望 1）：级联删除与约束校验将失效", v)
 	}
 
-	// 确保默认工作空间存在
 	workspaces, err := a.DB.ListWorkspaces()
 	if err != nil {
 		return fmt.Errorf("工作空间列表获取失败: %w", err)
@@ -80,7 +78,6 @@ func (a *AppService) ServiceStartup(ctx context.Context, options application.Ser
 		}
 	}
 
-	// 确保默认工具存在
 	if err := a.DB.EnsureDefaultTools(); err != nil {
 		logger.W("QuickDock: 默认工具初始化失败: %v", err)
 	}

@@ -314,7 +314,6 @@ async function setTheme(theme: Theme) {
   try { Events.Emit('quickdock:theme-changed', theme) } catch (e) { logErr('App', e) }
 }
 
-// 监听系统主题变化
 prefersDark.addEventListener('change', () => {
   if (currentTheme.value === 'system') applyTheme('system')
 })
@@ -335,7 +334,6 @@ onMounted(async () => {
     if (locked.value) releaseBootMask() // 极端时序：锁层已渲染，遮罩还没撤
   })
   await store.initialize();
-  // 读取已保存的主题
   try {
     const saved = unwrap<string>(await GetValue('theme'))
     if (saved === 'dark' || saved === 'light' || saved === 'system') {
@@ -359,7 +357,6 @@ onMounted(async () => {
     const backdropOn = !!st?.effective && st.effective !== 'off'
     document.documentElement.classList.toggle('qd-backdrop', backdropOn)
   } catch (e) { logErr('App.windowBackdrop', e) }
-  // 读取已保存的语言设置
   try {
     const saved = unwrap<string>(await GetValue('locale'))
     if (saved === 'en-US' || saved === 'zh-CN') {

@@ -168,7 +168,6 @@ const ctxActions = computed<CtxAction[]>(() => {
   ]
 })
 
-// 拖拽排序
 const dragColId = ref<string | null>(null)
 
 function onDragStartCol(e: DragEvent, colId: string) {

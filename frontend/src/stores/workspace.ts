@@ -371,7 +371,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
-  // 关闭左侧所有标签页
   async function closeTabsToLeft(id: string) {
     const idx = openedSceneIds.value.indexOf(id)
     if (idx <= 0) return
@@ -384,7 +383,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
-  // 关闭右侧所有标签页
   async function closeTabsToRight(id: string) {
     const idx = openedSceneIds.value.indexOf(id)
     if (idx < 0 || idx >= openedSceneIds.value.length - 1) return
@@ -397,7 +395,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
-  // 关闭其他所有标签页（仅保留当前）
   async function closeOtherTabs(id: string) {
     if (openedSceneIds.value.length <= 1) return
     openedSceneIds.value = [id]
@@ -421,7 +418,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (idx >= 0) Object.assign(arr[idx], updates, { updatedAt: new Date().toISOString() })
   }
 
-  // 更新数组中元素的 sort 字段并按 sort 排序
+  // sort 按 10 间隔写入，留出后续在两项之间插入的余量。
   function sortByOrder(arr: any[], orderedIDs: string[]): any[] {
     orderedIDs.forEach((id, idx) => {
       const item = arr.find((x: any) => x.id === id)
@@ -624,7 +621,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     unwrap(await DeleteScene(id))
     scenes.value = scenes.value.filter(s => s.id !== id)
     openedSceneIds.value = openedSceneIds.value.filter(sid => sid !== id)
-    // 清理该场景下的 collections 和 items 的缓存
     const removedColIds = collections.value.filter(c => c.sceneId === id).map(c => c.id)
     collections.value = collections.value.filter(c => c.sceneId !== id)
     items.value = items.value.filter(i => !removedColIds.includes(i.collectionId))

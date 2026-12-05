@@ -1426,18 +1426,16 @@ function onVersionsRefresh(payload: any) {
   if (!st.version) st.version = vs[0]
 }
 
-// 切换版本列表展开/收起
 function toggleVersionList(id: string) {
   const s = ui[id]
   if (!s) return
-  // 未加载过时自动触发加载
+  // 首次展开才拉版本列表：加载中或已报错都不重试。
   if (!s.fetching && s.available.length === 0 && !s.loadError) {
     loadAvailable(id)
   }
   s.listExpanded = !s.listExpanded
 }
 
-// 点击版本选项
 function selectVersion(id: string, version: string) {
   const s = ui[id]
   if (!s) return
@@ -2121,7 +2119,7 @@ let offSourceCheckDone: (() => void) | null = null
 let offDshExited: (() => void) | null = null
 let offDshStarted: (() => void) | null = null
 let offEnvVersions: (() => void) | null = null
-// 点击外部时收起版本列表
+// 点在任何 .install-input-wrap 之外才收起已展开的版本列表。
 function onDocClick(e: MouseEvent) {
   const target = e.target as HTMLElement
   if (!target.closest('.install-input-wrap')) {

@@ -271,7 +271,6 @@ func (d *Database) persistExtractedIcons(items []CollectionItem) {
 	qs := strings.Repeat("?,", len(ids))
 	qs = qs[:len(qs)-1]
 	// CASE id WHEN id1 THEN icon1 WHEN id2 THEN icon2 ... → 参数 interleave (id1,icon1,id2,icon2,...)
-	// 末尾再补 IN (id1,id2,...) 的 id 列表
 	_, _ = d.conn.Exec(
 		`UPDATE items SET icon = CASE id `+strings.Repeat("WHEN ? THEN ? ", len(ids))+`ELSE icon END
 		 WHERE id IN (`+qs+`) AND icon = ''`,

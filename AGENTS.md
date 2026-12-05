@@ -25,6 +25,7 @@
   禁止硬编码色值（`#4a9eff`、`rgba(...)`），禁止引用未在 `style.css` 定义的变量名（如 `--border-color`、`--surface-2`、`--color-hover`）。
 - **R5** 需要新 token 时：**先**在 `style.css` 的两套主题（`:root` / `[data-theme="light"]`）里同时定义，**再**使用。两套主题的变量集合必须一一对应。
 - **R6** 新增设置类/表单类 UI 必须复用已有公共类体系（`.section` / `.section-title` / `.section-desc` / `.setting-row` / `.setting-label` / `.setting-control` / `.btn .btn-primary` / `.btn .btn-secondary` / `.action-row` / `.result-hint` / `.field*`）。
+  这些公共类实际定义在 `frontend/src/styles/settings.css` 与 `frontend/src/styles/app.css`（不是 `style.css`，后者只放设计 token）。
   **禁止**再造第二套同类体系（当前 `.modal/.modal-input/.btn-ghost`、`.switch/.knob` 属历史债务，不得新增使用）。
 - **R7** 组件样式一律写在 `<style scoped>`；禁止 `style="..."` / `:style` 内联样式（Canvas 绘图、动态缩进等运行时计算值除外，需就近注释说明）。
 - **R8** UI 文案一律走 i18n（`t('key')`），`zh-CN.ts` 与 `en-US.ts` **必须同步新增**；禁止模板/脚本里硬编码中文。
@@ -77,5 +78,7 @@ cd frontend && npx vue-tsc --noEmit -p tsconfig.json
 ## 4. 细则索引
 
 - 前端样式与组件规范：`docs/conventions/frontend.md`
+- 界面设计与交互规范：`docs/conventions/ui.md`
+- 工具链与常用命令：`docs/conventions/tools.md`
 - Go 后端目录与代码风格：`docs/conventions/backend.md`
 - 产品与设计意图：`DESIGN.md`；首次使用引导：`docs/first-use-tutorial.md`

@@ -544,7 +544,6 @@ async function setFormat(fmt: string) {
   } catch (e) { reportError(e, 'NoteManager:setFormat') }
 }
 
-// 重命名
 function startRename(n: Note) { editingId.value = n.id; editName.value = n.name || n.keyword || '' }
 function onRenameInput(v: string) { editName.value = v }
 function cancelRename() { editingId.value = ''; editName.value = '' }
@@ -558,7 +557,6 @@ async function commitRename(id: string) {
   try { unwrap(await RenameNoteNode(id, name)); await load() } catch (e) { reportError(e, 'NoteManager:rename') }
 }
 
-// 删除
 const deletingNode = ref<Note | null>(null)
 const showDel = ref(false)
 function askDelete(n: Note) { deletingNode.value = n; showDel.value = true }
@@ -571,7 +569,6 @@ async function confirmDeleteNode() {
   } catch (e) { reportError(e, 'NoteManager:delete') }
 }
 
-// 移动（拖拽）
 async function handleDrop(dragId: string, targetId: string) {
   if (!dragId) return
   try { unwrap(await MoveNoteNode(dragId, targetId || '')); await load() } catch (e) { reportError(e, 'NoteManager:move') }

@@ -115,7 +115,6 @@ const loadFailed = ref(false)
 const iconsBusy = ref(false)
 const iconsFilled = ref(0)
 
-// 导入
 const importOpen = ref(false)
 const sources = ref<SourceInfo[]>([])
 const sourcesLoading = ref(false)
@@ -127,14 +126,13 @@ const previewSourceName = ref('')
 const importing = ref(false)
 const sceneName = ref('')
 
-// 死链检查
+// 死链检查的轮询状态；
+// catch 里只 stopPoll 会让 running 永远留在 true（按钮灰、进度条转不完），
+// 所以单独记一个可见错误态并给重试入口。
 const checking = ref<CheckStatus | null>(null)
-// 轮询失败态：catch 里只 stopPoll 会把 running 永久留在 true（按钮灰、进度条转不完），
-// 所以显式记一个可见错误态，并给出重试入口。
 const checkFailed = ref(false)
 let pollTimer: number | null = null
 
-// 查重
 const dupGroups = ref<DupGroup[]>([])
 const dupExtra = ref(0)
 const keepChoice = ref<Record<number, string>>({})
@@ -142,7 +140,6 @@ const keepChoice = ref<Record<number, string>>({})
 // 否则用户点一次查重、什么也没发生，还以为按钮坏了。
 const dupChecked = ref(false)
 
-// 洞察
 const insight = ref<{ stats: Record<string, number>; advice: { kind: string; count: number }[] } | null>(null)
 
 const statusOf = (id: string) => health.value[id]?.status ?? ''

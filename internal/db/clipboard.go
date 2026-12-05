@@ -69,7 +69,7 @@ func classifyTextType(text string) string {
 // findAndBumpLocked 在 content_type=ct AND col=val 条件下查找已有剪贴板条目，
 // 若存在则递增 copy_count 并更新 created_at。
 // 调用方必须已持有 d.mu。
-// 返回 (existingID, newCount, createdAt, found, error)
+// 未命中时 found=false，其余返回值均为零值。
 func (d *Database) findAndBumpLocked(ct, col, val string) (string, int, int64, bool, error) {
 	var existingID string
 	var existingCount int

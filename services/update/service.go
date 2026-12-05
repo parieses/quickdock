@@ -1,5 +1,4 @@
-// Package update 自动更新服务
-// 合并了 update_service.go (门面) 和 update.go (核心逻辑)
+// Package update 自动更新：检查、下载、验签与安装。
 package update
 
 import (
@@ -25,7 +24,7 @@ type UpdateService struct {
 	changelog   string
 	changelogEn string
 
-	// 更新检查缓存
+	// 两个锁分工：lastUpdateCheckMu 保护缓存的读写，updateCheckMu 串行化发起检查本身。
 	lastUpdateCheck   *UpdateStatus
 	lastUpdateCheckMu sync.RWMutex
 	updateCheckMu     sync.Mutex

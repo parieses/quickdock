@@ -221,7 +221,6 @@ function entryHit(e: ClipboardEntry, term: string): boolean {
 
 const filteredEntries = computed(() => {
   let list = entries.value
-  // 按时间过滤
   const tf = timeFilter.value
   if (tf !== 'all') {
     const now = new Date()

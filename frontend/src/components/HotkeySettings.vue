@@ -238,7 +238,7 @@ async function startCapture(type: 'app' | 'clipboard' | 'palette' | 'note' | 'sc
 async function saveAll() {
   message.value = ''
 
-  // 检查六个热键两两冲突
+  // 七个热键两两查重
   const pairs = [
     [currentModifiers.value, currentVk.value],
     [clipModifiers.value, clipVk.value],

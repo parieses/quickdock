@@ -20,7 +20,7 @@ const store = useWorkspaceStore()
 const { t } = useI18n()
 const toast = inject<ToastAPI>('toast')!
 
-// 搜索时过滤场景列表
+// 搜索命中直接覆盖列表，不再套本地排序。
 const displayScenes = computed(() => {
   if (store.hasSearch && store.searchResults) {
     return store.searchResults.scenes
@@ -88,7 +88,6 @@ function onSceneMoveKey(e: KeyboardEvent, scene: { id: string; name: string }) {
   }
 }
 
-// 搜索
 const searchText = ref('')
 
 // store 在多处会主动清搜索（selectWorkspace/selectScene/selectCollection、

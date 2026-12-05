@@ -20,10 +20,9 @@ task = "3.53.0"   # release.yml go install github.com/go-task/task/v3/cmd/task@v
 # 注册表 PATH / GOROOT，任何本机路径写进来都会污染其它开发机。
 WAILS_VITE_PORT = "9245"                      # 根 Taskfile.yml 里 VITE_PORT 的默认值
 PACKAGE_MANAGER = "npm"                       # 根 Taskfile.yml 的默认值；前端用 npm
-GOTOOLCHAIN     = "local"                     # 关键：go.mod 只有 go 1.26.0、没有 toolchain 指令，
-                                              # 默认 GOTOOLCHAIN=auto 会让 Go 自行下载工具链，
-                                              # 绕过 [tools] 钉死的 1.26.0；设 local 强制只用
-                                              # mise 提供的本地 Go，版本才可复现。
+# GOTOOLCHAIN 不在这里钉：go.mod 要求 1.26.0，本机若只有更旧的 Go，
+# 交给 Go 自己下载 1.26.0；本机已是更新的 1.27.x 时直接复用，不会降级。
+# CI 的版本仍由 release.yml 的 setup-go 1.26 单独钉住。
 NODE_OPTIONS    = "--max-old-space-size=6144" # CI 同款（release.yml Build 步骤）：vue-tsc/rolldown
                                               # 生产构建堆被打断时 npm 只抛裸退出码 116，抬高
                                               # 老生代上限把这类抖动挡在外面。
