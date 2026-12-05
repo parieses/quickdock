@@ -1,7 +1,9 @@
 package services
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
@@ -65,6 +67,193 @@ func trimTitle(s string) string {
 		return string(r[:40]) + "…"
 	}
 	return s
+}
+
+// ---- 运行中的专注计时（后端持有） ----
+//
+// 为什么计时状态要落在后端而不是只放 localStorage：localStorage 只在「同一个
+// 窗口、同一份 profile」里有效。切到别的窗口/页面重开一个实例、或者干脆重启应用，
+// 那条运行中的会话就凭空消失了——用户回来只看到计时归零，而 focus_sessions 里
+// 也没有它（那里只存已完成的）。把「本轮还剩多少秒」放进 app_state，前端就只是
+// 显示器：任何时刻重新挂载都能问后端「现在到哪了」。
+//
+// 存的是绝对截止时间戳而不是每秒递减的剩余秒数：后者要求后端也每秒自减
+// （一个纯粹的 ticker goroutine 换来的只是同样精度的数字），而绝对时间戳
+// 天然对「查询时刻」无状态，重启前后也一致。
+
+// focusStateKey app_state 里的键。不经前端键值接口（GetValue/SetValue）暴露：
+// 那是给设置页用的白名单，计时状态属于运行态，只走这几个专门方法。
+const focusStateKey = "focus_running"
+
+// focusState 一轮专注的持久化状态。
+type focusState struct {
+	TodoID    string `json:"todoId"`
+	Title     string `json:"title"`
+	Minutes   int    `json:"minutes"`
+	TotalSec  int    `json:"totalSec"`
+	StartedAt int64  `json:"startedAt"` // unix 毫秒：落库时的 startedAt 由它换算
+	EndAt     int64  `json:"endAt"`     // unix 毫秒：运行中的截止时刻（暂停时为 0）
+	Running   bool   `json:"running"`
+	Remaining int    `json:"remaining"` // 秒：暂停时的剩余量、运行时的快照
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
+// readFocusState 读当前本轮状态；不存在返回 nil。
+func (a *AppService) readFocusState() *focusState {
+	if a.DB == nil {
+		return nil
+	}
+	raw, err := a.DB.GetSetting(focusStateKey)
+	if err != nil || strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var st focusState
+	if json.Unmarshal([]byte(raw), &st) != nil {
+		return nil
+	}
+	return &st
+}
+
+// writeFocusState 落状态；st 为 nil 表示清除。
+func (a *AppService) writeFocusState(st *focusState) error {
+	if st == nil {
+		return a.DB.SetSetting(focusStateKey, "")
+	}
+	st.UpdatedAt = time.Now().UnixMilli()
+	data, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	return a.DB.SetSetting(focusStateKey, string(data))
+}
+
+// remainingSec 按当前时刻算剩余秒数（向上取整：剩 0.4 秒仍显示 1 秒，
+// 归零瞬间不会出现「显示 0 但还没到点」的错觉）。
+func (st *focusState) remainingSec(nowMs int64) int {
+	if !st.Running || st.EndAt <= 0 {
+		return st.Remaining
+	}
+	left := st.EndAt - nowMs
+	if left <= 0 {
+		return 0
+	}
+	return int((left + 999) / 1000)
+}
+
+// focusPayload 返回给前端的状态（含实时剩余量）。
+func (st *focusState) payload() map[string]any {
+	now := time.Now().UnixMilli()
+	remaining := st.remainingSec(now)
+	return map[string]any{
+		"active":    true,
+		"todoId":    st.TodoID,
+		"title":     st.Title,
+		"minutes":   st.Minutes,
+		"totalSec":  st.TotalSec,
+		"startedAt": st.StartedAt,
+		"endAt":     st.EndAt,
+		"running":   st.Running,
+		"remaining": remaining,
+		"done":      st.Running && remaining == 0,
+	}
+}
+
+// FocusStart 开始一轮专注计时（分钟）。已有进行中的会话时直接覆盖——
+// 用户点了「开始」就是想开始新的一轮，拦一道「要不要先结束上一轮」只会多一次点击。
+func (a *AppService) FocusStart(minutes int, todoID, title string) *ApiResult {
+	if r := a.dbOK(); r != nil {
+		return r
+	}
+	if minutes < 1 || minutes > 1440 {
+		return FailMsg("专注时长非法")
+	}
+	title = trimTitle(title)
+	if title == "" {
+		title = "专注计时"
+	}
+	now := time.Now()
+	st := &focusState{
+		TodoID:    todoID,
+		Title:     title,
+		Minutes:   minutes,
+		TotalSec:  minutes * 60,
+		StartedAt: now.UnixMilli(),
+		EndAt:     now.Add(time.Duration(minutes) * time.Minute).UnixMilli(),
+		Running:   true,
+		Remaining: minutes * 60,
+	}
+	if err := a.writeFocusState(st); err != nil {
+		return Fail(err)
+	}
+	return Ok(st.payload())
+}
+
+// FocusStatus 查询当前计时状态；没有进行中的会话时回 {active:false}。
+// done=true 表示「到点了但还没结算」——前端据此落 focus_sessions 并调 FocusStop。
+func (a *AppService) FocusStatus() *ApiResult {
+	if r := a.dbOK(); r != nil {
+		return r
+	}
+	st := a.readFocusState()
+	if st == nil {
+		return Ok(map[string]any{"active": false})
+	}
+	return Ok(st.payload())
+}
+
+// FocusPause 暂停：把剩余秒数固化下来，清掉截止时间。
+func (a *AppService) FocusPause() *ApiResult {
+	if r := a.dbOK(); r != nil {
+		return r
+	}
+	st := a.readFocusState()
+	if st == nil {
+		return Ok(map[string]any{"active": false})
+	}
+	st.Remaining = st.remainingSec(time.Now().UnixMilli())
+	st.Running = false
+	st.EndAt = 0
+	if err := a.writeFocusState(st); err != nil {
+		return Fail(err)
+	}
+	return Ok(st.payload())
+}
+
+// FocusResume 继续：按剩余秒数重新起算截止时间，startedAt 保持首次开始时刻
+// （会话的 startedAt 应是「这一轮真正开始的时间」，暂停不重置）。
+func (a *AppService) FocusResume() *ApiResult {
+	if r := a.dbOK(); r != nil {
+		return r
+	}
+	st := a.readFocusState()
+	if st == nil {
+		return Ok(map[string]any{"active": false})
+	}
+	if st.Remaining < 0 {
+		st.Remaining = 0
+	}
+	if st.StartedAt == 0 {
+		st.StartedAt = time.Now().UnixMilli()
+	}
+	st.EndAt = time.Now().Add(time.Duration(st.Remaining) * time.Second).UnixMilli()
+	st.Running = true
+	if err := a.writeFocusState(st); err != nil {
+		return Fail(err)
+	}
+	return Ok(st.payload())
+}
+
+// FocusStop 结束（完成/放弃都走这里）：清除后端状态。
+// 会话本身仍由前端调 SaveFocusSession 落库——那里已经有「只有完成才落库」的口径，
+// 在这里再写一次会出现两条记录。
+func (a *AppService) FocusStop() *ApiResult {
+	if r := a.dbOK(); r != nil {
+		return r
+	}
+	if err := a.writeFocusState(nil); err != nil {
+		return Fail(err)
+	}
+	return Ok(map[string]any{"active": false})
 }
 
 // ---- 专注会话落库 / 统计 ----

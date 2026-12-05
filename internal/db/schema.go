@@ -970,6 +970,9 @@ var ftsTables = []string{
 		-- 走 5 秒轮询 mtime，不引 fsnotify：脚本目录本来就在本机磁盘上，
 		-- 一个 ticker 扫全部启用项的成本远小于多一个原生依赖的维护成本。
 		watch_path TEXT NOT NULL DEFAULT '',
+		-- watch_enabled：这条脚本是否参与监听（全局总闸之外的逐条开关）。
+		-- 默认 1：升级前「有路径就监听」，补列后行为不变。
+		watch_enabled INTEGER NOT NULL DEFAULT 1,
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL DEFAULT ''
 	)`,
@@ -1386,12 +1389,18 @@ func (d *Database) migrate() error {
 		// scripts.watch_path：事件触发监听的路径（空 = 不监听）。
 		// 老库补空串 = 关闭，升级后行为与之前一致。
 		{"scripts", "watch_path", "TEXT NOT NULL DEFAULT ''"},
+		// 单脚本监听开关：全局总闸（trigger.json 的 WatchEnabled）管「监听循环开不开」，
+		// 这一列管「这条脚本参不参与」。默认 1 = 升级后行为不变（有路径就监听）。
+		{"scripts", "watch_enabled", "INTEGER NOT NULL DEFAULT 1"},
 		// Ctrl+K 搜索排除标记（1 = 不出现在命令面板结果里）。四张表同一个语义：
 		// 老库补 0 表示照旧参与搜索，升级后搜索结果不会突然变少。
 		{"workspaces", "no_search", "INTEGER NOT NULL DEFAULT 0"},
 		{"scenes", "no_search", "INTEGER NOT NULL DEFAULT 0"},
 		{"collections", "no_search", "INTEGER NOT NULL DEFAULT 0"},
 		{"items", "no_search", "INTEGER NOT NULL DEFAULT 0"},
+		// file_shelf.group_name：置物架分组。老库补空串 = 全部落在「未分组」，
+		// 与升级前的单层清单完全一致（列表按 group_name 优先排序，空串排最前）。
+		{"file_shelf", "group_name", "TEXT NOT NULL DEFAULT ''"},
 	}
 	var addedCols []string
 	for _, m := range columnMigrations {

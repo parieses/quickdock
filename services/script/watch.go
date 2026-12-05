@@ -98,7 +98,9 @@ func (s *ScriptService) tickWatchers() {
 
 	for i := range list {
 		sc := &list[i]
-		if sc.WatchPath == "" {
+		// 两层开关：全局总闸在 watchOn（StartWatcher/StopWatcher 控制），
+		// 逐条开关在这里。关掉某条脚本不该影响别的脚本，也不该退出整个循环。
+		if sc.WatchPath == "" || !sc.WatchEnabled {
 			continue
 		}
 		seen[sc.ID] = true
@@ -199,13 +201,38 @@ func (s *ScriptService) GetWatchStatus() *services.ApiResult {
 	if s.App.DB != nil {
 		if list, err := s.App.DB.ListScripts(); err == nil {
 			for i := range list {
-				if list[i].WatchPath != "" {
+				// 只数「真的会触发」的：有路径且逐条开关是开的。
+				// 把已关掉的也算进来，页面上的数字就再也对不上实际行为。
+				if list[i].WatchPath != "" && list[i].WatchEnabled {
 					watchers++
 				}
 			}
 		}
 	}
 	return services.Ok(map[string]any{"enabled": on, "watchers": watchers})
+}
+
+// SetScriptWatchEnabled 逐条开关某脚本的监听（全局总闸仍要开着才生效）。
+//
+// 与 SetWatchEnabled 的关系：那个是「整个监听循环开不开」（跨重启持久化在
+// trigger.json），这个是「这条脚本参不参与」（存在 scripts.watch_enabled）。
+// 用户想临时停掉某条吵闹的脚本时不该被迫关掉全部监听。
+func (s *ScriptService) SetScriptWatchEnabled(scriptID string, enabled bool) *services.ApiResult {
+	if s.App.DB == nil {
+		return services.FailMsg("数据库未就绪")
+	}
+	if err := s.App.DB.SetScriptWatchEnabled(scriptID, enabled); err != nil {
+		return services.Fail(err)
+	}
+	// 关掉的那条从状态表里摘掉，重新打开时会当第一次见到——只记基线、不立刻触发。
+	// 不摘的话，重新打开时旧指纹与当前指纹的差异会被算成「刚发生变化」，凭空跑一次。
+	if !enabled {
+		s.watchMu.Lock()
+		delete(s.watchStates, scriptID)
+		s.watchMu.Unlock()
+	}
+	logger.I("[script] 脚本 %s 的监听已%s", scriptID, map[bool]string{true: "开启", false: "关闭"}[enabled])
+	return services.Ok(map[string]any{"enabled": enabled})
 }
 
 // SetWatchEnabled 开/关文件变化监听并持久化到 trigger.json（跨重启有效）。

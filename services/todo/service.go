@@ -3,6 +3,10 @@
 package todo
 
 import (
+	"encoding/json"
+	"strings"
+
+	"quickdock/internal/db"
 	"quickdock/services"
 )
 
@@ -130,6 +134,81 @@ func (s *TodoService) DeleteTodo(id string) *services.ApiResult {
 	// 派生的重复调度记录走硬删除：它不是用户建的，不该出现在回收站里
 	_ = s.App.DB.DeleteScheduledTask("recur-" + id)
 	return services.Ok(nil)
+}
+
+// TodosBatchPatch 批量修改待办的状态 / 截止日 / 优先级。
+//
+// ids 与 patchJSON 都从绑定层来：patch 用 JSON 而不是三个并列参数，是为了区分
+// 「传了空串」和「没传这个字段」——批量清空日期（传 dueDate:""）与批量不改日期
+// 是两件事，三个 string 参数无法表达。只认识的键参与更新，其余一律忽略。
+func (s *TodoService) TodosBatchPatch(ids []string, patchJSON string) *services.ApiResult {
+	if r := s.dbOK(); r != nil {
+		return r
+	}
+	if len(ids) == 0 {
+		return services.FailMsg("没有选中任何待办")
+	}
+	// 上限挡一下手改库/异常调用：一条 SQL 的参数个数有限，且批量改几千条本身
+	// 也不是界面上做得出来的操作。
+	if len(ids) > 500 {
+		return services.FailMsg("一次最多批量修改 500 条")
+	}
+	var raw map[string]string
+	if err := json.Unmarshal([]byte(patchJSON), &raw); err != nil {
+		return services.FailMsg("批量修改参数格式错误")
+	}
+	var patch db.TodoPatch
+	if v, ok := raw["status"]; ok {
+		switch v {
+		case "todo", "doing", "done":
+		default:
+			return services.FailMsg("非法状态: " + v)
+		}
+		st := v
+		patch.Status = &st
+	}
+	if v, ok := raw["priority"]; ok {
+		switch v {
+		case "none", "low", "medium", "high":
+		default:
+			return services.FailMsg("非法优先级: " + v)
+		}
+		pr := v
+		patch.Priority = &pr
+	}
+	if v, ok := raw["dueDate"]; ok {
+		v = strings.TrimSpace(v)
+		if v != "" && !looksLikeDate(v) {
+			return services.FailMsg("截止日格式应为 YYYY-MM-DD")
+		}
+		dd := v
+		patch.DueDate = &dd
+	}
+	if patch.Status == nil && patch.DueDate == nil && patch.Priority == nil {
+		return services.FailMsg("没有任何要修改的字段")
+	}
+	n, err := s.App.DB.BatchPatchTodos(ids, patch)
+	if err != nil {
+		return services.Fail(err)
+	}
+	return services.Ok(map[string]int{"updated": n})
+}
+
+// looksLikeDate 粗校验 YYYY-MM-DD：只挡住明显的手误（如 2026/1/1、空串以外的乱码）。
+// 严格日历校验在这里没有价值——真正写错的日期在界面日历上也点不出来。
+func looksLikeDate(s string) bool {
+	if len(s) != 10 || s[4] != '-' || s[7] != '-' {
+		return false
+	}
+	for i, c := range s {
+		if i == 4 || i == 7 {
+			continue
+		}
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // ClearCompletedTodos 清除已完成项

@@ -24,7 +24,7 @@ import {
   SoftDeleteMonitor, ListDeletedMonitors, RestoreMonitor,
   SetMonitorEnabled, SetMonitorSort, SetMonitorMaintenance, CheckMonitorNow,
   GetMonitorLogs, GetMonitorLogsSince, ClearMonitorLogs, ListMonitorStats,
-  SetMonitorMute,
+  SetMonitorMute, MonitorsExport, MonitorsImport,
 } from '../../bindings/quickdock/services/monitor/monitorservice'
 import type { Monitor } from '../../bindings/quickdock/internal/db/models'
 import { Events } from '@wailsio/runtime'
@@ -62,7 +62,7 @@ import {
   ChevronDown, ChevronUp, CheckCircle2, XCircle, Radio, Download, Power, Wrench,
   Bell as BellIcon, BellOff, Network, Cpu, TerminalSquare, Save,
   // 汇总卡的延迟趋势箭头：向上=变慢（告警色）、向下=变快、持平用一条短横线
-  TrendingUp, TrendingDown, Minus, Ellipsis, AlertTriangle, History, Loader2, RotateCcw,
+  TrendingUp, TrendingDown, Minus, Ellipsis, AlertTriangle, History, Loader2, RotateCcw, Upload,
 } from '@lucide/vue'
 import EmptyState from './EmptyState.vue'
 
@@ -957,6 +957,51 @@ function saveLogsAs(e: MouseEvent, m: Monitor) {
   )
 }
 
+// ---- 监控清单导入 / 导出 ----
+// 导出的只有配置（后端 stripMonitorRuntime 抹掉了运行态），所以同一份文件可以在
+// 另一台机器上直接导入。重复项由后端按 name+kind+目标 判重跳过，不会导入两份。
+const importInput = ref<HTMLInputElement | null>(null)
+const importing = ref(false)
+
+async function exportMonitors() {
+  try {
+    const data = unwrap<unknown>(await MonitorsExport())
+    if (!data) return
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' })
+    downloadBlob('monitors-' + new Date().toISOString().slice(0, 10) + '.json', blob)
+    toast.success(t('monExportOk'))
+  } catch (e) {
+    reportError(e, 'MonitorPage.exportMonitors', { fallback: t('monExportFailed') })
+  }
+}
+
+function pickMonitorsFile() {
+  importInput.value?.click()
+}
+
+async function onMonitorsFile(e: Event) {
+  const el = e.target as HTMLInputElement
+  const file = el.files?.[0]
+  el.value = '' // 允许连续选同一个文件（否则 change 不会再触发）
+  if (!file || importing.value) return
+  importing.value = true
+  try {
+    const text = await file.text()
+    const r = unwrap<{ created: number; skipped: number; failed: string[] }>(await MonitorsImport(text))
+    await refresh()
+    if (r && r.failed?.length) {
+      // 有失败项时不吞掉原因：弹一条带明细的提示，否则用户只知道「导入没成功」
+      toast.error(t('monImportPartial', { created: r.created, failed: r.failed.length }) + '：' + r.failed.slice(0, 3).join('；'))
+    } else {
+      toast.success(t('monImportOk', { created: r?.created ?? 0, skipped: r?.skipped ?? 0 }))
+    }
+  } catch (e) {
+    reportError(e, 'MonitorPage.onMonitorsFile', { fallback: t('monImportFailed') })
+  } finally {
+    importing.value = false
+  }
+}
+
 // ---- 停机日历 ----
 // 按日聚合当前范围日志的失败次数，格子色深表示当日失败强度。
 // 数据源就是已加载的 logsMap：切换时间范围日历跟着变，不额外请求。
@@ -1183,6 +1228,9 @@ onUnmounted(() => {
 
 <template>
   <div class="mon-page">
+    <!-- 导入用的隐藏文件选择器：WebView 里 file input 只给伪造路径，所以读完文本
+         交给后端解析，而不是把路径传过去。 -->
+    <input ref="importInput" type="file" accept=".json,application/json" class="mon-file-input" @change="onMonitorsFile" />
     <!-- 顶部栏 -->
     <PageHeader>
       <template #titles>
@@ -1204,6 +1252,12 @@ onUnmounted(() => {
                放在页头平铺时，一个危险操作和一个设置项挨着、权重还一样重，
                现在统一收进 ⋯，页头只留真正的动作（新建监控）。 -->
           <QdMoreMenu :title="t('moreActions')">
+            <button class="qd-more-item" @click="pickMonitorsFile" :disabled="importing">
+              <Upload :size="13" />{{ t('monImport') }}
+            </button>
+            <button class="qd-more-item" @click="exportMonitors">
+              <Download :size="13" />{{ t('monExport') }}
+            </button>
             <button class="qd-more-item" @click="openDeleted">
               <RotateCcw :size="13" />{{ t('mon_restoreDeleted') }}
             </button>
@@ -1785,6 +1839,7 @@ onUnmounted(() => {
 }
 /* 页头已统一为 .qd-page-header（通栏），页容器不再留 padding，
    内边距下放给各内容块 —— 否则页头会缩在 padding 里，与其它页错位。 */
+.mon-file-input { display: none; }
 .mon-page {
   display: flex; flex-direction: column; height: 100%;
   overflow: hidden; background: var(--color-bg-primary);

@@ -38,7 +38,7 @@ import {
   InstallDeps, ListScriptEnvs, SaveScriptEnv, RevealScriptEnv, DeleteScriptEnv,
   ExportScript, ImportScript, DeleteScriptRuns, HealScriptRun, ApplyScriptPatch,
   StartTrigger, StopTrigger, TriggerStatus, RotateTriggerToken, TestWatchPath,
-  GetWatchStatus, SetWatchEnabled,
+  GetWatchStatus, SetWatchEnabled, SetScriptWatchEnabled,
   CopyScript, TrustScript, GetScriptBindings, SearchScriptLogs,
 } from '../../bindings/quickdock/services/script/scriptservice'
 import { SelectLocalFile, SelectSavePath } from '../../bindings/quickdock/services/appservice'
@@ -60,7 +60,7 @@ interface ScriptRec {
   interpreter: string; defaultArgs: string; timeoutSec: number; concurrency: number
   autoInstall: boolean; pinned: boolean; mcpAllowed: boolean; tags: string
   runCount: number; failCount: number; lastRun: string; lastStatus: string
-  lastDurationMs: number; sort: number; watchPath: string
+  lastDurationMs: number; sort: number; watchPath: string; watchEnabled?: boolean
   createdAt: string; updatedAt: string
   // 列表接口附加：定时绑定与信任状态（见 Go 侧 ScriptListItem）
   trusted?: boolean; scheduleCount?: number; nextRun?: string
@@ -91,7 +91,7 @@ interface ScriptForm {
   id: string; name: string; description: string; lang: string; entry: string
   interpreter: string; defaultArgs: string; timeoutSec: number; concurrency: number
   autoInstall: boolean; pinned: boolean; mcpAllowed: boolean; tags: string
-  sort: number; watchPath: string
+  sort: number; watchPath: string; watchEnabled: boolean
 }
 interface PatchInfo { diagnosis: string; fix: string; path: string; content: string; model: string }
 
@@ -720,7 +720,7 @@ function syncForm() {
     interpreter: s.interpreter, defaultArgs: s.defaultArgs, timeoutSec: s.timeoutSec,
     concurrency: s.concurrency || 1,
     autoInstall: s.autoInstall, pinned: s.pinned, mcpAllowed: s.mcpAllowed,
-    tags: s.tags, sort: s.sort, watchPath: s.watchPath,
+    tags: s.tags, sort: s.sort, watchPath: s.watchPath, watchEnabled: s.watchEnabled !== false,
   }
 }
 watch(current, syncForm, { immediate: true })
@@ -1125,6 +1125,25 @@ async function toggleWatch() {
     toastOK(watchStatus.value.enabled ? t('scr_watchOn') : t('scr_watchOff'))
   } catch (e) {
     toastErr(getErrorMessage(e))
+  }
+}
+
+/** 单条脚本的监听开关：全局总闸开着时，这一条参不参与。
+ *  立刻落库（不走设置表单的「保存」）：关掉一条吵闹的脚本是个即时决定，
+ *  要求先点保存再返回列表，中间忘了保存就白关了。 */
+async function toggleScriptWatch(v: boolean) {
+  const id = form.value?.id
+  if (!id) return
+  try {
+    unwrap(await SetScriptWatchEnabled(id, v))
+    form.value!.watchEnabled = v
+    const row = scripts.value.find(x => x.id === id)
+    if (row) row.watchEnabled = v
+    await refreshWatchStatus()
+    toastOK(v ? t('scr_watchOn') : t('scr_watchOff'))
+  } catch (e) {
+    toastErr(getErrorMessage(e))
+    form.value!.watchEnabled = !v // 落库失败就把开关拨回去，别让界面显示成已生效
   }
 }
 
@@ -1800,6 +1819,12 @@ onBeforeUnmount(() => {
                 <input v-model="form.watchPath" class="mono" :placeholder="t('scr_watchPathPh')" />
                 <button class="scr-btn sm" @click="testWatchPath">{{ t('scr_test') }}</button>
               </div>
+              <!-- 单条开关：全局总闸在页头，这里决定「这条脚本参不参与」。
+                   没有路径时开关无意义，所以只在填了路径后出现。 -->
+              <label v-if="form.watchPath" class="scr-watch-row">
+                <QdSwitch :model-value="form.watchEnabled" @update:model-value="toggleScriptWatch" />
+                <span>{{ form.watchEnabled ? t('scr_watchItemOn') : t('scr_watchItemOff') }}</span>
+              </label>
               <span class="scr-field-hint">{{ t('scr_watchPathHint') }}</span></div>
             <div class="scr-switches">
               <label><QdSwitch v-model="form.autoInstall" /> {{ t('scr_autoInstall') }}</label>
@@ -2234,4 +2259,6 @@ onBeforeUnmount(() => {
   .scr-files { width: 132px; }
   .scr-log-head { flex-wrap: wrap; row-gap: var(--space-2); }
 }
+/* 单条监听开关：跟字段标签同一行排布，比一个大开关占半行更省地方 */
+.scr-watch-row { display: inline-flex; align-items: center; gap: var(--space-2); margin-top: 4px; font-size: var(--text-xs); color: var(--color-text-secondary); }
 </style>

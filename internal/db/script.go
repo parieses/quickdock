@@ -53,25 +53,31 @@ type Script struct {
 	// WatchPath 事件触发监听的路径（文件或目录，空 = 不监听）。
 	// 与本机自动化中枢的定位配套：外部程序往某个目录丢文件，脚本自动处理。
 	WatchPath string `json:"watchPath"`
-	CreatedAt string `json:"createdAt"`
-	UpdatedAt string `json:"updatedAt"`
+	// WatchEnabled 这条脚本是否参与监听。全局总闸（trigger.json 的 WatchEnabled）
+	// 关掉时所有脚本都不监听；总闸开着时再按这里逐条决定。
+	// 默认 true：升级前「填了路径就监听」，补列后行为不变。
+	WatchEnabled bool   `json:"watchEnabled"`
+	CreatedAt    string `json:"createdAt"`
+	UpdatedAt    string `json:"updatedAt"`
 }
 
 const scriptCols = `id, name, description, lang, entry, interpreter, default_args,
 	timeout_sec, concurrency, auto_install, pinned, mcp_allowed, tags,
 	run_count, fail_count, last_run, last_status, last_duration_ms,
-	sort, watch_path, created_at, updated_at`
+	sort, watch_path, watch_enabled, created_at, updated_at`
 
 func scanScript(row interface{ Scan(...interface{}) error }) (Script, error) {
 	var s Script
-	var autoInstall, pinned, mcpAllowed int
+	var autoInstall, pinned, mcpAllowed, watchEnabled int
 	err := row.Scan(&s.ID, &s.Name, &s.Description, &s.Lang, &s.Entry, &s.Interpreter,
 		&s.DefaultArgs, &s.TimeoutSec, &s.Concurrency, &autoInstall, &pinned, &mcpAllowed,
 		&s.Tags, &s.RunCount, &s.FailCount, &s.LastRun, &s.LastStatus, &s.LastDurationMs,
-		&s.Sort, &s.WatchPath, &s.CreatedAt, &s.UpdatedAt)
+		&s.Sort, &s.WatchPath, &watchEnabled, &s.CreatedAt, &s.UpdatedAt)
 	s.AutoInstall = autoInstall != 0
 	s.Pinned = pinned != 0
 	s.MCPAllowed = mcpAllowed != 0
+	// 列默认是 1：只在显式 0 时才是关。写成 != 0 就够，不需要额外归一。
+	s.WatchEnabled = watchEnabled != 0
 	return s, err
 }
 
@@ -139,7 +145,11 @@ func (d *Database) CreateScript(s *Script) (*Script, error) {
 	}
 	s.CreatedAt = now()
 	s.UpdatedAt = s.CreatedAt
-	_, err := d.conn.Exec(`INSERT INTO scripts (`+scriptCols+`)
+	_, err := d.conn.Exec(`INSERT INTO scripts
+		(id, name, description, lang, entry, interpreter, default_args,
+		 timeout_sec, concurrency, auto_install, pinned, mcp_allowed, tags,
+		 run_count, fail_count, last_run, last_status, last_duration_ms,
+		 sort, watch_path, created_at, updated_at)
 		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		s.ID, s.Name, s.Description, s.Lang, s.Entry, s.Interpreter, s.DefaultArgs,
 		s.TimeoutSec, s.Concurrency, b2i(s.AutoInstall), b2i(s.Pinned), b2i(s.MCPAllowed),
@@ -148,7 +158,26 @@ func (d *Database) CreateScript(s *Script) (*Script, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 新建脚本一律带监听开关（列默认 1），回填一下让调用方拿到的对象与库里一致。
+	s.WatchEnabled = true
 	return s, nil
+}
+
+// SetScriptWatchEnabled 单独开关某条脚本的监听（不动其它元数据）。
+//
+// 为什么不走 UpdateScript：那条语句要求前端回传整份配置，而「关掉监听」只需要
+// 一个布尔值。走整份回写等于把一次单击变成一次全字段覆盖，前端漏认一个字段就
+// 静默把别的设置改回去了。
+func (d *Database) SetScriptWatchEnabled(id string, enabled bool) error {
+	res, err := d.conn.Exec(`UPDATE scripts SET watch_enabled = ?, updated_at = ? WHERE id = ?`,
+		b2i(enabled), now(), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("脚本不存在")
+	}
+	return nil
 }
 
 // ListScripts 列出全部脚本：置顶优先、其次手动排序、最后按创建时间。

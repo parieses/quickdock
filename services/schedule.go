@@ -320,6 +320,61 @@ func (a *AppService) CancelScheduledRun(id string) *ApiResult {
 	return OkMsg("已发送取消信号", "已发送取消信号")
 }
 
+// DuplicateScheduledTask 复制一个定时任务（配置照搬，运行状态清零）。
+//
+// 为什么不复用 UpdateScheduledTask 建副本：那条路径要求前端把几十个字段原样回传，
+// 「复制」这个动作在界面上只有一个按钮，却要前端先读全量再回写——中间任何一次
+// 版本漂移（前端少认一个字段）都会让副本静默丢配置。这里直接读库再复制，字段永远同步。
+//
+// 清空 id / lastRun / lastStatus / lastResult，next_run 由 CreateScheduledTask 重算：
+// 副本的下一次执行应该从「现在」起算，而不是继承原任务的时间点。
+func (a *AppService) DuplicateScheduledTask(id string) *ApiResult {
+	if r := a.dbOK(); r != nil {
+		return r
+	}
+	if strings.TrimSpace(id) == "" {
+		return FailMsg("任务 ID 不能为空")
+	}
+	prev, err := a.DB.GetScheduledTask(id)
+	if err != nil {
+		return Fail(err)
+	}
+	cp := *prev
+	cp.ID = ""
+	cp.Name = prev.Name + " (副本)"
+	cp.LastRun, cp.LastStatus, cp.LastResult = "", "", ""
+	cp.NextRun = ""
+	created, err := a.DB.CreateScheduledTask(&cp)
+	if err != nil {
+		return Fail(err)
+	}
+	// 一次性任务的 run_at 大概率已经过去：CreateScheduledTask 不校验这一点（那是
+	// service 层的事），复制出来会是一条「永远算不出 next_run」的死任务。这里补一次，
+	// 算不出就保存但停用，并在文案里说明——比直接失败更好，用户改个时间就能用。
+	if created.NextRun == "" && created.ScheduleKind == "once" {
+		if err := a.DB.SetTaskEnabled(created.ID, false, ""); err == nil {
+			created.Enabled = false
+		}
+	}
+	a.wakeScheduler()
+	return Ok(created)
+}
+
+// GetScheduleStats 返回最近 days 天内每个定时任务的执行次数 / 成功率 / 耗时分布。
+func (a *AppService) GetScheduleStats(days int) *ApiResult {
+	if r := a.dbOK(); r != nil {
+		return r
+	}
+	if days < 1 || days > 365 {
+		days = 30
+	}
+	stats, err := a.DB.ScheduleTaskStats(days)
+	if err != nil {
+		return Fail(err)
+	}
+	return Ok(map[string]any{"days": days, "tasks": stats})
+}
+
 // sameSchedule 判断两次保存的调度规则是否等价（忽略名称/动作/通知等业务字段）。
 //
 // 只比规则本身，是为了让"改个名字"不重置节拍；只要规则没变，上次算好的 next_run

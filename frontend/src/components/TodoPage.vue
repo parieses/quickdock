@@ -16,10 +16,11 @@ import QdSearchBox from './QdSearchBox.vue'
 import FocusStatsPanel from './FocusStatsPanel.vue'
 import {
   CreateTodo, ListTodos, UpdateTodo, ToggleTodo, DeleteTodo, ClearCompletedTodos,
-  CreateSubtask, SetTodoStatus, SetTodoSort,
+  CreateSubtask, SetTodoStatus, SetTodoSort, TodosBatchPatch,
 } from '../../bindings/quickdock/services/todo/todoservice'
 import {
   SendTestNotification, NotifyFocusComplete, NotifyFocusStart, SaveFocusSession,
+  FocusStart, FocusStatus, FocusPause, FocusResume, FocusStop,
 } from '../../bindings/quickdock/services/appservice'
 import { pendingOpenTodoId, pendingCreateTodo, pendingTarget } from '../composables/bridge'
 // 待办的增删改都会汇流到 refresh()，在那里顺手把侧边栏角标拉齐（不用等 60s 轮询）
@@ -214,6 +215,12 @@ function saveFocus() {
   }))
 }
 
+/** 把本轮状态推给后端。失败只记日志：localStorage 仍是可用路径，
+ * 后端状态是「跨窗口 / 重启能接上」的增强，不该让一次写库失败把计时打断。 */
+function syncFocus(p: Promise<unknown>) {
+  void p.catch(e => logErr('TodoPage.focus', e))
+}
+
 function tickFocus() {
   if (!focusRunning.value || !focusEndAt) return
   const left = Math.ceil((focusEndAt - Date.now()) / 1000)
@@ -234,6 +241,8 @@ function completeFocus() {
   const startedAt = focusStartedAt || endedAt
   try { NotifyFocusComplete(title, mins) } catch (e) { logErr('TodoPage', e) }
   void recordFocus(mins, true, title, todoId, startedAt, endedAt)
+  // 后端状态同步清掉：不清的话下次进页面 FocusStatus 会把它当「还在跑」复活一轮
+  syncFocus(FocusStop())
   stopFocusTimer()
   focusEndAt = 0
   focusStartedAt = 0
@@ -252,6 +261,7 @@ function resumeFocus() {
   focusRunning.value = true
   startTicker()
   saveFocus()
+  syncFocus(FocusResume())
 }
 
 function startFocus(todo: Todo) {
@@ -262,6 +272,9 @@ function startFocus(todo: Todo) {
   focusTotalSec.value = Math.max(1, Math.floor(focusMinutes.value)) * 60
   focusRemaining.value = focusTotalSec.value
   focusStartedAt = Date.now()   // 本轮开始时刻（落库 startedAt）
+  // 后端先记下这一轮，再走本地倒计时：切窗口 / 重启后靠它接回来
+  // （localStorage 只在同一窗口有效）。
+  syncFocus(FocusStart(Math.max(1, Math.floor(focusMinutes.value)), todo.id, focusTitle(todo.id)))
   resumeFocus()
   try { NotifyFocusStart(focusTitle(todo.id), focusMinutes.value) } catch (e) { logErr('TodoPage', e) }
 }
@@ -292,6 +305,7 @@ function endFocus() {
   focusRemaining.value = 0
   focusTotalSec.value = 0
   saveFocus()
+  syncFocus(FocusStop())
 }
 function pauseFocus() {
   if (focusRunning.value) {
@@ -302,14 +316,51 @@ function pauseFocus() {
     focusEndAt = 0
     stopFocusTimer()
     saveFocus()
+    syncFocus(FocusPause())
     return true
   }
   resumeFocus()
   return false
 }
 
-/** 回到本页时接上未结束的专注（含"离开期间已到点"的补结算）。 */
-function restoreFocus() {
+/** 回到本页时接上未结束的专注（含"离开期间已到点"的补结算）。
+ *
+ * 两层来源，顺序不能反：
+ *  1) 后端 app_state（FocusStatus）——跨窗口 / 重启都还在的真相；
+ *  2) localStorage——后端不可用（DB 未就绪、旧版本）时的兜底，也保着历史浮层的即时读数。
+ * 后端有状态就以它为准并顺手刷新一次 localStorage，避免下次兜底路径拿到过期数字。
+ */
+interface FocusState {
+  active?: boolean; todoId?: string; title?: string; minutes?: number
+  totalSec?: number; startedAt?: number; endAt?: number
+  running?: boolean; remaining?: number; done?: boolean
+}
+async function restoreFocus() {
+  try {
+    const st = unwrap<FocusState>(await FocusStatus()) as FocusState | null
+    if (st && st.active) {
+      focusTodoId.value = st.todoId || ''
+      if (st.minutes) focusMinutes.value = st.minutes
+      focusTotalSec.value = st.totalSec || 0
+      focusRemaining.value = st.remaining || 0
+      focusStartedAt = st.startedAt || 0
+      if (st.done) {
+        // 离开期间到点：补发通知 + 落库 + 清状态（completeFocus 内部会 FocusStop）
+        focusRemaining.value = 0
+        completeFocus()
+        return
+      }
+      if (st.running && st.endAt) {
+        focusEndAt = st.endAt
+        focusRunning.value = true
+        startTicker()
+      }
+      saveFocus() // 把后端状态回填到 localStorage
+      return
+    }
+  } catch (e) {
+    logErr('TodoPage.restoreFocus', e)
+  }
   let raw = ''
   try { raw = localStorage.getItem(FOCUS_KEY) || '' } catch { return }
   if (!raw) return
@@ -1457,23 +1508,47 @@ async function batchDelete() {
   if (!failed.length) toast.success(t('todoBatchDeleted', { n: ids.length }))
   else toast.error(t('todoBatchPartial', { n: failed.length }))
 }
-async function batchSetStatus(status: string) {
+/** 批量改字段：走后端单条 UPDATE（TodosBatchPatch），不再逐条循环。
+ *
+ * 逐条循环一次改二十条要发二十个 RPC，中途失败会留下「一半改了、一半没改」而
+ * 用户只看到一条错误；批量接口是原子的，成功/失败都是整体口径。
+ * patch 里只放要改的键——空串是合法值（清空截止日），所以不能靠「值是否为空」判断。
+ */
+async function batchPatch(patch: Record<string, string>, msgKey: string, params: Record<string, unknown>) {
   const ids = [...selectedIds.value]
   if (!ids.length || batchBusy.value) return
   batchBusy.value = true
-  const failed: string[] = []
-  for (const id of ids) {
-    try { unwrap(await SetTodoStatus(id, status)) } catch (e) {
-      failed.push(id)
-      reportError(e, 'TodoPage.batchStatus', { silent: true })
-    }
+  try {
+    unwrap(await TodosBatchPatch(ids, JSON.stringify(patch)))
+    toast.success(t(msgKey, params))
+    selectedIds.value = new Set()
+    await refresh()
+  } catch (e) {
+    reportError(e, 'TodoPage.batchPatch')
+  } finally {
+    batchBusy.value = false
   }
-  batchBusy.value = false
-  selectedIds.value = new Set()
-  selecting.value = false
-  await refresh()
-  if (!failed.length) toast.success(t('todoBatchStatusDone', { n: ids.length, status: statusLabel(status) }))
-  else toast.error(t('todoBatchPartial', { n: failed.length }))
+}
+async function batchSetStatus(status: string) {
+  await batchPatch({ status }, 'todoBatchStatusDone', { n: selectedIds.value.size, status: statusLabel(status) })
+}
+async function batchSetDue(e: Event) {
+  const el = e.target as HTMLInputElement
+  const v = el.value
+  // 原生 date 控件在 iOS/部分 webview 上会连发 change 但值为空，空值不当成「清空」
+  if (!v) return
+  await batchPatch({ dueDate: v }, 'todoBatchDueDone', { n: selectedIds.value.size, date: v })
+  el.value = ''
+}
+async function batchClearDue() {
+  await batchPatch({ dueDate: '' }, 'todoBatchDueCleared', { n: selectedIds.value.size })
+}
+async function batchSetPriority(e: Event) {
+  const el = e.target as HTMLSelectElement
+  const v = el.value
+  if (!v) return
+  await batchPatch({ priority: v }, 'todoBatchPriorityDone', { n: selectedIds.value.size })
+  el.value = ''
 }
 
 // ---- 命令面板深链定位 ----
@@ -1764,6 +1839,19 @@ onUnmounted(() => {
               <button class="qd-btn qd-btn-sm" :disabled="batchBusy" @click="batchSetStatus('todo')">{{ t('todoStatusTodo') }}</button>
               <button class="qd-btn qd-btn-sm" :disabled="batchBusy" @click="batchSetStatus('doing')">{{ t('todoStatusDoing') }}</button>
               <button class="qd-btn qd-btn-sm" :disabled="batchBusy" @click="batchSetStatus('done')">{{ t('todoStatusDone') }}</button>
+              <!-- 批量改期：原生日期控件，选完即生效（不额外弹窗，多一次点击换不到任何信息） -->
+              <label class="batch-field" :title="t('todoBatchDueTip')">
+                <CalendarDays :size="12" />
+                <input type="date" class="batch-date" :disabled="batchBusy" @change="batchSetDue" />
+              </label>
+              <button class="qd-btn qd-btn-sm" :disabled="batchBusy" @click="batchClearDue">{{ t('todoBatchClearDue') }}</button>
+              <select class="batch-prio" :disabled="batchBusy" :title="t('todoPriority')" @change="batchSetPriority">
+                <option value="">{{ t('todoBatchPriority') }}</option>
+                <option value="high">{{ t('todoPriorityHigh') }}</option>
+                <option value="medium">{{ t('todoPriorityMedium') }}</option>
+                <option value="low">{{ t('todoPriorityLow') }}</option>
+                <option value="none">{{ t('todoPriorityNone') }}</option>
+              </select>
               <button class="qd-btn qd-btn-sm qd-btn-danger" :disabled="batchBusy" @click="showBatchDel = true">
                 <Trash2 :size="12" />{{ t('delete') }}
               </button>
@@ -2602,6 +2690,10 @@ onUnmounted(() => {
 .todo-batch-all { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-xs); color: var(--color-text-secondary); cursor: pointer; }
 .todo-batch-count { font-size: var(--text-xs); color: var(--color-accent-ink); }
 .todo-batch-check { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; cursor: pointer; flex: none; }
+/* 批量条里的日期/优先级控件：跟 qd-btn-sm 同高同圆角，混在一排按钮里不显突兀 */
+.batch-field { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; height: 26px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-primary); color: var(--color-text-secondary); }
+.batch-date { border: none; background: transparent; color: var(--color-text-primary); font-size: var(--text-xs); font-family: inherit; outline: none; width: 108px; }
+.batch-prio { height: 26px; padding: 0 4px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-primary); color: var(--color-text-primary); font-size: var(--text-xs); font-family: inherit; }
 .todo-batch-check input { width: 15px; height: 15px; accent-color: var(--color-accent); cursor: pointer; }
 .todo-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); }
 /* 空态占满可用高度并居中：比顶部一小撮灰字更像"状态"，而不是加载残骸 */

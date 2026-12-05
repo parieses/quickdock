@@ -21,6 +21,7 @@ import {
   CreateScheduledTask, ListScheduledTasks, UpdateScheduledTask,
   DeleteScheduledTask, SetScheduledTaskEnabled, RunScheduledTaskNowAsync, CancelScheduledRun,
   SetScheduledTaskSort, GetAllScheduleRuns, SetAllScheduledTasksEnabled,
+  DuplicateScheduledTask, GetScheduleStats,
 } from '../../bindings/quickdock/services/appservice'
 import type { ScheduledTask } from '../../bindings/quickdock/internal/db/models'
 import type { CollectionItem } from '../types'
@@ -35,12 +36,13 @@ import ConfirmDialog from './ConfirmDialog.vue'
 import ScheduleRunHistoryDialog from './ScheduleRunHistoryDialog.vue'
 // 「打开软件」的目标输入复用应用选择器：支持手输自定义路径 / 浏览文件 / 系统扫描的已装应用
 import AppTargetPicker from './AppTargetPicker.vue'
+import PathTargetPicker from './PathTargetPicker.vue'
 import QdBarChart from './charts/QdBarChart.vue'
 import {
   Plus, Play, Pause, Pencil, Trash2, AlarmClock, AppWindow, FolderOpen,
   Globe, TerminalSquare, Zap, CheckCircle2, XCircle, History,
   Search, LoaderCircle, GripVertical, Bell, BarChart3, FolderSearch, Bot, MessagesSquare, CalendarDays,
-  FileCode2, ChevronDown,
+  FileCode2, ChevronDown, Copy,
 } from '@lucide/vue'
 
 const { t, locale } = useI18n()
@@ -49,16 +51,16 @@ const toast = useToast()
 // 视图 tab：列表 / 统一日历。日历作为本页的一个 tab，不占侧栏导航项（铁律 6）。
 // 偏好落 localStorage，与其他页的视图选择保持同一口径。
 const SCHED_VIEW_KEY = 'qd.schedule.viewMode'
-function readSchedView(): 'list' | 'calendar' {
+function readSchedView(): 'list' | 'calendar' | 'stats' {
   try {
     const v = localStorage.getItem(SCHED_VIEW_KEY)
-    if (v === 'list' || v === 'calendar') return v
+    if (v === 'list' || v === 'calendar' || v === 'stats') return v
   } catch {
     /* 存储被禁用时回落默认 */
   }
   return 'list'
 }
-const viewMode = ref<'list' | 'calendar'>(readSchedView())
+const viewMode = ref<'list' | 'calendar' | 'stats'>(readSchedView())
 watch(viewMode, (v) => writeStored(SCHED_VIEW_KEY, v))
 // 日历自带一份数据（它同时拉待办与定时任务），本页 refresh 触不到它：
 // 新建/保存后要显式让它重拉，否则日历上刚建的任务不出现。
@@ -854,6 +856,67 @@ function openHistory(t0: ScheduledTask) {
   showHistory.value = true
 }
 
+// ---- 复制任务 ----
+// 复制走后端一条只在库内复制的接口（不经过本页的表单状态）：配置字段永远与源任务
+// 一致，本地表单少认一个字段也不会让副本静默丢设置。
+const duplicatingId = ref('')
+async function duplicate(task: ScheduledTask) {
+  if (duplicatingId.value) return
+  duplicatingId.value = task.id
+  try {
+    const created = unwrap<ScheduledTask | null>(await DuplicateScheduledTask(task.id))
+    await refresh()
+    if (created && created.enabled === false) toast.success(t('schedDupOkDisabled'))
+    else toast.success(t('schedDupOk'))
+    if (created?.id) {
+      // 副本排在列表末尾，闪一下比「已复制」更能说明「复制出来的是哪一条」
+      flashTaskId.value = created.id
+      if (flashTimer) clearTimeout(flashTimer)
+      flashTimer = window.setTimeout(() => { flashTaskId.value = '' }, 1800)
+    }
+  } catch (e) {
+    reportError(e, 'SchedulePage.duplicate', { fallback: t('schedDupFailed') })
+  } finally {
+    duplicatingId.value = ''
+  }
+}
+
+// ---- 统计视图：按任务聚合执行次数 / 成功率 / p50 耗时 ----
+// 数据来自 schedule_runs 的聚合（后端一条查询算完分位），不是前端拿全部历史现算：
+// 历史有保留期，前端只拉最近 200 条的话，跑得少的任务会被算成「没数据」。
+interface ScheduleTaskStat {
+  taskId: string; taskName: string; runs: number; ok: number; fail: number
+  successRate: number; avgMs: number; p50Ms: number; p95Ms: number; maxMs: number; lastRunAt: string
+}
+const schedStats = ref<ScheduleTaskStat[]>([])
+const statsLoading = ref(false)
+const statsFailed = ref(false)
+const STATS_DAYS = 30
+async function loadStats() {
+  statsLoading.value = true
+  statsFailed.value = false
+  try {
+    const r = unwrap<{ days: number; tasks: ScheduleTaskStat[] }>(await GetScheduleStats(STATS_DAYS))
+    schedStats.value = r?.tasks ?? []
+  } catch (e) {
+    statsFailed.value = true
+    reportError(e, 'SchedulePage.loadStats', { silent: true })
+  } finally {
+    statsLoading.value = false
+  }
+}
+watch(viewMode, (v) => { if (v === 'stats') void loadStats() })
+// 耗时统一按毫秒展示（超过 1 分钟才换成秒），与运行历史里的口径一致
+function fmtMs(ms: number): string {
+  if (!ms) return '—'
+  if (ms < 1000) return `${ms}ms`
+  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`
+  return `${Math.round(ms / 60000)}min`
+}
+function statName(s: ScheduleTaskStat): string {
+  return tasks.value.find(x => x.id === s.taskId)?.name || s.taskName || s.taskId
+}
+
 async function confirmDel() {
   // 变量名不能用 t：会遮蔽 i18n 的 t()，下面 toast.success(t(...)) 就成了调用对象。
   const task = delTask.value
@@ -1000,6 +1063,7 @@ async function openTaskFromCalendar(id: string) {
     <div class="qd-viewtabs">
       <button class="qt-btn" :class="{ active: viewMode === 'list' }" @click="viewMode = 'list'">{{ t('schedViewList') }}</button>
       <button class="qt-btn" :class="{ active: viewMode === 'calendar' }" @click="viewMode = 'calendar'"><CalendarDays :size="13" />{{ t('schedViewCalendar') }}</button>
+      <button class="qt-btn" :class="{ active: viewMode === 'stats' }" @click="viewMode = 'stats'"><BarChart3 :size="13" />{{ t('schedViewStats') }}</button>
     </div>
 
     <div v-if="error" class="sched-error">
@@ -1153,6 +1217,10 @@ async function openTaskFromCalendar(id: string) {
             <MessagesSquare :size="14" />
           </button>
           <button class="act" @click="openEdit(task)" :title="t('sched_edit')"><Pencil :size="14" /></button>
+          <button class="act" :disabled="!!duplicatingId" @click="duplicate(task)" :title="t('sched_duplicate')">
+            <LoaderCircle v-if="duplicatingId === task.id" :size="14" class="spin" />
+            <Copy v-else :size="14" />
+          </button>
           <button class="act danger" @click="remove(task)" :title="t('sched_delete')"><Trash2 :size="14" /></button>
         </div>
       </div>
@@ -1185,6 +1253,43 @@ async function openTaskFromCalendar(id: string) {
         </div>
       </div>
     </section>
+
+    <!-- 统计视图：近 30 天按任务聚合。
+         放在「列表 / 日历」同一层 tab 里，是因为它回答的也是「这份数据怎么看」，
+         而不是一条任务的操作。 -->
+    <div v-if="viewMode === 'stats'" class="sched-statview">
+      <div class="sv-head">
+        <span class="sv-title">{{ t('schedStatsTitle', { days: STATS_DAYS }) }}</span>
+        <span class="sv-hint">{{ t('schedStatsHint') }}</span>
+        <button class="qd-btn qd-btn-sm" :disabled="statsLoading" @click="loadStats()">{{ t('refresh') }}</button>
+      </div>
+      <div v-if="statsLoading && !schedStats.length" class="sv-empty">{{ t('loading') }}</div>
+      <div v-else-if="statsFailed" class="sv-empty">
+        <span>{{ t('schedStatsUnavailable') }}</span>
+        <button class="qd-btn qd-btn-sm" @click="loadStats()">{{ t('retry') }}</button>
+      </div>
+      <div v-else-if="!schedStats.length" class="sv-empty">{{ t('schedStatsEmpty') }}</div>
+      <div v-else class="sv-table">
+        <div class="sv-row sv-row--head">
+          <span class="sv-c-task">{{ t('sched_name') }}</span>
+          <span class="sv-c-num">{{ t('schedStatsRuns') }}</span>
+          <span class="sv-c-num">{{ t('schedStatsRate') }}</span>
+          <span class="sv-c-num">p50</span>
+          <span class="sv-c-num">p95</span>
+          <span class="sv-c-num">{{ t('schedStatsLast') }}</span>
+        </div>
+        <div v-for="s in schedStats" :key="s.taskId" class="sv-row">
+          <span class="sv-c-task" :title="s.taskId">{{ statName(s) }}</span>
+          <span class="sv-c-num">
+            {{ s.runs }}<i v-if="s.fail" class="sv-fail"> ×{{ s.fail }}</i>
+          </span>
+          <span class="sv-c-num" :class="{ bad: s.successRate < 90 }">{{ s.successRate.toFixed(1) }}%</span>
+          <span class="sv-c-num">{{ fmtMs(s.p50Ms) }}</span>
+          <span class="sv-c-num">{{ fmtMs(s.p95Ms) }}</span>
+          <span class="sv-c-num sv-c-time">{{ (s.lastRunAt || '').slice(5, 16) || '—' }}</span>
+        </div>
+      </div>
+    </div>
 
     <!-- 统一日历：与列表互斥的视图，数据源与列表无关（组件内部自己拉两个 binding）。
          日历里点任务 → 回到列表定位并展开编辑；空月份 → 直接开新建弹窗。 -->
@@ -1249,7 +1354,7 @@ async function openTaskFromCalendar(id: string) {
         <!-- 工作目录（app/command/ai） -->
         <template v-if="fAction === 'app' || fAction === 'command' || fAction === 'ai'">
           <label>{{ t('sched_working_dir') }}</label>
-          <input v-model="fWorkingDir" class="modal-input" :placeholder="t('sched_working_dir_ph')" />
+          <PathTargetPicker v-model="fWorkingDir" mode="dir" :placeholder="t('sched_working_dir_ph')" />
         </template>
 
         <!-- HTTP 选项 -->
@@ -1768,5 +1873,36 @@ async function openTaskFromCalendar(id: string) {
   .meta-left-group { gap: var(--space-2); }
   .meta-last { max-width: 160px; }
 }
+/* ---- 统计视图 ----
+   用 CSS grid 而不是 <table>：行之间要能整行 hover 高亮、列宽由内容自动分配，
+   table 的 border-collapse 与项目里其它列表的视觉不一致。 */
+/* 与列表视图同一套内边距：统计视图原来没有左右 padding，内容直接顶到页面
+   左边，与上方 tab 栏 / 列表行错开一截（用户报「文字和上面没对齐」）。 */
+.sched-statview {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--space-2);
+  overflow-y: auto; padding: 14px var(--page-gutter) var(--space-6);
+}
+/* 标题（13px 半粗）与说明（11px 常规）按基线对齐：center 对齐会让小字浮在
+   大字行盒中间，看上去比标题高半行——这正是「不协调」的来源。
+   右侧刷新按钮不参与基线，单独居中，否则会被大标题的基线拽偏。 */
+.sv-head { display: flex; align-items: baseline; gap: var(--space-3); flex-wrap: wrap; }
+.sv-head .qd-btn { align-self: center; }
+.sv-title { font-size: var(--text-sm); font-weight: 600; color: var(--color-text-primary); }
+.sv-hint { font-size: var(--text-caption); color: var(--color-text-caption); flex: 1; }
+.sv-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3); color: var(--color-text-muted); font-size: var(--text-sm); }
+.sv-table { display: flex; flex-direction: column; }
+.sv-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 92px 84px 74px 74px 96px;
+  align-items: center; gap: var(--space-2);
+  padding: 7px var(--space-3); border-bottom: 1px solid var(--color-border);
+  font-size: var(--text-xs); color: var(--color-text-secondary);
+}
+.sv-row:hover { background: var(--color-bg-hover); }
+.sv-row--head { color: var(--color-text-caption); font-size: var(--text-caption); position: sticky; top: 0; background: var(--color-bg-primary); z-index: 1; }
+.sv-c-task { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-primary); }
+.sv-c-num { text-align: right; font-variant-numeric: tabular-nums; }
+.sv-c-num.bad { color: var(--color-danger); }
+.sv-c-time { color: var(--color-text-caption); }
+.sv-fail { font-style: normal; color: var(--color-danger); }
 
 </style>

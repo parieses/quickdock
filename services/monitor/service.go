@@ -4,11 +4,13 @@
 package monitor
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"quickdock/internal/db"
 	"quickdock/internal/validators"
@@ -312,4 +314,132 @@ func (s *MonitorService) ListMonitorStats() *services.ApiResult {
 	}
 	stats, err := s.App.DB.ListMonitorStats()
 	return services.Wrap(stats, err)
+}
+
+// MonitorManifest 监控项的导出/导入文件结构。
+//
+// 只带配置字段，运行态（last_status / consecutive_down / cert_expires_at /
+// deleted_at / maintenance_until / mute_until / sort / created_at）一律不带：
+// 换一台机器导入时，那些值要么是另一台机器的历史，要么是「已静默到某时刻」
+// 这类过期意图，照搬到新环境只会让新监控一进来就状态错乱。
+//
+// version 留给将来兼容：现在只有 1，读到不认识的版本直接拒绝而不是猜。
+type MonitorManifest struct {
+	Version    int          `json:"version"`
+	ExportedAt string       `json:"exportedAt"`
+	Monitors   []db.Monitor `json:"monitors"`
+}
+
+// stripMonitorRuntime 抹掉运行态字段，只留「用户配置」。
+func stripMonitorRuntime(m db.Monitor) db.Monitor {
+	m.ID = ""
+	m.LastStatus = ""
+	m.LastCheckedAt = ""
+	m.LastCheckedTs = 0
+	m.LastLatencyMs = 0
+	m.LastStatusCode = 0
+	m.LastError = ""
+	m.CertExpiresAt = 0
+	m.LastCertWarned = 0
+	m.ConsecutiveDown = 0
+	m.Sort = 0
+	m.CreatedAt = ""
+	m.DeletedAt = ""
+	m.MaintenanceUntil = 0
+	m.MuteUntil = 0
+	return m
+}
+
+// MonitorsExport 导出全部监控项（不含回收站里的）。
+func (s *MonitorService) MonitorsExport() *services.ApiResult {
+	if r := s.dbOK(); r != nil {
+		return r
+	}
+	list, err := s.App.DB.ListMonitors()
+	if err != nil {
+		return services.Fail(err)
+	}
+	out := make([]db.Monitor, 0, len(list))
+	for _, m := range list {
+		out = append(out, stripMonitorRuntime(m))
+	}
+	return services.Ok(MonitorManifest{
+		Version:    1,
+		ExportedAt: time.Now().Format(time.RFC3339),
+		Monitors:   out,
+	})
+}
+
+// MonitorsImport 导入监控项。同 (name, kind, url|target) 的条目跳过，不重复建。
+//
+// 逐条校验、逐条落库，单条失败不影响其它条目：导入一份几十条的文件，
+// 因为其中一条 URL 写错就整体回滚，用户只能一个个猜哪条有问题。
+// 返回 created / skipped / 失败明细，让页面能说清「进了几条、跳了几条、为什么」。
+func (s *MonitorService) MonitorsImport(payload string) *services.ApiResult {
+	if r := s.dbOK(); r != nil {
+		return r
+	}
+	var mf MonitorManifest
+	if err := json.Unmarshal([]byte(payload), &mf); err != nil {
+		return services.FailMsg("导入文件格式错误，不是有效的监控清单")
+	}
+	if mf.Version != 0 && mf.Version != 1 {
+		return services.FailMsg(fmt.Sprintf("不支持的文件版本 %d", mf.Version))
+	}
+	if len(mf.Monitors) == 0 {
+		return services.FailMsg("文件里没有监控项")
+	}
+	existing, err := s.App.DB.ListMonitors()
+	if err != nil {
+		return services.Fail(err)
+	}
+	// 指纹用 name + kind + 目标：同一个人在两台机器上可能有同名但不同目标的监控，
+	// 那种不该被当成重复。
+	seen := make(map[string]bool, len(existing))
+	for _, m := range existing {
+		seen[monitorFingerprint(m)] = true
+	}
+	var created, skipped int
+	var failed []string
+	for _, raw := range mf.Monitors {
+		m := stripMonitorRuntime(raw)
+		if strings.TrimSpace(m.Name) == "" {
+			failed = append(failed, "（未命名条目）")
+			continue
+		}
+		if v := validateContentMatch(m); v != nil {
+			failed = append(failed, m.Name+": "+v.Msg)
+			continue
+		}
+		if v := validateMonitorTarget(m); v != nil {
+			failed = append(failed, m.Name+": "+v.Msg)
+			continue
+		}
+		if fp := monitorFingerprint(m); seen[fp] {
+			skipped++
+			continue
+		}
+		if _, err := s.App.DB.CreateMonitor(&m); err != nil {
+			failed = append(failed, m.Name+": "+err.Error())
+			continue
+		}
+		created++
+	}
+	if created > 0 {
+		s.App.WakeMonitorChecker()
+	}
+	return services.Ok(map[string]any{
+		"created": created,
+		"skipped": skipped,
+		"failed":  failed,
+	})
+}
+
+// monitorFingerprint 监控项的重复判定键。
+func monitorFingerprint(m db.Monitor) string {
+	target := strings.TrimSpace(m.URL)
+	if strings.ToLower(strings.TrimSpace(m.Kind)) != "" && strings.ToLower(strings.TrimSpace(m.Kind)) != db.MonitorKindHTTP {
+		target = strings.TrimSpace(m.Target)
+	}
+	return strings.TrimSpace(m.Name) + "\x00" + strings.ToLower(strings.TrimSpace(m.Kind)) + "\x00" + target
 }

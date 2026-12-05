@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -461,6 +462,106 @@ func (d *Database) InsertScheduleRun(taskID, taskName, status, result string, du
 		logger.W("QuickDock: 清理 schedule_runs 失败(age): %v", err)
 	}
 	return nil
+}
+
+// ScheduleTaskStat 按任务聚合的执行统计（近 N 天）。
+//
+// 放 db 层而不是 service 层现算：分位数的样本必须一次取全（同一份 WHERE），
+// 分两次查会在两次之间插进新行，成功率与 p50 就来自不同样本集。
+type ScheduleTaskStat struct {
+	TaskID      string  `json:"taskId"`
+	TaskName    string  `json:"taskName"`
+	Runs        int     `json:"runs"`
+	OK          int     `json:"ok"`
+	Fail        int     `json:"fail"`
+	SuccessRate float64 `json:"successRate"` // 0..100，一位小数由前端格式化
+	AvgMs       int64   `json:"avgMs"`
+	P50Ms       int64   `json:"p50Ms"`
+	P95Ms       int64   `json:"p95Ms"`
+	MaxMs       int64   `json:"maxMs"`
+	LastRunAt   string  `json:"lastRunAt"`
+}
+
+// ScheduleTaskStats 汇总最近 days 天每个任务的执行次数、成功率与耗时分布。
+//
+// 任务名取窗口内最后一条快照（子查询按 created_ts 倒序），这样任务改名后
+// 统计里显示的是近期的名字，而不是更早的旧名。
+func (d *Database) ScheduleTaskStats(days int) ([]ScheduleTaskStat, error) {
+	if days < 1 || days > 365 {
+		days = 30
+	}
+	cutoff := time.Now().AddDate(0, 0, -days).UnixMilli()
+	d.mu.RLock()
+	rows, err := d.conn.Query(
+		`SELECT task_id, task_name, status, duration_ms, run_at, created_ts
+		 FROM schedule_runs WHERE created_ts >= ?
+		 ORDER BY created_ts ASC`, cutoff)
+	if err != nil {
+		d.mu.RUnlock()
+		return nil, err
+	}
+	defer d.mu.RUnlock()
+	defer rows.Close()
+
+	type agg struct {
+		stat ScheduleTaskStat
+		durs []int64
+	}
+	byTask := make(map[string]*agg)
+	var order []string
+	for rows.Next() {
+		var taskID, name, status, runAt string
+		var dur, ts int64
+		if err := rows.Scan(&taskID, &name, &status, &dur, &runAt, &ts); err != nil {
+			return nil, err
+		}
+		a := byTask[taskID]
+		if a == nil {
+			a = &agg{stat: ScheduleTaskStat{TaskID: taskID}}
+			byTask[taskID] = a
+			order = append(order, taskID)
+		}
+		a.stat.Runs++
+		if status == "ok" {
+			a.stat.OK++
+		} else {
+			a.stat.Fail++
+		}
+		a.durs = append(a.durs, dur)
+		// 行按时间升序遍历：最后一次赋值就是最新一条
+		a.stat.TaskName = name
+		a.stat.LastRunAt = runAt
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	out := make([]ScheduleTaskStat, 0, len(order))
+	for _, id := range order {
+		a := byTask[id]
+		s := a.stat
+		if s.Runs > 0 {
+			s.SuccessRate = float64(s.OK) / float64(s.Runs) * 100
+		}
+		var sum int64
+		for _, v := range a.durs {
+			sum += v
+		}
+		s.AvgMs = sum / int64(len(a.durs))
+		// 就地排序取样：这里已经不再需要时间顺序
+		sort.Slice(a.durs, func(i, j int) bool { return a.durs[i] < a.durs[j] })
+		s.P50Ms = a.durs[(len(a.durs)-1)/2]
+		idx := (len(a.durs) * 95) / 100
+		if idx >= len(a.durs) {
+			idx = len(a.durs) - 1
+		}
+		s.P95Ms = a.durs[idx]
+		s.MaxMs = a.durs[len(a.durs)-1]
+		out = append(out, s)
+	}
+	// 执行次数多的在前：统计页第一屏该是「跑得最多的那几个」
+	sort.Slice(out, func(i, j int) bool { return out[i].Runs > out[j].Runs })
+	return out, nil
 }
 
 // ListScheduleRuns 返回指定任务的执行历史（按时间倒序，最多 limit 条）。

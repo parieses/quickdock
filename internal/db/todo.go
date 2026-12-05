@@ -277,6 +277,71 @@ func (d *Database) ToggleTodo(id string) error {
 	return err
 }
 
+// TodoPatch 批量修改的字段集合：nil = 这一项不动。
+//
+// 用指针而不是「空串=不改」：dueDate 清空是合法诉求（把排期撤掉回到未排期），
+// 若用空串表示"不改"，用户就永远没法批量清日期；status/priority 同理有合法空值风险。
+// 三个字段之外的内容（标题、备注、重复规则）不支持批量改——那些是逐条语义，
+// 批量覆盖只会制造一批自己都没细看过的待办。
+type TodoPatch struct {
+	Status   *string
+	DueDate  *string
+	Priority *string
+}
+
+// BatchPatchTodos 批量修改若干待办的 status / due_date / priority，单条 UPDATE 完成。
+//
+// 与前端逐条循环调用 SetTodoStatus 相比，除了少几十次往返，更重要的是原子性：
+// 逐条调用中途失败会留下「一半改了、一半没改」的状态，而用户只看到一条错误提示。
+// 完成时间与 SetTodoStatus 同口径：改 done 时补 completed_at（已有则保留），
+// 改成非 done 时清空。
+func (d *Database) BatchPatchTodos(ids []string, p TodoPatch) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	if p.Status == nil && p.DueDate == nil && p.Priority == nil {
+		return 0, nil
+	}
+	var sets []string
+	var args []interface{}
+	if p.Status != nil {
+		done := 0
+		if *p.Status == "done" {
+			done = 1
+		}
+		sets = append(sets, "status = ?", "done = ?")
+		args = append(args, *p.Status, done)
+		if done == 1 {
+			// 首完成时刻语义：已经完成的条目再批量标 done 不该刷新完成时间
+			sets = append(sets, "completed_at = CASE WHEN completed_at = '' THEN ? ELSE completed_at END")
+			args = append(args, time.Now().Format(time.RFC3339))
+		} else {
+			sets = append(sets, "completed_at = ''")
+		}
+	}
+	if p.DueDate != nil {
+		sets = append(sets, "due_date = ?")
+		args = append(args, *p.DueDate)
+	}
+	if p.Priority != nil {
+		sets = append(sets, "priority = ?")
+		args = append(args, *p.Priority)
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	res, err := d.conn.Exec(
+		"UPDATE todos SET "+strings.Join(sets, ", ")+" WHERE id IN ("+placeholders+")", args...)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
 // DeleteTodo 删除待办（同时级联删除其子任务）
 func (d *Database) DeleteTodo(id string) error {
 	d.mu.Lock()
