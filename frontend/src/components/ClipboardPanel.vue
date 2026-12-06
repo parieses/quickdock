@@ -1289,6 +1289,12 @@ async function pollRefresh() {
         cur.note = fresh.note
         changed = true
       }
+      // 图片的 textContent 会被后台 OCR 事后写入（识别截图里的字，供搜索命中），
+      // 属于「同一行的可变内容」，必须一起同步——否则要先切页面/重开才看得到。
+      if (cur.contentType === 'image' && cur.textContent !== fresh.textContent) {
+        cur.textContent = fresh.textContent
+        changed = true
+      }
     }
     // 搜索态不插入新条目：结果集混了全库命中，直接插头部会让顺序错位。
     if (!searchQuery.value.trim()) {

@@ -519,6 +519,31 @@ func (d *Database) UpdateClipboardNote(id, note string) error {
 	return err
 }
 
+// UpdateClipboardImageText 写回图片条目的 OCR 文本（让「搜截图里的字」和搜文本
+// 走同一条 SQL —— SearchClipboardEntries 只 LIKE text_content）。
+//
+// 只在 text_content 仍为空时更新：复制图片**文件**时那一列存的是文件路径列表，
+// 那是用户复制的东西本身，不能被识别结果顶掉。返回是否真的写入了，
+// 调用方据此决定要不要广播一次刷新。
+func (d *Database) UpdateClipboardImageText(id, text string) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	res, err := d.conn.Exec(
+		"UPDATE clipboard_entries SET text_content = ? "+
+			"WHERE id = ? AND content_type = 'image' AND (text_content IS NULL OR text_content = '')",
+		text, id,
+	)
+	if err != nil {
+		return false, err
+	}
+	n, aerr := res.RowsAffected()
+	if aerr != nil {
+		return false, aerr
+	}
+	return n > 0, nil
+}
+
 // DeleteExpiredClipboardEntries 删除超过指定天数的剪贴板条目，返回删除条数与待清理的图片路径。
 //
 // 返回图片路径是必须的：只删数据库行会让 GetImageDir() 下的 PNG 永远留着，

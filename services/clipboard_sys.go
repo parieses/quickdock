@@ -536,6 +536,12 @@ func processImage(database *db.Database, imageData []byte, paths, src string, em
 		if terr := writeClipboardThumb(pngBytes, ClipboardThumbPath(imagePath)); terr != nil {
 			logger.W("QuickDock: save image thumb failed: %v", terr)
 		}
+		// 首存后让后台识别一次图里的文字，写回 text_content —— 否则截图里的字
+		// 搜不到（搜索只 LIKE text_content）。只处理「纯图片」：带文件路径的条目
+		// 那一列要留给路径列表本身，不能顶掉。入队非阻塞，识别慢不会拖住捕获。
+		if paths == "" {
+			enqueueClipboardImageOCR(database, entry.ID, imagePath, emit)
+		}
 	}
 	if clipboardLogContent {
 		if paths != "" {
