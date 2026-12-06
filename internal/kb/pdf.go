@@ -29,8 +29,8 @@ import (
 //     探测到就用，探测不到静默回退，不写进依赖、不影响分发。
 //  2. 回退到纯 Go：按坐标重排文本（不能用 GetPlainText，它按内容流顺序拼，
 //     两栏排版会左右交错成乱码）。
-//  3. 抽完做可读性检查，不合格直接判失败并给 OCR 提示——
-//     把乱码索引进去比拒绝更糟：用户会看到「明明导入了却搜不到」。
+//  3. 抽完做可读性检查；不合格先试内建 OCR（见 pdf_ocr.go），
+//     仍失败才给提示——把乱码索引进去比拒绝更糟：用户会看到「明明导入了却搜不到」。
 const (
 	pdfMaxPages     = 500
 	pdfPageMaxRunes = 6000 // 单页上限：正常 A4 页面 800~1500 字，超了就是抽取异常
@@ -121,6 +121,15 @@ func parsePDF(path string) (*Document, error) {
 	}
 
 	if len(doc.Blocks) == 0 || valid < pdfOCRMinRunes {
+		// 文本层靠不住时先试内建 OCR（抽页面内嵌的整页图像）。成功就直接返回
+		// 带页码的识别结果；没引擎或抽不出图时才退回原来的 OCRHint 提示。
+		ocrDoc, ocrErr := parsePDFWithOCR(path, doc)
+		if ocrErr == nil && ocrDoc != nil && len(ocrDoc.Blocks) > 0 {
+			return ocrDoc, nil
+		}
+		if errors.Is(ocrErr, ErrOCRUnavailable) {
+			return nil, ocrErr
+		}
 		doc.OCRHint = true
 		if len(doc.Blocks) == 0 {
 			return doc, ErrNoText

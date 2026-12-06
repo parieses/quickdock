@@ -37,8 +37,8 @@ type Document struct {
 	Blocks    []Block
 	Pages     int
 	Truncated bool
-	// OCRHint 为真表示「这个文件里抽不出可用文本，大概率是扫描件」。
-	// 由 PDF 解析设置，service 层据此给出「用 OCR 插件」的提示，
+	// OCRHint 为真表示「内建 OCR 也没能从这个文件里抽出文本」。
+	// 由 PDF 解析设置，service 层据此提示去环境管理页准备 OCR 引擎，
 	// 而不是丢一句「解析失败」让用户猜。
 	OCRHint bool
 }
@@ -87,6 +87,10 @@ func init() {
 	for ext := range plainTextExts {
 		SupportedExts[ext] = true
 	}
+	// 图片走内建 OCR 引擎（系统原生 / PaddleOCR），不是「不支持的格式」。
+	for ext := range imageExts {
+		SupportedExts[ext] = true
+	}
 }
 
 // IsSupported 判断扩展名是否支持。
@@ -117,6 +121,8 @@ func ParseFile(path string) (*Document, error) {
 		doc, err = parseXlsx(path)
 	case ext == ".pdf":
 		doc, err = parsePDF(path)
+	case imageExts[ext]:
+		doc, err = parseImage(path)
 	case ext == ".doc" || ext == ".xls" || ext == ".ppt" || ext == ".pptx" || ext == ".wps" || ext == ".et":
 		// 老二进制格式（OLE2）与演示文稿，纯 Go 没有可靠的抽取路径。
 		return nil, fmt.Errorf("%w: %s 请另存为 %s", ErrUnsupported, ext, modernExt(ext))

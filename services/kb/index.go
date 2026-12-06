@@ -457,10 +457,12 @@ func describeParseErr(err error) string {
 		return "不支持的文件格式"
 	case errors.Is(err, ikb.ErrCorrupted):
 		return "文件已损坏或格式不标准"
+	case errors.Is(err, ikb.ErrOCRUnavailable):
+		return "OCR 引擎不可用（请在环境管理 → OCR 文字识别 中准备模型或切换引擎）"
 	case errors.Is(err, ikb.ErrNoText):
 		// 左栏一行只放得下二十来个字，前半句「没有文本」是现象，后半句
-		// 「用 OCR」才是办法，所以把办法压进同一句、别让它被省略号吃掉。
-		return "疑似扫描件，没有文本层（请先用 OCR 插件转文字）"
+		// 「怎么办」才是办法，所以把办法压进同一句、别让它被省略号吃掉。
+		return "疑似扫描件，OCR 未抽出文字（请在环境管理 → OCR 文字识别 中检查引擎）"
 	default:
 		return err.Error()
 	}
