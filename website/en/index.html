@@ -322,6 +322,10 @@
         <dd>Bind a custom domain to a project and issue an HTTPS certificate automatically. Listens on no port of its own.</dd>
       </div>
       <div class="tool">
+        <dt>OCR</dt>
+        <dd>Two engines — system native and PaddleOCR — switched from the environment manager, model downloaded on demand. Shared by the knowledge base, clipboard screenshots and the AI, so words inside a picture are searchable.</dd>
+      </div>
+      <div class="tool">
         <dt>WebDAV sync</dt>
         <dd>Full JSON export and restore, versioned snapshots, any WebDAV server.</dd>
       </div>
@@ -460,6 +464,23 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">Screenshots and scans can read themselves — OCR moves in</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>Built-in OCR: a system engine and PaddleOCR ONNX, with the model downloaded or removed from the environment manager. The knowledge base, clipboard and AI share one engine — no plugin needed</li>
+          <li>Screenshots are recognised in the background and the text is written back, so words inside a picture become searchable; the knowledge base now imports images and scanned PDFs directly</li>
+          <li>The launcher drops the workspace layer: scenes sit at the top, imports can merge or rename, and items can be moved or deleted in bulk</li>
+          <li>The dashboard loads as one aggregated snapshot, cards reorder, and the monitor card switches between 1h / 24h / 7d instead of every block fetching on its own</li>
+          <li>AI questionnaires require every question to be answered before sending; Markdown artifacts render by default; mid-run messages queue unless you hit "Send now"</li>
+          <li>The shelf gains groups and dedupe, bookmarks export to html / json / md, todos get bulk rescheduling, schedules get stats and duplication, monitors import and export — and the knowledge base can ingest a web page</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.64</span>
+          <span class="log-date">2026-12-03</span>
           <span class="log-title">A glass UI, and an AI that stops to ask</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -508,23 +529,7 @@
         </ul>
       </details>
 
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.61</span>
-          <span class="log-date">2026-12-01</span>
-          <span class="log-title">AI asks before it guesses, and can drive a browser or the desktop</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>At a fork in the road the assistant now asks first: two to four mutually exclusive options, with your answer typed below. A temporary upstream failure switches to the next model in the same profile, but failures after output has started and auth errors do not switch.</li>
-          <li>Fork any assistant reply into a new conversation and continue from there — the original stays untouched. The checkpoint timeline gained "view changes": diff, before and after for each file. File-edit approval now works per hunk: untick the ones to skip, the rest are applied.</li>
-          <li>Project hooks grew from after-edit and before-command to six events: session start, before and after each tool, edit and stop. A directory must be explicitly approved before any hook runs. `code_symbols` finds definitions and references by identifier; built-in skills ship with the binary, survive upgrades and cannot be deleted.</li>
-          <li>Browser tools pick between two backends: with the extension connected they drive your real browser with your login state; otherwise they run headless in system Edge or Chrome. The vault page shows which route is live. Six computer-use tools add screenshot, clicking, typing, key combos and scrolling — Windows only, with writes behind a separate approval.</li>
-          <li>The delegation drawer now has a board view with in-progress / done / failed-or-cancelled columns and a stop button per subtask. `web_search` searches the web, `web_fetch` resumes with `offset`, and `html` / `svg` code blocks can render inline.</li>
-          <li>`code_symbols` now shows what a symbol looks like, not just where it is: Go definitions carry the full signature and doc comment, references are tagged as calls, assignments or type uses, and you can filter to callers, scan several symbols at once, outline a file or get a rename preview — a list only, never an edit.</li>
-          <li>The browser collaboration channel now handshakes and reconnects properly: the extension connects as soon as you save the key, and `browser_tabs` lists tabs you already have open. If the extension drops during a screenshot, the shot falls back to the headless browser and the result says so. Clipboard history refreshes on every opening, with "Collapse" above expanded long text; monitor errors in Chinese are no longer garbled, and a dropped keep-alive connection no longer looks like an outage.</li>
-        </ul>
-      </details>
+      
 
           </div>
 

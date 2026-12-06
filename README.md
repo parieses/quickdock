@@ -11,7 +11,7 @@
 `资源集合` · `全局热键` · `运行环境` · `AI agent` · `插件生态`
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-4a9eff?style=flat-square)
-![Version](https://img.shields.io/badge/Version-v0.0.64-4a9eff?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v0.0.65-4a9eff?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-4a9eff?style=flat-square)
 ![Built with](https://img.shields.io/badge/Built%20with-Go%20%2B%20Vue-4a9eff?style=flat-square)
 ![Framework](https://img.shields.io/badge/Framework-Wails%20v3-4a9eff?style=flat-square)
@@ -90,7 +90,7 @@ QuickDock 把它们收进同一个窗口，按资源树和快捷键组织，另�
 |------|---------|------|
 | 工作空间 / 场景 / 集合 / 项目 | — | 四级资源树，6 种项目类型，拖拽排序，FTS5 全文搜索。只有一个默认工作空间，升级时旧空间的数据自动并入；场景与集合可命名分组、按组折叠；工作空间 / 场景 / 集合 / 项目都可单独勾选「不参与 Ctrl+K 搜索」，资源树、命令面板、AI 与 MCP 一并隐藏（设置里可临时显示隐藏项）；可勾选批量删除与跨集合移动，可设标记颜色与自定义图标；场景可导出 / 导入 JSON，导入总是新建（重名自动加后缀）—— 换机器或换仓库不必从头重建 |
 | 命令面板 | `Ctrl+K` | 搜工作空间、场景、集合、项目、笔记、待办、应用、文件、插件命令、系统命令，结果按来源分组；项目 / 笔记 / 待办三类由后端一次查完，还能直接跳到任一功能页并停在那一条。输入「新建笔记 / 新建待办」可直接建条目并打开。URL 自动识别保存为项目；文件结果可在面板内直接预览（图片、代码、Markdown、PDF、音视频、压缩包与目录）；新建动作在面板内就地输入标题，不必先跳页 |
-| 剪贴板历史 | `` Ctrl+` `` | 监听文本、图片、文件。支持固定、全库搜索（后端下推）、过期清理、批量清空，文件条目可在资源管理器定位，图片可另存；可「粘贴为纯文本 / Markdown / JSON」，或把多条加入队列连续粘贴；按来源窗口忽略、暂停捕获；每次唤出浮窗自动对齐最新条目，长文本展开后限高滚动，「收起」就在正文上方 |
+| 剪贴板历史 | `` Ctrl+` `` | 监听文本、图片、文件。支持固定、全库搜索（后端下推）、过期清理、批量清空，文件条目可在资源管理器定位，图片可另存；截图与图片粘贴后会在后台识别出文字写回条目，图里的字直接参与搜索（不用再为一张截图另存后翻）；可「粘贴为纯文本 / Markdown / JSON」，或把多条加入队列连续粘贴；按来源窗口忽略、暂停捕获；每次唤出浮窗自动对齐最新条目，长文本展开后限高滚动，「收起」就在正文上方 |
 | 剪贴板自动规则 | — | 按条件清洗复制进来的内容：去空白、删空行、去重行、排序、JSON 格式化、去 ANSI 颜色、URL 解码、大小写转换。规则可排优先级，可模拟来源窗口试跑 |
 | 快捷笔记 | `Ctrl+Alt+N` | 树形 Markdown 笔记库，自动保存，失焦隐藏；正文支持 `[[wiki]]` 链接与反向链接，笔记 / 待办 / 项目条目可互相关联并点击跳转。另有关联图谱与块级大纲：图谱按链接力度导向排布，大纲可折叠到任意标题层级。左栏按「最近编辑」分组，命令面板可直接跳到任一篇 |
 | 书签 | — | 直接读本机 Chrome / Edge / Brave / Chromium / Vivaldi / Firefox 的书签（Chrome 系读 `Bookmarks` JSON，Firefox 复制 `places.sqlite` 再读），也可选浏览器导出的 HTML：文件夹映射成集合（多级路径进组名）、书签落成「网页」类型项目，归一化 URL 判重，重复导入幂等。导入后按需补全网站图标、可查死链（404 / 反爬 / 地址已变 / 内容已变四类）、合并重复条目、看收藏画像（从未打开、积压超 30 天、本周新增），也能把当前书签整份导出成浏览器可再导入的 Netscape HTML |
@@ -139,10 +139,10 @@ QuickDock 把它们收进同一个窗口，按资源树和快捷键组织，另�
 | DeepSeek Harness | 内嵌完整 Agent 编程入口，自动装填便携 Node，原生窗口承载 3080 端口；打开前校验 WebView2 版本，进程意外退出自动重拉 |
 | MCP 服务 | `http://127.0.0.1:9230/mcp`，工具分只读、低危写、高危三级权限（默认开放只读 + 低危写）；含下载器工具域（查任务与进度、暂停 / 恢复 / 删除）、SSH 工具域（列主机、SFTP 读、受限执行——默认一台主机都不授权，需逐台勾选 `mcpAllowed`，写文件与上传类工具刻意不注册）与脚本工具域（看脚本 / 看源码 / 看日志，AI 可直接建脚本、写代码和依赖文件；运行仍需脚本勾选允许）；高危的杀进程与执行系统指令恒不注册，等同工具不存在 |
 | Git 面板 | 对标 SourceTree 的仓库视角：分支 / 标签 / 远端 / 子模块管理，贮藏，文件历史与逐行归属（blame），amend、cherry-pick、revert，分支对比、side-by-side diff，SSH 密钥一键配置 GitHub / GitLab，多选批量操作与存档导出。提交图按父提交自己排 lane 画线（不再用 git 的 ASCII 图，分支线不会断），历史可切「当前分支 / 全部」；仓库 / 工作区 / 详情三列、已暂存与未暂存两组都能拖着分配大小；冲突文件给三路对比（我方 / 基线 / 对方）就地选边写入并暂存，之后可直接继续或中止 rebase / merge |
-| 环境管理 | 运行时的安装、切换、启停、配置、日志、控制台，全部在用户目录内；上游版本列表内存 + 落盘缓存，过期后台补拉，打开「更新总览」不再反复打上游；每个运行时标题旁的「?」给一张资料卡（分组、本页能做什么、上手提示、实时状态与官网 / 文档 / 源码链接），DSH 等不在运行时列表里的特殊项也能单独打开自己的资料卡；可对项目目录做只读体检：版本声明逐个对照已装与激活版本，依赖清单（`package.json` / `go.mod` / `pyproject.toml` 等）出一份快照；PATH 面板可视化列出每个运行时的 bin 目录，可按版本单独启用 / 注销而不是整段覆盖 |
+| 环境管理 | 运行时的安装、切换、启停、配置、日志、控制台，全部在用户目录内；上游版本列表内存 + 落盘缓存，过期后台补拉，打开「更新总览」不再反复打上游；每个运行时标题旁的「?」给一张资料卡（分组、本页能做什么、上手提示、实时状态与官网 / 文档 / 源码链接），DSH 等不在运行时列表里的特殊项也能单独打开自己的资料卡；可对项目目录做只读体检：版本声明逐个对照已装与激活版本，依赖清单（`package.json` / `go.mod` / `pyproject.toml` 等）出一份快照；PATH 面板可视化列出每个运行时的 bin 目录，可按版本单独启用 / 注销而不是整段覆盖。内置文字识别也在这里：系统原生与 PaddleOCR ONNX 双引擎切换、模型下载 / 删除、就地跑一次测试识别 |
 | 下载器 | 以 aria2 为引擎：链接、批量、磁力、种子、Metalink；状态分页与七标签详情、多选批量、速度曲线、下载前空间预检、失败重试、完成通知。失败重试会带回该任务原有的鉴权选项，多行链接粘贴自动切到批量模式。可逐任务指定目录、按文件名独立建文件夹；大文件写满有磁盘守卫与引擎自愈，还支持换机续传导入。退出前让 aria2 自己落盘会话、历史跨重启保留（已完成 / 失败的任务不再凭空消失，标为历史项只留打开目录与删除）。支持 BT 与远程引擎，也能在 MCP 里查进度 |
 | 网盘 | 以 OpenList 为聚合网关（百度 / 夸克等转 WebDAV + 网页后台），自建浏览页而非内嵌厂商后台：目录浏览、图片 / 视频 / 音频 / PDF / 文本在线预览（本地代理只绑回环 + 随机令牌，视频拖进度原样透传 Range）、新建 / 重命名 / 删除 / 深搜与排序、批量下载交给下载器（显式传落盘名，不再全叫 f）。网关由环境管理托管，密码每次启动自动与网关库对齐；也可以连你自己在 Docker 或另一台机器上跑着的 OpenList（外部网关），不必为它再装第二份、也就不会再抢 5244 端口；传输任务可单条取消，不必把整条连接断掉 |
-| 知识库 | 把本地文档（Word / Excel / PDF / Markdown / 纯文本）导进来做问答与检索：中文走 FTS5 trigram，配了 embedding 模型就同时跑向量召回，两路按 RRF 融合。检索结果给到出处片段，可点回原文核对；文档按库分组，同一份文件只入库一次；AI 回答、笔记正文与剪贴板条目也能一键加入 |
+| 知识库 | 把本地文档（Word / Excel / PDF / Markdown / 纯文本 / 图片）导进来做问答与检索：扫描版 PDF 自动识别页面文字，图片直接识别入库；中文走 FTS5 trigram，配了 embedding 模型就同时跑向量召回，两路按 RRF 融合。检索结果给到出处片段，可点回原文核对；文档按库分组，同一份文件只入库一次；AI 回答、笔记正文与剪贴板条目也能一键加入 |
 
 </details>
 
@@ -157,6 +157,7 @@ QuickDock 把它们收进同一个窗口，按资源树和快捷键组织，另�
 | SSH 远程终端 | `Ctrl+Alt+S` | 多标签终端与 SFTP 文件管理（含多选批量操作、写入走原子替换并在保存前比对远端 hash，被改过就报错不覆盖），指纹信任，多主机批量执行与广播输入（逐条发送、每次确认），批量结果可导出 CSV、失败了只重试失败的那几台，已存主机可一键测连通，一次性执行命令并核对风险。终端里的 URL 可直接点开、关键词搜索跳转、标签拖拽重排；支持 ProxyCommand、登录后命令、sudo 单次应答与 keyboard-interactive 多轮问答，OSC 7 让本地目录跟着远端走。主机可打标签 / 颜色 / 图标，能单向导入 OpenSSH config（只读、绝不写回）。加进对话的屏显会先脱敏：PEM 块、密钥赋值、CLI 参数、URL 内嵌凭据、Bearer 与厂商 token 一律隐去再送模型 |
 | 密码库 | — | 网页登录 / SSH / 数据库 / Git / WebDAV / API Key 集中管理，AES-256-GCM 本地加密、密钥由系统 DPAPI 包裹，只存本机、不随备份同步。配 Chrome / Edge 扩展可在网页里自动填充与提示保存；SSH 没存密码时连接前就地询问。编辑条目只更新提交的字段，不会把已有的备注 / 标签 / 收藏清空 |
 | 文件搜索 | — | 接 Everything 的独立检索页：四态探测（未安装 / 未运行 / 索引进度 / 正常）带安装引导，页内带语法速查与快捷条件（今天改过 / 代码 / 大文件 / 压缩包）、最近搜索，排序与条数可调，多选批量复制路径，右侧直接预览文件 |
+| 文字识别 | — | 内建 OCR，两条引擎二选一：**系统原生**（Windows 自带，免下载、跟着系统语言包走）与 **PaddleOCR ONNX**（离线、中英文识别更稳，首次准备约 180MB 模型）。引擎与模型都在环境管理页切换 / 准备 / 删除，知识库、剪贴板截图与 AI 助手共用同一套识别，不必为每处各装一份插件 |
 | WebDAV 同步与快照 | — | 全量 JSON 备份恢复、多版本、任意 WebDAV 服务器 |
 | 数据目录搬家 | — | 「设置 → 存储与同步」更换存储位置，整个数据目录打包迁移，重启生效 |
 | 跨机数据迁移 | — | A 机导出 zip（含 DB 一致性快照与 manifest）：可整机全量，也可**按导航菜单勾选功能**，只打包所选功能的数据库表与数据目录文件；B 机在设置里导入，按行合并而非替换，同名记录保留本机、只补缺失、不换目录不用重启；密码库用用户口令封一份便携包随 zip 带走，换机解开后还原。导入前只读校验包内容并显示打包范围，全程有进度提示 |
@@ -618,7 +619,7 @@ AI 完成通知有前置判断：主窗口可见且当前停在 AI 对话页时�
 <details>
 <summary><b>知识库</b></summary>
 
-把散在硬盘上的文档收进来，用关键词或自然语言去找。支持的格式：Word（`.docx`）、Excel（`.xlsx`）、PDF（有文本层）、Markdown、纯文本、代码与配置；整目录导入时按扩展名筛，加密文件、扫描件这类读不出文本的会标成失败，不会混在「已就绪」里。
+把散在硬盘上的文档收进来，用关键词或自然语言去找。支持的格式：Word（`.docx`）、Excel（`.xlsx`）、PDF、Markdown、纯文本、代码与配置，以及图片（`.png` / `.jpg` / `.jpeg`）；整目录导入时按扩展名筛。PDF 有文本层就直接抽，扫描版自动取页面内嵌图像走 OCR，图片同样识别后入库——只有真正读不出内容的（加密文件、模糊到没有可识别文字）才会标成失败，不会混在「已就绪」里。
 
 检索两路并行：中文用 FTS5 的 trigram 分词（`unicode61` 对中文基本无效），配了 embedding 模型就同时算向量、做余弦召回，两路各取 TopK 后按名次做 RRF 融合 —— 不做分数加权，因为 BM25 是负分、余弦在 `[-1,1]`，量纲不同，加权只会在某一路没召回时把结果带偏。命中结果给到具体分段，右侧抽屉并排显示原文，点命中就能核对上下文。
 
@@ -628,6 +629,20 @@ AI 完成通知有前置判断：主窗口可见且当前停在 AI 对话页时�
 - **embedding 可单配供应商**：默认复用激活 AI 档案的地址与密钥，但 DeepSeek 这类只提供聊天、没有 `/embeddings` 端点的供应商也能用——在设置里单独填地址、密钥与模型名（如硅基流动的 `BAAI/bge-m3`）即可，密钥读写全程掩码
 - **存储**：向量以 BLOB 存在本地 SQLite，进程内做点积（入库前 L2 归一化，余弦退化成点积）。不引向量数据库，纯 Go 构建不需要 CGO
 - **不进快照**：能从原文件重建，且体积大，所以快照备份里不含知识库
+
+</details>
+
+<details>
+<summary><b>文字识别（OCR）</b></summary>
+
+内建能力，不依赖插件：原来的 OCR 只在 ocr-tool 插件里，插件删掉就什么都没了，而知识库、剪贴板与 AI 助手都在等这份能力。现在主程序自带两条引擎，环境管理页里二选一。
+
+- **系统原生**：Windows 自带的 `Windows.Media.Ocr`（WinRT），零下载、跟着系统语言包走，中文系统开箱可用；只有 Windows 有。macOS 的 Vision 要走 Swift 桥、Linux 的 tesseract 要用户自己装包，这两条刻意没做——与其伪装可用，不如明确指向 Paddle
+- **PaddleOCR ONNX**：go-ocr + onnxruntime（purego 绑定，无 CGO，win/mac/linux 都能编），模型首次从 ModelScope 直链下载（约 180MB：检测 + 识别 + 字典 + 运行时库），之后完全离线；排版复杂的截图、中英混排比原生稳
+- **模型下载是后台任务**：进度走环境管理现成的进度通道，可边下边干别的；同一个文件不会被下第二遍——`onnxruntime.dll` 一旦被进程载入，Windows 就拒绝覆盖，重复下载只会在最后一步报 `Access is denied`
+- **数据目录**：`<数据目录>/runtime/ocr`，与其它运行时同根；删模型只回收模型目录，引擎本身随主程序走
+- **三处共用**：知识库（图片与扫描版 PDF）、剪贴板（截图后台识别写回条目，可搜）、AI 助手（`ocr_image` 与 `file_read` 读扫描件）
+- **边界**：只出纯文本；表格排版、合并单元格这类结构会丢，数字与专有名词建议核对原图；扫描版 PDF 按页取内嵌图像识别，单份超过 60 页会截断
 
 </details>
 
@@ -928,7 +943,7 @@ macOS 每个 release 产出 `quickdock-darwin-arm64` 与 `quickdock-darwin-amd64
 │   ┌────────────────────┐      ┌────────────────────────────────┐  │
 │   │  Vue 3 前端         │◄────►│  services/  Wails 绑定门面      │  │
 │   │  (frontend/dist     │ IPC  │  AppService + 33 领域子包      │  │
-│   │   go:embed)         │      │  847 个绑定方法                 │  │
+│   │   go:embed)         │      │  881 个绑定方法                 │  │
 │   └────────────────────┘      └───────────────┬────────────────┘  │
 │                                                │ 单向依赖          │
 │                                 ┌──────────────▼────────────────┐  │
@@ -939,20 +954,20 @@ macOS 每个 release 产出 `quickdock-darwin-arm64` 与 `quickdock-darwin-amd64
 │                                 │  mcp / mcpclient / fsguard /  │  │
 │                                 │  screenshot / winmgr / dl /   │  │
 │                                 │  weather / mailbox / logger / │  │
-│                                 │  credentials / kb / sysutil / │  │
-│                                 │  validators                   │  │
+│                                 │  credentials / kb / ocr /     │  │
+│                                 │  sysutil / validators         │  │
 │                                 └───────────────────────────────┘  │
 └──────────────────────────────────────────────────────────────────┘
 ```
 
 几点实现上的选择：
 
-- **门面分层**：领域能力下沉到 33 个门面子包，宿主核心留在 AppService；`wails3 generate bindings` 生成 37 个 Service / 847 个绑定方法（口径以 bindings 导出函数为准，见下方项目结构）
+- **门面分层**：领域能力下沉到 33 个门面子包，宿主核心留在 AppService；`wails3 generate bindings` 生成 35 个 Service / 881 个绑定方法（口径以 bindings 导出函数为准，见下方项目结构）
 - **截图层用原生窗口**：自建 Win32 分层窗口整帧提交，工具条、标注、图形都画进同一张 DIB，可以避免 WebView 流程带来的闪烁
 - **次级窗口延迟创建**：首次热键触发时才创建 WebView2，减少启动白屏；浮窗位置经 kvstore 持久化
 - **后台服务**：SQLite WAL、待办（10s）、定时与监控调度器、AI 流式 HTTP 服务、邮件 IMAP 长连接、天气轮询、插件健康检查、DSH 隐藏进程、内置 MCP（9230）
 - **安全**：纯 Go SQLite 无 CGO，SQL 列名白名单，API Key、邮箱授权码与密码库统一走 DPAPI，单实例锁防止并发写库，本地流式服务使用随机端口与随机 token；AI 的外部工具调用另过审批闸门，文件读写统一走 `fsguard` 白名单。给浏览器扩展用的本地 API 只绑回环、校验扩展 Origin 与 Bearer token，且只在开关打开时监听
-- **规模**：Go 源码约 21.9 万行（`services` 9.8 万 + `internal` 11.7 万 + 入口与窗口 0.48 万，含 248 个测试文件），前端约 15.5 万行（159 个 Vue 组件 + 176 个 TS 模块，其中 40 个单测文件）
+- **规模**：Go 源码约 22.3 万行（`services` 10.0 万 + `internal` 11.9 万 + 入口与窗口 0.39 万，含 251 个测试文件），前端约 15.7 万行（161 个 Vue 组件 + 179 个 TS 模块，其中 41 个单测文件）
 
 ---
 
@@ -1040,14 +1055,14 @@ wails3 generate bindings -ts -i -clean   # 等价于 cd frontend && npm run bind
 ```
 quickdock/
 ├── main.go / tray.go / windows.go        # 入口、托盘、浮动窗口、单实例锁
-├── services/                             # Wails 门面层，宿主 + 33 领域子包，860 个绑定方法
+├── services/                             # Wails 门面层，宿主 + 33 领域子包，881 个绑定方法
 │   ├── service.go  api_result.go  types.go  lifecycle.go
 │   ├── hotkey.go  theme.go  autostart.go  winmgr_service.go
 │   ├── app_launcher.go  focus.go  tool.go  clipboard_sys.go  clipboard_files.go
 │   ├── screenshot.go  sync.go  palette.go  plugin_hotkey.go
 │   ├── schedule.go  schedule_runner.go  reminder.go  webhook_notify.go
 │   ├── monitor_checker.go  notify.go  visibility.go  navbadge.go
-│   ├── storage.go  storage_service.go  clipboard_image.go
+│   ├── storage.go  storage_service.go  clipboard_image.go  clipboard_ocr.go
 │   └── ai/ clipboard/ collection/ credentials/ diag/ download/ dsh/ env/
 │       frecency/ git/ item/ kb/ logtail/ mailbox/ mcp/ monitor/ note/ notify/
 │       netdisk/ plugin/ port/ recycle/ scene/ script/ shelf/ snapshot/ sshx/
@@ -1055,7 +1070,7 @@ quickdock/
 ├── internal/                             # 引擎层，被门面调用，无 Wails 绑定
 │   ├── db/  env/  sites/  sshx/  dsh/  plugin/  platform/  scriptrun/  sync/  webdav/  webdavsrv/
 │   ├── mcp/  mcpclient/  fsguard/  fsview/   # 宿主 MCP、外部 MCP 客户端、文件读写闸门与浏览器
-│   ├── credentials/  lock/  kb/               # 密码库引擎、启动密码锁、知识库解析与向量
+│   ├── credentials/  lock/  kb/  ocr/          # 密码库引擎、启动密码锁、知识库解析与向量、双引擎文字识别
 │   ├── mailbox/  weather/  aria2/  netdisk/    # 只读 IMAP、Open-Meteo、下载引擎 RPC、网盘 WebDAV/预览代理（都只由宿主发请求）
 │   ├── screenshot/  winmgr/  dl/  logger/  sysutil/  validators/
 │   └── aiutil/  cliprule/  logtail/  linkutil/  # 提示词预算、剪贴板规则、文件尾随、链接识别

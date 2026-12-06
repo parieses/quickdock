@@ -130,9 +130,9 @@
 
         <section class="doc-sec" id="s4">
           <h2><span>04</span>Resources</h2>
-          <p>Four levels: workspaces hold scenarios, scenarios hold collections, collections hold items.</p>
+          <p>Three levels: scenarios hold collections, collections hold items.</p>
           <ul>
-            <li><b>Workspaces</b> are the outermost container: the first launch creates one and every scenario hangs under it. A deleted workspace can be restored from Settings → Recycle bin.</li>
+            <li><b>Scenarios</b> are now the outermost level — there is no switchable, deletable "workspace" any more; data from older multi-workspace setups is merged on upgrade, same-named scenarios combine and no items are lost.</li>
             <li><b>Scenarios</b> are slices of the same resources, with their own tags, icons and colors. Switch to Frontend while writing code, Production while on call. The scenario rail header exports a scenario as JSON and imports one back; an import always creates new scenarios — item names are unique only inside a collection, so a renamed item would not match by name, and a silent merge is riskier than a duplicate. Clashing names get a suffix automatically.</li>
             <li><b>Collections</b> group by purpose and carry one of four open strategies, which decide whether items open all at once or one by one.</li>
             <li><b>Items</b> come in six types: folder, file, URL, terminal command, application, shortcut with arguments.</li>
@@ -161,6 +161,7 @@
           <p><kbd>Ctrl</kbd><kbd>`</kbd> opens the float window, which hides as soon as it loses focus.</p>
           <ul>
             <li>Text, images and files are all recorded. Images live in <code>~/.quickdock/images/</code>.</li>
+            <li>Screenshots and pasted images are recognised in the background and the text is written back onto the entry, so searching a word that only appears inside the picture still finds it — no need to save and re-open the image.</li>
             <li>Tags come in two kinds: <b>Images</b>, <b>Files</b>, <b>All</b> and <b>Starred</b> filter by type; <b>URL</b>, <b>Email</b>, <b>Phone</b>, <b>JSON</b> and <b>Code</b> are smart categories that only apply to text.</li>
             <li>Classification is computed and stored when an entry is written, so picking a tag reaches the whole history rather than the 1000 rows the All list loads by default. The list uses thumbnails with pagination instead of pulling every entry's image data at once, so long histories stay scrollable.</li>
             <li>Search runs against the whole database, not just the 1000 rows the list shows; type filters are pushed into the same query.</li>
@@ -252,6 +253,7 @@
             <li>Nginx, Apache and Caddy validate their config before starting; a syntax error stops there instead of breaking a live service.</li>
             <li>Every service has live logs (last 8 KB) and a web console entry; the port overview shows which process holds which port.</li>
             <li>Check Project reads the version declarations in a directory — <code>.nvmrc</code>, <code>.tool-versions</code>, <code>go.mod</code>, <code>package.json</code>, <code>composer.json</code> and more — compares them against what is installed and active, and switches to the missing version on the spot. If Everything returns nothing, the page has a self-test too.</li>
+            <li><b>OCR lives here as well:</b> select "OCR" in the list and pick one of two engines. <b>System native</b> uses the recognition built into Windows — nothing to download, it follows the system language packs. <b>PaddleOCR ONNX</b> runs offline and copes better with mixed Chinese/English and dense layouts; the first use downloads about 180 MB via "Prepare model", after which it is fully offline. The page can run a test recognition on any image and delete the model to reclaim the space — the engine itself ships with the app. The knowledge base, clipboard and AI assistant all share this one setting.</li>
             <li>Everything installs under <code>%APPDATA%\QuickDock\runtime\</code>: no registry writes, no system PATH changes, no admin rights.</li>
           </ul>
         </section>
@@ -385,7 +387,8 @@
           <h2><span>21</span>Knowledge base</h2>
           <p>Sidebar → Knowledge base. Register local documents, then search their contents and ask questions over them.</p>
           <ul>
-            <li>Add files or a whole folder. Nothing is copied — only the path is registered. Word, Excel, PDF and Markdown are among the text formats it can parse.</li>
+            <li>Add files or a whole folder. Nothing is copied — only the path is registered. Word, Excel, PDF and Markdown are among the text formats it can parse, and png / jpg images are accepted too.</li>
+            <li>Scanned PDFs without a text layer are recognised page by page, and images are OCR'd before indexing — provided an engine is ready under Environment manager → OCR. When no model is prepared yet the import says so instead of a bare "parse failed".</li>
             <li>Every document carries an index state: queued, parsing, splitting, building the semantic index, ready. Failures, moved source files and a changed embedding model are called out separately; rebuild one document or all of them.</li>
             <li>Three tabs on the right: <b>Search</b> (hybrid or keyword-only, three characters minimum), <b>Ask</b> (hands the matching chunks to the AI) and <b>Chunks</b> (how that document was cut up). Chunks are the only way to debug "why doesn't this match" — a table split apart or a PDF turned into noise defeats any search tuning.</li>
             <li>Hits are labelled keyword match or semantic match, so you can see why one ranked first.</li>
@@ -395,7 +398,7 @@
 
         <section class="doc-sec" id="s22">
           <h2><span>22</span>Bookmarks</h2>
-          <p>Sidebar → Bookmarks. Import browser bookmarks and keep them tidy. Imported entries are ordinary web-type items living in the Bookmarks workspace, so opening and searching go through the same path as the resource tree.</p>
+          <p>Sidebar → Bookmarks. Import browser bookmarks and keep them tidy. Imported entries are ordinary web-type items living in the Bookmarks scenario, so opening and searching go through the same path as the resource tree.</p>
           <ul>
             <li>Reads the bookmarks already stored by installed browsers — no export step. When a browser sits somewhere non-default, use "import from HTML file" with a file exported from its menu.</li>
             <li>You see a preview before anything is written: how many were read, how many are new, how many duplicates and invalid URLs are skipped, and which collections the folders will become. Confirm, then it writes.</li>

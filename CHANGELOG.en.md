@@ -4,6 +4,17 @@
 >
 > Release convention: add a `## vX.Y.Z` section per release (heading exactly matches the tag), optional `YYYY-MM-DD` date line, then `- ` bullets written as user-facing feature descriptions. Historical sections are append-only.
 
+## v0.0.65
+
+2026-12-06
+
+- Built-in OCR: two engines — the one Windows already ships (nothing to download, follows the system language packs) and PaddleOCR ONNX (offline, steadier on mixed Chinese/English and busy layouts, ~180 MB model prepared once). Switch, download and delete them from the environment manager; the knowledge base, clipboard and AI assistant share the same engine, so the OCR plugin is no longer needed. Downloads run in the background and files already on disk are never fetched twice.
+- Screenshots are recognised in the background and the text is written back onto the entry, so searching a word that only appears inside the picture finds it. The knowledge base now imports images and scanned PDFs too — scans are recognised page by page from their embedded images, while PDFs with a real text layer pay nothing extra. `file_read` OCRs scanned files the same way and marks the result as OCR.
+- The launcher drops the workspace layer: scenarios sit at the top, data from older multi-workspace setups merges on upgrade, imports can merge or rename, and items can be moved or deleted in bulk with the final name reported back.
+- The dashboard loads as one aggregated snapshot: nine first-screen blocks fetch concurrently and whatever arrives within 800 ms is rendered, unwrapped once on the frontend. Cards reorder and hide, and the monitor card switches between 1h / 24h / 7d.
+- AI questionnaires require every question to have an answer (option, note, or "not this question") before sending, so missed questions are no longer silently dropped. Markdown artifacts render by default with the source one click away. Mid-run messages queue by default and only interrupt on "Send now", then replay in order into the same conversation.
+- The shelf gains groups and dedupe, bookmarks export to html / json / md, todos support bulk rescheduling and clearing due dates, schedules can be duplicated with p50 / p95 stats, monitors import and export their list, and the knowledge base can ingest a web page. The Git panel adds three reset modes (hard keeps a snapshot ref first), and netdisk items can be moved between directories.
+
 ## v0.0.64
 
 2026-12-03

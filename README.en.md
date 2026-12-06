@@ -5,7 +5,7 @@
 `Resource tree` · `Global hotkeys` · `Runtimes` · `AI agent` · `Plugin ecosystem`
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-4a9eff?style=flat-square)
-![Version](https://img.shields.io/badge/Version-v0.0.64-4a9eff?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v0.0.65-4a9eff?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-4a9eff?style=flat-square)
 ![Built with](https://img.shields.io/badge/Built%20with-Go%20%2B%20Vue-4a9eff?style=flat-square)
 ![Framework](https://img.shields.io/badge/Framework-Wails%20v3-4a9eff?style=flat-square)
@@ -82,7 +82,7 @@ Find it by these terms:
 |---------|----------------|-------|
 | Workspace / scene / collection / item | — | Four-level resource tree, 6 item types, drag sorting, FTS5 search. There is a single default workspace; data from older workspaces is merged in on upgrade. Workspaces / scenes / collections / items can each be marked "exclude from Ctrl+K search", hiding them across the resource tree, command palette, AI and MCP (with a settings toggle to reveal hidden entries). Scenes and collections can be named into collapsible groups; batch delete / move across collections, color flags and custom icons; scenes export / import as JSON — import always creates new scenes (duplicate names get a suffix), so moving to another machine or repo does not mean rebuilding the tree |
 | Command palette | `Ctrl+K` | Searches workspaces, scenes, collections, items, notes, todos, apps, files, plugin commands and system commands; backend resolves items / notes / todos in one pass; jump straight to any page anchored on a result. Type "new note / new todo" to create inline. URLs are saved as items; file results preview inline (images, code, Markdown, PDF, audio/video, archives, folders) |
-| Clipboard history | `` Ctrl+` `` | Text, images and files; pinning, backend search, expiry cleanup, bulk clear, reveal in Explorer, save images, "paste as plain text / Markdown / JSON", multi-item paste queue, ignore by source window, pause capture. Each opening refreshes to the newest entries; long text expands into a scrollable area with "Collapse" above it |
+| Clipboard history | `` Ctrl+` `` | Text, images and files; pinning, backend search, expiry cleanup, bulk clear, reveal in Explorer, save images, "paste as plain text / Markdown / JSON", multi-item paste queue, ignore by source window, pause capture. Screenshots and pasted images are OCR'd in the background and the text is written back onto the entry, so words inside a picture become searchable. Each opening refreshes to the newest entries; long text expands into a scrollable area with "Collapse" above it |
 | Clipboard rules | — | Clean copied content by condition: trim blanks, drop empty/duplicate lines, sort, JSON format, strip ANSI, URL decode, case conversion; priority ordering and dry-run with a simulated source window |
 | Quick notes | `Ctrl+Alt+N` | Tree-shaped Markdown notes, autosave, hide on blur; `[[wiki]]` links with backlinks, cross-links between notes / todos / items, graph view and block outline; left rail groups by recently edited; palette jumps to any note |
 | Bookmarks | — | Read local Chrome / Edge / Brave / Chromium / Vivaldi / Firefox bookmarks directly (Chromium `Bookmarks` JSON, Firefox copies `places.sqlite`), or import an exported HTML file. Folders become collections, multi-level paths become group names, bookmarks become "web page" items; normalized URL dedupe makes re-import idempotent. Then fill icons, check dead links (404 / blocked / moved / content changed), merge duplicates and see curation insights (never opened, stale > 30 days, added this week); the whole set can also be exported back to Netscape HTML for a browser to re-import |
@@ -131,10 +131,10 @@ Find it by these terms:
 | DeepSeek Harness | Full agent coding entry with auto-installed portable Node, native window on port 3080; WebView2 version checked before launch and the process auto-restarts on crash |
 | MCP service | `http://127.0.0.1:9230/mcp`, tools in read-only / low-risk write / high-risk tiers (read-only + low-risk write open by default); downloader tools (list tasks and progress, pause / resume / delete), SSH tools (list hosts, SFTP read, restricted exec — no host authorized by default and per-host `mcpAllowed` opt-in; file-write and upload tools are deliberately absent), script tools (list scripts / source / logs, AI creates scripts and code/dependency files, running still requires per-script opt-in); high-risk process kill and raw system commands are never registered — they do not exist as tools |
 | Git panel | SourceTree-like repository view: branches / tags / remotes / submodules, stash, file history and blame, amend, cherry-pick, revert, branch comparison and side-by-side diff, one-click SSH key setup for GitHub / GitLab, multi-select batch actions and archive export. The commit graph lays out lanes from each commit's parents (no `git log --graph` ASCII, so branch lines never break), history switches between "current branch" and "all", and the repo / worktree / detail columns plus the staged and unstaged panes are all draggable; conflicted files get a three-way view (ours / base / theirs) where you pick a side, write it and stage it in place, then continue or abort the rebase / merge |
-| Environment manager | Install, switch, start/stop, configure and read logs for runtimes, all inside the user directory; upstream version lists cached in memory and on disk, refreshed in background; each runtime has a "?" info card (group, what this page does, hints, live status and official links), including special items like DSH; read-only project health check compares version declarations to installed/active versions and snapshots dependency manifests; PATH panel lists every runtime's bin directory with per-version enable/disable instead of wholesale overwrite |
+| Environment manager | Install, switch, start/stop, configure and read logs for runtimes, all inside the user directory; upstream version lists cached in memory and on disk, refreshed in background; each runtime has a "?" info card (group, what this page does, hints, live status and official links), including special items like DSH; read-only project health check compares version declarations to installed/active versions and snapshots dependency manifests; PATH panel lists every runtime's bin directory with per-version enable/disable instead of wholesale overwrite. Built-in OCR lives here too: switch between the system engine and PaddleOCR ONNX, prepare or delete the model, and run a real test recognition in place |
 | Downloader | aria2 engine: links, batches, magnet, torrent, Metalink; status pages and seven-tab details, multi-select, speed chart, pre-download disk check, retry, completion notifications, per-task directory and per-file folder; retries carry the task's original auth options, and pasting multiple links switches to batch mode automatically; disk guard and engine self-heal on full disk; BT and remote engines; progress queryable through MCP |
 | Netdrive | OpenList as aggregation gateway (Baidu / Quark → WebDAV + web UI) with a self-built browser instead of an embedded vendor page: directory browsing, online preview for images / video / audio / PDF / text (local proxy bound to loopback with a random token, Range passed through for video seeking), create / rename / delete / deep search / sort, batch downloads handed to the downloader with explicit file names. Gateway managed by the environment manager, password synced with its database on startup. You can also point it at an OpenList you already run yourself (Docker or another machine) — no second copy, and no fight over port 5244; transfers can be cancelled one at a time |
-| Knowledge base | Import local docs (Word / Excel / PDF / Markdown / plain text) for Q&A and retrieval: Chinese uses FTS5 trigram, vector recall runs in parallel when an embedding model is configured, and the two are fused with RRF. Results include source snippets that link back to the original; documents are grouped into libraries and imported only once; AI answers, note bodies and clipboard entries can be added with one click |
+| Knowledge base | Import local docs (Word / Excel / PDF / Markdown / plain text / images) for Q&A and retrieval: scanned PDFs and images are OCR'd on import; Chinese uses FTS5 trigram, vector recall runs in parallel when an embedding model is configured, and the two are fused with RRF. Results include source snippets that link back to the original; documents are grouped into libraries and imported only once; AI answers, note bodies and clipboard entries can be added with one click |
 
 </details>
 
@@ -149,6 +149,7 @@ Find it by these terms:
 | SSH terminal | `Ctrl+Alt+S` | Multi-tab terminal and SFTP (multi-select, atomic replace on write with remote hash check before overwrite), fingerprint trust, multi-host batch exec and broadcast input (send one by one, confirm each), CSV export of results and retry only failed hosts, connectivity test, one-shot commands with risk confirmation. Clickable URLs, keyword search/jump, draggable tabs; ProxyCommand, login commands, one-shot sudo and keyboard-interactive multi-round auth; OSC 7 syncs the local directory. Hosts support tags / colors / icons and one-way import of OpenSSH config (read-only, never writes back). Screen shares are sanitized before reaching a model: PEM blocks, key assignments, CLI arguments, credentials in URLs, Bearer and vendor tokens are stripped |
 | Vault | — | Web / SSH / database / Git / WebDAV / API keys in one place, AES-256-GCM with DPAPI-wrapped key, local only and excluded from sync; Chrome / Edge extension for autofill and save prompts; SSH asks inline when no password is stored. Editing an entry updates only the submitted fields, so existing notes / tags / favorites are never wiped |
 | File search | — | Everything-backed page: four-state probe (missing / stopped / indexing / ready) with install guidance, on-page syntax cheat sheet, one-click presets (changed today / code files / large files / archives), recent searches, sort and limit, multi-select copy paths, inline file preview |
+| OCR | — | Built-in, no plugin needed. Two engines: **system native** (Windows `Windows.Media.Ocr`, zero download, follows the system language packs) and **PaddleOCR ONNX** (offline, better on mixed Chinese/English and busy screenshots, ~180 MB model prepared once). Engine, model download and deletion all live in the environment manager; the knowledge base, clipboard screenshots and the AI assistant share the same engine |
 | WebDAV sync & snapshots | — | Full JSON backup/restore, multiple versions, any WebDAV server |
 | Data directory move | — | Settings → Storage & Sync changes the storage location and migrates the whole directory; takes effect after restart |
 | Machine migration | — | On PC A export a zip (DB consistency snapshot + manifest): full machine or **select features by navigation menu** so only their tables and data-directory files are packed. On PC B import from Settings: rows are merged, not replaced — local records win and only missing ones are added, no directory switch, no restart. The vault is sealed with a user password for cross-machine restore. The package is inspected read-only before import (including its scope) and progress is reported throughout |
@@ -277,6 +278,18 @@ All of these can be changed under Settings → Hotkeys and Settings → Window M
 </details>
 
 <details>
+<summary><b>OCR</b></summary>
+
+- **Built in, not a plugin**: OCR used to exist only in the ocr-tool plugin — delete the plugin and the capability was gone, while the knowledge base, clipboard and AI assistant were all waiting on it
+- **System native**: Windows `Windows.Media.Ocr` (WinRT), zero download, follows the system language packs. Windows only — macOS Vision needs a Swift bridge and Linux needs tesseract, so both point at Paddle instead of pretending to work
+- **PaddleOCR ONNX**: go-ocr + onnxruntime (purego bindings, no CGO, builds for win/mac/linux), ~180 MB of models downloaded once from ModelScope, then fully offline
+- **Downloads are background jobs** on the environment manager's progress channel, and a file that is already on disk is never fetched twice — a loaded `onnxruntime.dll` cannot be replaced on Windows, so re-downloading would only fail at the rename step with `Access is denied`
+- **Where it is used**: knowledge base (images and scanned PDFs), clipboard (screenshots OCR'd in the background and written back as searchable text), AI assistant (`ocr_image`, plus `file_read` OCR on scanned files)
+- **Limits**: plain text only — table layout is lost, so verify numbers and proper nouns against the original; scanned PDFs are recognised page by page and truncated past 60 pages
+
+</details>
+
+<details>
 <summary><b>Data, backup & migration</b></summary>
 
 - **Snapshots**: JSON snapshots stored in the DB, with daily / weekly automatic retention under Settings → Snapshots
@@ -298,7 +311,7 @@ main.go  → Wails services (binding layer)  → internal engines
                                              mcp / sites / winmgr / screenshot / migration
 ```
 
-- **Facade layering**: domain capabilities live in 33 subpackages; the host core stays in `AppService`. `wails3 generate bindings` generates 860 binding methods (counted from exported binding functions; see the project tree below)
+- **Facade layering**: domain capabilities live in 33 subpackages; the host core stays in `AppService`. `wails3 generate bindings` generates 35 service classes / 881 binding methods (counted from exported binding functions; see the project tree below)
 - **Platform differences** live only in `_windows` / `_unix` files; business code never imports `w32` / `windows` / `syscall` directly
 - **Child processes** go through `internal/sysutil`; hidden consoles use `InitHiddenConsole()` and detached restart uses `sysutil.Command(...).StartDetached()`
 - **Plugins** never pop system dialogs through the backend: use `host.dialog.*` / `qdPickFile` / `qdPickFolder`
@@ -359,9 +372,9 @@ The data directory defaults to `%APPDATA%\.quickdock` and can be relocated from 
 ├── internal/                    # Engine packages (no Wails dependency)
 │   ├── env/ dsh/ plugin/ db/ platform/ sync/ webdav/ dl/
 │   ├── mcp/ sites/ winmgr/ screenshot/ sysutil/ logger/
-│   ├── bookmark/ linkcheck/ migration/ ...
+│   ├── bookmark/ linkcheck/ migration/ ocr/ ...
 │   └── ...
-├── services/                    # Wails facade layer, host + 33 domain packages, 860 binding methods
+├── services/                    # Wails facade layer, host + 33 domain packages, 881 binding methods
 ├── frontend/
 │   ├── src/components/          # Pages and shared UI
 │   ├── src/composables/         # Reusable state and logic

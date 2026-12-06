@@ -322,6 +322,10 @@
         <dd>给项目绑自定义域名并自动签发 HTTPS 证书，自身不监听端口。</dd>
       </div>
       <div class="tool">
+        <dt>文字识别</dt>
+        <dd>系统原生与 PaddleOCR 双引擎，环境管理里切换、按需下模型。知识库、剪贴板截图与 AI 共用，截图里的字直接能搜。</dd>
+      </div>
+      <div class="tool">
         <dt>WebDAV 同步</dt>
         <dd>全量 JSON 导出与恢复，多版本快照，可以指向任意 WebDAV 服务器。</dd>
       </div>
@@ -460,6 +464,23 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">截图和扫描件都能认字，OCR 住进环境管理</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>内置文字识别：系统原生与 PaddleOCR ONNX 双引擎，模型在环境管理里下载 / 删除，知识库、剪贴板与 AI 助手共用同一套——不用再为它装插件</li>
+          <li>截图复制后在后台认出文字并写回条目，在剪贴板里搜图里的字就能命中；知识库也能直接导入图片与扫描版 PDF</li>
+          <li>启动台去掉了「工作空间」这一层：场景直接铺开，导入时可合并或重命名，条目能批量移动 / 删除</li>
+          <li>总览改成一次聚合快照，卡片能排序，监控卡可切 1 小时 / 24 小时 / 7 天，首屏不再各拉各的</li>
+          <li>AI 问卷每题都要有落点才放行发送；md 产物默认看渲染；运行中插话改为默认排队，点「立即发送」才打断当前回答</li>
+          <li>置物架可分组建夹、书签可导出 html / json / md、待办批量改期、日程统计与复制、监控清单导入导出，知识库还能直接加网页链接</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.64</span>
+          <span class="log-date">2026-12-03</span>
           <span class="log-title">界面玻璃化，AI 学会停下来等你回答</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -508,23 +529,7 @@
         </ul>
       </details>
 
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.61</span>
-          <span class="log-date">2026-12-01</span>
-          <span class="log-title">AI 先把方向问清楚再动手，浏览器和桌面都能交给它操作</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>回答走到分岔口时会先弹澄清卡：把关键分歧列成 2–4 个选项，你在下面补一句就能接着走。同一档案的主模型临时不可用时自动换下一个候选，开始输出后才失败的错误不硬切，鉴权失败直接停。</li>
-          <li>历史回答可以「分叉」成新会话，从那一条接着问，原对话不动。检查点时间线新增「看改动」，每个文件都能看差异、改前、改后；改文件的审批改成按 hunk 勾选，跳过的段落不执行，剩下的照常落盘。</li>
-          <li>项目钩子从「改完文件 / 执行命令」扩到会话开始、工具前后、停止六个事件，按目录批准才生效。`code_symbols` 按标识符找定义与引用；内置技能随程序分发，升级不会被覆盖，也不允许删除。</li>
-          <li>浏览器工具接两条后端：扩展连着时驱动你自己的浏览器，带登录态；没连就用系统 Edge / Chrome 无头跑，密码库页能直接看到当前走哪条。另有六个电脑操作工具，截图、点击、输入、组合键、滚轮都能做，仅 Windows 且写操作要单独批准。</li>
-          <li>派活抽屉切出看板视图，按进行中 / 已完成 / 失败取消三栏看子任务，单个子任务可以直接停；`web_search` 能搜网页，`web_fetch` 支持 `offset` 续读；`html` / `svg` 代码块可就地内嵌渲染。</li>
-          <li>`code_symbols` 从「找到在哪」升级到「看懂长什么样」：Go 定义带完整签名和文档注释，引用区分调用、赋值和类型使用，能只看调用者、一次查多个符号、列文件大纲、出改名预览——只列清单，不替你改文件。</li>
-          <li>浏览器协作通道修好了握手与重连：扩展保存密钥后立即连上，`browser_tabs` 能列出你已开的标签；截图时扩展恰好断连会自动落到无头浏览器，并在结果里标明来源。剪贴板历史每次唤出都对齐最新条目，长文本展开后「收起」就在正文上方；监控的中文报错不再乱码，服务端断开 keep-alive 也不会误报宕机。</li>
-        </ul>
-      </details>
+      
 
           </div>
 
