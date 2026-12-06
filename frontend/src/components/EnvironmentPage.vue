@@ -17,6 +17,7 @@ import { usePollScheduler } from '../composables/usePollScheduler'
 import { useEnvOllama } from '../composables/useEnvOllama'
 import { useEnvGit } from '../composables/useEnvGit'
 import { useEnvEverything } from '../composables/useEnvEverything'
+import { useEnvOCR } from '../composables/useEnvOCR'
 import { useEnvMaintenance } from '../composables/useEnvMaintenance'
 import { pendingTarget } from '../composables/bridge'
 import { useEnvPath } from '../composables/useEnvPath'
@@ -1539,6 +1540,9 @@ let lastProg = { t: 0, written: 0 }
 function onProgress(payload: any) {
   const p = payload?.data ?? payload
   const rt = p?.runtime
+  // OCR 的下载进度由 useEnvOCR 自己订阅，不进运行时安装的 ui[] 状态
+  // （共用 lastProg 会把 OCR 的字节数算进别的运行时的速度估算）。
+  if (rt === 'ocr') return
   if (!rt || !ui[rt]) return
   const s = ui[rt]
   s.stage = p.stage || ''
@@ -1831,6 +1835,13 @@ const {
   selectedId,
   onStateChanged: () => { if (selected.value) refreshRuntimeCacheNow(selected.value) },
 })
+
+// ---- OCR 双引擎：逻辑抽到 composables/useEnvOCR ----
+const {
+  ocrStatus, ocrBusy, ocrTestPath, ocrTestResult, ocrTestMsg, ocrTestErr, ocrProgress,
+  loadOCRStatus: loadOCR, setEngine: ocrSetEngine, prepare: ocrPrepare,
+  deleteModels: ocrDeleteModels, testRecognize: ocrTest, openModelDir: ocrOpenModelDir,
+} = useEnvOCR({ selectedId })
 
 // 常驻开关：把运行时设为「期望态」。开=随应用自启/崩溃自愈，关=停止。
 // 不再暴露手动 start/stop 单次动作，由后端监督器对账拉起。
@@ -2769,8 +2780,9 @@ const dialogCtx = reactive({
           </div>
         </section>
 
-        <!-- 已下载 / 已安装版本（非 Git / Everything 运行时；Git 走上方状态表，Everything 走专属面板） -->
-        <section v-else-if="selected.id !== 'git' && selected.id !== 'everything'" class="detail-block">
+        <!-- 已下载 / 已安装版本（Git 走上方状态表，Everything / OCR 走各自的专属面板；
+             OCR 是内建能力，没有「版本」概念，装没装模型由面板里的状态行说明） -->
+        <section v-else-if="selected.id !== 'git' && selected.id !== 'everything' && selected.id !== 'ocr'" class="detail-block">
           <div class="block-head">
             <span class="block-title">{{ t('installedVersions') }}</span>
             <span class="block-count">{{ selected.installed.length }}</span>
@@ -3151,6 +3163,87 @@ const dialogCtx = reactive({
           </div>
         </section>
 
+        <!-- OCR 文字识别（内建双引擎：系统原生 / PaddleOCR ONNX，不依赖插件） -->
+        <section v-if="selected.id === 'ocr'" class="detail-block">
+          <div class="block-head">
+            <span class="block-title">{{ t('ocrPanel') }}</span>
+            <span class="block-count">{{ ocrStatus?.current === 'paddle' ? t('ocrPaddle') : t('ocrNative') }}</span>
+            <button class="link-btn" :disabled="ocrBusy" @click="loadOCR">{{ t('evRedetect') }}</button>
+          </div>
+
+          <div class="git-table">
+            <div class="git-row git-row--4 git-head">
+              <span class="g-item">{{ t('item') }}</span>
+              <span class="g-status">{{ t('status') }}</span>
+              <span class="g-path">{{ t('path') }}</span>
+              <span class="g-result">{{ t('result') }}</span>
+            </div>
+            <div class="git-row git-row--4">
+              <span class="g-item">{{ t('ocrCurrent') }}</span>
+              <span class="g-status">{{ ocrStatus?.current === 'paddle' ? t('ocrPaddle') : t('ocrNative') }}</span>
+              <span class="g-path">—</span>
+              <span class="g-result">{{ ocrStatus?.currentReady ? t('ocrReady') : t('ocrUnavailable') }}</span>
+            </div>
+            <div class="git-row git-row--4">
+              <span class="g-item">{{ t('ocrModels') }}</span>
+              <span class="g-status"><span class="status-dot" :class="ocrStatus?.modelsReady ? 'ok' : 'fail'"></span>{{ ocrStatus?.modelsReady ? t('evOk') : t('evMissing') }}</span>
+              <span v-key-click class="g-path clickable" :title="t('openInExplorer')" @click="ocrOpenModelDir">{{ ocrStatus?.modelDir || '—' }}</span>
+              <span class="g-result">{{ ocrStatus?.modelsReady ? t('ocrModelsReady') : t('ocrModelsMissing') }}</span>
+            </div>
+          </div>
+
+          <div class="block-head block-head--spaced">
+            <span class="block-title">{{ t('ocrEngineSelect') }}</span>
+          </div>
+          <div class="ev-actions">
+            <button
+              v-for="eng in (ocrStatus?.engines || [])"
+              :key="eng.id"
+              class="op-btn"
+              :disabled="ocrBusy || !eng.available"
+              @click="ocrSetEngine(eng.id)"
+            >
+              {{ eng.name }}{{ ocrStatus?.current === eng.id ? ' · ' + t('ocrSelected') : '' }}
+            </button>
+          </div>
+          <p v-for="eng in (ocrStatus?.engines || [])" :key="'ocr-detail-' + eng.id" class="ev-hint">
+            {{ eng.name }}：{{ eng.detail }}
+          </p>
+          <p class="ev-hint">{{ t('ocrEngineHint') }}</p>
+
+          <div class="block-head block-head--spaced">
+            <span class="block-title">{{ t('ocrModelActions') }}</span>
+          </div>
+          <div class="ev-actions">
+            <button class="env-install-btn" :disabled="ocrBusy || ocrProgress.stage === 'download'" @click="ocrPrepare">
+              {{ t('ocrPrepare') }}
+            </button>
+            <button class="op-btn danger" :disabled="ocrBusy || !ocrStatus?.modelsReady" @click="ocrDeleteModels">
+              {{ t('ocrDeleteModels') }}
+            </button>
+            <button class="link-btn" @click="ocrOpenModelDir">{{ t('ocrOpenDir') }}</button>
+          </div>
+          <p v-if="ocrProgress.stage === 'download'" class="ev-hint">
+            {{ t('ocrDownloading') }} {{ formatBytes(ocrProgress.written) }} / {{ formatBytes(ocrProgress.total) }}
+          </p>
+          <p v-if="ocrStatus?.download.errMsg" class="env-msg error">{{ ocrStatus.download.errMsg }}</p>
+
+          <div class="block-head block-head--spaced">
+            <span class="block-title">{{ t('ocrTest') }}</span>
+          </div>
+          <div class="ev-test">
+            <div class="ev-test-row">
+              <input v-model="ocrTestPath" class="env-input" :placeholder="t('ocrTestPathPh')" @keyup.enter="ocrTest" />
+              <button class="op-btn" :disabled="ocrBusy || !ocrTestPath.trim()" @click="ocrTest">
+                {{ t('ocrTestRun') }}
+              </button>
+            </div>
+            <p class="ev-hint">{{ t('ocrTestHint') }}</p>
+            <p v-if="ocrTestMsg" class="env-msg" :class="{ error: ocrTestErr }">{{ ocrTestMsg }}</p>
+            <pre v-if="ocrTestResult" class="ev-hint">{{ ocrTestResult.text }}</pre>
+          </div>
+        </section>
+
         <!-- MCP 接入（MCP 专属）：启停、监听地址、工具权限、客户端配置与工具清单 -->
         <section v-if="selected.id === 'mcp'" class="detail-block mcp-panel">
           <div class="block-head">
@@ -3360,9 +3453,10 @@ const dialogCtx = reactive({
           <pre class="mcp-code">{{ webdavInfo.path || '—' }}</pre>
         </section>
 
-        <!-- 安装 / 更新（MCP / WebDAV 为内置服务，Everything 为外部程序，均无版本可装；后端 Install 直接返回错误，故隐藏）。
+        <!-- 安装 / 更新（MCP / WebDAV 为内置服务，Everything 为外部程序，OCR 的模型准备走专属面板，
+             均无版本可装；后端 Install 直接返回错误，故隐藏）。
              单版本运行时（git/ollama/gh/frpc）隐藏版本下拉框，改为一键装最新 / 一键更新。 -->
-        <section v-if="selected.id !== 'mcp' && selected.id !== 'webdav' && selected.id !== 'everything' && s" class="detail-block install-card">
+        <section v-if="selected.id !== 'mcp' && selected.id !== 'webdav' && selected.id !== 'everything' && selected.id !== 'ocr' && s" class="detail-block install-card">
           <div class="block-head">
             <span class="block-title">{{ t('installNewVersion') }}</span>
           </div>
@@ -3902,6 +3996,8 @@ const dialogCtx = reactive({
   border-left: 3px solid var(--color-accent);
   border-radius: var(--radius-sm);
 }
+/* 四列变体：OCR 表没有「命令」列，硬套五列会多出一格只放破折号的空洞 */
+.git-row--4 { grid-template-columns: 0.8fr 0.9fr 1.6fr 1.6fr; }
 .git-row.git-head {
   background: transparent; border: none; border-left: none;
   padding: 0 var(--space-5) var(--space-1); font-size: var(--text-caption); color: var(--color-text-caption);
