@@ -396,13 +396,15 @@ export function callTarget(tc: AIToolCall): string {
 }
 
 // 子 agent 角色的职能说明：成员行只显示角色名（Explore/Code），用户看不出
-// 这个角色到底能干什么。7 种派活角色与后端 agentRoleSpecs 对应，另有 lead
+// 这个角色到底能干什么。角色表与后端 agentRoleSpecs 一一对应，另有 lead
 // 是编排树里的主 agent；未知角色返回空串（卡片上就不显示这一行，不硬塞「未知」）。
 const AGENT_ROLE_VERB: Record<string, string> = {
   lead: 'aiAgentRoleLead',
   explore: 'aiAgentRoleExplore',
   review: 'aiAgentRoleReview',
   auditor: 'aiAgentRoleAuditor',
+  desk: 'aiAgentRoleDesk',
+  remote: 'aiAgentRoleRemote',
   tester: 'aiAgentRoleTester',
   ops: 'aiAgentRoleOps',
   writer: 'aiAgentRoleWriter',

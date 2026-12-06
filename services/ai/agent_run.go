@@ -187,7 +187,7 @@ type AgentRunReq struct {
 	RunID  string
 	NodeID string
 	// Role 子 agent 的角色（见 agentRoleSpecs：explore / review / auditor /
-	// tester / ops / writer / code），只用于系统提示里的自我说明。
+	// desk / remote / tester / ops / writer / code），只用于系统提示里的自我说明。
 	// 工具面由 ToolFilter 决定——提示词说「你是只读的」而工具其实可写，
 	// 是比不说更糟的谎。
 	Role string
@@ -227,6 +227,22 @@ type AgentRunReq struct {
 }
 
 // AgentRunResult 一次运行的结果。
+// stoppedSegmentText 被打断时至少要留下的那句说明。
+//
+// 停在两轮工具之间时模型还没开始吐正文，assistant 是空串：saveSegment 会落一条
+// content 为空的回复（工具卡片有、正文没有），用户回看时只看到「调了 46 次工具、
+// 一句话没有」，像是什么都没发生。既然调用记录已经证明它跑过，就把「跑了几轮、
+// 没产出结论」写进正文——中断可以接受，装死不行。
+//
+// 没调过工具就停（刚开口就点停止）时保持原样，不制造噪点。
+func stoppedSegmentText(text string, recs []aiToolRecord) string {
+	if strings.TrimSpace(text) != "" || len(recs) == 0 {
+		return text
+	}
+	return fmt.Sprintf("（本次回答已停止：完成了 %d 轮工具调用，没有产出结论。发「继续」可以接着做）",
+		countRounds(recs))
+}
+
 // finalRunStatus 把一次运行的收口状态翻译成 agent_runs 的终态。
 //
 // 抽成纯函数是为了能单测：终态必须由结果本身决定，而不是散在各条 return 分支里
@@ -1071,16 +1087,26 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	// 前端才能把「刚跑完的这一条」画成和刷新后一样的按轮样子。
 	finalReasoningRounds := ""
 	var totalUsage db.TokenUsage
-	// budgetUsed 当前预算口径下的已用量。
-	// 主对话按计费口径（billableTokens：缓存命中不算钱）；派活的单节点预算
-	// agentNodeTokenCap 是按全量口径标定的，req.Fresh 时继续用 tokensOf，
-	// 否则 20 万的子任务额度会一下松掉一个数量级。
-	budgetUsed := func() int {
+	// chargeOf 一笔用量换算成本轮预算的口径：主对话按计费（billableTokens：
+	// 缓存命中不算钱）；派活的单节点预算 agentNodeTokenCap 是按全量口径标定的，
+	// req.Fresh 时用 tokensOf，否则 35 万的子任务额度会一下松掉一个数量级。
+	chargeOf := func(u db.TokenUsage) int {
 		if req.Fresh {
-			return tokensOf(totalUsage)
+			return tokensOf(u)
 		}
-		return billableTokens(totalUsage)
+		return billableTokens(u)
 	}
+	budgetUsed := func() int { return chargeOf(totalUsage) }
+	// lastRoundCharge 上一发请求的实测开销（与本轮预算同口径）。
+	//
+	// 预算原先是「已用 ≥ 全额」才收尾，可一发请求本身就能涨 3–5 万：等看见撞线
+	// 时已经超了两成，留给收尾那一发的钱也没了（conv 1066cd9f：20 万预算跑到
+	// 24.5 万，撤工具后那一发没额度可用，正文一个字没落）。用它预判「再来一发
+	// 就会越过全额」，让收尾发生在还能把结论写出来的时候。
+	var lastRoundCharge int
+	// budgetWrapUpReserve 撞线前预留给收尾那一轮的预算百分比。
+	// 撤工具后还要发一发让模型写结论，而那一发同样计入「已用」。
+	const budgetWrapUpReserve = 15
 	var records []aiToolRecord
 	// 本次提问内已成功执行的调用，跨轮复用做去重（见 ai_tools.go 的 toolCallKey）。
 	// 放在循环外、一次提问一个：新提问要重新计数，否则用户说「再发一次」会被挡。
@@ -1310,18 +1336,22 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	// 子 agent 的单节点预算：不跟着上下文窗口放大，也不吃主循环的新口径。
 	//
 	// req.Fresh 走 budgetUsed → tokensOf（全量 Prompt+Completion），这里的
-	// agentNodeTokenCap 也是全量口径标定的（20 万），两者必须成对。若换成
+	// agentNodeTokenCap 也是全量口径标定的（35 万），两者必须成对。若换成
 	// 计费口径，子任务额度会松掉一个数量级，实测能把整个仓库读一遍。
 	if req.Fresh && (chatBudget == 0 || chatBudget > agentNodeTokenCap) {
 		chatBudget = agentNodeTokenCap
 	}
-	// chatBudgetHard 自动续期的硬顶：3 倍初始预算。
+	// chatBudgetHard 自动续期的硬顶：aiChatBudgetHardFactor 倍初始预算（3 倍）。
 	//
 	// 为什么要续：预算本来是为了挡住「看着一直在动、其实在原地空转」，
 	// 但它也在正常的大任务上误伤——写长文档、跑多轮测试，很快就撞线，
 	// 表现就是「活儿干到一半自己断了」。判据换成「这一批有没有新动作」之后，
 	// 空转照样会被挡住（madeProgress 会 false），有进展就给。
-	chatBudgetHard := chatBudget * 3
+	//
+	// 倍数走常量是为了和 run 级总账成对：agent_scope.go 的 agentRunTokenBudget
+	// 算「主对话那份额度」用的就是 aiChatTurnBudget × 同一个倍数。
+	// 这里写死 3、那里写 4，总账就会以为主对话能花得比实际多，永远用不满。
+	chatBudgetHard := chatBudget * aiChatBudgetHardFactor
 	// turnBudgetStart 记下初始预算：续期的「半步」必须相对它算。
 	// 这样定时任务的收紧路径（1×history）也能拿到真正的半步，而不是直接用
 	// 主对话的默认值顶到硬顶。
@@ -1426,7 +1456,15 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 		// 之前一撞预算就收尾，用户看到的就是「活儿干到一半自己断了」，
 		// 然后被迫再打一句「继续」——那句话还会被当成新的用户诉求记进记忆。
 		// 硬顶（3 倍）兜住病态空转：真在原地打转的话 madeProgress 很快就是 false。
-		if !budgetClosed && chatBudget > 0 && (budgetUsed() >= chatBudget || (req.Fresh && sc.overBudget())) {
+		// 判定用「软阈值 + 下一发预估」两层，而不是等已用越过全额：
+		//   - 已用越过 (100-reserve)% 就停止调工具，把剩下的额度留给收尾那一发；
+		//   - 或者「已用 + 上一发实测开销」必然越过全额，说明这一轮再花钱也是超。
+		// 两层都朝「更早收尾」的方向偏：早一点收能写出结论，晚一点收连收尾的钱都没有。
+		usedNow := budgetUsed()
+		softStop := chatBudget * (100 - budgetWrapUpReserve) / 100
+		nearBudget := usedNow >= softStop ||
+			(lastRoundCharge > 0 && usedNow+lastRoundCharge >= chatBudget)
+		if !budgetClosed && chatBudget > 0 && (nearBudget || (req.Fresh && sc.overBudget())) {
 			// 只有顶层会自动续期：主对话那头有用户，撞线了说一声「接着做」就是新的一轮。
 			// 子 agent 背后没有人，续期等于把上限变成一句空话——这次实测 run 级预算
 			// 72 万被冲到 123 万，中间没有任何一关卡住它。
@@ -1437,7 +1475,7 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 					chatBudget = chatBudgetHard
 				}
 				budgetMark = len(records)
-				logger.I("[ai] 主循环超出 token 预算但有进展，自动续到 %d conv=%s 已用=%d",
+				logger.I("[ai] 主循环接近 token 预算但有进展，自动续到 %d conv=%s 已用=%d",
 					chatBudget, res.ConvID, budgetUsed())
 			} else {
 				budgetClosed = true
@@ -1450,10 +1488,10 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 				if hasTools {
 					toolsClosed = true
 				}
-				msg := fmt.Sprintf("本次提问已消耗约 %d token，达到单次预算，先收尾；没做完说一声「接着做」就行", budgetUsed())
+				msg := fmt.Sprintf("本次提问已消耗约 %d token，接近单次预算，先收尾；没做完说一声「接着做」就行", budgetUsed())
 				if req.Fresh {
 					// 子 agent 的收尾话术不能提用户：它看不到对话，也没人能回它一句。
-					msg = fmt.Sprintf("这个子任务已消耗约 %d token，达到上限：请立即用已经查到的信息给出结论，"+
+					msg = fmt.Sprintf("这个子任务已消耗约 %d token，接近上限：请立即用已经查到的信息给出结论，"+
 						"不要再检索；没查完的部分在结论里写明「未覆盖」。", budgetUsed())
 					// 光撤 tools 还不够。实测（2026-11-19）四个 review 子任务各跑 8 轮、
 					// 烧掉 27 万 prompt token，最后正文只剩一句「我先查看…再逐个审阅」——
@@ -1462,7 +1500,7 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 					if hasTools {
 						messages = append(messages, map[string]interface{}{
 							"role": "user",
-							"content": "（系统提示）本子任务的额度已用完，工具已收回。现在请**在正文里**写出结论：" +
+							"content": "（系统提示）本子任务的额度快用完了，工具已收回。现在请**在正文里**写出结论：" +
 								"你查到了什么、结论是什么、哪些部分没有覆盖到。不要只在思考里分析，" +
 								"发起方看不到你的思考过程。",
 						})
@@ -1473,13 +1511,13 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 					// 否则模型会继续调工具、被闸门拦下，白多花一轮。
 					messages = append(messages, map[string]interface{}{
 						"role": "user",
-						"content": "（系统提示）本次提问已达到 token 预算，工具已收回（再调用不会被执行）。" +
+						"content": "（系统提示）本次提问已接近 token 预算，工具已收回（再调用不会被执行）。" +
 							"请直接用文字给出结论：做了什么、结论是什么、没做完的部分说明一声。",
 					})
 				}
 				sink.Event("notice", map[string]any{"message": msg})
-				logger.I("[ai] 主循环达到 token 预算 conv=%s 已用=%d 预算=%d 轮次=%d depth=%d",
-					res.ConvID, budgetUsed(), chatBudget, turnIdx, sc.Depth())
+				logger.I("[ai] 主循环接近 token 预算 conv=%s 已用=%d 预算=%d 收尾线=%d 轮次=%d depth=%d",
+					res.ConvID, budgetUsed(), chatBudget, softStop, turnIdx, sc.Depth())
 			}
 		}
 		// 硬超时前的收尾提醒。
@@ -1727,6 +1765,9 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 			})
 		}
 		totalUsage = addTokenUsage(totalUsage, turn.Usage)
+		// 记下这一发的实测开销：下一轮用「已用 + 它」预判再来一发会不会越过全额，
+		// 比拿估算的上下文大小去猜可靠（含缓存与补全的真实账单）。
+		lastRoundCharge = chargeOf(turn.Usage)
 		// 记下这一发的实测输入大小：下一轮判断要不要压时，它比我们的估算可信
 		// （上游自己分的词）。多轮循环里上下文是逐轮长出来的，这个数字每轮刷新，
 		// 于是「已经用了九成、再塞一轮工具结果就会超」这件事终于判得准了。
@@ -2115,7 +2156,7 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 			// 保存已收到部分（用户消息已在调模型前落库）。
 			// 工具调用不需要在这里额外打断：支持 ctx 的工具在取消那一刻就已经
 			// 停下了（见 ai_tools.go 的 callToolWithTimeout）。
-			saveSegment(assistant, true)
+			saveSegment(stoppedSegmentText(assistant, records[segStart:]), true)
 			persistWire()
 			// 与前端 finally 的 settlePlanCard 对齐。子 agent 也做：它与父会话
 			// 共用 ConvID，plan_update 同样写进父清单（用户现场就是子 agent 的清单
@@ -2133,7 +2174,7 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 		// 已经流出去的那部分正文也要落库：否则界面上明明有半截回答，刷新一次就凭空消失，
 		// 而错误提示只说「请求失败」。它同样算「被打断的回复」，用 stopped 标记。
 		// 空正文但调过工具时 saveSegment 内部照样会落一条（见它的说明）。
-		saveSegment(assistant, true)
+		saveSegment(stoppedSegmentText(assistant, records[segStart:]), true)
 		persistWire()
 		msg := lastErr.Error()
 		if hint := a.imageErrorHint(lastErr, req.Images); hint != "" {

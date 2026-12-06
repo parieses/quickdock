@@ -412,3 +412,56 @@ func TestSkillReadPath(t *testing.T) {
 		}
 	}
 }
+
+// DomainCaps：域上限只能收窄，不能放宽。
+//
+// 这是「默认安全」的那一半：角色放开某个域之后，域里新加的写工具默认被挡，
+// 而不是像 Exclude 名单那样默认漏给无人值守的子 agent。三条边界必须同时成立：
+// 压得住、放不宽、没写 DomainCaps 时行为完全不变。
+func TestToolFilterDomainCaps(t *testing.T) {
+	envRead := mcpsrv.Tool{Name: "env_status", Domain: mcpsrv.CategoryEnv, Level: mcpsrv.LevelRead}
+	envWrite := mcpsrv.Tool{Name: "env_start", Domain: mcpsrv.CategoryEnv, Level: mcpsrv.LevelWrite}
+	codeWrite := mcpsrv.Tool{Name: "run_command", Domain: mcpsrv.CategoryCode, Level: mcpsrv.LevelWrite}
+
+	// 压得住：全局可写，但 env 域只准读。
+	f := &ToolFilter{
+		MaxLevel:   mcpsrv.LevelWrite,
+		DomainCaps: map[string]int{mcpsrv.CategoryEnv: mcpsrv.LevelRead},
+	}
+	if !f.keep(envRead) {
+		t.Error("env 域压到只读后，env_status 仍应保留")
+	}
+	if f.keep(envWrite) {
+		t.Error("env 域压到只读后，env_start 不该保留")
+	}
+	if !f.keep(codeWrite) {
+		t.Error("域上限只作用于声明过的域，code 域仍应可写")
+	}
+
+	// 放不宽：域上限比全局更宽时不生效，否则角色能绕过场景与策略的等级闸。
+	g := &ToolFilter{
+		MaxLevel:   mcpsrv.LevelRead,
+		DomainCaps: map[string]int{mcpsrv.CategoryEnv: mcpsrv.LevelRisk},
+	}
+	if g.keep(envWrite) {
+		t.Error("域上限比 MaxLevel 宽时不该放宽")
+	}
+
+	// MaxLevel = -1（不限）时域上限仍然生效。
+	h := &ToolFilter{
+		MaxLevel:   -1,
+		DomainCaps: map[string]int{mcpsrv.CategoryEnv: mcpsrv.LevelRead},
+	}
+	if h.keep(envWrite) {
+		t.Error("MaxLevel 不限时，域上限仍应把 env 压到只读")
+	}
+	if !h.keep(envRead) {
+		t.Error("MaxLevel 不限 + 域上限只读，env_status 应保留")
+	}
+
+	// 不写 DomainCaps：与改动前逐字一致。
+	n := &ToolFilter{MaxLevel: mcpsrv.LevelWrite}
+	if !n.keep(envWrite) {
+		t.Error("未声明 DomainCaps 的角色行为不该改变")
+	}
+}

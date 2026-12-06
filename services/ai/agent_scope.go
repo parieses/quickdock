@@ -29,13 +29,22 @@ const (
 	// 用 DAG（阶段 3）显式编排比让模型临场递归可控得多。
 	agentMaxDepth = 2
 
-	// agentMaxNodes 单次 run 的节点上限（含根节点），改 11 = 10 个子任务。
+	// agentMaxNodes 单次 run 的节点上限（含根节点），11 = 10 个子任务。
 	// 超限后拒绝派活并给出明确文本：静默失败会让模型反复重试，把预算烧在重试上。
 	//
-	// 10 是预算算出来的安全值：agentRunTokenBudget = 主对话 72 万 + 10×20 万
-	// = 272 万，仍在 agentRunBudgetMax（300 万）之内，每个子任务拿得到足额配额。
-	// 再往上（12 个起）公式会撞硬顶，子任务额度被悄悄压到 19 万以下——
-	// 要改就得连 agentRunBudgetMax 一起抬，别只改这一个数。
+	// 11 是产品侧的容量需求：DAG 编排（dag.go）也吃这个上限，宽扇出（一次拆到
+	// 「按目录 / 按模块 / 按问题类型」十几块）在跨平台改造这类任务里是常态。
+	// 曾经收到 5，实测下来限制太死，改回 11。
+	//
+	// 「一轮派 8 个 explore 查同一件事」不是靠砍节点数解决的：并发密度由
+	// agentMaxParallel（5）挡、重复由提示词里「任务范围必须互不重叠」约束，
+	// 节点上限只管「总共能拆多少块」，不该被迫兼管并发密度。
+	// （范围重叠目前只有提示词约束，没有代码校验——模型不照做时仍会重复读。）
+	//
+	// 上限与硬顶是成对的：主对话硬顶 72 万 + 10×35 万 = 422 万，必须落在
+	// agentRunBudgetMax（500 万）之内，每个子任务才拿得到足额 35 万配额。
+	// 只抬节点数不抬硬顶，公式会撞天花板，子任务配额被悄悄压低，
+	// 表现为「派到第 N 个就被拒」。
 	agentMaxNodes = 11
 
 	// agentMaxParallel 同一轮里最多几个子 agent 并发。
@@ -44,6 +53,10 @@ const (
 	// 间隔只剩十几毫秒——并发没换来整体速度，只把每一路都拖慢了（2026-11-19
 	// 那个 6 路 run：123 万 token、跑十几分钟）。5 能覆盖多数分治场景，又给
 	// 上游留出余量。排队语义不存在：超出的会立刻拿到信号量，只是等前面空出来。
+	//
+	// 曾经收到 3（想用它压住「一轮派 8 个 explore 读同一棵树」），但那次的病根
+	// 是任务边界重叠、不是并发太高：收窄并发只会让宽扇出排队，重复读照样发生。
+	// 并发密度归这里，重复归提示词里「任务范围必须互不重叠」，两者别互相代管。
 	//
 	// 这个数会被 injectScaleHint 注入提示词与 spawn_agent 的工具描述，
 	// 改这里文案会跟着变，不用另找地方同步。
@@ -62,10 +75,18 @@ const (
 
 	// agentRunBudgetMax run 级预算的硬顶。
 	//
-	// 预算按「主对话额度 + 每个子 agent 的配额」相加得出（见 agentRunTokenBudget），
-	// 理论上 72 万 + 7×20 万 = 212 万。这个硬顶只防「节点上限/单节点配额被调到
-	// 离谱的值」后算出天文数字，正常情况下碰不到。
-	agentRunBudgetMax = 3_000_000
+	// 预算按「主对话硬顶 + 每个子 agent 的配额」相加得出（见 agentRunTokenBudget）：
+	// 72 万 + 10×35 万 = 422 万。取 500 万留一点余量。
+	//
+	// 这两个数现在都是**窗口无关的常数**（主对话那项走 aiTurnBudgetBase，已被
+	// 12 万基准夹住），所以正常配置下永远碰不到这个硬顶；换 1M / 2M 窗口也不会
+	// 让公式一起膨胀。它只防「节点数或单节点配额被调到离谱值」后算出天文数字。
+	//
+	// 注意这个硬顶**不是**花费控制手段：真正管住单次提问的是
+	// ① 每个子 agent 的 agentNodeTokenCap（35 万，超了就收尾）
+	// ② 主对话的 chatBudget（85% 收尾线 + ×3 硬顶，见 agent_run.go）
+	// ③ agentMaxNodes 节点数与 agentMaxParallel 并发数
+	agentRunBudgetMax = 5_000_000
 )
 
 // agentScope 一次顶层执行的编排状态。
@@ -130,21 +151,26 @@ func newChildAgentScope(svc *AIService, convID, runID, nodeID, cwd, scope string
 	return sc
 }
 
-// agentRunTokenBudget 一次 run 的 token 上限（按模型上下文窗口推算）。
+// agentRunTokenBudget 一次 run 的 token 上限 = 主对话额度 + 所有子 agent 配额。
 //
-// 为什么要乘 6：单轮上下文预算是「一次调用能塞多少历史」，而一次编排会调用
-// 模型很多次（主 agent 每轮 + 每个子 agent 各自多轮）。用单轮预算当 run 预算
-// 会让第三个子 agent 就被判超限，白派了前两个。
+// 主对话那份额度取「轮次预算硬顶」（chatBudgetHard = aiChatTurnBudget ×
+// aiChatBudgetHardFactor，大窗口下 72 万），而不是「历史预算 × 6」。
+//
+// 为什么改：原来按历史预算 × 6 算，1M 窗口下就是 475 万、2M 窗口近 1000 万，
+// 而主对话实际最多只花到 chatBudgetHard（72 万）——那一项纯属虚数，却把 run
+// 总账撑到几百万，硬顶（agentRunBudgetMax）跟着被迫抬到 900 万，等于自欺。
+// 换成硬顶之后总账与窗口无关，恒为常数，调窗口不会再偷偷放宽一次编排的花费。
+//
+// 为什么要单独给子 agent 配额：子 agent 是各自 fresh 的独立上下文，**不共享**
+// 主对话那份；塞进同一个额度里，结果就是「4 个 review 各 27 万，第 4 个刚跑完
+// 就把 72 万吃光」（2026-11-19 实测）。所以按节点数逐个预留。
 func agentRunTokenBudget(cfg AIProfile) int {
-	b := aiContextBudget(cfg)
-	if b <= 0 {
+	// 主对话额度。aiChatTurnBudget 为 0（配置不完整）时整条预算不限，与老行为一致。
+	mainBudget := aiChatTurnBudget(cfg) * aiChatBudgetHardFactor
+	if mainBudget <= 0 {
 		return 0
 	}
-	// 1. 主对话自己的额度 = 单轮上下文预算 × 6。
-	// 2. 每个子 agent 的配额 = agentNodeTokenCap × (agentMaxNodes-1)。子 agent 是
-	//    各自 fresh 的独立上下文，**不共享**主对话那 6 份；塞进同一个总账，结果
-	//    就是「4 个 review 各 27 万，第 4 个刚跑完就把 72 万吃光」（2026-11-19 实测）。
-	budget := b*6 + (agentMaxNodes-1)*agentNodeTokenCap
+	budget := mainBudget + (agentMaxNodes-1)*agentNodeTokenCap
 	if budget > agentRunBudgetMax {
 		budget = agentRunBudgetMax
 	}

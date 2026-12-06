@@ -127,6 +127,70 @@ func TestReadOnlyRolesKeepWritesOut(t *testing.T) {
 	}
 }
 
+// 角色按域封顶：ops / tester 能跑命令，但宿主域只准读；desk / remote 整份只读。
+//
+// 这条测试守的是「默认泄漏」：以前放开 env 域就会连带把 env_start 交出去，
+// 只能靠 Exclude 逐名撤；现在新写工具默认被域上限挡住，要单独放开才可见。
+func TestRoleDomainCaps(t *testing.T) {
+	tool := func(name, domain string, level int) mcpsrv.Tool {
+		return mcpsrv.Tool{Name: name, Domain: domain, Level: level}
+	}
+	read := mcpsrv.LevelRead
+	write := mcpsrv.LevelWrite
+	cases := []struct {
+		role string
+		tool mcpsrv.Tool
+		want bool
+	}{
+		// ops：结构化只读工具要用得上，写状态工具一律不给。
+		{"ops", tool("env_status", mcpsrv.CategoryEnv, read), true},
+		{"ops", tool("env_log", mcpsrv.CategoryEnv, read), true},
+		{"ops", tool("env_start", mcpsrv.CategoryEnv, write), false},
+		{"ops", tool("env_stop", mcpsrv.CategoryEnv, write), false},
+		{"ops", tool("monitor_logs", mcpsrv.CategoryMonitor, read), true},
+		{"ops", tool("monitor_check_now", mcpsrv.CategoryMonitor, write), false},
+		{"ops", tool("schedule_list", mcpsrv.CategorySchedule, read), true},
+		{"ops", tool("schedule_run_now", mcpsrv.CategorySchedule, write), false},
+		{"ops", tool("ssh_terminal_read", mcpsrv.CategorySSH, read), true},
+		{"ops", tool("ssh_exec", mcpsrv.CategorySSH, write), false},
+		{"ops", tool("robot_notify", mcpsrv.CategoryApp, write), false},
+		// ops 的 code 域仍是可写（跑命令），但 file_write 继续被 exclude 撤掉。
+		{"ops", tool("run_command", mcpsrv.CategoryCode, write), true},
+		{"ops", tool("file_write", mcpsrv.CategoryCode, write), false},
+		// tester 比 ops 窄：没有 monitor / ssh / schedule。
+		{"tester", tool("env_status", mcpsrv.CategoryEnv, read), true},
+		{"tester", tool("env_start", mcpsrv.CategoryEnv, write), false},
+		{"tester", tool("log_read", mcpsrv.CategoryDiag, read), true},
+		{"tester", tool("monitor_logs", mcpsrv.CategoryMonitor, read), false},
+		{"tester", tool("ssh_terminal_read", mcpsrv.CategorySSH, read), false},
+		// desk：本机资料全可读，一个写都不给。
+		{"desk", tool("note_search", mcpsrv.CategoryNote, read), true},
+		{"desk", tool("note_read", mcpsrv.CategoryNote, read), true},
+		{"desk", tool("todo_list", mcpsrv.CategoryTodo, read), true},
+		{"desk", tool("kb_search", mcpsrv.CategoryKnowledge, read), true},
+		{"desk", tool("clipboard_recent", mcpsrv.CategoryClipboard, read), true},
+		{"desk", tool("note_create", mcpsrv.CategoryNote, write), false},
+		{"desk", tool("todo_create", mcpsrv.CategoryTodo, write), false},
+		{"desk", tool("env_start", mcpsrv.CategoryEnv, write), false},
+		{"desk", tool("run_command", mcpsrv.CategoryCode, write), false},
+		// remote：只读 ssh + 诊断，连 file 域都没有。
+		{"remote", tool("ssh_list_sessions", mcpsrv.CategorySSH, read), true},
+		{"remote", tool("ssh_terminal_read", mcpsrv.CategorySSH, read), true},
+		{"remote", tool("ssh_exec", mcpsrv.CategorySSH, write), false},
+		{"remote", tool("log_read", mcpsrv.CategoryDiag, read), true},
+		{"remote", tool("file_read", mcpsrv.CategoryFile, read), false},
+	}
+	for _, c := range cases {
+		spec, ok := agentRoleSpecs[c.role]
+		if !ok {
+			t.Fatalf("角色 %s 不在 agentRoleSpecs 里", c.role)
+		}
+		if got := spec.filter().keep(c.tool); got != c.want {
+			t.Errorf("role=%s tool=%s 期望 %v，实际 %v", c.role, c.tool.Name, c.want, got)
+		}
+	}
+}
+
 // 子 agent 不能再派活：这条不靠等级（spawn 是 LevelWrite，只读角色本来就够不着），
 // 而是靠 NoSpawn 显式撤下——code 角色是 LevelWrite，少了这条就能无限套娃。
 func TestChildRoleHasNoSpawn(t *testing.T) {

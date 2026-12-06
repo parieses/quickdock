@@ -32,6 +32,7 @@ const emit = defineEmits<{
   (e: 'timeout'): void
   /** 撤销本工具已沉淀的放行规则 */
   (e: 'revoke'): void
+  /** 就地弹出拦截规则速查（不跳设置页：这期间对话是停住的，跳走就丢了上下文） */
   (e: 'open-rules'): void
   /** 跳到消息流里对应的工具调用 */
   (e: 'jump-tool'): void

@@ -95,6 +95,15 @@ const (
 	// 流式下发用的也是这个值：两处不同的话，刷新一下卡片内容会突然变长/变短。
 	aiRecordOutputMaxRune = 8000
 
+	// aiRecordArgsMaxRune 落库时工具参数（Args）的上限。
+	//
+	// 原来写死 300：`file_write` 的 content、`run_command` 的整条批处理动辄上千字，
+	// 落库时直接从 JSON 中间切断（conv 1066cd9f 里 9 次 file_write 的 path 字段
+	// 就这么没了），回看与 fork/resume 拿到的是残缺参数。执行不受影响（用的是
+	// 内存里的原始 args），但「事后能不能还原它到底改了什么」是另一回事。
+	// 4000 足以覆盖绝大多数调用，超出的按合法 JSON 收口（见 clipToolArgs）。
+	aiRecordArgsMaxRune = 4000
+
 	// aiLoopTokenBudget 已改为按模型窗口动态计算（见 ai_context.go 的 aiLoopBudget）。
 	// 两者边界仍然不同、不能合并：
 	//   - aiContextBudget 管「DB 里的历史有多长」，超了调模型做摘要（贵、慢、一次）；
@@ -122,7 +131,7 @@ const (
 	// 取 2 倍（基准 12 万 → 24 万）是正常长任务的余量：实测 61 轮的大任务
 	// 计费约 25 万，撞线后自动续半步（12 万）即可收工；真正打转的循环因为没有
 	// 新增内容，计费几乎不涨，靠轮次上限（aiToolMaxTotalRounds = 120）兜住。
-	// 硬顶仍是 3 倍初始预算（72 万），见 agent_run.go 的 chatBudgetHard。
+	// 硬顶仍是 3 倍初始预算（72 万），见下面的 aiChatBudgetHardFactor。
 	//
 	// 基准已经与压缩线解耦（见 aiTurnBudgetBase）：改压缩时机不该顺手放宽
 	// 单轮花费，否则 1M 窗口一改压缩线，主循环预算就跟着从 24 万涨到 120 万。
@@ -131,6 +140,15 @@ const (
 	// 主对话自己的用量累加进去之后，spawn_agent 会在一进去就被拒——那等于把
 	// 长任务里的编排能力废掉。
 	aiChatTurnBudgetFactor = 2
+
+	// aiChatBudgetHardFactor 自动续期的硬顶＝初始轮次预算 × 这个倍数（3 倍 → 72 万）。
+	//
+	// 两处必须用同一个数：
+	//  1. agent_run.go 的 chatBudgetHard，主循环撞线后最多续到这里；
+	//  2. agent_scope.go 的 agentRunTokenBudget，算 run 总账时「主对话那份额度」。
+	// 各写一个 3 就会漂：run 总账以为主对话能花 4 倍，实际 3 倍就停了，
+	// 于是总账永远用不满、子 agent 却以为还有余额。
+	aiChatBudgetHardFactor = 3
 )
 
 // aiChatTurnBudget 一次提问在主循环里的 token 上限（0 = 不限，配置不完整时）。
@@ -232,6 +250,17 @@ type ToolFilter struct {
 	// 负数表示跳过等级判定。
 	MaxLevel   int
 	Categories map[string]bool
+	// DomainCaps 单个域的最高等级，缺省沿用 MaxLevel。
+	//
+	// 为什么需要它：一个角色常常要「这个域只能读，那个域可以写」。ops 要能
+	// env_status / env_log，但 env_start / env_stop 是 LevelWrite，只靠全局
+	// MaxLevel 就只能整域不开，或者开域后靠 Exclude 逐个撤——后者是**默认泄漏**：
+	// 以后往 env 域加一个写工具，忘了补名单就漏给无人值守的子 agent。
+	// 有了域上限，新写工具默认被挡，要用再单独放开。
+	//
+	// 语义是**只能更严**：域上限比 MaxLevel 大时不生效（见 keep），
+	// 否则一个角色就能绕过场景与策略的等级闸。
+	DomainCaps map[string]int
 	// NoSpawn 撤下 spawn_agent（子 agent 不能再派活）。
 	NoSpawn bool
 	// AllowNames 只留这些工具（WP10：技能的 allowed-tools 声明）。
@@ -258,7 +287,13 @@ func (f *ToolFilter) keep(t mcpsrv.Tool) bool {
 	if f.NoSpawn && t.Name == spawnAgentToolName {
 		return false
 	}
-	if f.MaxLevel >= 0 && t.Level > f.MaxLevel {
+	// 全局上限与该域的域上限取更严的那个。MaxLevel 为负数（不限）时，
+	// 域上限仍然生效——「这个域只能读」比「整体不限」更具体。
+	maxLevel := f.MaxLevel
+	if cap, ok := f.DomainCaps[t.Domain]; ok && (maxLevel < 0 || cap < maxLevel) {
+		maxLevel = cap
+	}
+	if maxLevel >= 0 && t.Level > maxLevel {
 		return false
 	}
 	if f.Exclude != nil && f.Exclude[t.Name] {
@@ -1846,6 +1881,32 @@ func truncateKeepLines(s string, maxRunes int) string {
 	return string(r[:maxRunes]) + fmt.Sprintf("…（已截断：共 %d 字，只显示前 %d 字）", len(r), maxRunes)
 }
 
+// clipToolArgs 截断工具参数，但保证落库的仍是合法 JSON。
+//
+// 不能套用上面那个「切前 N 个字」：args 本身就是一段 JSON，从中间切断后
+// 整条记录的 tool_calls 在库里就是坏数据——前端卡片解析不了，fork / resume
+// 拿到的参数缺字段（conv 1066cd9f 的 9 次 file_write 丢了 path 就是这么来的）。
+// 超限时换成 {"_truncated":true,"_total":N,"_raw":"前 N 字"}：整体仍可解析，
+// 人也看得出原始参数多长、前一段是什么样子。
+func clipToolArgs(s string, max int) string {
+	if max <= 0 {
+		return s
+	}
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	b, err := json.Marshal(map[string]any{
+		"_truncated": true,
+		"_total":     len(r),
+		"_raw":       string(r[:max]),
+	})
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
 // encodeToolRecords 把记录序列化成落库的 JSON；空记录返回空串。
 //
 // 落库前再截一次结果：喂给模型的上限是 12000 字，五行这样的记录就是 60KB，
@@ -1863,7 +1924,7 @@ func encodeToolRecords(records []aiToolRecord) string {
 	for i := range brief {
 		brief[i].Result = truncateKeepLines(brief[i].Result, aiRecordResultMaxRune)
 		brief[i].Output = truncateKeepLines(brief[i].Output, aiRecordOutputMaxRune)
-		brief[i].Args = truncateKeepLines(brief[i].Args, 300)
+		brief[i].Args = clipToolArgs(brief[i].Args, aiRecordArgsMaxRune)
 	}
 	b, err := json.Marshal(brief)
 	if err != nil {

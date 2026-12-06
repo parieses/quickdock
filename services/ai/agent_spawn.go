@@ -51,9 +51,11 @@ const aiToolsClosedMaxHints = 2
 // agentNodeTokenCap 单个子 agent 的 token 上限（软收尾）。
 //
 // 与窗口无关：1M 窗口算出的单轮预算是 19.3 万，子 agent 照着这个额度跑，
-// 就等于允许它把整个仓库读一遍。20 万够读完几十个文件 + 几轮推理，
-// 超出通常说明它在盲扫（见 subAgentHint 的三条约束）。
-const agentNodeTokenCap = 200_000
+// 就等于允许它把整个仓库读一遍。35 万是实测调高的：跨平台改造这类任务里，
+// 子 agent 要「读平台桩 + 交叉编译验证 + 逐包 go list」，20 万常常在编译验证
+// 跑到一半就撞线，收尾段没空间把结论写出来（conv 1066cd9f 的两次中断）。
+// 再高就不该由单个子 agent 承担——那是拆分粒度的问题，不是额度问题。
+const agentNodeTokenCap = 350_000
 
 // fmtRemain 剩余时间的口语写法（「1 分 20 秒」/「40 秒」）。
 //
@@ -74,6 +76,10 @@ func fmtRemain(d time.Duration) string {
 type agentRoleSpec struct {
 	maxLevel   int
 	categories []string
+	// domainCaps 把单个域压到更低等级（只能更严，语义见 ToolFilter.DomainCaps）。
+	// 用在「整体要跑命令、但某些域只准看」的角色上：ops 需要 run_command 干活，
+	// 却不该拿到 env_start 这类「一键改服务状态」的无人值守开关。
+	domainCaps map[string]int
 	// exclude 逐个撤下「等级是只读、实际有副作用」的工具（见 ToolFilter.Exclude）。
 	exclude map[string]bool
 	summary string
@@ -110,6 +116,30 @@ var noCommandExcludes = map[string]bool{
 	"plan_update":    true,
 }
 
+// hostReadCaps 「能跑命令」的角色对宿主域的等级上限。
+//
+// ops / tester 的 code 域必须保持 LevelWrite（要跑测试、查端口、看日志文件），
+// 而 env / monitor / schedule / app / ssh 这些域里既有只读的状态查询，也有
+// env_start / env_stop / monitor_check_now / robot_notify / ssh_exec 这类真的会
+// 改变机器状态的工具。靠 Exclude 逐个撤是**默认泄漏**：以后往这些域加一个写工具，
+// 忘了补名单就漏给无人值守的子 agent。按域封顶则是默认安全——新工具要先被
+// 域上限挡住，要用再单独放开。
+var hostReadCaps = map[string]int{
+	mcpsrv.CategoryEnv:      mcpsrv.LevelRead,
+	mcpsrv.CategoryDiag:     mcpsrv.LevelRead,
+	mcpsrv.CategoryMonitor:  mcpsrv.LevelRead,
+	mcpsrv.CategorySchedule: mcpsrv.LevelRead,
+	mcpsrv.CategoryApp:      mcpsrv.LevelRead,
+	mcpsrv.CategorySSH:      mcpsrv.LevelRead,
+}
+
+// testReadCaps tester 比 ops 更窄：只要「跑测试 + 看日志/环境是否就绪」，
+// 不给 schedule / ssh / monitor，免得它把排查宿主当成主业。
+var testReadCaps = map[string]int{
+	mcpsrv.CategoryEnv:  mcpsrv.LevelRead,
+	mcpsrv.CategoryDiag: mcpsrv.LevelRead,
+}
+
 // code 域里的**只读**工具（git_status / git_diff / dir_list / check_workdir /
 // job_status / job_output / tool_result_read）。只读角色要能拿到它们：
 //
@@ -137,17 +167,43 @@ var agentRoleSpecs = map[string]agentRoleSpec{
 		exclude:    readOnlyExcludes,
 		summary:    "只读安全审计：查依赖漏洞、危险配置与敏感信息，给风险清单，不改任何东西",
 	},
+	// desk / remote 与 explore 的区别是「看哪一摊东西」，不是等级：工具面同样
+	// 只有只读，但换成了用户自己的资料与远程会话。加这两个角色是因为那些任务
+	// 以前根本派不出去——子 agent 的域里没有 note / kb / todo / ssh，
+	// 只能留在主对话里做，白占父上下文。
+	"desk": {
+		maxLevel: mcpsrv.LevelRead,
+		categories: []string{
+			mcpsrv.CategoryFile, mcpsrv.CategoryWeb,
+			mcpsrv.CategoryNote, mcpsrv.CategoryKnowledge, mcpsrv.CategoryTodo,
+			mcpsrv.CategoryClipboard, mcpsrv.CategoryItem, mcpsrv.CategoryDownload,
+			mcpsrv.CategoryMonitor, mcpsrv.CategoryDiag, mcpsrv.CategoryEnv,
+			mcpsrv.CategoryApp, mcpsrv.CategorySchedule,
+		},
+		summary: "只读本机资料：看待办、笔记、知识库、剪贴板、下载、监控与运行状态，不改任何东西",
+	},
+	"remote": {
+		maxLevel:   mcpsrv.LevelRead,
+		categories: []string{mcpsrv.CategorySSH, mcpsrv.CategoryDiag},
+		summary:    "只读远程：看已授权主机的会话输出与远端文件，不新建会话、不执行命令",
+	},
 	"tester": {
 		maxLevel:   mcpsrv.LevelWrite,
-		categories: []string{mcpsrv.CategoryFile, mcpsrv.CategoryWeb, mcpsrv.CategoryCode},
+		categories: []string{mcpsrv.CategoryFile, mcpsrv.CategoryWeb, mcpsrv.CategoryCode, mcpsrv.CategoryEnv, mcpsrv.CategoryDiag},
+		domainCaps: testReadCaps,
 		exclude:    noFileWriteExcludes,
-		summary:    "测试验证：可跑测试与只读命令、读代码，撤掉了显式文件写入工具（shell 里仍可能写盘）",
+		summary:    "测试验证：可跑测试与只读命令、读代码、看日志与运行时状态，撤掉了显式文件写入工具（shell 里仍可能写盘）",
 	},
 	"ops": {
-		maxLevel:   mcpsrv.LevelWrite,
-		categories: []string{mcpsrv.CategoryFile, mcpsrv.CategoryWeb, mcpsrv.CategoryCode},
+		maxLevel: mcpsrv.LevelWrite,
+		categories: []string{
+			mcpsrv.CategoryFile, mcpsrv.CategoryWeb, mcpsrv.CategoryCode,
+			mcpsrv.CategoryEnv, mcpsrv.CategoryDiag, mcpsrv.CategoryMonitor,
+			mcpsrv.CategorySchedule, mcpsrv.CategoryApp, mcpsrv.CategorySSH,
+		},
+		domainCaps: hostReadCaps,
 		exclude:    noFileWriteExcludes,
-		summary:    "运维排查：可跑命令、看服务/端口/后台任务与日志，撤掉了显式文件写入工具",
+		summary:    "运维排查：可跑命令，读服务/端口/日志/监控/定时任务与远程会话，这些域只准读，撤掉了显式文件写入工具",
 	},
 	"writer": {
 		maxLevel:   mcpsrv.LevelWrite,
@@ -172,14 +228,14 @@ func (s agentRoleSpec) filter() *ToolFilter {
 	for _, c := range s.categories {
 		cats[c] = true
 	}
-	return &ToolFilter{MaxLevel: s.maxLevel, Categories: cats, NoSpawn: true, Exclude: s.exclude}
+	return &ToolFilter{MaxLevel: s.maxLevel, Categories: cats, DomainCaps: s.domainCaps, NoSpawn: true, Exclude: s.exclude}
 }
 
 // agentRoleOrder 角色的固定展示顺序。
 //
 // map 遍历无序，而这段文案会进每轮请求的 system/工具描述：顺序随机会让上游的
 // 前缀缓存每轮都失效，白付一遍钱。
-var agentRoleOrder = []string{"explore", "review", "auditor", "tester", "ops", "writer", "code"}
+var agentRoleOrder = []string{"explore", "review", "auditor", "desk", "remote", "tester", "ops", "writer", "code"}
 
 // agentRoleNames 生成短名单（explore（只读排查）/ ...），工具 schema 与错误提示共用。
 //
@@ -241,7 +297,8 @@ func (a *AIService) registerSpawnTool() {
 			"什么时候值得派：任务超过三步，或者要分别去看多个目录/多个问题/多个文件——" +
 			"**默认把能独立完成的条目派出去**，主对话只留需要串起来判断的部分。串行分治也算，不要求能同时跑。" +
 			"按条目性质选角色（" + agentRoleNames() + "）：排查/审阅/安全审计用只读角色，" +
-			"跑测试、查环境用 tester / ops，写文档用 writer，动手改代码的独立条目用 code；" +
+			"查用户的待办/笔记/知识库/剪贴板/下载用 desk，看远程会话与远端文件用 remote，" +
+			"跑测试、查本地环境用 tester / ops，写文档用 writer，动手改代码的独立条目用 code；" +
 			"别因为怕子 agent 改文件就把活全留给自己。" +
 			"不适合：需要你来判断的取舍、需要跟用户确认的事、一句话就能答完的问题。",
 		InputSchema: mcpsrv.Schema(
@@ -309,6 +366,17 @@ func (a *AIService) handleSpawnAgent(ctx context.Context, args map[string]any) (
 		used, budget := sc.budgetUsage()
 		return nil, fmt.Errorf("本次编排已用约 %d token，达到总额度 %d：不能再派子 agent，"+
 			"请用现有结果直接回答（剩下的活自己做，别再拆）", used, budget)
+	}
+	// 派活预检：剩余额度装不下一个子任务时就别派。
+	//
+	// 原来只有「已用 ≥ 总额度」才拒，于是第 N 个子 agent 常跑到一半被 overBudget
+	// 掐死：它带着半截结论回传，父 agent 以为子任务本身出了问题，换个说法再派一遍
+	// ——同一份活花两遍钱（conv 1066cd9f 的八连派就是这么滚起来的）。
+	// 文案必须给出「剩多少 / 需要多少」，模型才知道该合并，而不是重试。
+	if used, budget := sc.budgetUsage(); budget > 0 && used+agentNodeTokenCap > budget {
+		return nil, fmt.Errorf("本次编排已用约 %d token，总额度 %d，剩余 %d 不够一个子任务（单个需 %d）："+
+			"把剩余条目合并成一个更小的任务，或者自己做完再汇总；派出去也会在半路被掐断",
+			used, budget, budget-used, agentNodeTokenCap)
 	}
 
 	cwd, err := resolveSubAgentCwd(sc.cwd, mcpsrv.Arg(args, "cwd"))

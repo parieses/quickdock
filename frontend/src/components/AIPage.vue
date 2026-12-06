@@ -27,6 +27,7 @@ import AiSchedRunBar from './AiSchedRunBar.vue'
 import ScheduleRunHistoryDialog from './ScheduleRunHistoryDialog.vue'
 import AiJobsBar from './AiJobsBar.vue'
 import AiApprovalBar from './AiApprovalBar.vue'
+import AiApprovalRulesDialog from './AiApprovalRulesDialog.vue'
 import AiClarifyCard from './AiClarifyCard.vue'
 import { SetAIPageVisible, RunScheduledTaskNow, ListScheduledTasks } from '../../bindings/quickdock/services/appservice'
 import type { ScheduledTask } from '../../bindings/quickdock/internal/db/models'
@@ -613,6 +614,9 @@ function onApprovalTimeout() {
   toast.error(t('aiApprovalTimedOut'))
   void approveTool(tc, 'deny')
 }
+
+/** 拦截规则速查弹框：审批卡上的「查看拦截规则」就地弹出，不再跳设置页。 */
+const rulesOpen = ref(false)
 
 /** 审批卡上的撤销入口：直接撤掉这条工具已沉淀的放行规则，不必跳设置页翻列表。 */
 async function revokeApprovalGrant() {
@@ -3639,6 +3643,9 @@ onDeactivated(() => {
   // 切页立刻摘掉全局 Esc：后台生成不能因为用户在别的页面按 Esc 被中止。
   // 注意别在这里关预览/收面板——回来时 onActivated 只重挂监听，不做状态还原。
   document.removeEventListener('keydown', onGlobalKeydown)
+  // 例外：拦截规则弹框是 Teleport 到 body 的，KeepAlive 只挪组件自身的 DOM，
+  // 落在 body 里的遮罩不会跟着走——不关掉就会飘到别的页面上。
+  rulesOpen.value = false
   reportAIPageVisible(false)
   // 记住位置供 onActivated 还原；流式期间由 scrollToBottom 接管，不用记。
   savedMsgConvId = activeId.value
@@ -4762,7 +4769,7 @@ onUnmounted(() => {
           @timeout="onApprovalTimeout"
           @revoke="revokeApprovalGrant"
           @jump-tool="jumpApprovalTool"
-          @open-rules="emit('open-settings', 'ai:permission:approval')"
+          @open-rules="rulesOpen = true"
         />
 
         <!-- 后台任务横条：贴在输入框正上方。
@@ -4940,6 +4947,15 @@ onUnmounted(() => {
     <!-- 运行轨迹抽屉（自身 Teleport 到 body）。放在根节点末尾：它是浮层，
          不属于任何一块布局，混进 .ai-main 只会让那里的定位上下文更难读。 -->
     <AiTraceDrawer v-model:open="traceOpen" :view="traceView" :run-id="traceRunId" :conv-id="activeId || ''" />
+
+    <!-- 拦截规则速查：从审批卡「查看拦截规则」就地弹出。原来这里直接跳设置页，
+         而点它的人此刻只想确认「为什么拦我 / 怎么放行」——跳走等于把对话和审批卡
+         都藏起来。底部仍留一个通往完整权限设置的出口。 -->
+    <AiApprovalRulesDialog
+      v-model:open="rulesOpen"
+      :call="pendingApproval"
+      @open-settings="emit('open-settings', 'ai:permission:approval')"
+    />
 
     <!-- 上下文详情（WP2）。从弹框里可以直接跳到轨迹，两个「为什么」是一路的。 -->
     <AiContextDialog
