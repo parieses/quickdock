@@ -11,8 +11,8 @@ package mcp
 //     引用用 "abs:<绝对路径>" 前缀：图片不在数据目录的 ai/images 里，
 //     但路径已在 file_read 入口过了 fsguard 读范围闸门，引用只是复述那个结果。
 //   - PDF：自写的极简文本层抽取（zlib 解压内容流 + 括号字符串），
-//     覆盖文字版 PDF；扫描件/图片型 PDF 抽不出文字时明确报错（OCR 属于
-//     知识库的检索通道，不在这里做）。
+//     覆盖文字版 PDF；抽不出文字（扫描件/图片型/CID 乱码）时再用内建
+//     OCR 识别页面内嵌图像（见 ocrPDFFallback），仍然失败才报错。
 //   - docx / pptx / xlsx：它们都是 zip 容器（标准库可解），抽正文/共享字符串，
 //     不还原样式。全程在内存读，不解压到磁盘——zip slip 无从发生。
 //
@@ -23,6 +23,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/zlib"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -30,8 +31,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	xhtml "golang.org/x/net/html"
+
+	ikb "quickdock/internal/kb"
 )
 
 // newZipReader 打开内存里的 zip 容器。
@@ -114,8 +118,9 @@ func readStructuredFile(path string, size int64) (res any, handled bool, err err
 		}
 		text, pages, perr := extractPDFText(data, binaryReadMaxChars)
 		if perr != nil {
-			return nil, true, fmt.Errorf("PDF 文本抽取失败：%v。若是扫描件/图片型 PDF，本工具无法 OCR；"+
-				"可以把页面截图后作为图片发给模型", perr)
+			// 文字层抽不出来：扫描件 / 图片型 PDF / 字体编码乱码，交给内建 OCR。
+			res, oerr := ocrPDFFallback(path, pages, perr)
+			return res, true, oerr
 		}
 		out := map[string]any{
 			"path":    path,
@@ -226,6 +231,61 @@ func extractPDFText(data []byte, maxChars int) (string, int, error) {
 		return "", pages, errors.New("该 PDF 使用了本工具不支持的字体编码（抽取结果为乱码）")
 	}
 	return text, pages, nil
+}
+
+// 扫描件 OCR 兜底的时间/页数上限。
+//
+// file_read 处在一次工具调用的预算内（5 分钟），而识别单页要 1~3 秒，
+// 所以不能照索引管线的 60 页跑满：12 页既够看清「这份合同讲了什么」，
+// 又不至于让模型干等好几分钟。超出部分如实标 truncated，别让模型以为读完了。
+const (
+	pdfReadOCRMaxPages = 12
+	pdfReadOCRTimeout  = 2 * time.Minute
+)
+
+// ocrPDFFallback 扫描件兜底：抽出页面内嵌图像逐页 OCR。
+// cause 是文本层抽取失败的原因，OCR 也失败时要一并交代，否则用户只看到一句
+// 「读不了」，不知道到底是文件坏了还是引擎没准备。
+func ocrPDFFallback(path string, pages int, cause error) (any, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), pdfReadOCRTimeout)
+	defer cancel()
+
+	text, ocrPages, truncated, err := ikb.OCRPDFText(ctx, path, pdfReadOCRMaxPages)
+	if err != nil {
+		switch {
+		case errors.Is(err, ikb.ErrOCRUnavailable):
+			return nil, fmt.Errorf("这份 PDF 没有文字层（大概率是扫描件），需要用 OCR 识别：%v。"+
+				"先到「环境管理 → OCR 文字识别」确认引擎可用（Windows 用系统原生免下载，其它平台先准备 PaddleOCR 模型）再重试",
+				err)
+		case errors.Is(err, ikb.ErrNoText):
+			return nil, fmt.Errorf("PDF 文本抽取失败：%v；页面里也没有可识别的图像，"+
+				"可以逐页截图后作为图片发给模型", cause)
+		default:
+			return nil, fmt.Errorf("PDF 文本抽取失败：%v；OCR 兜底也失败：%v", cause, err)
+		}
+	}
+
+	if len([]rune(text)) > binaryReadMaxChars {
+		text = string([]rune(text)[:binaryReadMaxChars])
+		truncated = true
+	}
+	out := map[string]any{
+		"path":     path,
+		"type":     "pdf",
+		"ocr":      true,
+		"pages":    pages,
+		"ocrPages": ocrPages,
+		"chars":    len([]rune(text)),
+		"content":  text,
+		"note": "这份 PDF 没有文字层，内容由内建 OCR 从页面图像识别得到：" +
+			"表格与排版会丢失，数字/专有名词可能有识别误差，引用前请对照原图核对",
+	}
+	if truncated {
+		out["truncated"] = true
+		out["truncatedNote"] = fmt.Sprintf("只识别了前 %d 页（或输出已截断），后面的内容未读；"+
+			"要读完可以分次索取，或改为导入知识库建立索引", ocrPages)
+	}
+	return out, nil
 }
 
 // pdfContentStreams 找出所有内容流的原始字节（含 FlateDecode 的解压）。

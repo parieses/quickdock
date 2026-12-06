@@ -14,7 +14,7 @@
 // 只影响 AI；想影响外部客户端得去 MCP 面板关另一份（见 internal/mcp/policy.go）。
 //
 // 目录里的文件分工：register.go 装配、web.go 抓网页、dir.go 列目录、
-// git.go 看仓库状态、code.go 改文件与跑命令。
+// git.go 看仓库状态、code.go 改文件与跑命令、ocr.go 识别图片里的文字。
 package aitools
 
 import (
@@ -97,6 +97,7 @@ func (d Deps) env() *envengine.Manager {
 // Register 把全部 agent 工具注册进 mcpsrv.Agent。由 AIService 构造时调用。
 func Register(d Deps) {
 	registerWeb(d)
+	registerOCR(d)
 	registerDir(d)
 	registerGit(d)
 	registerCode(d)
