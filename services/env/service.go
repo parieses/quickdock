@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	envengine "quickdock/internal/env"
 	"quickdock/internal/logger"
+	"quickdock/internal/ocr"
 	"quickdock/internal/platform"
 	"quickdock/services"
 )
@@ -29,7 +31,32 @@ type EnvironmentService struct {
 
 // NewEnvironmentService 创建环境管理服务实例，App 为宿主服务引用。
 func NewEnvironmentService(app *services.AppService) *EnvironmentService {
-	return &EnvironmentService{App: app}
+	s := &EnvironmentService{App: app}
+	// OCR 模型下载进度复用环境管理现成的事件通道，前端不必为新能力另接一条流。
+	ocr.Default.SetProgressCallback(func(p ocr.DownloadProgress) {
+		if app.App() == nil {
+			return
+		}
+		var written, total int64
+		for _, f := range p.Files {
+			written += f.Done
+			total += f.Size
+		}
+		// 阶段映射必须收尾：p.Active 落回 false 就是这轮下载结束了（包括「资产已齐、
+		// 秒完」的情形），此时仍报 download 会让前端的进度行和「准备模型」按钮永久卡死。
+		stage := "download"
+		msg := ""
+		switch {
+		case p.ErrMsg != "":
+			stage, msg = "error", p.ErrMsg
+		case !p.Active:
+			stage = "done"
+		}
+		app.App().Event.Emit("quickdock:env:progress", envProgress{
+			Runtime: "ocr", Stage: stage, Message: msg, Written: written, Total: total,
+		})
+	})
+	return s
 }
 
 // ===== 内部辅助 =====
@@ -910,6 +937,56 @@ func (s *EnvironmentService) EnvEverythingSetSettings(installPath string, esExeP
 		return services.Fail(err)
 	}
 	if err := envengine.SetFileSearchEnabled(enabled); err != nil {
+		return services.Fail(err)
+	}
+	return services.Ok(nil)
+}
+
+// ===== OCR 文字识别（内建双引擎，不依赖 ocr-tool 插件） =====
+
+// EnvOCRStatus 返回两引擎可用性、当前选中引擎、模型状态与下载进度。
+func (s *EnvironmentService) EnvOCRStatus() *services.ApiResult {
+	return services.Ok(ocr.Default.Status())
+}
+
+// EnvOCRSetEngine 切换 native / paddle，选择落 <dataDir>/ocr/settings.json。
+func (s *EnvironmentService) EnvOCRSetEngine(engine string) *services.ApiResult {
+	if err := ocr.Default.SetEngine(ocr.EngineID(engine)); err != nil {
+		return services.Fail(err)
+	}
+	return services.Ok(ocr.Default.Status())
+}
+
+// EnvOCRPrepare 后台下载 PaddleOCR 模型；进度经 quickdock:env:progress 推送。
+func (s *EnvironmentService) EnvOCRPrepare() *services.ApiResult {
+	if !ocr.Default.Prepare() {
+		return services.FailMsg("模型正在下载中，请稍候")
+	}
+	return services.Ok(nil)
+}
+
+// EnvOCRDeleteModels 回收约 178MB 模型目录，引擎本身保留。
+func (s *EnvironmentService) EnvOCRDeleteModels() *services.ApiResult {
+	if err := ocr.Default.DeleteModels(); err != nil {
+		return services.Fail(err)
+	}
+	return services.Ok(ocr.Default.Status())
+}
+
+// EnvOCRRecognize 用当前引擎识别一张本地图片，供环境管理页「测试识别」。
+func (s *EnvironmentService) EnvOCRRecognize(path string) *services.ApiResult {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	res, err := ocr.Default.Recognize(ctx, path)
+	if err != nil {
+		return services.Fail(err)
+	}
+	return services.Ok(res)
+}
+
+// EnvOCROpenModelDir 在文件管理器中打开模型目录。
+func (s *EnvironmentService) EnvOCROpenModelDir() *services.ApiResult {
+	if err := ocr.OpenModelDir(); err != nil {
 		return services.Fail(err)
 	}
 	return services.Ok(nil)

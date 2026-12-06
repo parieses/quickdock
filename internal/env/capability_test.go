@@ -54,6 +54,8 @@ var capabilityWant = map[Runtime][]string{
 	RuntimeAria2: {"ServiceController"},
 	// OpenList：服务端 + Web 控制台，导出目录与配置路径都在它自己的 config 里。
 	RuntimeOpenList: {"ServiceController", "LogProvider", "WebConsoleProvider", "DataDirProvider", "ConfigProvider"},
+	// OCR：内建能力，无进程/配置，识别通过 ocr.Default 直接调用。
+	RuntimeOCR: nil,
 }
 
 // capOf 用类型断言实测某适配器实现了哪些可选能力接口。
