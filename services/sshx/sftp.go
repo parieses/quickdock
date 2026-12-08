@@ -55,7 +55,7 @@ type SftpProgressEvent struct {
 // 只管握手，不管传输：connPool.Acquire 拿到的 ctx 仅透传给 dial，
 // 一旦 *ssh.Client 到手就不再受它约束。大文件来回传几百 MB 也不该被掐断——
 // 真要限制的话得在 io.Copy 那一层做，现在没有这个需求，也不该假装有限制。
-const sftpTimeout = 30 * time.Second
+const sftpTimeout = backgroundConnectLimit
 
 // SftpList 列举远端目录。path 为空时列的是远端登录家目录。
 func (s *SshService) SftpList(hostID, remotePath string) *services.ApiResult {

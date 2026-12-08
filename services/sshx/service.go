@@ -22,7 +22,16 @@ import (
 
 // 默认超时。
 const (
-	dialTimeout    = 15 * time.Second
+	dialTimeout = 15 * time.Second // TCP 建连：连不上就该快速失败
+
+	// backgroundHandshake 后台非交互路径（Exec / 批量 / 探测 / MCP / SFTP）的握手窗口。
+	// 交互终端有 120s（人在弹窗输 OTP），但这些路径没人应答，原先只给 15s：
+	// 公网主机 sshd 回 banner 慢一点就报 "handshake failed: i/o timeout"，
+	// 手动终端能连、AI 助手却总连不上。建连仍走 dialTimeout，只放宽握手等待。
+	backgroundHandshake = 60 * time.Second
+	// backgroundConnectLimit 是这些路径外层 ctx 的上限：建连 + 握手，留出一点余量。
+	backgroundConnectLimit = dialTimeout + backgroundHandshake
+
 	defaultExecSec = 30
 	maxExecSec     = 600
 )
@@ -361,7 +370,7 @@ func (s *SshService) TestHostInput(in SshHostInput) *services.ApiResult {
 
 // probe 真正的探测段：两条入口（已落库 / 未落库）共用，确保指纹确认逻辑只有一份。
 func (s *SshService) probe(host *db.SshHost, secret *db.SshHostSecret) *services.ApiResult {
-	ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), backgroundConnectLimit)
 	defer cancel()
 
 	start := time.Now()
@@ -521,7 +530,7 @@ func (s *SshService) Exec(hostID, cmd string, timeoutSec int) *services.ApiResul
 		timeoutSec = maxExecSec
 	}
 
-	dialCtx, cancelDial := context.WithTimeout(context.Background(), dialTimeout)
+	dialCtx, cancelDial := context.WithTimeout(context.Background(), backgroundConnectLimit)
 	defer cancelDial()
 	client, err := s.dial(dialCtx, host, secret)
 	if err != nil {
@@ -871,6 +880,7 @@ func (s *SshService) dialOne(ctx context.Context, host *db.SshHost, secret *db.S
 		User:             host.User,
 		Auth:             auth,
 		Timeout:          dialTimeout,
+		HandshakeTimeout: backgroundHandshake,
 		LegacyAlgorithms: host.LegacyAlgorithms,
 		// OpenSSH 的 ServerAliveInterval 0 = 显式关闭，db 里已映射成 -1；
 		// 0 是「没配」，走引擎默认 45s。两者不能混。

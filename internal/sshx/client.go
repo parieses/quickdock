@@ -60,8 +60,12 @@ type DialConfig struct {
 	User string
 	Auth AuthSpec
 
-	Timeout   time.Duration // TCP 建连与握手各自的超时，默认 15s
-	Keepalive time.Duration // 兼容旧调用方保留；保活实际以 KeepaliveInterval 为准
+	Timeout time.Duration // TCP 建连超时，默认 15s
+	// HandshakeTimeout 握手（banner + 认证往返）的总超时，0 = 回退到 Timeout。
+	// 与 Timeout 拆开：公网主机 sshd 回包慢时 15s 会被误判成不可达，
+	// 但 TCP 建连仍该 15s 快速失败，不该把「连不上」也拖到握手那么久。
+	HandshakeTimeout time.Duration
+	Keepalive        time.Duration // 兼容旧调用方保留；保活实际以 KeepaliveInterval 为准
 
 	// KeepaliveInterval 保活间隔，三态语义：
 	//   - 0：未配置（Go 零值），沿用 defaultKeepalive，默认仍抗 NAT 超时；
@@ -154,11 +158,15 @@ func Dial(ctx context.Context, cfg DialConfig) (*Client, error) {
 	applyLegacyAlgorithms(sshCfg, cfg.LegacyAlgorithms)
 
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
-	// 有交互式问答回调时，握手里会停下来等人在弹窗里输 OTP，15 秒远远不够。
-	// 放宽的不是「网络等待」而是「认证等待」：普通连接仍走 cfg.Timeout，
-	// 只有明确挂了 Challenge 的交互终端才会用到这个更长的窗口。
+	// 握手窗口优先取调用方显式给的 HandshakeTimeout（后台非交互路径会放宽到
+	// 60s，因为公网 sshd 回包慢时 15s 会被误判成连接失败）；没给才回退到
+	// cfg.Timeout，保持旧调用方行为不变。
+	// 交互终端挂了 Challenge 回调时握手里会停下来等人输 OTP，再放宽到 120s。
 	// 上限刻意与门面层 challengeTimeout 对齐（90s）再加一点余量。
-	handshakeTimeout := cfg.Timeout
+	handshakeTimeout := cfg.HandshakeTimeout
+	if handshakeTimeout <= 0 {
+		handshakeTimeout = cfg.Timeout
+	}
 	if cfg.Auth.Challenge != nil && handshakeTimeout < interactiveHandshakeTimeout {
 		handshakeTimeout = interactiveHandshakeTimeout
 	}

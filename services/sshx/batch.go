@@ -382,7 +382,7 @@ func (s *SshService) execOnBatchHost(ctx context.Context, batchID string, t SshB
 		return
 	}
 
-	dialCtx, cancelDial := context.WithTimeout(ctx, dialTimeout)
+	dialCtx, cancelDial := context.WithTimeout(ctx, backgroundConnectLimit)
 	client, err := s.dial(dialCtx, host, secret)
 	cancelDial()
 	if err != nil {
