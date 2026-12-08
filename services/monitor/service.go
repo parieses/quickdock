@@ -35,6 +35,10 @@ func (s *MonitorService) dbOK() *services.ApiResult {
 
 // validateContentMatch 在保存前预编译校验正则，尽早暴露非法模式
 func validateContentMatch(m db.Monitor) *services.ApiResult {
+	// changed 模式不含模式串：它比的是相邻两次的正文摘要，不需要关键字。
+	if m.ContentMatchType == "changed" {
+		return nil
+	}
 	if m.ContentMatchType == "regex" && m.ContentMatchPattern != "" {
 		if _, err := regexp.Compile(m.ContentMatchPattern); err != nil {
 			return services.FailMsg("正则语法错误：" + err.Error())
@@ -347,6 +351,8 @@ func stripMonitorRuntime(m db.Monitor) db.Monitor {
 	m.DeletedAt = ""
 	m.MaintenanceUntil = 0
 	m.MuteUntil = 0
+	m.ContentHash = ""
+	m.ContentChangedAt = 0
 	return m
 }
 
