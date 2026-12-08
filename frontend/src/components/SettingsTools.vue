@@ -5,11 +5,12 @@ import { Plus, Pen, Trash2, Check, Flame } from '@lucide/vue'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
 import { logErr } from '../utils/logger'
-import { ListTools, CreateTool, UpdateTool, DeleteTool } from '../../bindings/quickdock/services/appservice'
+import { ListTools, CreateTool, UpdateTool, DeleteTool, URLProtocolStatus, SetURLProtocol } from '../../bindings/quickdock/services/appservice'
 import { GetTopUsage, ClearUsage } from '../../bindings/quickdock/services/frecency/frecencyservice'
 import type { OpenTool } from '../types'
 import type { ToastAPI } from '../types'
 import QdModal from './QdModal.vue'
+import QdSwitch from './QdSwitch.vue'
 import { TOOL_TYPES, SENTINEL_TOOL_NAME } from '../constants/itemTypes'
 
 const { t } = useI18n()
@@ -74,7 +75,38 @@ watch(() => props.visible, (v) => {
   if (!v) return
   void load()
   void loadUsage()
+  void loadDeepLink()
 }, { immediate: true })
+
+// ---- 深链协议（quickdock://）----
+// 状态一律以后端读注册表的结果为准：开关自己反过来改状态，会在注册失败时骗人。
+interface DeepLinkStatus { registered: boolean; supported: boolean; exe: string }
+const deepLink = ref<DeepLinkStatus>({ registered: false, supported: true, exe: '' })
+const deepLinkBusy = ref(false)
+
+async function loadDeepLink() {
+  try {
+    const r = unwrap<DeepLinkStatus>(await URLProtocolStatus())
+    if (r) deepLink.value = r
+  } catch (e) {
+    logErr('SettingsTools.deepLink', e)
+  }
+}
+
+async function toggleDeepLink(v: boolean) {
+  if (deepLinkBusy.value) return
+  deepLinkBusy.value = true
+  try {
+    const r = unwrap<DeepLinkStatus>(await SetURLProtocol(v))
+    if (r) deepLink.value = r
+    toast.success(v ? t('deepLinkOnToast') : t('deepLinkOffToast'))
+  } catch (e) {
+    toast.error(getErrorMessage(e))
+    logErr('SettingsTools.deepLink', e)
+  } finally {
+    deepLinkBusy.value = false
+  }
+}
 
 function openCreate() {
   isNew.value = true
@@ -287,6 +319,30 @@ function usageAgo(ts: number): string {
           <span class="usage-ago">{{ usageAgo(r.lastUsed) }}</span>
         </div>
       </div>
+    </section>
+
+    <!-- 深链协议：quickdock:// 的注册开关。
+         注册写在 HKCU（用户态免管理员），所以这里放一个普通开关而不是安装向导。 -->
+    <section class="usage-block">
+      <div class="usage-header">
+        <div>
+          <h3 class="tool-title">{{ t('deepLinkTitle') }}</h3>
+          <p class="tool-desc">{{ t('deepLinkDesc') }}</p>
+        </div>
+        <QdSwitch
+          v-if="deepLink.supported"
+          :model-value="deepLink.registered"
+          :disabled="deepLinkBusy"
+          @update:model-value="toggleDeepLink"
+        />
+      </div>
+      <p v-if="!deepLink.supported" class="tool-desc">{{ t('deepLinkUnsupported') }}</p>
+      <template v-else>
+        <p class="tool-desc">{{ deepLink.registered ? t('deepLinkOn') : t('deepLinkOff') }}</p>
+        <!-- 显示实际 exe：dev 模式下指向临时目录，用户能一眼看出「注册的是哪个程序」 -->
+        <p v-if="deepLink.exe" class="tool-desc mono deep-link-exe">{{ deepLink.exe }}</p>
+        <p class="tool-desc">{{ t('deepLinkUsage') }}</p>
+      </template>
     </section>
 
     <!-- 编辑 / 新增模态框。v-if 而非 model-value 驱动：内容里有 20 处 editing.xxx，
@@ -665,5 +721,10 @@ function usageAgo(ts: number): string {
   text-align: right;
   font-size: var(--text-caption);
   color: var(--color-text-caption);
+}
+/* dev 模式的 exe 路径很长（临时目录），换行而不是撑破卡片 */
+.deep-link-exe {
+  word-break: break-all;
+  opacity: 0.75;
 }
 </style>

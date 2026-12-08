@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"quickdock/internal/action"
 	"quickdock/internal/db"
 	envengine "quickdock/internal/env"
 	mcpsrv "quickdock/internal/mcp"
@@ -83,7 +84,13 @@ type MCPService struct {
 	// 用字段赋值而不是塞进构造函数：MCP 服务在脚本服务之前创建（脚本工具要复用
 	// 同一个实例而不是另建一份），构造后再像 netdiskSvc.Downloader 那样挂上去，
 	// 免得把 23 个参数的构造函数再拉长一个。
-	Script  *scriptsvc.ScriptService
+	Script *scriptsvc.ScriptService
+	// Actions 统一动作目录（由 main 注入）。
+	//
+	// action_dispatch 工具走它，与 quickdock:// 深链共用同一批动作定义与参数
+	// 校验：同一个意图只维护一份边界，不会出现「深链允许空备注、MCP 拒绝」
+	// 这种两套规则各说各话的情况。未注入时（测试 / 早启动）工具会明确报错。
+	Actions *action.Catalog
 	version string
 }
 

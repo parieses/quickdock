@@ -6,8 +6,11 @@ package mcp
 // 而不是某个受管运行时的状态，混在一起会让「运行时」这个概念被稀释。
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"runtime"
+	"strings"
 
 	mcpsrv "quickdock/internal/mcp"
 	"quickdock/internal/platform"
@@ -120,4 +123,85 @@ func registerAppTools(s *MCPService, r *toolRegistrar) {
 			"symbols": mcpsrv.Bool("是否含符号，默认 true"),
 			"upper":   mcpsrv.Bool("是否含大写字母，默认 true"),
 		})
+
+	// ---- 统一动作面（与 quickdock:// 深链同一批执行器）----
+
+	r.add(func(args map[string]any) (any, error) {
+		if s.Actions == nil {
+			return nil, errors.New("动作目录未就绪")
+		}
+		return map[string]any{"actions": s.Actions.ListMCP()}, nil
+	}, mcpsrv.LevelRead, "action_list",
+		"列出可通过 action_dispatch 执行的动作（id、参数、危险等级）。用户说「帮我记一下」「跑一下那个脚本」这类跨模块的短指令时，先调它确认可用动作与参数名，不要猜",
+		nil, nil)
+
+	r.add(func(args map[string]any) (any, error) {
+		if s.Actions == nil {
+			return nil, errors.New("动作目录未就绪")
+		}
+		id := strings.TrimSpace(mcpsrv.Arg(args, "action"))
+		if id == "" {
+			return nil, errors.New("缺少参数 action（用 action_list 查询可用动作）")
+		}
+		params, err := actionParams(args["params"])
+		if err != nil {
+			return nil, err
+		}
+		return s.Actions.DispatchMCP(id, params)
+	}, mcpsrv.LevelWrite, "action_dispatch",
+		"执行一个白名单动作：create_todo（建待办）/ create_note（建笔记）/ run_script（跑脚本）/ ask_ai（在界面预填一个问题）。参数名按 action_list 的定义传。与直接调用各域工具的区别：动作执行完界面会跳到对应页面并定位到那条数据，适合「替用户做一件事并让他看到」",
+		[]string{"action"},
+		map[string]any{
+			"action": mcpsrv.Str("动作 id，来自 action_list"),
+			"params": mcpsrv.StrOrObj(`动作参数对象，如 {"title":"买牛奶"}；也可以传等价的 JSON 字符串`),
+		},
+		withRiskNote(func(args map[string]any) string {
+			switch strings.TrimSpace(mcpsrv.Arg(args, "action")) {
+			case "run_script":
+				return "会以当前用户身份在本机执行脚本代码（读写文件、访问网络、起子进程），没有沙箱；且只对用户在脚本设置里开启过 MCP 调用的脚本生效。"
+			case "create_todo", "create_note":
+				return "会在待办/笔记里新增一条内容，并把界面切到对应页面。"
+			case "ask_ai":
+				return "只会在 AI 输入框里预填问题，不会自动发送。"
+			}
+			return "会执行一次写操作。"
+		}))
+}
+
+// actionParams 把 dispatch 的 params 参数归一成 map[string]string。
+//
+// 两种形状都收：对象（多数客户端）与 JSON 字符串（模型喜欢把结构化参数
+// 塞进字符串里）。数字/布尔转成 JSON 字面量而不是 fmt.Sprint——
+// 后者会把 true 变成 "true" 以外的写法搞乱（例如浮点带科学计数）。
+func actionParams(raw any) (map[string]string, error) {
+	out := make(map[string]string, 6)
+	switch v := raw.(type) {
+	case nil:
+		return out, nil
+	case map[string]any:
+		for k, val := range v {
+			if val == nil {
+				continue
+			}
+			if sv, ok := val.(string); ok {
+				out[k] = sv
+				continue
+			}
+			b, err := json.Marshal(val)
+			if err != nil {
+				return nil, fmt.Errorf("参数 %s 无法序列化: %w", k, err)
+			}
+			out[k] = string(b)
+		}
+		return out, nil
+	case string:
+		if strings.TrimSpace(v) == "" {
+			return out, nil
+		}
+		if err := json.Unmarshal([]byte(v), &out); err != nil {
+			return nil, errors.New(`params 必须是 JSON 对象，如 {"title":"买牛奶"}`)
+		}
+		return out, nil
+	}
+	return nil, errors.New("params 必须是 JSON 对象或 JSON 字符串")
 }

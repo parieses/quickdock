@@ -4,7 +4,7 @@ import { Events } from '@wailsio/runtime';
 import { useI18n } from 'vue-i18n'
 import { useWorkspaceStore } from './stores/workspace';
 import { useToast } from './composables/useToast';
-import { GetValue, SetValue, ApplyTheme, GetWindowBackdrop, LockStatus } from '../bindings/quickdock/services/appservice'
+import { GetValue, SetValue, ApplyTheme, GetWindowBackdrop, LockStatus, ConsumeDeepLink } from '../bindings/quickdock/services/appservice'
 import {
   OpenDSHWindow,
   DetectNodeEnv,
@@ -16,8 +16,9 @@ import { unwrap } from './utils/api';
 import { logErr } from './utils/logger';
 import { getErrorMessage } from './utils/error';
 import { installExternalLinkGuard } from './utils/externalLinks';
-import { navigate, navigateTo, pendingAskText, pendingOpenNoteId, pendingOpenTodoId, setNavigator } from './composables/bridge';
+import { navigate, navigateTo, pendingAskText, pendingOpenNoteId, pendingOpenScriptId, pendingOpenTodoId, setNavigator } from './composables/bridge';
 import Sidebar from './components/Sidebar.vue';
+import ModuleOffNotice from './components/ModuleOffNotice.vue';
 import Toast from './components/Toast.vue';
 import QdSaveAsMenu from './components/QdSaveAsMenu.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
@@ -33,7 +34,7 @@ import LockedNotice from './components/LockedNotice.vue';
 // 重试仍失败时必须能画出「加载失败 + 重试」，否则 SSH 窗口就是一块永久白屏。
 import PageLoadError from './components/PageLoadError.vue';
 // 页面注册表：主窗口内容页与侧边栏导航项的单一数据源（替代 currentPage 手动 switch）
-import { findContentPage, findNavEntry, KEEP_ALIVE_PAGES, retryChunkLoad, type PageContext } from './pages/registry'
+import { findContentPage, findNavEntry, KEEP_ALIVE_PAGES, PAGE_REDIRECTS, retryChunkLoad, type PageContext } from './pages/registry'
 
 import { writeStored } from './utils/storage'
 // 异步加载的页面级组件（仅在主窗口中用，减少独立窗口的加载体积）
@@ -136,6 +137,9 @@ const updatePromptData = ref<{ version: string; currentVersion: string; releaseN
 const updatePromptHandled = new Set<string>();
 // 环境管理定位区块：侧边栏点击 harness 时，让 EnvironmentPage 自动选中 harness 区块
 const envInitialSection = ref<string | undefined>(undefined);
+// 阅读页落哪个 tab（'feed' = 订阅）：由 setPage 按 registry 的重定向表写入。
+// 与 envInitialSection 同一个套路——注册表只透传，不解析页内有哪些 tab。
+const readingTab = ref<string | undefined>(undefined);
 
 // 页面路由：默认落在总览（待办/健康/环境/端口一屏可见），
 // 工作空间从侧栏第二项进入——「今天要处理什么」比「打开哪个项目」更靠前。
@@ -150,6 +154,7 @@ function openSettings(page?: string) {
 // openDSH / openSsh 是函数声明（提升），此处引用安全；真正调用发生在用户点击之后。
 const pageContext: PageContext = {
   envInitialSection,
+  readingTab,
   openSettings,
   openDsh: () => openDSH(),
   openSsh: () => openSsh(),
@@ -160,12 +165,20 @@ const currentContentPage = computed(() => findContentPage(currentPage.value))
 // 这里刻意不认识 dsh / ssh：之前它们是两条 if 分支，等于把「哪些 id 不是内容页」
 // 这份知识同时写在注册表和 App 里，加一个窗口入口就要改两处。
 function setPage(page: string) {
-  const entry = findNavEntry(page)
+  // 先过旧 id 重定向表：页面被并走之后（如 feed → 书签页的订阅 tab），深链、
+  // 命令面板的历史项、用户的肌肉记忆都还会送老 id 过来。不翻译的话
+  // findContentPage 找不到条目，内容区渲染 undefined，整块空白。
+  const redirect = PAGE_REDIRECTS[page];
+  // 每次切页都重设页内分段，不留上回的值：否则用深链到过「订阅」之后，
+  // 再从侧栏点书签也会落在订阅上，看起来像「书签打不开了」。
+  readingTab.value = redirect?.tab;
+  if (redirect) page = redirect.page;
+  const entry = findNavEntry(page);
   if (entry?.activate) {
-    void entry.activate(pageContext)
-    return
+    void entry.activate(pageContext);
+    return;
   }
-  currentPage.value = page
+  currentPage.value = page;
 }
 
 // 注册跨页面导航器（笔记/剪贴板等独立视图 → 侧边栏页面），供 bridge 使用。
@@ -334,6 +347,9 @@ onMounted(async () => {
     if (locked.value) releaseBootMask() // 极端时序：锁层已渲染，遮罩还没撤
   })
   await store.initialize();
+  // 首启深链兜底：后端在窗口就绪时就把结果放进了槽里，但那时前端还没挂载，
+  // 提醒事件已经丢了。挂载后主动取一次，取走即清空，不会重复跳转。
+  void drainDeepLink();
   try {
     const saved = unwrap<string>(await GetValue('theme'))
     if (saved === 'dark' || saved === 'light' || saved === 'system') {
@@ -478,7 +494,52 @@ onMounted(async () => {
     if (!page.trim() || !target.trim()) return
     navigateTo(page, target)
   })
+  // quickdock:// 深链：动作本身已在后端执行完（建待办 / 建笔记 / 跑脚本），
+  // 这里只负责把界面带到那条数据上。结果放在后端的待消费槽里，事件只是提醒——
+  // 首启命令行就带链接时前端可能还没挂载，Emit 会丢，所以 onMounted 还会再取一次。
+  Events.On('app:deeplink', () => { void drainDeepLink() })
+  // 深链失败（未知页面 / 脚本未授权 / 参数非法）：用户是「点了个链接」，
+  // 没有任何命令行输出可看，必须弹 toast，否则等于点了没反应。
+  Events.On('app:deeplink-error', (ev: any) => {
+    const raw = ev?.data ?? ev
+    const msg = typeof raw === 'string' ? raw : ''
+    if (msg) error(msg)
+  })
 });
+
+// 深链连续触发时的 seq：pendingAskText 用 seq 区分「同文本的两次注入」，
+// 缺了它，同一个问题点两次链接第二次不会重新填进输入框。
+let deepLinkSeq = 0
+
+/**
+ * 取走并落地一条深链结果。
+ *
+ * 只主窗口消费：独立窗口（hash 非空）调了会把槽里的值取走再丢弃，
+ * 主窗口之后永远拿不到——所以 hash 判断必须在调用后端**之前**。
+ */
+async function drainDeepLink() {
+  if (window.location.hash) return
+  try {
+    const r = unwrap<{ page?: string; id?: string; ask?: string } | null>(await ConsumeDeepLink())
+    if (!r) return
+    if (r.ask) {
+      // 只预填不发送：链接是外部给的文本，自动发出去等于让一个链接替用户提问。
+      pendingAskText.value = { text: r.ask, seq: ++deepLinkSeq, autoSend: false }
+    }
+    const page = (r.page || '').trim()
+    if (!page) return
+    const id = (r.id || '').trim()
+    // 定位标志按页分流，与命令面板选中同一条通道（目标页消费即清）。
+    if (id) {
+      if (page === 'notes') pendingOpenNoteId.value = id
+      else if (page === 'todo') pendingOpenTodoId.value = id
+      else if (page === 'script') pendingOpenScriptId.value = id
+    }
+    navigate(page)
+  } catch (e) {
+    logErr('App.deeplink', e)
+  }
+}
 
 // ---- 后台自动更新提示弹窗 ----
 // 后台检查（backgroundCheck）发现新版本会发 quickdock:update:status；此前只在设置弹窗（默认关闭）内
@@ -617,6 +678,9 @@ const activeConfirm = computed(() =>
            其下场景 → 集合 → 项目 共用同一条顶部基线。不再在 .app-body 下另挂
            SceneTags 横栏把集合/项目往下推，那会让三栏的面板头错开一行。 -->
       <div class="app-content">
+        <!-- 模块被关掉时先解释一句，否则用户看到的是「功能坏了」而不是「我关的」。
+             放在页面之上而不是塞进各页：一处覆盖全部页面，不用改六个组件的模板。 -->
+        <ModuleOffNotice :page="currentPage" />
         <!-- 内容区只有一套渲染：注册页（工作空间也在这里，复合布局在 WorkspacePage 内部）。
              此前 workspace 是一支独立分支，四层条件嵌套；现在它与其它页完全同权。 -->
         <div

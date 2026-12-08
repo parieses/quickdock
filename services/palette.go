@@ -217,17 +217,23 @@ func (a *AppService) OpenTodoFromPalette(todoId string) *ApiResult {
 // 所以这里放开白名单不会把内容区切空白。面板侧仍只对「能搜到」的条目发请求，
 // 两个入口的 labelKey 已存在，搜索结果自然出现。
 var navigablePages = map[string]bool{
-	"dashboard":    true,
-	"workspace":    true,
-	"notes":        true,
-	"todo":         true,
-	"schedule":     true,
-	"script":       true,
-	"monitor":      true,
-	"clipboard":    true,
-	"filesearch":   true,
-	"knowledge":    true,
-	"bookmarks":    true,
+	"dashboard": true,
+	"today":     true,
+	"workspace": true,
+	"notes":     true,
+	"todo":      true,
+	"schedule":  true,
+	"script":    true,
+	"monitor":   true,
+	// network 已迁进设置，但它仍有内容页（侧栏默认隐藏），Ctrl+K 命中的是这个页面 id。
+	"network":    true,
+	"clipboard":  true,
+	"filesearch": true,
+	"knowledge":  true,
+	"bookmarks":  true,
+	// feed 已并进 bookmarks，命令面板仍会产出这个 id（页内第二个 tab 要直达），
+	// 由前端 PAGE_REDIRECTS 翻译成 bookmarks + 订阅 tab。
+	"feed":         true,
 	"environments": true,
 	"download":     true,
 	"netdisk":      true,
