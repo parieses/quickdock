@@ -21,6 +21,7 @@ const (
 	usageKindTitle   = "title"   // 自动生成会话标题
 	usageKindSummary = "summary" // 上下文压缩摘要
 	usageKindMemory  = "memory"  // 每轮结束后的记忆整理（见 ai_memory_auto.go）
+	usageKindNarrate = "narrate" // 周复盘 / 早间简报的叙述（见 ai_narrate.go）
 )
 
 // openAIUsage OpenAI 兼容接口返回的 usage 对象。

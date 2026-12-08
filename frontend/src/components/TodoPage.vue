@@ -8,6 +8,7 @@ import { KEEP_ALIVE } from '../pages/keepAlive'
 defineOptions({ name: KEEP_ALIVE.todo })
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
+import { parseDateOnly, formatDateOnly, nextDueDate, diffDays, shiftDays, type RecurrenceForm } from '../utils/calendarDates'
 import { useToast } from '../composables/useToast'
 import { writeStored, removeStored } from '../utils/storage'
 import ConfirmDialog from './ConfirmDialog.vue'
@@ -55,14 +56,6 @@ interface Todo {
   sort: number
   createdAt: string
   completedAt: string
-}
-
-// 4.4 重复配置结构（前端编辑态）
-interface RecurrenceForm {
-  kind: string      // none | daily | weekly | monthly
-  timeOfDay: string // HH:MM
-  weekdays: string  // 逗号分隔 0-6（0=周日）
-  dayOfMonth?: number // monthly：用户设定的「几号」，跨小月保留（31 → 28 → 31）
 }
 
 const todos = ref<Todo[]>([])
@@ -519,46 +512,6 @@ function recurrenceLabel(todo: Todo): string {
     return t('todoRecWeekly', { days: wk || '—', time })
   }
   return ''
-}
-
-// ---- 重复待办：occurrence 级编辑 / snooze 的日期工具 ----
-// 项目里没有现成的 nextDue/addDays，这里只做这些功能需要的最小实现。
-// 一律用本地日期构造器（new Date(y, m, d)）避免 'YYYY-MM-DD' 被当成 UTC 解析导致跨日。
-function parseDateOnly(s: string): Date | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s)
-  if (!m) return null
-  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
-  return Number.isNaN(d.getTime()) ? null : d
-}
-function formatDateOnly(d: Date): string {
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
-}
-/** 按重复规则把某个截止日推进到下一周期（仅取日期部分，不含时分秒）。 */
-function nextDueDate(due: string, f: RecurrenceForm): string {
-  const base = parseDateOnly(due) || new Date()
-  base.setHours(0, 0, 0, 0)
-  const next = new Date(base.getTime())
-  if (f.kind === 'weekly') {
-    const days = f.weekdays.split(',').map(s => Number(s.trim()))
-      .filter(n => Number.isInteger(n) && n >= 0 && n <= 6)
-    if (days.length) {
-      let step = 1
-      while (step <= 7 && !days.includes((base.getDay() + step) % 7)) step++
-      next.setDate(base.getDate() + Math.min(step, 7))
-    } else {
-      next.setDate(base.getDate() + 7) // 没选星期就按整周推进
-    }
-  } else if (f.kind === 'monthly') {
-    const day = base.getDate()
-    next.setDate(1) // 先落到月初，规避 setMonth 的溢出（1/31 -> 3/3）
-    next.setMonth(next.getMonth() + 1)
-    const last = new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate()
-    next.setDate(Math.min(day, last)) // 月末钳到当月最后一天
-  } else {
-    next.setDate(base.getDate() + 1) // daily / none 兜底：往后一天
-  }
-  return formatDateOnly(next)
 }
 
 // ---- 4.2 标签筛选 ----
@@ -1254,22 +1207,6 @@ async function saveEdit() {
     formErr.value = getErrorMessage(e)
     reportError(e, 'TodoPage.saveEdit', { fallback: t('todoSaveFailed') })
   }
-}
-
-// 把带时间的日期字符串按「天数差」整体平移（保留原来的时刻）。
-// snooze 的「推一天」和「自定义日期」共用这套算法：自定义只是 days 由目标日算出。
-function diffDays(from: string, to: string): number {
-  const a = parseDateOnly(from.slice(0, 10))
-  const b = parseDateOnly(to.slice(0, 10))
-  if (!a || !b) return 1
-  return Math.round((b.getTime() - a.getTime()) / 86400000)
-}
-function shiftDays(s: string, days: number): string {
-  if (!s) return ''
-  const d = parseDateOnly(s.slice(0, 10))
-  if (!d) return s
-  d.setDate(d.getDate() + days)
-  return formatDateOnly(d) + s.slice(10)
 }
 
 // 稍后提醒：把 due_date（连同起止/提醒时刻）整体推后，保留未完成状态、

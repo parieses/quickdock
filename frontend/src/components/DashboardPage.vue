@@ -52,7 +52,8 @@ import { ListMonitors, ListMonitorStats, GetMonitorLogsSince } from '../../bindi
 import { DSHStatus } from '../../bindings/quickdock/services/dsh/dshservice'
 // 首屏九路一次取回；下面保留的 ListMonitors/GetMonitorLogsSince 只服务 60s
 // 状态轮询与时间档切换，不再参与 refreshAll。
-import { DashboardSnapshot } from '../../bindings/quickdock/services/dashboard/dashboardservice'
+import { DashboardSnapshot, ReviewWeek } from '../../bindings/quickdock/services/dashboard/dashboardservice'
+import { FeedCounts } from '../../bindings/quickdock/services/feed/feedservice'
 import { GetValue, SetValue } from '../../bindings/quickdock/services/appservice'
 import { OpenItem, OpenItemWithQuery } from '../../bindings/quickdock/services/collection/collectionservice'
 import {
@@ -72,10 +73,12 @@ import {
   Sun, CloudSun, Cloud, CloudFog, CloudRain, CloudSnow, CloudLightning, CloudOff,
   Mail, Layers, Copy, Trash2, Plus, File, Folder, AlertCircle, ShieldAlert,
   Coins, ExternalLink, LayoutGrid, Eye, EyeOff, GripVertical, RotateCcw, Link,
-  NotebookPen, Sparkles, FileCode2, Pencil, Tags, FolderTree,
+  NotebookPen, Sparkles, FileCode2, Pencil, Tags, FolderTree, TrendingUp, Bookmark,
 } from '@lucide/vue'
 import TypeIcon from './TypeIcon.vue'
 import MailDetailDialog from './MailDetailDialog.vue'
+import WeeklyReviewDialog from './WeeklyReviewDialog.vue'
+import type { WeeklyReview } from '../types/review'
 import QdBarChart from './charts/QdBarChart.vue'
 import QdSwitch from './QdSwitch.vue'
 import QdMoreMenu from './QdMoreMenu.vue'
@@ -950,6 +953,18 @@ const failed = ref<Record<string, boolean>>({})
 // 后端 800ms 没回来但仍在后台补数据的路：显示「加载中」而不是「加载失败」。
 const pending = ref<Record<string, boolean>>({})
 
+// ---- 周复盘 / 订阅未读 ----
+// 复盘要扫 7 天历史表，不在首屏九路里；订阅未读属于订阅域，九路当初也刻意没带上
+// （见 services/dashboard/service.go），所以这两项各自一条查询、和九路并行。
+const review = ref<WeeklyReview | null>(null)
+const reviewLoading = ref(false)
+const reviewFailed = ref(false)
+const reviewOpen = ref(false)
+// 未读订阅数与源数量只服务读数带那一格；订阅模块被关掉时保持 0，不弹错。
+const feedUnread = ref(0)
+const feedSources = ref(0)
+const feedFailed = ref(false)
+
 // 挂在 nowTick 上：60 秒定时器跨零点后这里会跟着重算，待办到期分布与逾期数
 // （todayStr 的消费方）不会再停在昨天。格式直接复用 lunar.ts 的 localISO。
 const todayStr = computed(() => localISO(new Date(nowTick.value)))
@@ -1763,7 +1778,8 @@ async function refreshAll(silent = false) {
   if (!silent) loading.value = true
   try {
     // 一次 IPC 取回九路；单路失败在 loadSnapshot 内就地降级，这里只兜整体异常。
-    await loadSnapshot()
+    // 订阅未读 / 复盘与九路并行：它俩各走一条独立查询，串在后面只会让首屏多等一轮。
+    await Promise.all([loadSnapshot(), loadDigest()])
   } catch (e) {
     logErr('dashboard.refreshAll', e)
   } finally {
@@ -1771,6 +1787,45 @@ async function refreshAll(silent = false) {
     lastRefresh.value = new Date()
   }
 }
+
+/**
+ * 订阅未读 + 复盘：未读数是读数带的一格，复盘只在卡片可见时才拉。
+ *
+ * 卡片隐藏时还去扫一遍 7 天历史表等于白花 IO，所以这里先问 cardVisible；
+ * 用户从设置里把卡片打开后，下一次刷新（进入本页 / 刷新按钮 / 60 秒轮询）就会补上。
+ */
+async function loadDigest() {
+  try {
+    const c = unwrap<{ sources: number; unread: number }>(await FeedCounts())
+    feedUnread.value = c?.unread ?? 0
+    feedSources.value = c?.sources ?? 0
+    feedFailed.value = false
+  } catch (e) {
+    // 读数带上的「加载失败」比一个假的 0 有用：0 条未读和「没读到」是两件事。
+    feedUnread.value = 0
+    feedSources.value = 0
+    feedFailed.value = true
+    logErr('dashboard.feedCounts', e)
+  }
+  if (!cardVisible('review')) return
+  reviewLoading.value = true
+  reviewFailed.value = false
+  try {
+    review.value = unwrap<WeeklyReview>(await ReviewWeek()) ?? null
+  } catch (e) {
+    reviewFailed.value = true
+    logErr('dashboard.review', e)
+  } finally {
+    reviewLoading.value = false
+  }
+}
+
+// 卡片显隐是异步读回来的（app_state 一次 IPC），首屏 refreshAll 很可能跑在偏好到位之前，
+// 那一轮会被判成「卡片隐藏」而跳过。偏好一落地就补一次，否则卡片会一直停在「正在汇总」，
+// 要等 60 秒轮询才有数。
+watch(() => dashPrefs.visibleCards.value.includes('review'), (on) => {
+  if (on && !review.value && !reviewLoading.value) void loadDigest()
+})
 
 // ---- 交互 ----
 /** 切到某个页面。target 非空时要求目标页定位到那一项（仓库 / 端口区块 / 运行时）。 */
@@ -1976,6 +2031,18 @@ function seedPreview() {
     temp: 14, apparent: 12, humidity: 48, wind: 9, code: 2, isDay: true,
     max: 17, min: 6, updatedAt: Date.now(), city: '北京', source: 'open-meteo',
   }
+  // 复盘卡与订阅读数也要有值：它们不在九路里（各自一条查询），预览模式下不种就会
+  // 一直停在「正在汇总近 7 天…」，调整这一块的版式时看不到真实形态。
+  review.value = {
+    from: day(-6), to: day(0),
+    todosDone: 12, todosNew: 18, focusMinutes: 320, focusSessions: 9,
+    aiCalls: 2416, aiCost: 22.19,
+    scriptRuns: 36, scriptFailed: 2, scheduleRuns: 21, scheduleFailed: 0,
+    alerts: 3, feedNew: 44, feedUnread: 42, notesNew: 6, linksNew: 3,
+    topTasks: [{ title: '修 composer 回车误发送', minutes: 120 }],
+  } as unknown as WeeklyReview
+  feedUnread.value = 42
+  feedSources.value = 18
 }
 // ===== PREVIEW-ONLY END =====
 
@@ -2018,6 +2085,7 @@ function attachGlobal() {
   if (!PREVIEW && timer === null) {
     timer = setInterval(() => {
       void loadMonitors()
+      void loadDigest()               // 订阅未读读数 / 复盘数字跟着走，不必手动刷新
       refreshDayIfNeeded()            // 内含 nowTick 推进：验证码过期/问候/今日口径一起走动
       void loadWeather()
       void loadMailCodes()            // 纯本地 IPC，兼作事件丢失时的兜底
@@ -2103,12 +2171,18 @@ onUnmounted(() => {
         <span class="qd-page-sub">{{ t('dash_subtitle') }}</span>
       </template>
       <div class="qd-page-actions">
-        <!-- 按 ui.md §3.1 只留一组次级动作：最高频的「新建待办」常驻，
-             其余三个新建 + 复制验证码 + 刷新进 ⋯。原来 6 枚平铺在 1000px 宽时
-             右端溢出（刷新按钮完全不可见）；收进菜单后这组约 120px，800px 也放得下。 -->
+        <!-- 按 ui.md §3.1 只留一组次级动作：最高频的「新建待办」常驻，新建笔记/新建 AI
+             任务/新建脚本/复制验证码进 ⋯。原来 6 枚平铺在 1000px 宽时右端溢出
+             （刷新按钮完全不可见），所以收进菜单，但那把「刷新」也一起埋了——
+             它不是「新建」这类低频内容动作，而是随时要按一次的页面动作，藏在
+             ⋯ 里要点两下才够得着。现在它单独留一枚图标按钮，组宽约 150px 仍放得下。 -->
         <div class="qd-action-group">
           <button class="qd-btn" :title="t('dashQuickNewTodo')" @click="quickNewTodo">
             <ListTodo :size="13" />{{ t('dashQuickNewTodo') }}
+          </button>
+          <button class="qd-icon-btn" :title="t('dash_refresh')" :aria-label="t('dash_refresh')"
+                  :disabled="loading" @click="refreshAll()">
+            <RefreshCw :size="14" :class="{ spin: loading }" />
           </button>
           <QdMoreMenu :title="t('moreActions')">
             <button class="qd-more-item" @click="quickNewNote">
@@ -2124,9 +2198,6 @@ onUnmounted(() => {
                     :title="latestValidMailCode ? t('dashQuickCopyCode') : t('dashQuickCopyCodeEmpty')"
                     @click="quickCopyCode">
               <Copy :size="13" />{{ latestValidMailCode ? t('dashQuickCopyCode') : t('dashQuickCopyCodeEmpty') }}
-            </button>
-            <button class="qd-more-item" :disabled="loading" :title="t('dash_refresh')" @click="refreshAll()">
-              <RefreshCw :size="13" :class="{ spin: loading }" />{{ t('dash_refresh') }}
             </button>
           </QdMoreMenu>
         </div>
@@ -2330,6 +2401,17 @@ onUnmounted(() => {
               <span v-if="loading || readoutPending.git" class="r-foot">{{ t('loading') }}</span>
               <span v-else-if="readoutFailed.git" class="r-foot danger">{{ t('dash_load_failed') }}</span>
               <span v-else class="r-foot">{{ t('dash_git_dirty', { n: dirtyRepos }) }}</span>
+            </button>
+
+            <!-- 订阅未读：原来单独一条「早间简报」细带，只有一格时那块色跟上下卡片都不同，
+                 看着像凭空多出来的控件。读数带本来就是「一眼扫全站状态」的地方，
+                 未读数塞进来即可，右侧不再多一条带。 -->
+            <button class="readout" :class="{ 'is-failed': feedFailed }" @click="go('bookmarks')">
+              <span class="r-label"><Bookmark :size="12" />{{ t('dash_stat_feed') }}</span>
+              <span class="r-num">{{ loading || feedFailed ? '—' : feedUnread }}</span>
+              <span v-if="loading" class="r-foot">{{ t('loading') }}</span>
+              <span v-else-if="feedFailed" class="r-foot danger">{{ t('dash_load_failed') }}</span>
+              <span v-else class="r-foot">{{ t('dash_stat_feed_foot', { n: feedSources }) }}</span>
             </button>
           </div>
         </section>
@@ -3088,6 +3170,52 @@ onUnmounted(() => {
                 </div>
               </div>
             </section>
+
+            <!-- 周复盘：本页所有卡片回答的都是「此刻」，没人回答「这周干了什么」。
+                 数字按 7 个自然日滚动（和 AI 用量卡同窗口），明细与叙述在弹窗里。 -->
+            <section v-if="cardVisible('review')" class="card span-3" :style="{ order: cardOrder('review') }">
+              <header class="card-head">
+                <TrendingUp :size="13" class="t-ic" />
+                <span class="card-title">{{ t('dash_review_title') }}</span>
+                <button v-if="review" class="card-link" @click="reviewOpen = true">
+                  {{ t('reviewOpen') }}<ChevronRight :size="11" />
+                </button>
+              </header>
+              <p v-if="reviewFailed" class="empty">
+                {{ t('dash_load_failed') }}
+                <button class="qc-link" @click="loadDigest()">{{ t('retry') }}</button>
+              </p>
+              <p v-else-if="!review" class="empty">{{ t('reviewLoading') }}</p>
+              <template v-else>
+                <!-- 卡身要自己带内边距：.card 只有 .card-head 有 padding，正文直接铺到
+                     卡边会跟标题左缘错开（原来四格读数就贴在卡片左边框上）。 -->
+                <div class="rv-mini-body rv-open" role="button" tabindex="0"
+                     :title="t('reviewOpen')"
+                     @click="reviewOpen = true"
+                     @keydown.enter.prevent="reviewOpen = true"
+                     @keydown.space.prevent="reviewOpen = true">
+                  <div class="rv-mini">
+                    <div class="rv-mini-cell">
+                      <span class="rv-mini-k">{{ t('reviewStatTodosDone') }}</span>
+                      <span class="rv-mini-v">{{ review.todosDone }}</span>
+                    </div>
+                    <div class="rv-mini-cell">
+                      <span class="rv-mini-k">{{ t('reviewStatFocus') }}</span>
+                      <span class="rv-mini-v">{{ review.focusMinutes }}<em>{{ t('reviewUnitMinute') }}</em></span>
+                    </div>
+                    <div class="rv-mini-cell">
+                      <span class="rv-mini-k">{{ t('reviewStatAI') }}</span>
+                      <span class="rv-mini-v">¥{{ review.aiCost.toFixed(2) }}</span>
+                    </div>
+                    <div class="rv-mini-cell">
+                      <span class="rv-mini-k">{{ t('reviewStatContent') }}</span>
+                      <span class="rv-mini-v">{{ review.feedNew + review.notesNew + review.linksNew }}</span>
+                    </div>
+                  </div>
+                  <p class="rv-mini-foot">{{ t('reviewCardFoot', { from: review.from, to: review.to }) }}</p>
+                </div>
+              </template>
+            </section>
           </div>
       </div>
     </div>
@@ -3102,6 +3230,13 @@ onUnmounted(() => {
       :mail-id="mailDetailId"
       :fallback="mailDetailFallback"
       @close="mailDetailId = ''"
+    />
+
+    <!-- 周复盘明细：数字已经在卡片里拉过一次，弹窗直接用，不再发一轮 IPC。 -->
+    <WeeklyReviewDialog
+      v-if="reviewOpen && review"
+      :data="review"
+      @close="reviewOpen = false"
     />
   </div>
 </template>
@@ -3138,7 +3273,9 @@ onUnmounted(() => {
 .band-head-title { font-size: var(--text-sm); font-weight: 600; color: var(--color-text-secondary); }
 .band-head-hint { font-size: var(--text-caption); color: var(--color-text-caption); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .band-head-meta { margin-left: auto; flex-shrink: 0; font-size: var(--text-caption); color: var(--color-text-caption); white-space: nowrap; }
-.band-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+/* 七格读数：前六格是「现在」，末格是订阅未读。窄屏两列时末格跨两列，
+   否则右下角会空一格、还缺一条横线。 */
+.band-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .band-grid > * + * { border-left: 1px solid var(--color-border); }
 
 /* 读数三行全部左对齐：数字是主角，foot 只是注脚，右对齐的对角线留白反而显得散 */
@@ -3190,7 +3327,9 @@ onUnmounted(() => {
 .dash-card-gear { margin-left: var(--space-2); }
 
 /* 接下来 + 近 7 天活动 */
-.next-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-2); }
+/* 卡身的左右内边距只能靠这里补：.card 自身没有 padding（只有 .card-head 有），
+   不加的话磁贴和底部的活动条会顶到卡片边框、比标题左缘还外一截。 */
+.next-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-2); padding-inline: var(--card-pad); }
 .next-item {
   display: flex; flex-direction: column; gap: 2px; text-align: left;
   padding: var(--space-2) var(--space-3);
@@ -3205,7 +3344,10 @@ onUnmounted(() => {
 .next-sub { font-size: var(--text-caption); color: var(--color-text-caption); }
 .activity-strip {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
-  margin-top: var(--space-3); padding-top: var(--space-3);
+  /* 上下留白之外还要左右缩进：这一条是整块铺到卡边的（靠 border-top 当分隔线），
+     文字若也跟着贴边，就和上面的标题错开一截，看着像跑出卡片。 */
+  margin-top: var(--space-3);
+  padding: var(--space-3) var(--card-pad) var(--space-4);
   border-top: 1px solid var(--color-border-light);
 }
 .activity-label { font-size: var(--text-caption); color: var(--color-text-caption); }
@@ -3761,10 +3903,12 @@ onUnmounted(() => {
     border-right: 0; border-bottom: 1px solid var(--color-border);
   }
   .band-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  /* 六读数两两成行：奇数在左列，右边框当列间线；第三格起补行间横线 */
+  /* 七个读数两两成行：奇数在左列，右边框当列间线；第三格起补行间横线 */
   .band-grid > * + * { border-left: 0; }
   .band-grid > .readout:nth-child(odd) { border-right: 1px solid var(--color-border); }
   .band-grid > .readout:nth-child(n+3) { border-top: 1px solid var(--color-border); }
+  /* 七格凑不成整行：末格（订阅未读）占满最后一行，否则右下空一格 */
+  .band-grid > .readout:last-child { grid-column: span 2; border-right: 0; }
 }
 
 /* ---- 今日卡：头部是问候 + 实时状态，主体靠竖线分三段 ---- */
@@ -3991,6 +4135,20 @@ onUnmounted(() => {
   padding-top: var(--space-2); border-top: 1px solid var(--color-border);
 }
 .db-settings-foot > span { font-size: var(--text-caption); color: var(--color-text-caption); }
+
+/* ---- 本周复盘卡 ---- */
+.rv-mini-body { padding: var(--space-1) var(--card-pad) var(--space-4); }
+/* 四格数字本身就是「看明细」的入口：卡头的「查看复盘」太靠角落，
+   用户第一反应是点数字。整块可点，键盘也能进（Enter / Space）。 */
+.rv-open { cursor: pointer; border-radius: var(--radius-sm); }
+.rv-open:hover { background: var(--color-bg-tertiary); }
+.rv-open:focus-visible { outline: 1px solid var(--color-accent-ink); outline-offset: -1px; }
+.rv-mini { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4) var(--space-5); }
+.rv-mini-cell { display: flex; flex-direction: column; gap: 1px; }
+.rv-mini-k { font-size: var(--text-caption); color: var(--color-text-caption); }
+.rv-mini-v { font-size: var(--text-lg); font-weight: 600; line-height: 1.2; color: var(--color-text-primary); }
+.rv-mini-v em { margin-left: 2px; font-size: var(--text-caption); font-weight: 400; font-style: normal; color: var(--color-text-caption); }
+.rv-mini-foot { margin-top: var(--space-4); font-family: monospace; font-size: var(--text-caption); color: var(--color-text-caption); }
 
 @media (max-width: 1080px) {
   .db-body { flex-wrap: wrap; gap: var(--space-4); }

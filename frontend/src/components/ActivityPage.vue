@@ -4,7 +4,10 @@ import { ref, computed, onMounted, onUnmounted, inject, type Component } from 'v
 import { useI18n } from 'vue-i18n'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
-import { ListActivity, ClearActivity, ClearActivityWhere } from '../../bindings/quickdock/services/appservice'
+import { logErr } from '../utils/logger'
+import {
+  ListActivity, ClearActivity, ClearActivityWhere, GetActivityDistribution, GetDormantItems,
+} from '../../bindings/quickdock/services/appservice'
 import { GetTopUsage, ClearUsage } from '../../bindings/quickdock/services/frecency/frecencyservice'
 import {
   Activity, FolderKanban, Server, Puzzle, AlarmClock, ListChecks, RefreshCw, Trash2, RotateCcw,
@@ -48,10 +51,39 @@ interface ActivityRow {
   createdTs: number // Unix 毫秒
 }
 
+// 活跃分布：后端用相邻事件间隔估算，不是真实停留时长。
+interface ActivityBucketRow {
+  kind: string
+  ms: number
+  events: number
+}
+interface DistributionRow {
+  days: number
+  buckets: ActivityBucketRow[]
+  totalMs: number
+  events: number
+  enough: boolean
+}
+// 沉寂条目：与书签页「从未打开」的 stale 互斥，这里是「用过但久未用」。
+interface DormantRow {
+  id: string
+  name: string
+  value: string
+  lastUsedTs: number
+  usageCount: number
+}
+
 const topUsed = ref<FrecencyEntry[]>([])
 const timeline = ref<ActivityRow[]>([])
+const distribution = ref<DistributionRow | null>(null)
+const dormant = ref<DormantRow[]>([])
 const loading = ref(false)
 const error = ref('')
+
+// 洞察口径固定：分布看近 7 天（活动表只留最近 800 条，再长没意义），
+// 沉寂看 90 天没再打开的网页条目（与书签页 stale 的 30 天口径错开，互不重复）。
+const DISTRIBUTION_DAYS = 7
+const DORMANT_DAYS = 90
 
 // ---- 筛选：来源（kind）+ 时间范围 ----
 // 两条都只作用于「已加载的最近 500 条」：activity 有自动裁剪上限，
@@ -147,6 +179,20 @@ function verb(kind: string): string {
   return key ? t(key) : kind
 }
 
+// 毫秒 → 分钟/小时文案。分布段的时长是估算值，取整到分钟避免假精度。
+function duration(ms: number): string {
+  const min = Math.round(ms / 60_000)
+  if (min < 1) return t('activityDurLtMin')
+  if (min < 60) return t('activityDurMin', { n: min })
+  return t('activityDurHour', { n: Math.round(min / 6) / 10 })
+}
+
+// 单类占比（0-100）。总时长为 0 时后端不会给桶，这里仍兜底防除零。
+function pct(ms: number): number {
+  const total = distribution.value?.totalMs || 0
+  return total > 0 ? Math.round((ms / total) * 100) : 0
+}
+
 // 来源标签：两种都标出来，不靠「有没有标签」暗示。
 // AI 的动作与自己的动作写在同一张表、同一种措辞里，只给 AI 打标时，
 // 用户看到没标的行会默认是自己点的——恰恰可能是刚才让 AI 干的那件。
@@ -169,6 +215,20 @@ async function load() {
     topUsed.value = (unwrap<FrecencyEntry[]>(top) || []) as FrecencyEntry[]
     timeline.value = (unwrap<ActivityRow[]>(acts) || []) as ActivityRow[]
     now.value = Date.now()
+    // 两项洞察是旁路：失败只留空，不连带把时间线和排行一起打回错误态。
+    // 分别 catch + logErr，避免一个 500 让整页「加载失败」。
+    try {
+      distribution.value = unwrap<DistributionRow>(await GetActivityDistribution(DISTRIBUTION_DAYS))
+    } catch (e) {
+      distribution.value = null
+      logErr('ActivityPage.distribution', e)
+    }
+    try {
+      dormant.value = (unwrap<DormantRow[]>(await GetDormantItems(DORMANT_DAYS)) || []) as DormantRow[]
+    } catch (e) {
+      dormant.value = []
+      logErr('ActivityPage.dormant', e)
+    }
   } catch (e: any) {
     error.value = getErrorMessage(e)
   } finally {
@@ -277,12 +337,54 @@ onUnmounted(() => {
         </div>
       </section>
 
+      <!-- 活跃分布：相邻操作间隔的估算，不是真实停留时长（口径写进副标题） -->
+      <section class="pane">
+        <div class="pane-head">
+          <span>{{ t('activityDistTitle') }}</span>
+        </div>
+        <div class="pane-body">
+          <p class="dist-hint">{{ t('activityDistHint', { n: DISTRIBUTION_DAYS }) }}</p>
+          <template v-if="distribution?.enough && distribution.buckets.length">
+            <div v-for="b in distribution.buckets" :key="b.kind" class="dist-row">
+              <div class="dist-line">
+                <span class="dist-kind">{{ verb(b.kind) }}</span>
+                <span class="dist-time">{{ duration(b.ms) }}</span>
+              </div>
+              <!-- R7 例外：进度条宽度是运行时计算值，无法写成静态类 -->
+              <div class="dist-track">
+                <div class="dist-fill" :style="{ width: pct(b.ms) + '%' }"></div>
+              </div>
+            </div>
+            <p class="dist-foot">{{ t('activityDistFoot') }}</p>
+          </template>
+          <p v-else class="pane-empty">{{ t('activityDistTooFew') }}</p>
+        </div>
+      </section>
+
       <!-- 操作时间线：activity 表，由打开项目 / 连主机 / 跑插件命令 / 触发任务写入 -->
       <section class="pane">
         <div class="pane-head">
           <span>{{ t('activityTimeline') }}</span>
           <span v-if="visibleTimeline.length" class="pane-count">{{ visibleTimeline.length }}</span>
         </div>
+        <!-- 沉寂书签：用过但 90 天没再打开；与书签页「从未打开」的 stale 互斥 -->
+        <div v-if="dormant.length" class="dormant-card">
+          <div class="dormant-head">
+            <span>{{ t('activityDormantTitle') }}</span>
+            <span class="dormant-count">{{ dormant.length }}</span>
+          </div>
+          <p class="dormant-desc">{{ t('activityDormantDesc', { n: DORMANT_DAYS }) }}</p>
+          <div class="dormant-list">
+            <div v-for="d in dormant.slice(0, 5)" :key="d.id" class="dormant-row">
+              <span class="dormant-name" :title="d.value">{{ d.name }}</span>
+              <span class="dormant-time">{{ ago(d.lastUsedTs) }}</span>
+            </div>
+          </div>
+          <p v-if="dormant.length > 5" class="dormant-more">
+            {{ t('activityDormantMore', { n: dormant.length - 5 }) }}
+          </p>
+        </div>
+
         <!-- 筛选：来源 + 时间范围。都作用于本地已加载行，即时无请求 -->
         <div class="tl-filters">
           <div class="tl-filter-row">
@@ -346,8 +448,13 @@ onUnmounted(() => {
 }
 
 .activity-body {
-  flex: 1; display: grid; grid-template-columns: minmax(240px, 340px) 1fr;
+  flex: 1; display: grid;
+  grid-template-columns: minmax(200px, 280px) minmax(200px, 280px) minmax(300px, 1fr);
   gap: 14px; padding: 14px var(--space-7) var(--space-7); overflow: hidden;
+}
+@media (max-width: 1100px) {
+  .activity-body { grid-template-columns: minmax(180px, 1fr) minmax(260px, 1.4fr); }
+  .activity-body > .pane:nth-child(2) { display: none; }
 }
 .pane {
   display: flex; flex-direction: column; overflow: hidden;
@@ -408,6 +515,61 @@ onUnmounted(() => {
 .used-count {
   flex-shrink: 0; font-size: var(--text-xs); color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
+}
+
+/* ---- 活跃分布 ---- */
+.dist-hint {
+  margin: 0 0 var(--space-4); font-size: var(--text-caption);
+  line-height: 1.5; color: var(--color-text-caption);
+}
+.dist-row { padding: var(--space-3) 0; }
+.dist-line {
+  display: flex; align-items: baseline; gap: var(--space-3);
+  margin-bottom: var(--space-2); font-size: var(--text-sm);
+}
+.dist-kind { color: var(--color-text-primary); }
+.dist-time {
+  margin-left: auto; flex-shrink: 0; font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums; color: var(--color-text-secondary);
+}
+.dist-track {
+  height: 6px; border-radius: var(--radius-xs);
+  background: var(--color-bg-tertiary); overflow: hidden;
+}
+.dist-fill { height: 100%; border-radius: var(--radius-xs); background: var(--color-accent); }
+.dist-foot {
+  margin: var(--space-5) 0 0; font-size: var(--text-caption);
+  color: var(--color-text-caption); line-height: 1.5;
+}
+
+/* ---- 沉寂书签提示卡 ---- */
+.dormant-card {
+  flex-shrink: 0; margin: var(--space-3); padding: var(--space-4);
+  border: 1px solid var(--color-warning-border); border-radius: var(--radius-sm);
+  background: var(--color-warning-bg);
+}
+.dormant-head {
+  display: flex; align-items: center; gap: var(--space-3);
+  font-size: var(--text-sm); color: var(--color-warning-ink);
+}
+.dormant-count {
+  padding: 0 var(--space-2); border-radius: var(--radius-xs);
+  font-size: var(--text-caption); background: var(--color-bg-tertiary);
+}
+.dormant-desc {
+  margin: var(--space-2) 0 var(--space-3); font-size: var(--text-caption);
+  line-height: 1.5; color: var(--color-text-secondary);
+}
+.dormant-list { display: flex; flex-direction: column; gap: 2px; }
+.dormant-row { display: flex; align-items: baseline; gap: var(--space-3); font-size: var(--text-caption); }
+.dormant-name {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; color: var(--color-text-primary);
+}
+.dormant-time { flex-shrink: 0; color: var(--color-text-caption); }
+.dormant-more {
+  margin: var(--space-2) 0 0; font-size: var(--text-caption);
+  color: var(--color-text-caption);
 }
 
 .tl-list { display: flex; flex-direction: column; }

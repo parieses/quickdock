@@ -113,3 +113,48 @@ func (a *AppService) ClearActivityWhere(kind string, sinceTs int64) *ApiResult {
 	}
 	return Ok(nil)
 }
+
+// GetActivityDistribution 活跃分布：按相邻事件间隔估算各类操作的驻留。
+//
+// 口径必须如实传给前端：这是估算，不是真实停留时长。activity 只记事件点，
+// 90s 去重 + 800 行裁剪会低估；用户在页面里静止的时间会算给上一个事件。
+// 超过 2h 的空闲不算、单段封顶 30min；事件数 <20 时 Enough=false，前端不展示。
+// days 默认 7，上限 30（activity 表本身只留最近 800 条，拉更长没有意义）。
+func (a *AppService) GetActivityDistribution(days int) *ApiResult {
+	if r := CheckDB(a.DB); r != nil {
+		return r
+	}
+	if days <= 0 {
+		days = 7
+	}
+	if days > 30 {
+		days = 30
+	}
+	dist, err := a.DB.ActivityDistributionOf(days)
+	if err != nil {
+		return Fail(err)
+	}
+	return Ok(dist)
+}
+
+// GetDormantItems 沉寂条目：用过（usage_count>0）但最近 days 天没再打开的网页条目。
+//
+// 与书签页现有的 stale（从未打开且入库超 30 天）互斥，不重复计数。
+// 最后使用时间取 usage_frecency 与 activity 两处的最大值，避免把「工作区常点、
+// 面板不点」的书签误判成沉寂。days 默认 90，上限 365。
+func (a *AppService) GetDormantItems(days int) *ApiResult {
+	if r := CheckDB(a.DB); r != nil {
+		return r
+	}
+	if days <= 0 {
+		days = 90
+	}
+	if days > 365 {
+		days = 365
+	}
+	items, err := a.DB.DormantItemsOf(days, 50)
+	if err != nil {
+		return Fail(err)
+	}
+	return Ok(items)
+}

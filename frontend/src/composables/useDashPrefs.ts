@@ -15,7 +15,7 @@ import { logErr } from '../utils/logger'
 
 /** 总览卡片 id（模板里每张 section.card 的 data-dash-card 必须与此一一对应） */
 export const DASH_CARDS = [
-  'next', 'recent', 'shelf', 'todo', 'scripts', 'mail', 'ports', 'resident', 'git', 'monitor', 'ai',
+  'next', 'recent', 'shelf', 'todo', 'scripts', 'mail', 'ports', 'resident', 'git', 'monitor', 'ai', 'review',
 ] as const
 export type DashCardId = (typeof DASH_CARDS)[number]
 
@@ -24,7 +24,7 @@ export const DASH_CARD_TITLE_KEYS: Record<DashCardId, string> = {
   next: 'dashNextTitle', recent: 'dash_recent_global', shelf: 'shelfTitle',
   todo: 'dash_today_todo', scripts: 'dash_scripts', mail: 'mailTitle',
   ports: 'dash_ports', resident: 'dash_env_resident', git: 'dash_git',
-  monitor: 'dash_health', ai: 'dash_ai_usage',
+  monitor: 'dash_health', ai: 'dash_ai_usage', review: 'dash_review_title',
 }
 
 /** app_state KV 键：顺序与显隐合在一份 JSON 里，避免两次 IPC 之间读到半成品 */
