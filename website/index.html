@@ -464,6 +464,24 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">RSS 订阅、今日视图，后台模块能真关掉了</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>RSS / Atom 订阅住进新的「阅读」页（与书签同页两个标签）：按源间隔抓取、关键词命中的新文章推通知，条目全部进本地</li>
+          <li>新增今日视图：待办、提醒、定时任务与专注按时间排成一列，月历上点日期看当天安排；总览多一张「本周复盘」卡，滚动 7 天的数字可让 AI 写成一段话存为笔记</li>
+          <li>设置里新增后台模块总闸：订阅抓取、监控、更新检查等八个后台循环能单独停用，关掉前逐条列出影响；再配「网络活动」页，QuickDock 自己连过哪些域名看得见，不再只能选择相信「全离线」</li>
+          <li>浏览器点 quickdock:// 链接可直接唤起应用：打开某页、建待办 / 笔记、跑脚本、AI 预填问题；每条脚本另有独立触发地址，泄漏一条不影响其它，怀疑泄漏一键轮换</li>
+          <li>脚本的变量能引用密码库（运行时才解密、日志自动打码）；环境管理的项目体检能一键装上满足版本声明的版本，版本匹配改成区间语义，声明 8.1.0 不会再命中已装的 8.3.4</li>
+          <li>书签死链与网站监控新增「内容变化」提醒：剥掉脚本样式后比对正文，公告页的 CSRF token 不再每轮触发告警，一轮最多一条通知</li>
+          <li>一键导出诊断包贴 issue；SSH 在 vim / less 里滚轮按行数走，不再一格一格跳；AI 右侧面板的标签页随会话走，新建对话不再挂着上一条对话的文件</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.65</span>
+          <span class="log-date">2026-12-06</span>
           <span class="log-title">截图和扫描件都能认字，OCR 住进环境管理</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -510,24 +528,6 @@
         </ul>
       </details>
 
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.62</span>
-          <span class="log-date">2026-12-02</span>
-          <span class="log-title">一条接入挂多个模型，AI 干的活能逐轮看清了</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>设置里一条接入可以勾选多个模型，输入框的模型胶囊变成二级下拉，勾中的随选随切；主模型临时不可用时仍按勾选顺序自动兜底。</li>
-          <li>输入框新增「增强提示词」：把半句话改写成目标、步骤、产出都明确的任务，原意和细节保留，不会替你加需求。</li>
-          <li>回答的过程条按轮把思考与当轮工具绑成一组，标题实时报轮次、字数、工具数，另有一行「此刻在干什么」；等子任务时显示成员到第几轮、在跑什么。工具摘要上的「N 处修改」点开就是 diff，历史回答标出实际耗时。</li>
-          <li>上下文弹框开始分项：系统提示词、工具与子智能体、对话消息、连接器与技能各占多少一眼可见；这条任务还能单独选上下文大小，默认跟随档案。</li>
-          <li>AI 写过的 PDF、Word、Excel 在右侧直接渲染预览，不用另开应用；加密或损坏的文件回落到「无法直接预览」，不会白屏。</li>
-          <li>「人物设定 / 常驻要求 / 回复风格」各算各的预算，写长一段不再把后面整段挤掉；回复风格给了专业、友好、直白、创意、高效、犀利、苏格拉底几套预设，也能自己写。</li>
-          <li>记忆维护挪到后台自动做：按日流水账搬出 MEMORY.md，超过 30 天的每日日志归档进分册；AI 也能主动把这轮做了什么写进当天工作日志。</li>
-          <li>任务清单跟着创建它的那条回复走，重启后不再归到最后一条回答；团队卡里展开某个成员，能看它自己的执行步骤。</li>
-        </ul>
-      </details>
 
       
 

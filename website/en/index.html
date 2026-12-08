@@ -464,6 +464,24 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">RSS feeds, a Today view, and background modules you can really switch off</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>RSS / Atom subscriptions now live in the new Reading page (two tabs beside bookmarks): per-source intervals, keyword-triggered notifications, everything stored locally</li>
+          <li>New Today view: to-dos, reminders, scheduled tasks and focus sessions on one timeline; click a date on the calendar to see that day. The dashboard gains a Weekly Review card you can have AI turn into a paragraph and save as a note</li>
+          <li>New background-module master switch in Settings: eight resident loops (feed fetching, monitoring, update checks and more) can be disabled individually, with the consequences spelled out before you confirm; a Network activity page shows which domains QuickDock itself has been talking to, so "fully offline" is no longer something you just have to believe</li>
+          <li>Click a quickdock:// link in the browser to open a page, create a to-do or note, run a script, or pre-fill an AI question; every script gets its own trigger URL — one leak doesn't affect the others, and it can be rotated in one click</li>
+          <li>Script variables can reference the vault (decrypted at run time, redacted in logs); the environment manager's project check now installs a matching version in one click, with range semantics — declaring 8.1.0 no longer matches an installed 8.3.4</li>
+          <li>Bookmark health and site monitoring gain a "content changed" check: scripts and styles are stripped before hashing, so CSRF tokens on announcement pages stop firing alerts every round, and each sweep sends at most one notification</li>
+          <li>One-click diagnostic bundle for bug reports; SSH wheel scrolling in vim / less now moves by lines instead of one-notch steps; the AI side panel's tabs follow the conversation, so a new chat no longer shows the previous chat's files</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.65</span>
+          <span class="log-date">2026-12-06</span>
           <span class="log-title">Screenshots and scans can read themselves — OCR moves in</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -510,24 +528,6 @@
         </ul>
       </details>
 
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.62</span>
-          <span class="log-date">2026-12-02</span>
-          <span class="log-title">One endpoint can carry several models, and you can watch the AI work round by round</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>An endpoint in settings can now enable several models. The model chip in the composer becomes a two-level picker: switch between the checked models on the spot, and fallback still walks the checked list when the main model is temporarily unavailable.</li>
-          <li>The composer gained "Enhance prompt": half a sentence is rewritten into a task with clear goals, steps and output, keeping your intent and details without inventing requirements.</li>
-          <li>The progress strip binds each round's thinking to the tools it called, and its title reports rounds, characters and tool count as they happen, plus a live "what is it doing now" line; while waiting on subtasks it shows each member's round and tool. "N edits" on a tool summary opens the diff, and finished answers show wall-clock time.</li>
-          <li>The context dialog now breaks usage down by source — system prompt, tools and sub-agents, messages, connectors and skills — and each task can pick its own context size, defaulting to the profile's.</li>
-          <li>PDF, Word and Excel files the AI wrote render right in the side panel; encrypted or broken files fall back to the "cannot preview" notice instead of a blank page.</li>
-          <li>"Persona / standing rules / reply style" now have separate budgets, so writing a long persona no longer swallows the sections after it. Reply style ships with professional, friendly, blunt, creative, efficient, snarky and Socratic presets, and you can write your own.</li>
-          <li>Memory upkeep moved to the background: dated running notes are moved out of MEMORY.md and daily logs older than 30 days are archived into topic files. The AI can also append "what this round did" to the day's work log.</li>
-          <li>A task list now follows the reply that created it instead of piling onto the last answer after a restart, and expanding a member in the team card shows that sub-agent's own steps.</li>
-        </ul>
-      </details>
 
       
 

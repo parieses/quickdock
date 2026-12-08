@@ -4,6 +4,20 @@
 >
 > Release convention: add a `## vX.Y.Z` section per release (heading exactly matches the tag), optional `YYYY-MM-DD` date line, then `- ` bullets written as user-facing feature descriptions. Historical sections are append-only.
 
+## v0.0.66
+
+2026-12-08
+
+- New RSS / Atom subscriptions: per-source fetch intervals, conditional requests to save bandwidth, keyword-triggered notifications for new entries, everything stored locally. Subscriptions and bookmarks share one Reading page with two tabs.
+- New Today view: todos, reminders, scheduled tasks and focus sessions on one timeline, day or week range, click a date on the calendar to see that day. The dashboard gains a Weekly Review card rolling up the last 7 days — todos completed, focus time, AI spend, script and schedule runs, site alerts — as numbers you can have AI turn into a paragraph and save as a note.
+- Settings gains a background-module master switch: eight resident loops (feed fetching, bookmark health, site monitoring, runtime version checks, update checks, schedules, todo reminders, script triggers) can be disabled individually, with the consequences spelled out before you confirm, and a "re-open right here" banner on affected pages. It is a different switch from sidebar visibility — hiding an icon doesn't stop the loop.
+- New Network activity page (hosted in Settings): "Background modules" lists the domains QuickDock itself connected to (feed fetching, dead-link probes, monitoring, update checks — the last 512 entries in memory only, cleared on restart); "Other programs" is a snapshot of the whole machine's connections, with IP and port only.
+- New browser deep links (quickdock://): click a link to open a page, create a todo or note, run a script, or pre-fill an AI question (pre-fill only, never auto-sent). Page ids go through a whitelist, and the actions share one implementation with MCP's action_dispatch.
+- Script triggers are authorized per script now: each script gets its own trigger URL, the credential belongs to that one script and can be rotated anytime; "allow external HTTP trigger" and "allow MCP calls" are separate switches. Script variables can reference the vault with {{cred:entry}} — decrypted at run time, output redacted automatically.
+- Environment manager: the project check matches versions by range semantics (^20.11 / >=18 / 20.x), so declaring 8.1.0 no longer matches an installed 8.3.4; unsatisfied requirements install a matching version in one click, upstream lists refresh before installing, and a version you typed by hand is never overwritten.
+- Bookmark health and site monitoring gain a "content changed" check: bodies are hashed with scripts and styles stripped, so CSRF tokens on announcement pages stop firing alerts every round, and each sweep sends at most one notification. Background outbound requests (monitor probes, feed fetching and more) are visible in the network activity page.
+- Settings → Logs can export a diagnostic bundle (version, OS, plugins, hotkeys, module switches and the last 7 days of log tails) for bug reports; SSH wheel scrolling in vim / less now moves by lines; the AI side panel's tabs follow the conversation, so a new chat no longer shows the previous chat's files.
+
 ## v0.0.65
 
 2026-12-06
