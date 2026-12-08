@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ScrollText, FolderOpen, RefreshCw, Copy, Check, AlertTriangle, Trash2, HardDrive, Radio, Plus, X, Pause, Play, Sparkles } from '@lucide/vue'
+import { ScrollText, FolderOpen, RefreshCw, Copy, Check, AlertTriangle, Trash2, HardDrive, Radio, Plus, X, Pause, Play, Sparkles, PackagePlus } from '@lucide/vue'
 import QdSearchBox from './QdSearchBox.vue'
-import { ListLogFiles, ReadLogFile, ListCrashFiles, ClearCrashFiles, GetLogStorage, ClearLogs } from '../../bindings/quickdock/services/diag/diagservice'
+import { ListLogFiles, ReadLogFile, ListCrashFiles, ClearCrashFiles, GetLogStorage, ClearLogs, ExportBundle, RevealBundleDir } from '../../bindings/quickdock/services/diag/diagservice'
 import { OpenLogsDir, GetLogsInfo } from '../../bindings/quickdock/services/system/systemservice'
 import { SelectLocalFile } from '../../bindings/quickdock/services/appservice'
 import { LogTailOpen, LogTailStop, LogTailPause, LogTailStats } from '../../bindings/quickdock/services/logtail/logtailservice'
@@ -20,6 +20,36 @@ import { usePollScheduler } from '../composables/usePollScheduler'
 const { t } = useI18n()
 // 破坏性动作的确认走全局 toast.confirm（useToast 是模块级单例，不依赖注入点）。
 const { confirm: toastConfirm, error: toastError, success: toastSuccess } = useToast()
+
+// 诊断包：把版本/WebView2/插件/热键/模块开关/日志尾部打成一个 zip，
+// 用户贴 issue 时不用再手工回答「你是什么系统、装的哪个版本」。
+const bundleBusy = ref(false)
+const bundlePath = ref('')
+
+async function exportBundle() {
+  if (bundleBusy.value) return
+  bundleBusy.value = true
+  try {
+    const res = unwrap<{ path: string; size: number; files: number }>(await ExportBundle(3))
+    bundlePath.value = res?.path ?? ''
+    toastSuccess(t('diagBundleDone', { size: formatBytes(res?.size ?? 0) }))
+  } catch (e) {
+    toastError(getErrorMessage(e))
+    logErr('LogViewer:diagBundle', e)
+  } finally {
+    bundleBusy.value = false
+  }
+}
+
+/** 打开诊断包所在目录：诊断包在 dataDir/diag，与 logs 不是同一个地方。 */
+async function openBundleDir() {
+  try {
+    await RevealBundleDir()
+  } catch (e) {
+    toastError(getErrorMessage(e))
+    logErr('LogViewer:openBundleDir', e)
+  }
+}
 
 // 进日志页时从侧栏角标快照下来的「新增崩溃数」：设置按钮上的红点在这里要有
 // 明确落点（工具栏按钮 + 崩溃分组的「新增 N」）。已读水位在进页时就清了，
@@ -612,6 +642,12 @@ onUnmounted(() => {
 <template>
   <div class="log-viewer">
     <aside class="log-side">
+      <div class="log-bundle">
+        <button class="btn btn-secondary log-bundle-btn" :disabled="bundleBusy" @click="exportBundle">
+          <PackagePlus :size="13" />{{ bundleBusy ? t('diagBundleBusy') : t('diagBundle') }}
+        </button>
+        <button v-if="bundlePath" class="log-bundle-link" @click="openBundleDir">{{ t('diagBundleReveal') }}</button>
+      </div>
       <div class="log-side-head">
         <ScrollText :size="14" />
         <span>{{ t('logFiles') }}</span>
@@ -893,6 +929,16 @@ onUnmounted(() => {
   user-select: none;
 }
 .log-side-head:first-child { border-top: none; padding-top: var(--space-5); }
+/* 导出按钮插在头部之前，原来靠 :first-child 去掉的上边框要显式补一条：
+   否则侧栏顶部会凭空多出一条横线，看起来像被切了一刀。 */
+.log-bundle { padding: var(--space-4) var(--space-5) 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.log-bundle + .log-side-head { border-top: none; padding-top: var(--space-3); }
+.log-bundle-btn { width: 100%; justify-content: center; }
+.log-bundle-link {
+  border: none; background: transparent; padding: 0; cursor: pointer;
+  color: var(--color-accent-ink); font-size: var(--text-caption); font-family: inherit;
+  text-align: left;
+}
 .log-side-head svg { opacity: 0.75; flex-shrink: 0; }
 .crash-head { padding-top: 10px; }
 .crash-num {
