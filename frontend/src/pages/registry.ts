@@ -22,7 +22,7 @@ import { defineAsyncComponent, type AsyncComponentLoader, type Component, type R
 import {
   FolderKanban, FileText, ListTodo, AlarmClock, Activity,
 	Clipboard, Server, SquareTerminal, Bot, BrainCircuit, Puzzle, LayoutDashboard, GitBranch, Search, BookOpen, Download,
-	KeyRound, Cloud, FileCode2, Bookmark,
+	KeyRound, Cloud, FileCode2, Bookmark, CalendarDays, Network,
 } from '@lucide/vue'
 // 保活白名单从零依赖模块引（名字常量与组件里 defineOptions 共用同一份）
 import { KEEP_ALIVE_PAGES } from './keepAlive'
@@ -79,6 +79,8 @@ function lazy(loader: AsyncComponentLoader) {
 // 主窗口内容页的异步组件集中在此定义（替代此前散落在 App.vue 的 defineAsyncComponent）。
 const NoteManagerPage = lazy(() => import('../components/NoteManagerPage.vue'))
 const DashboardPage = lazy(() => import('../components/DashboardPage.vue'))
+// 今日视图：Dashboard 回答「现在有什么要紧事」，这一页回答「今天/这一周按时间怎么排」。
+const TodayPage = lazy(() => import('../components/TodayPage.vue'))
 const GitPage = lazy(() => import('../components/GitPage.vue'))
 const PluginManagerPage = lazy(() => import('../components/PluginManagerPage.vue'))
 const TodoPage = lazy(() => import('../components/TodoPage.vue'))
@@ -86,6 +88,7 @@ const SchedulePage = lazy(() => import('../components/SchedulePage.vue'))
 // 脚本任务：与定时任务相邻（同一件事的两半——「跑什么」与「什么时候跑」）。
 const ScriptPage = lazy(() => import('../components/ScriptPage.vue'))
 const MonitorPage = lazy(() => import('../components/MonitorPage.vue'))
+const NetworkPage = lazy(() => import('../components/NetworkPage.vue'))
 const AIPage = lazy(() => import('../components/AIPage.vue'))
 // 注意：不能在这里给 AIPage 赋 name 来对齐白名单。KeepAlive 判断异步组件时读的是
 // `vnode.type.__asyncResolved`（内层 SFC 定义）的名字，外层包装器上的 name 无人问津。
@@ -101,7 +104,9 @@ const FileSearchPage = lazy(() => import('../components/FileSearchPage.vue'))
 const KnowledgePage = lazy(() => import('../components/KnowledgePage.vue'))
 // 书签：浏览器导出文件导入 + 死链检查 / 重复合并 / 策展洞察。导入结果就是
 // 「网页」类型项目（落在「书签」工作空间），不另建实体，故与资源树共用打开链路。
-const BookmarkPage = lazy(() => import('../components/BookmarkPage.vue'))
+// 12-08 起它还兼任 RSS 订阅的宿主（见 ReadingPage），两个入口合成一个：
+// 它们回答的是同一个问题——「我关注的阅读源里有什么」。
+const ReadingPage = lazy(() => import('../components/ReadingPage.vue'))
 // 下载器：aria2 daemon 由环境管理托管，页面只调 DownloadService 绑定方法。
 const DownloadPage = lazy(() => import('../components/DownloadPage.vue'))
 // 网盘：入口是本机 OpenList 网关的 WebDAV（网关本身同样由环境管理托管）。
@@ -119,6 +124,8 @@ export type NavDotKind = 'ai'
 // 注册表本身不依赖 App 状态，只依赖这个接口 —— 保证「加一条数据」不会牵扯 App 内部。
 export interface PageContext {
   envInitialSection: Ref<string | undefined>
+  /** 阅读页要落在哪个 tab：'feed' = 订阅，其余/空 = 书签。由 setPage 按重定向表写入。 */
+  readingTab: Ref<string | undefined>
   openSettings: (page?: string) => void
   /** 打开 DSH 原生窗口（含 node/dsh 环境探测与自动安装） */
   openDsh: () => void | Promise<void>
@@ -154,12 +161,25 @@ export interface NavEntry {
   busyLabelKey?: string
   /** 行尾「后台活动」指示点来源 */
   dot?: NavDotKind
+  /**
+   * 首启不进侧栏，但仍留在注册表里。
+   *
+   * 用来安置「该有，但多数人不需要天天看见」的页面——诊断类、观察类。
+   * 三条不变量，缺一个这个字段就变成「功能失踪」：
+   *   · Ctrl+K 仍能搜到（useCommandSearch 直接读 navEntries，不看显隐）；
+   *   · 侧栏底部「已隐藏」组里能一键恢复（useNavPrefs 把它并入 hiddenIds）；
+   *   · 设置 → 导航 的开关里是关着的，用户能看见「它存在，只是默认关」。
+   * 只在**用户没有过显隐偏好**时生效：一旦用户动过（哪怕是把所有项都打开），
+   * 本地存的列表就是唯一真相，不能每次启动又把它按回隐藏。
+   */
+  defaultHidden?: boolean
 }
 
 // 顺序即侧边栏导航顺序（dashboard → workspace → notes → todo → schedule → script →
 // monitor → clipboard → filesearch → knowledge → bookmarks → environments → download →
 // netdisk → git → credentials → ssh → ai → dsh → plugins）。dashboard 放第一位：
 // 它是「今天要处理什么」的入口，而工作空间回答的是「打开哪个项目」，先看全局再看具体。
+// network 虽然排在这串里，但带 defaultHidden，首启不出现在侧栏（原因见该条的注释）。
 export const navEntries: NavEntry[] = [
   // 总览：待办/服务健康/常驻环境/端口占用四块聚合。进 KeepAlive 白名单：
   // 它聚合了九路 IPC，每次切回来全部重拉是「先空白再刷出内容」最明显的一页。
@@ -170,6 +190,7 @@ export const navEntries: NavEntry[] = [
     listeners: (ctx) => ({ 'open-settings': ctx.openSettings }) },
   // workspace 是复合页（引导 / 空态 / 三栏），布局细节在 WorkspacePage 内部，
   // 注册表这边与其它内容页没有区别。
+  { id: 'today', labelKey: 'navToday', icon: CalendarDays, component: TodayPage },
   { id: 'workspace', labelKey: 'navWorkspace', icon: FolderKanban, component: WorkspacePage,
     listeners: (ctx) => ({ 'open-settings': ctx.openSettings }) },
   { id: 'notes', labelKey: 'navNotes', icon: FileText, component: NoteManagerPage },
@@ -177,6 +198,11 @@ export const navEntries: NavEntry[] = [
   { id: 'schedule', labelKey: 'navSchedule', icon: AlarmClock, component: SchedulePage },
   { id: 'script', labelKey: 'navScript', icon: FileCode2, component: ScriptPage },
   { id: 'monitor', labelKey: 'navMonitor', icon: Activity, component: MonitorPage },
+  // 网络活动：**默认不在侧栏**。它跟「日志中心 / 诊断包」是同一类东西——打开看一张表、
+  // 判断出了问题在哪，不是每天要用的功能；给它占一格一级入口，和旁边 22 个「点进去做事」
+  // 的项混排，用户第一眼就会觉得它突兀（12-08 的反馈）。正式入口在设置 → 网络活动。
+  // 这里保留注册项是为了两件事：Ctrl+K 能搜到，以及想常驻侧栏的人能从「已隐藏」里恢复。
+  { id: 'network', labelKey: 'navNetwork', icon: Network, component: NetworkPage, defaultHidden: true },
   { id: 'clipboard', labelKey: 'navClipboard', icon: Clipboard, component: ClipboardPanel, wrapperClass: 'clipboard-page' },
   // filesearch：与笔记/剪贴板同属「找东西」，故紧跟其后；Everything 不可用由页面内的
   // EverythingGate 自己兜底，注册表不需要关心运行态。
@@ -188,7 +214,12 @@ export const navEntries: NavEntry[] = [
     listeners: (ctx) => ({ 'open-settings': ctx.openSettings }) },
   // bookmarks：与 knowledge 相邻——同属「存下来的东西怎么再找回来」，
   // 一个管文档问答、一个管网址收藏。
-  { id: 'bookmarks', labelKey: 'navBookmarks', icon: Bookmark, component: BookmarkPage },
+  //
+  // 页内是两个 tab（书签 / 订阅），所以 id 仍是 bookmarks：它是最早的那个叫法，
+  // 改 id 要同时动深链白名单、模块归属、命令面板——收益只有名字好听。
+  // 旧的 feed id 见 PAGE_REDIRECTS。
+  { id: 'bookmarks', labelKey: 'navBookmarks', icon: Bookmark, component: ReadingPage,
+    props: (ctx) => ({ initialTab: ctx.readingTab.value }) },
   { id: 'environments', labelKey: 'navEnvironments', icon: Server, component: EnvironmentPage,
     props: (ctx) => ({ initialSection: ctx.envInitialSection.value }) },
   // download：引擎（aria2）是环境管理里注册的一个运行时，这里是任务面板；
@@ -219,6 +250,21 @@ export const navEntries: NavEntry[] = [
 
 export function findNavEntry(id: string): NavEntry | undefined {
   return navEntries.find((e) => e.id === id)
+}
+
+/**
+ * 旧页面 id → 现在该去哪一页（+ 页内分段）。
+ *
+ * 存在的理由：页面被并进别的页面后，旧 id 仍会从三个地方冒出来——已发出去的深链
+ * `quickdock://open/feed`、命令面板里记住的最近使用、以及用户自己的肌肉记忆。
+ * 没有这张表，`setPage('feed')` 会走进 `currentPage = 'feed'`，而注册表里已经没有
+ * 这个条目 → 内容区渲染 undefined → **整块空白**，看起来像应用坏了。
+ *
+ * 只在 setPage 这一个入口翻译：所有切页路径（侧栏、命令面板、深链、通知）都过它。
+ */
+export const PAGE_REDIRECTS: Record<string, { page: string; tab?: string }> = {
+  // 订阅并进书签页后仍要能直达订阅 tab，否则旧深链会落到「书签」上，用户以为丢数据了。
+  feed: { page: 'bookmarks', tab: 'feed' },
 }
 
 /**

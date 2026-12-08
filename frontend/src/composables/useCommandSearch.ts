@@ -5,7 +5,7 @@ import type { CollectionItem, EnvRuntimeInfo, EnvServiceStatus, FileSearchResult
 import type { PluginCmdIndex, PluginScore } from './usePluginIndex'
 import { commandTitle, pluginName } from '../utils/localize'
 import { getPluginLastResult } from '../utils/pluginLastResult'
-import { Puzzle, File } from '@lucide/vue'
+import { Puzzle, File, Rss } from '@lucide/vue'
 import { EnvEverythingSearch } from '../../bindings/quickdock/services/env/environmentservice'
 import { SearchPalette } from '../../bindings/quickdock/services/appservice'
 import { unwrap } from '../utils/api'
@@ -289,9 +289,16 @@ export function useCommandSearch(deps: SearchDeps) {
   // 后两者只有 activate、没有 component，但同样应该能被搜到：执行时走
   // NavigateMainWindow → 主窗口 setPage → activate，与点侧栏是同一条链路。
   // 图标与文案 key 是静态的，不需要 computed；本地化在 matcher 里做（跟着语言变）。
-  const navSearchItems: NavSearchItem[] = navEntries
-    .filter((e) => !!e.component || !!e.activate)
-    .map((e) => ({ id: e.id, labelKey: e.labelKey, icon: e.icon }))
+  //
+  // 末尾那条是补位：RSS 订阅并进书签页后没有自己的 NavEntry，不补的话
+  // 「Ctrl+K 搜订阅」会一条都不出（而侧栏里也确实看不到它了）。
+  // id 仍写 feed —— setPage 经 PAGE_REDIRECTS 会翻成 bookmarks + 订阅 tab。
+  const navSearchItems: NavSearchItem[] = [
+    ...navEntries
+      .filter((e) => !!e.component || !!e.activate)
+      .map((e) => ({ id: e.id, labelKey: e.labelKey, icon: e.icon })),
+    { id: 'feed', labelKey: 'navFeed', icon: Rss },
+  ]
 
   const groupedResults = computed<ResultGroup[]>(() => {
     void frecencyTick.value

@@ -15,7 +15,6 @@ import PageHeader from './PageHeader.vue'
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { writeStored } from '../utils/storage'
 import { useI18n } from 'vue-i18n'
-import { KEEP_ALIVE } from '../pages/keepAlive'
 import {
   AlertCircle, ArrowLeft, ArrowUpDown, Bookmark, Check, CheckSquare, Copy, CopyCheck, Download, ExternalLink,
   FilePlus2, Folder, Globe, Globe2, GripVertical, Link2Off, Loader2, MoreHorizontal, Pencil, Plus, RefreshCw,
@@ -26,6 +25,7 @@ import QdSearchBox from './QdSearchBox.vue'
 import QdTabs from './QdTabs.vue'
 import EmptyState from './EmptyState.vue'
 import { useToast } from '../composables/useToast'
+import { pendingTarget } from '../composables/bridge'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
 import { logErr } from '../utils/logger'
@@ -42,7 +42,9 @@ import {
 } from '../../bindings/quickdock/services/bookmark/bookmarkservice'
 
 import { reportError } from '../utils/reportError'
-defineOptions({ name: KEEP_ALIVE.bookmarks })
+// 不再是 KeepAlive 白名单里的名字：本页现在由 ReadingPage 承载（书签 / 订阅两个 tab），
+// 保活挂在宿主上。这里留字面量只为 DevTools 里能认出是谁。
+defineOptions({ name: 'BookmarkPage' })
 
 const { t } = useI18n()
 const toast = useToast()
@@ -900,6 +902,13 @@ async function openInsight() {
 const adviceLabel = (kind: string) => t(`bmAdvice_${kind}`)
 
 onMounted(() => {
+  // 通知中心「N 个网页内容有更新」落进来的深链：直接切到「已变化」，
+  // 用户看到的正是那条通知说的东西。navigateTo 会把目标挂在 pendingTarget 上，
+  // 本页不消费就永远不会被谁清掉，所以这里读完立刻置空。
+  if (pendingTarget.value?.page === 'bookmarks') {
+    tab.value = 'changed'
+    pendingTarget.value = null
+  }
   void load()
   void fillIcons()
 })

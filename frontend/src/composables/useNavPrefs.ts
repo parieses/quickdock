@@ -38,9 +38,23 @@ function readList(key: string): string[] {
   }
 }
 
+// 首次启动的隐藏集合 = 注册表里标了 defaultHidden 的那些。
+//
+// 判「首次」只能看 key 在不在，不能看列表是不是空：用户把所有项都打开时
+// persist() 会写一个 "[]"，若把空数组也当成「没设置过」，下次启动就会把
+// 默认隐藏项又按回去，用户会以为自己的操作没保存。
+function readInitialHidden(): string[] {
+  try {
+    if (localStorage.getItem(HIDDEN_KEY) !== null) return readList(HIDDEN_KEY)
+  } catch {
+    // 隐私模式等拿不到 storage：当成首次启动，退化成默认隐藏集合
+  }
+  return navEntries.filter((e) => e.defaultHidden).map((e) => e.id)
+}
+
 // 写入合并（150ms、同 key 只留最后一份）交给 utils/storageQueue：
 // 拖拽排序会连续触发 persist()，每次同步 JSON.stringify + setItem 偏贵。
-const hiddenIds = ref<string[]>(readList(HIDDEN_KEY))
+const hiddenIds = ref<string[]>(readInitialHidden())
 const orderIds = ref<string[]>(readList(ORDER_KEY))
 
 /**

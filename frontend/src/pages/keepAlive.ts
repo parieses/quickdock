@@ -32,10 +32,14 @@ export const KEEP_ALIVE = {
   script: 'ScriptPage',
   clipboard: 'ClipboardPanel',
   filesearch: 'FileSearchPage',
-  // 书签页：死链检查在后台跑、页面靠轮询跟进度；切走销毁会让进度条与结果
-  // 在回来时全部重来（后端仍在跑，但前端什么也看不到）。列表本身也够大，
-  // 每次切回重拉一遍是白花一次 IPC。
-  bookmarks: 'BookmarkPage',
+  // 阅读页（书签 + RSS 订阅的宿主）：死链检查在后台跑、页面靠轮询跟进度；切走销毁
+  // 会让进度条与结果在回来时全部重来（后端仍在跑，但前端什么也看不到）。
+  //
+  // 12-08 起名字是宿主 ReadingPage，不再是 BookmarkPage：书签页已经降级成宿主里的
+  // 一个子组件，KeepAlive 只对「内容区直接渲染的那个组件」生效，给子页写 name
+  // 是保不住的。反过来把宿主命名成 BookmarkPage 也能生效，但那样两个组件同名，
+  // 下次改起来会误判——宁可多一个常量。
+  reading: 'ReadingPage',
 } as const
 
 // 类型写成 string[] 而不是 readonly：KeepAlive 的 include 声明是可变的
