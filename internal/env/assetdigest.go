@@ -89,7 +89,7 @@ func fetchGitHubAssetDigest(ctx context.Context, owner, repo, tag, asset string)
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "QuickDock/1.0")
-	resp, err := (&http.Client{Transport: ProxyTransport()}).Do(req)
+	resp, err := (&http.Client{Transport: metaTransport(ProxyTransport())}).Do(req)
 	if err != nil {
 		return "", err
 	}

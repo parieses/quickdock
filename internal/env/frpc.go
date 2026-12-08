@@ -201,7 +201,7 @@ func (f *FrpcRuntime) Install(ctx context.Context, version string, cb InstallCal
 		_ = os.WriteFile(f.ConfigPath(""), []byte(cfgBak), 0o644)
 	} else {
 		// 全新安装：保证 frpc.toml 存在，使通用配置编辑可用（frp 发布包通常已带示例，缺失则写最小模板）。
-		if err := f.ensureConfig(); err != nil {
+		if err := f.ensureConfig(version); err != nil {
 			logger.W("[env][frpc] 生成默认 frpc.toml 失败: %v", err)
 		}
 	}
@@ -217,10 +217,19 @@ func (f *FrpcRuntime) Install(ctx context.Context, version string, cb InstallCal
 }
 
 // ensureConfig 若 frpc.toml 不存在则写入最小可用模板（连接远端 frps 的占位配置）。
-func (f *FrpcRuntime) ensureConfig() error {
+//
+// 实现包内的 configInitializer：通用配置弹窗（EnvConfigGet → ReadConfig）在文件
+// 缺失时会调它落模板，这样「编辑配置」对老版本装出来的、目录里没有 frpc.toml 的
+// 安装也能开出弹框。幂等——文件已存在就原样返回，绝不覆盖用户写好的配置。
+// 单版本语义：忽略 version，路径恒为 runtime/frpc/frpc.toml。
+func (f *FrpcRuntime) ensureConfig(_ string) error {
 	p := f.ConfigPath("")
 	if _, err := os.Stat(p); err == nil {
 		return nil
+	}
+	// 目录也可能不在（用户手动清过 runtime/frpc 里的文件），WriteFile 不会自己建。
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
 	}
 	tmpl := `# frpc 配置文件（由 QuickDock 生成的 TOML 最小模板）
 # 把 serverAddr / serverPort 改成你的 frps 服务器地址与端口，并按需配置 proxies。
@@ -250,6 +259,9 @@ func parseFrpcVersion(out string) string {
 // 保证 frpc 满足 ConfigProvider（由通用层提供 ConfigGet/ConfigSet）。
 var _ ConfigProvider = (*FrpcRuntime)(nil)
 
+// 配置文件缺失时能自己补模板，见 config.go 的 configInitializer。
+var _ configInitializer = (*FrpcRuntime)(nil)
+
 // ---- ServiceController ----
 
 // DefaultPort 返回 0：frpc 是出站客户端、无固定监听端口，状态按子进程存活判定而非端口。
@@ -275,7 +287,7 @@ func (f *FrpcRuntime) Start(ctx context.Context, version string, onLog func(stri
 		return fmt.Errorf("frpc 已在运行（%s），请先停止再启动", running)
 	}
 	// 保证 frpc.toml 存在，使 frpc -c 能启动（用户可后续在环境页编辑）。
-	if err := f.ensureConfig(); err != nil {
+	if err := f.ensureConfig(version); err != nil {
 		return fmt.Errorf("生成 frpc.toml 失败: %w", err)
 	}
 	if onLog != nil {

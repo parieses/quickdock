@@ -2,6 +2,7 @@ package env
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -186,6 +187,10 @@ func rawVersionString(raw json.RawMessage) string {
 
 // parseGoMod 从 go.mod 取 go 版本：toolchain 指令优先（它是实际构建用的），否则用 go 指令。
 // 只匹配行首的 "go " / "toolchain "，require 块里的模块路径（go.uber.org/... 等）不会误命中。
+//
+// 两个指令都按「最低要求」处理，所以带 >= 前缀：go 1.26 的项目用 1.27 编译是受支持的
+// （Go 1.x 向后兼容承诺），toolchain 写的是建议工具链，更高版本同样可用。
+// 这里必须显式写成区间——裸 "1.26.0" 在区间语义里是精确版本，会判成「本机没装 1.26.0」。
 func parseGoMod(b []byte) []VersionHint {
 	var goVer, toolchain string
 	for _, line := range strings.Split(string(b), "\n") {
@@ -198,10 +203,10 @@ func parseGoMod(b []byte) []VersionHint {
 		}
 	}
 	if m := versionNumRE.FindString(toolchain); m != "" {
-		return []VersionHint{{Runtime: RuntimeGo, Version: m}}
+		return []VersionHint{{Runtime: RuntimeGo, Version: ">=" + m}}
 	}
 	if m := versionNumRE.FindString(goVer); m != "" {
-		return []VersionHint{{Runtime: RuntimeGo, Version: m}}
+		return []VersionHint{{Runtime: RuntimeGo, Version: ">=" + m}}
 	}
 	return nil
 }
@@ -296,14 +301,16 @@ func stripV(s string) string {
 // MatchInstalledVersion 把版本声明（"18" / "^8.1" / ">=3.11" / "1.23.2"）匹配到已安装版本列表里
 // 语义最贴近的一个，返回 "" 表示没有可用的已装版本。
 //
-// 规则：
+// 规则（按优先级）：
 //  1. 声明串去 v 后与某已装版本完全相等 → 直接命中；
-//  2. 否则取声明里的数字前缀，按段比较，从最长前缀（"8.1.0"）逐段回退到最短（"8"），
-//     取第一个能命中已装版本的粒度，层内再取版本号最高者。
+//  2. 按区间语义（= > >= < <= ^ ~ 与 x/* 通配、空格与 || 组合）筛出满足声明的已装版本，取最高者。
 //
-// 回退是必要的："^8.1.0" 在只装了 8.1.10 时应当命中它，而不是判无匹配。
-// 刻意不实现完整 semver 区间：那需要引一个 semver 库，而这里的终点只是"从已装的几个里挑一个"，
-// 段前缀语义已覆盖 .nvmrc / .tool-versions / engines 的绝大多数实际写法。
+// 第 2 条是「高版本能不能兜」的唯一依据：`>=18` 装 22 算满足，`^18`（意即 <19）装 22 不算。
+// 不要用「装了个更高的就当满足」这种全局猜测——Go 的 1.x 承诺向后兼容，Node/PHP/Python
+// 都不是，兼容与否写在声明的范围算子里，工具应当尊重声明而不是替作者假设。
+//
+// 也不做「数字前缀逐段回退」：那会让声明 8.1.0 命中已装的 8.3.4（跨次版本），
+// 让精确声明失去意义。解析不了的范围（lts/* 等）由 atomSatisfies 直接放行。
 func MatchInstalledVersion(spec string, installed []string) string {
 	spec = stripV(spec)
 	if spec == "" || len(installed) == 0 {
@@ -314,44 +321,190 @@ func MatchInstalledVersion(spec string, installed []string) string {
 			return v
 		}
 	}
-	nums := versionNumRE.FindString(spec)
-	if nums == "" {
-		return ""
-	}
-	segs := strings.Split(nums, ".")
-	for n := len(segs); n >= 1; n-- {
-		if v := highestWithPrefix(strings.Join(segs[:n], "."), installed); v != "" {
-			return v
-		}
-	}
-	return ""
+	return highestSatisfying(spec, installed)
 }
 
-// highestWithPrefix 返回已装版本中「前 n 段与 prefix 逐段相等」的最高版本，无命中返回 ""。
-// 逐段比较天然落在段边界上，"1.2" 不会误命中 "1.23.0"。
-func highestWithPrefix(prefix string, installed []string) string {
-	segs := strings.Split(prefix, ".")
+// highestSatisfying 返回满足 spec 的最高版本，没有命中返回 ""。
+func highestSatisfying(spec string, candidates []string) string {
 	best := ""
-	for _, v := range installed {
-		vs := strings.Split(v, ".")
-		if len(vs) < len(segs) {
+	for _, v := range candidates {
+		if !VersionSatisfies(spec, v) {
 			continue
 		}
-		ok := true
-		for i, s := range segs {
-			if vs[i] != s {
-				ok = false
-				break
-			}
-		}
-		if !ok {
-			continue
-		}
-		if best == "" || compareVersions(v, best) > 0 {
+		if best == "" || compareVersions(stripV(v), stripV(best)) > 0 {
 			best = v
 		}
 	}
 	return best
+}
+
+// ResolveSpecVersion 在候选版本（上游可下载列表，可能带 v 前缀）里挑满足声明 spec 的最高版本。
+//
+// 一个都满足不了时，只有当声明本身写全了三段（"^20.11.0" → "20.11.0"）才返回该精确版本，
+// 供调用方「按声明装」；像 "^20" 这种只知道到主版本的声明返回 ""——上游没有、声明又不精确，
+// 只能让用户自己选，猜一个三段版本去拼下载地址必然是 404。
+func ResolveSpecVersion(spec string, candidates []string) (version, from string) {
+	if v := highestSatisfying(spec, candidates); v != "" {
+		return v, "upstream"
+	}
+	nums := versionNumRE.FindString(stripV(spec))
+	if nums == "" {
+		return "", ""
+	}
+	if len(strings.Split(nums, ".")) < 3 {
+		return "", ""
+	}
+	return nums, "spec"
+}
+
+// VersionSatisfies 判断一个具体版本是否满足版本声明。
+//
+// 支持 npm / Composer 的常见写法：精确版本、裸版本（"20" 视作 20.x）、
+// ^ ~ > >= < <= =、x/X/* 通配、空格或逗号分隔的多段约束（">=18 <21"）、
+// 以及 "||" 连接的备选范围。无法判定的声明（"lts/*"、"latest"、"*"）一律视为满足：
+// 体检里把「不知道」报成「缺版本」会诱导用户装错版本，比不报更糟。
+func VersionSatisfies(spec, version string) bool {
+	spec = strings.TrimSpace(spec)
+	if spec == "" || version == "" {
+		return true
+	}
+	v := stripV(version)
+	for _, alt := range strings.Split(spec, "||") {
+		if rangeSatisfies(strings.TrimSpace(alt), v) {
+			return true
+		}
+	}
+	return false
+}
+
+// rangeSatisfies 一段（不含 ||）的约束：空格/逗号分隔的原子必须全部满足。
+func rangeSatisfies(expr, v string) bool {
+	expr = strings.TrimSpace(expr)
+	if expr == "" {
+		return true
+	}
+	atoms := strings.FieldsFunc(expr, func(r rune) bool { return r == ',' || r == ' ' })
+	for _, a := range atoms {
+		if !atomSatisfies(a, v) {
+			return false
+		}
+	}
+	return true
+}
+
+// atomSatisfies 单个约束原子，如 ">=18" / "^20.11.0" / "20.x" / "18"。
+func atomSatisfies(atom, v string) bool {
+	atom = strings.TrimSpace(atom)
+	if atom == "" {
+		return true
+	}
+	lower := strings.ToLower(atom)
+	if lower == "*" || lower == "x" || lower == "latest" || lower == "lts" || lower == "lts/*" {
+		return true
+	}
+	// 含通配但整串没有数字（"lts/*" 等）：无法判定，按满足处理。
+	if strings.ContainsAny(atom, "*xX") && versionNumRE.FindString(atom) == "" {
+		return true
+	}
+
+	op := ""
+	rest := atom
+	for _, o := range []string{">=", "<=", ">", "<", "=", "^", "~"} {
+		if strings.HasPrefix(rest, o) {
+			op = o
+			rest = strings.TrimSpace(rest[len(o):])
+			break
+		}
+	}
+	rest = stripV(rest)
+
+	// 取通配之前的数字段："20.x" → [20]，"20.11.*" → [20.11]。
+	segs := strings.Split(rest, ".")
+	prefix := make([]string, 0, len(segs))
+	wildcard := false
+	for _, s := range segs {
+		if s == "x" || s == "X" || s == "*" {
+			wildcard = true
+			break
+		}
+		prefix = append(prefix, s)
+	}
+	if len(prefix) == 0 {
+		return true
+	}
+	at := strings.Join(prefix, ".")
+
+	switch op {
+	case "^":
+		return compareVersions(v, at) >= 0 && compareVersions(v, caretUpper(prefix)) < 0
+	case "~":
+		return compareVersions(v, at) >= 0 && compareVersions(v, tildeUpper(prefix)) < 0
+	case ">=":
+		return compareVersions(v, at) >= 0
+	case ">":
+		return compareVersions(v, at) > 0
+	case "<=":
+		return compareVersions(v, at) <= 0
+	case "<":
+		return compareVersions(v, at) < 0
+	case "=":
+		if wildcard || len(prefix) < 3 {
+			return hasPrefixSegs(v, prefix)
+		}
+		return compareVersions(v, at) == 0
+	default:
+		// 裸版本：写全三段是精确版本；只到 1~2 段是「这条线」，语义同 nvm。
+		if wildcard || len(prefix) < 3 {
+			return hasPrefixSegs(v, prefix)
+		}
+		return compareVersions(v, at) == 0
+	}
+}
+
+// caretUpper ^ 的上界：^20.11.0 → 21.0.0；^0.11.0 → 0.12.0；^0.0.3 → 0.0.4。
+func caretUpper(p []string) string {
+	major := atoiOr(p[0], 0)
+	if major > 0 {
+		return fmt.Sprintf("%d.0.0", major+1)
+	}
+	if len(p) == 1 {
+		return "1.0.0"
+	}
+	minor := atoiOr(p[1], 0)
+	if minor > 0 || len(p) == 2 {
+		return fmt.Sprintf("0.%d.0", minor+1)
+	}
+	return fmt.Sprintf("0.0.%d", atoiOr(p[2], 0)+1)
+}
+
+// tildeUpper ~ 的上界：~20.11.0 → 20.12.0；~20 → 21.0.0。
+func tildeUpper(p []string) string {
+	if len(p) == 1 {
+		return fmt.Sprintf("%d.0.0", atoiOr(p[0], 0)+1)
+	}
+	return fmt.Sprintf("%s.%d.0", p[0], atoiOr(p[1], 0)+1)
+}
+
+func atoiOr(s string, def int) int {
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return def
+	}
+	return n
+}
+
+// hasPrefixSegs v 的前 len(prefix) 段是否逐段相等。
+func hasPrefixSegs(v string, prefix []string) bool {
+	vs := strings.Split(stripV(v), ".")
+	if len(vs) < len(prefix) {
+		return false
+	}
+	for i, p := range prefix {
+		if vs[i] != p {
+			return false
+		}
+	}
+	return true
 }
 
 // compareVersions 按数字段比较版本号（"8.1.10" > "8.1.2"），非数字段退化为字符串比较。

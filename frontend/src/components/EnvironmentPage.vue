@@ -35,6 +35,7 @@ import {
   EnvInstall,
   EnvInstallCancel,
   EnvAvailableVersions,
+  EnvRefreshVersions,
   EnvRestart,
   EnvStart,
   EnvStop,
@@ -54,6 +55,7 @@ import {
   EnvRunTask,
   EnvProjectVersions,
   EnvProjectDeps,
+  EnvProjectVersionTarget,
 } from '../../bindings/quickdock/services/env/environmentservice'
 import { PickFolderPath } from '../../bindings/quickdock/services/plugin/pluginservice'
 import {
@@ -395,7 +397,37 @@ function staticRuntime(s: typeof STATIC_CATALOG[number]): RuntimeInfo {
   }
 }
 const runtimes = ref<RuntimeInfo[]>(STATIC_CATALOG.map(staticRuntime))
-const selectedId = ref<string>(props.initialSection || STATIC_CATALOG[0].id)
+
+// 上次停留的区块（持久化到 localStorage）。
+//
+// 本页不保活：切到别的页再回来组件会重建，selectedId 若只按 STATIC_CATALOG[0]
+// 初始化，用户装完 python 跑去别的页看一眼、回来又站在 node 上——每次都得重新
+// 在 23 项里找刚才那个运行时。记住「最后点过的那个」符合用户对返回的预期。
+//
+// 存的是区块 id 而不是「最近使用的运行时列表」：需求就是「回到刚才那一页」，
+// 多存历史只会引入清理逻辑。深链/总览跳转仍优先（initialSection 覆盖它）。
+const LAST_SECTION_KEY = 'quickdock.env.lastSection'
+
+/** 恢复前先确认这个区块还在：运行时会增删，特殊区块（harness/http/sites/ports）是固定项。 */
+function isKnownSection(id: string): boolean {
+  if (id === HARNESS_KEY || id === HTTP_KEY || id === SITES_KEY || id === PORTS_KEY) return true
+  return STATIC_CATALOG.some((r) => r.id === id)
+}
+
+function loadLastSection(): string {
+  try {
+    const raw = localStorage.getItem(LAST_SECTION_KEY)
+    if (raw && isKnownSection(raw)) return raw
+  } catch (e) {
+    // 只是本地偏好读不出来：退回默认第一项即可，用 logWarn 留痕不打扰用户。
+    logWarn('EnvironmentPage.loadLastSection', e)
+  }
+  return ''
+}
+
+// 入参（深链 / 侧栏入口指定）优先，其次上次停留的区块，最后才是默认第一项。
+const lastSection = loadLastSection()
+const selectedId = ref<string>(props.initialSection || lastSection || STATIC_CATALOG[0].id)
 // 首次 EnvList 返回前不渲染「未安装版本」空状态：页面重挂载时数据从后端检测结果缓存
 // 毫秒级回填，但仍有一个异步帧的空窗，避免空状态闪现后又被版本表替换。
 const loadedOnce = ref(false)
@@ -588,6 +620,13 @@ interface UiState {
   eta: number              // 预计剩余秒数，用于显示
   available: string[]      // 已获取的可选版本列表（加载后）
   fetching: boolean        // 正在拉取版本列表
+  // 用户是否手动改动过版本号（输入框打字 / 从列表里点选）。
+  // 版本列表刷新后「自动填的最新版」要跟随上游更新，手动选定的版本绝不覆盖。
+  versionManual: boolean
+  // 点「安装」后、真正开始下载前，向后端确认一次上游最新版本的短暂阶段。
+  // 与 installing 分开：这个阶段可以被打断/超时（8s 后就用当前列表装），
+  // 也不该让「取消安装」按钮出现（后端此时还没有可取消的安装流程）。
+  checking: boolean
   loadError: string        // 拉取失败时的错误信息（空=无错误）
   listExpanded: boolean    // 版本列表是否展开（点击 ▾ 切换）
   // 安装区「高级选项」是否展开：镜像源 / 刷新列表 / 自定义源都收在这一层，
@@ -726,6 +765,8 @@ function stateFor(id: string, info: RuntimeInfo): UiState {
       eta: 0,
       available: [],
       fetching: false,
+      checking: false,
+      versionManual: false,
       loadError: '',
       listExpanded: false,
       // 上次选的是自定义源时直接摊开：否则输入框藏在折叠层里，按钮却是禁用态，
@@ -803,7 +844,13 @@ const {
 // versionInput: 绑定到当前选中运行时的版本号，读写都经过 ui[state] 保证一致性
 const versionInput = computed({
   get() { return stateFor(selectedId.value, selected.value!).version },
-  set(v: string) { stateFor(selectedId.value, selected.value!).version = v },
+  // 手动输入过版本号就记一笔：之后上游列表刷新不该把用户手上的版本号悄悄改掉
+  // （见 loadAvailable / onVersionsRefresh 的 versionManual 判断）。
+  set(v: string) {
+    const s = stateFor(selectedId.value, selected.value!)
+    s.version = v
+    s.versionManual = true
+  },
 })
 
 // currentRuntimeState: 当前选中运行时的 UI 状态，模板中复用避免重复调用 stateFor
@@ -1331,8 +1378,10 @@ async function load() {
       if (props.initialSection) selectedId.value = props.initialSection
       if (!selectedId.value) selectedId.value = runtimes.value[0]?.id || ''
       // 自动拉取当前选中运行时的可下载版本，避免用户必须手动点「获取版本」
-      // （harness / http / ports 不是运行时，跳过版本拉取）
-      if (selectedId.value && selectedId.value !== HARNESS_KEY && selectedId.value !== HTTP_KEY && selectedId.value !== SITES_KEY && selectedId.value !== PORTS_KEY) loadAvailable(selectedId.value)
+      // （harness / http / ports 不是运行时，跳过版本拉取）。
+      // 用 force：用户进到这个运行时的详情，看到的最新版就该是当下的上游最新版；
+      // 后端有 2 分钟最小间隔，反复切换不会真的一直打上游。
+      if (selectedId.value && selectedId.value !== HARNESS_KEY && selectedId.value !== HTTP_KEY && selectedId.value !== SITES_KEY && selectedId.value !== PORTS_KEY) loadAvailable(selectedId.value, true)
       // Git 状态表（版本/路径/SSH/LFS）按需拉取
       loadGitInfo()
       // Everything 四态状态 + 设置（外部工具，按需拉取）
@@ -1386,19 +1435,26 @@ async function refresh() {
   }
 }
 
-async function loadAvailable(id: string) {
+// force=true 走 EnvRefreshVersions：忽略后端缓存有效期，同步问一次上游最新版本。
+// 用在「用户进入某个运行时详情」「点安装前」「翻新版列表按钮」——
+// 默认的 EnvAvailableVersions 只命中缓存（TTL 24h），用户主动进来看时可能已经是旧列表。
+async function loadAvailable(id: string, force = false) {
   // 外部工具（git/ollama/gh/frpc/everything）无上游下载源，跳过版本拉取
   if (id === 'everything') return
   const s = ui[id]
-  if (s.fetching) return
+  if (!s || s.fetching) return
   s.fetching = true
   s.loadError = ''
   try {
-    const vs = unwrap<string[]>(await EnvAvailableVersions(id))
+    const prevLatest = s.available[0] || ''
+    const vs = unwrap<string[]>(force ? await EnvRefreshVersions(id) : await EnvAvailableVersions(id))
     if (vs) {
-      s.available = vs
-      // 拉取成功后默认填最新版本（available[0]）；拉取失败/为空时保持空，不回退到推荐版本
-      if (!s.version && vs.length) s.version = vs[0]
+      // 强制刷新失败时后端会退回缓存/内置清单，这里可能是空（网络全断）：
+      // 已有列表就别清空，否则用户手上能装的版本会因为一次网络抖动全消失。
+      if (vs.length || !s.available.length) s.available = vs
+      // 版本输入框里是「上次自动填的最新版」时跟随上游最新（用户进来就是要装最新的）；
+      // 手动选过 / 输过版本则保留用户的选择。拉取失败/为空时保持空，不回退到推荐版本。
+      if (!s.versionManual && (!s.version || s.version === prevLatest)) s.version = s.available[0] || ''
     }
   } catch (e: any) {
     s.loadError = getErrorMessage(e)
@@ -1421,10 +1477,12 @@ function onVersionsRefresh(payload: any) {
   const r = runtimes.value.find((x) => x.id === id)
   if (!r) return
   const st = stateFor(r.id, r)
+  const prevLatest = st.available[0] || ''
   st.available = vs
   st.loadError = ''
-  // 用户已经选过版本（点选或手动输入）就不覆盖，空着才填最新。
-  if (!st.version) st.version = vs[0]
+  // 用户手动选过 / 输过版本就不覆盖；空着或还停在旧的最新版时跟上游走
+  // ——后者是「自动填的最新版」，用户要的就是最新的那个。
+  if (!st.versionManual && (!st.version || st.version === prevLatest)) st.version = vs[0]
 }
 
 function toggleVersionList(id: string) {
@@ -1441,6 +1499,7 @@ function selectVersion(id: string, version: string) {
   const s = ui[id]
   if (!s) return
   s.version = version
+  s.versionManual = true
   s.listExpanded = false
 }
 
@@ -1603,8 +1662,32 @@ function onProgress(payload: any) {
   }
 }
 
+// 点安装前确认上游最新版本的等待上限。超时就按当前列表装：用户点的是「安装/更新」，
+// 不该被一次慢网络拖成「点了没反应」——缓存里那份顶多旧一天，比卡住强。
+const INSTALL_CHECK_TIMEOUT_MS = 8 * 1000
+
+// confirmLatestBeforeInstall 向后端要一次最新版本列表（忽略缓存 TTL）。
+// 版本输入框里是自动填的最新版时会被 loadAvailable 更新成上游当下最新，
+// 用户手动选的旧版不受影响（见 loadAvailable 的 prevLatest 判断）。
+async function confirmLatestBeforeInstall(r: RuntimeInfo) {
+  const s = stateFor(r.id, r)
+  if (s.checking || r.id === 'everything') return
+  s.checking = true
+  try {
+    await Promise.race([
+      loadAvailable(r.id, true),
+      new Promise((resolve) => setTimeout(resolve, INSTALL_CHECK_TIMEOUT_MS)),
+    ])
+  } finally {
+    s.checking = false
+  }
+}
+
 async function install(r: RuntimeInfo) {
   const s = stateFor(r.id, r)
+  if (s.installing || s.checking) return
+  // 先把「最新版本」确认掉再落盘：否则缓存过期一天后，用户装到的可能是昨天的最新版。
+  await confirmLatestBeforeInstall(r)
   if (s.installing) return
   s.installing = true
     s.stage = 'download'
@@ -2057,14 +2140,40 @@ interface ProjectDepsRow {
   depsInstalled: boolean
   lockStale: boolean
 }
+// 「检查项目」记住上次检查的目录：体检通常是「回来看一眼同样的项目」，
+// 每次都要重新选目录是多一道无意义的工序。存 localStorage 而不是 app_state
+// （app_state 有键白名单，且这是纯界面偏好，没必要跨设备带）。
+const PROJECT_DIR_KEY = 'quickdock.env.projectDir'
+
+function loadProjectDir(): string {
+  try {
+    return localStorage.getItem(PROJECT_DIR_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+function saveProjectDir(dir: string) {
+  if (!dir) return
+  try {
+    localStorage.setItem(PROJECT_DIR_KEY, dir)
+  } catch {
+    // 存不下只影响下次要重选目录，不该打断检查
+  }
+}
+
 const projectCheck = reactive({
   open: false,
-  dir: '',
+  dir: loadProjectDir(),
   loading: false,
   error: '',
   rows: [] as ProjectReqRow[],
   deps: [] as ProjectDepsRow[],
 })
+
+// 按运行时记录「正在装/切换」：同一运行时在体检表里可能有多条声明行，
+// 两个同时点会撞上后端「同一运行时只允许一个安装」的互斥，直接用这个挡住。
+const projectBusy = reactive<Record<string, boolean>>({})
 
 const projectMissing = computed(() => projectCheck.rows.filter((r) => r.require && !r.matched).length)
 
@@ -2085,6 +2194,7 @@ async function runProjectCheck() {
     projectCheck.rows = []
     return
   }
+  saveProjectDir(dir)
   projectCheck.loading = true
   projectCheck.error = ''
   projectCheck.rows = []
@@ -2106,6 +2216,13 @@ async function runProjectCheck() {
   }
 }
 
+// 打开体检面板时若已有上次的目录，直接跑一遍，把「选目录 → 检查」两步省成一步。
+watch(() => projectCheck.open, (open) => {
+  if (open && projectCheck.dir.trim() && !projectCheck.rows.length && !projectCheck.loading) {
+    void runProjectCheck()
+  }
+})
+
 const projectRuntimeName = (id: string) => runtimes.value.find((r) => r.id === id)?.name || id
 
 // 直接在面板里切换全局激活版本：探测结果说「要求 v20，本机装的是 v18」时，
@@ -2119,6 +2236,55 @@ async function setActiveFromProject(row: ProjectReqRow, version: string) {
     await load()
   } catch (e) {
     reportError(e, 'EnvironmentPage.setActiveFromProject')
+  }
+}
+
+// 体检行上的「安装匹配版本」：要求写了、本机没装（或没装到满足的版本）时，
+// 以前只能关掉面板、去左边找到运行时、手动翻列表选版本、装完再回来检查。
+//
+// 具体装哪个版本交给后端按声明区间解析（与表格判据同一套语义），
+// 前端不自己猜——"^20" 猜成 20.0.0 去拼下载地址必然是 404。
+async function installForProject(row: ProjectReqRow) {
+  if (!row.require || projectBusy[row.runtime]) return
+  const info = runtimes.value.find((r) => r.id === row.runtime)
+  if (!info) {
+    toast.error(t('envNoAvailableVersion', { name: projectRuntimeName(row.runtime) }))
+    return
+  }
+  projectBusy[row.runtime] = true
+  try {
+    const target = unwrap<{ version: string; installed: boolean }>(
+      await EnvProjectVersionTarget(row.runtime, row.require),
+    )
+    if (!target?.version) {
+      toast.error(t('projectCheckInstallNone', { spec: row.require }))
+      return
+    }
+    // 已经有满足声明的版本，只是没激活：免下载，直接切过去。
+    if (target.installed) {
+      unwrap(await EnvSetActive(row.runtime, target.version))
+      row.matched = target.version
+      row.active = target.version
+      toast.success(t('projectCheckActivated', { v: target.version }))
+      await load()
+      return
+    }
+    // 走现成的安装链路：进度、取消、失败提示、装完重扫全都复用。
+    const s = stateFor(row.runtime, info)
+    s.version = target.version
+    // 这是按声明选定的版本，不让随后的版本列表刷新把它改成别的最新版。
+    s.versionManual = true
+    await install(info)
+    const settled = await waitInstallSettled(info)
+    if (!settled || s.error) return
+    unwrap(await EnvSetActive(row.runtime, target.version))
+    toast.success(t('projectCheckInstalled', { v: target.version }))
+    await load()
+    await runProjectCheck()
+  } catch (e) {
+    reportError(e, 'EnvironmentPage.installForProject')
+  } finally {
+    projectBusy[row.runtime] = false
   }
 }
 
@@ -2149,6 +2315,9 @@ onMounted(() => {
   load().finally(() => { statusPoller.runNow(); void ensureOverviewVersions() })
   loadHTTPServers()
   loadDshRunning()
+  // 恢复上次区块时把它所在的分组展开：分组是持久化的，恢复到一个折叠组里的运行时，
+  // 右边详情换对了、左边却看不出选中了谁（与 locateSection 的注释同一个问题）。
+  if (!props.initialSection && lastSection) locateSection(lastSection)
   loadConfigSupport(selectedId.value) // 初始选中运行时的配置编辑入口
   ensureCertLoaded()                   // 若初始选中即 mkcert，预载证书区块状态
   document.addEventListener('click', onDocClick)
@@ -2172,8 +2341,19 @@ onMounted(() => {
 })
 // 切换运行时时自动拉取对应可下载版本列表（harness / http / sites / ports 区块不触发）
 watch(selectedId, (id) => {
+  // 记住最后停留的区块：下次进本页恢复到它（见 LAST_SECTION_KEY 的说明）。
+  // 存不下（存储被禁/配额满）只是下次回到默认项，不值得弹提示，留痕即可。
+  if (id && isKnownSection(id)) {
+    try {
+      localStorage.setItem(LAST_SECTION_KEY, id)
+    } catch (e) {
+      logWarn('EnvironmentPage.persistLastSection', e)
+    }
+  }
   if (id && id !== HARNESS_KEY && id !== HTTP_KEY && id !== SITES_KEY && id !== PORTS_KEY) {
-    loadAvailable(id)
+    // force：切换到一个运行时就算「用户主动进来看最新版」，不等 24h TTL。
+    // 后端两分钟内刚拉过会直接返回缓存，切来切去不会刷屏打上游。
+    loadAvailable(id, true)
     loadConfigSupport(id) // 通用「编辑配置」入口是否显示
   } else {
     configSupported.value = false
@@ -2248,6 +2428,7 @@ const dialogCtx = reactive({
   githubAccel,
   goEnvModal,
   goProxyPresets,
+  installForProject,
   isQuickdockEntry,
   loadDiskUsage,
   logModal,
@@ -2267,6 +2448,7 @@ const dialogCtx = reactive({
   phpModal,
   pickManifestFile,
   pickProjectDir,
+  projectBusy,
   projectCheck,
   projectMissing,
   projectRuntimeName,
@@ -3459,6 +3641,15 @@ const dialogCtx = reactive({
         <section v-if="selected.id !== 'mcp' && selected.id !== 'webdav' && selected.id !== 'everything' && selected.id !== 'ocr' && s" class="detail-block install-card">
           <div class="block-head">
             <span class="block-title">{{ t('installNewVersion') }}</span>
+            <!-- 常驻刷新：版本列表默认只在「进入运行时 / 点安装」时自动核对上游，
+                 想立刻确认（比如刚听说上游发了新版）就在这里手动拉一次。
+                 强制刷新带 2 分钟节流，连点不会刷屏打上游。 -->
+            <button
+              class="link-btn install-vers-refresh"
+              :disabled="s.fetching || s.installing || s.checking"
+              :title="t('envRefreshVersionsHint')"
+              @click="loadAvailable(selected.id, true)"
+            >{{ s.fetching ? t('envVersionsLoading') : t('envRefreshVersions') }}</button>
           </div>
 
           <!-- 多版本：主行只留「选版本 + 安装」。镜像源 / 刷新列表 / 自定义源收进右侧
@@ -3490,17 +3681,17 @@ const dialogCtx = reactive({
               <div v-if="s.listExpanded" class="version-list-panel">
                 <div v-if="s.fetching" class="version-list-loading">{{ t('envVersionsLoading') }}</div>
                 <div v-key-click v-else-if="s.loadError" class="version-list-error"
-                  @click="loadAvailable(selected.id)">{{ t('fetchFailed') }}: {{ s.loadError }}
+                  @click="loadAvailable(selected.id, true)">{{ t('fetchFailed') }}: {{ s.loadError }}
                   <span class="retry-link">{{ t('retry') }}</span></div>
                 <div v-key-click v-else-if="!s.available.length" class="version-list-empty"
-                  @click="loadAvailable(selected.id)">{{ t('fetchVersions') }}</div>
+                  @click="loadAvailable(selected.id, true)">{{ t('fetchVersions') }}</div>
                 <template v-else>
                   <div v-key-click
                     v-for="v in s.available"
                     :key="v"
                     class="version-item"
                     :class="{ active: v === s.version }"
-                    @click="s.version = v; s.listExpanded = false"
+                    @click="selectVersion(selected.id, v)"
                   >{{ v }}</div>
                   <div v-if="selected.id === 'node' && s.available.length >= 60" class="version-list-note">
                     {{ t('versionListTruncated') }}
@@ -3520,17 +3711,17 @@ const dialogCtx = reactive({
             ><SlidersHorizontal :size="14" /></button>
             <button
               class="env-install-btn"
-              :class="{ busy: s.installing, ready: installReady(selected) }"
-              :disabled="s.installing || !s.version || customSourceMissing(selected)"
+              :class="{ busy: s.installing || s.checking, ready: installReady(selected) }"
+              :disabled="s.installing || s.checking || !s.version || customSourceMissing(selected)"
               :title="!s.version ? t('versionRequired') : (customSourceMissing(selected) ? t('customSourceRequired') : '')"
               @click="install(selected)"
-            >{{ s.installing ? t('installing') : t('install') }}</button>
+            >{{ s.installing ? t('installing') : (s.checking ? t('envCheckingLatest') : t('install')) }}</button>
           </div>
           <!-- 版本列表拉取失败不该只藏在默认折叠的下拉里：输入旁常驻失败原因 + 重试。 -->
           <div v-if="s.loadError" class="version-load-error-inline">
             <span class="version-load-error-reason">{{ t('fetchFailed') }}: {{ s.loadError }}</span>
             <button class="link-btn" :disabled="s.fetching" :title="t('retryLoadVersions')"
-                    @click="loadAvailable(selected.id)">{{ s.fetching ? t('envVersionsLoading') : t('retry') }}</button>
+                    @click="loadAvailable(selected.id, true)">{{ s.fetching ? t('envVersionsLoading') : t('retry') }}</button>
           </div>
           </template>
 
@@ -3550,7 +3741,7 @@ const dialogCtx = reactive({
               <button
                 class="link-btn"
                 :disabled="s.fetching || s.installing"
-                @click="loadAvailable(selected.id)"
+                @click="loadAvailable(selected.id, true)"
                 :title="s.loadError ? t('retry') : t('refreshList')"
               >{{ s.fetching ? t('envVersionsLoading') : (s.loadError ? t('retry') : t('refreshList')) }}</button>
             </div>
@@ -3584,22 +3775,22 @@ const dialogCtx = reactive({
             <template v-if="!selected.installed.length">
               <button
                 class="env-install-btn"
-                :class="{ busy: s.installing }"
-                :disabled="s.installing"
+                :class="{ busy: s.installing || s.checking }"
+                :disabled="s.installing || s.checking"
                 @click="installSingleLatest(selected)"
-              >{{ s.installing ? t('installing') : t('installLatest') }}</button>
+              >{{ s.installing ? t('installing') : (s.checking ? t('envCheckingLatest') : t('installLatest')) }}</button>
             </template>
             <template v-else>
               <span class="cur-ver">{{ t('currentVersion', { v: selected.installed[0].version }) }}</span>
               <button
                 v-if="newestUpdate"
                 class="env-install-btn"
-                :class="{ busy: s.installing }"
-                :disabled="s.installing"
+                :class="{ busy: s.installing || s.checking }"
+                :disabled="s.installing || s.checking"
                 @click="applyUpdate(newestUpdate.to)"
-              >{{ s.installing ? t('installing') : t('installNewVersion', { to: newestUpdate.to }) }}</button>
+              >{{ s.installing ? t('installing') : (s.checking ? t('envCheckingLatest') : t('installNewVersion', { to: newestUpdate.to })) }}</button>
               <span v-else-if="s.available.length" class="up-to-date"><Check :size="13" />{{ t('upToDate') }}</span>
-              <button v-else class="link-btn" :disabled="s.fetching" @click="loadAvailable(selected.id)">
+              <button v-else class="link-btn" :disabled="s.fetching" @click="loadAvailable(selected.id, true)">
                 {{ s.fetching ? t('envVersionsLoading') : t('retryLoadVersions') }}
               </button>
             </template>
@@ -3921,6 +4112,8 @@ const dialogCtx = reactive({
 .ollama-ver-new { color: var(--color-warning-ink); }
 .ollama-ver-ok { color: var(--color-text-muted); }
 .ollama-ver-refresh { margin-left: auto; }
+/* 安装卡片标题行的「刷新」：右对齐到卡片边缘，与 ollama 区块的检查更新同一处理 */
+.install-vers-refresh { margin-left: auto; }
 .ollama-run-row { grid-template-columns: 1.6fr 0.8fr 1.6fr; }
 .ollama-time { display: block; font-size: var(--text-caption); color: var(--color-text-caption); }
 .ollama-sub-head { margin-top: var(--space-6); }

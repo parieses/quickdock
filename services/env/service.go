@@ -181,6 +181,17 @@ func (s *EnvironmentService) EnvAvailableVersions(runtime string) *services.ApiR
 	return services.Ok(vs)
 }
 
+// EnvRefreshVersions 忽略缓存有效期立即检查一次上游版本列表。
+// 由「进入某个运行时详情」「点安装/更新前」调用，保证用户看到的是当下的最新版；
+// 刚拉过两分钟内直接返回缓存（见 envengine.ForceRefreshVersions）。
+func (s *EnvironmentService) EnvRefreshVersions(runtime string) *services.ApiResult {
+	if r := s.checkEnv(); r != nil {
+		return r
+	}
+	vs := s.App.Env.RefreshVersions(envengine.Runtime(runtime))
+	return services.Ok(vs)
+}
+
 // EnvStart 启动某运行时的服务（仅 nginx/redis 支持）。
 func (s *EnvironmentService) EnvStart(runtime, version string) *services.ApiResult {
 	if r := s.checkEnv(); r != nil {
@@ -554,6 +565,42 @@ func (s *EnvironmentService) EnvProjectVersions(dir string) *services.ApiResult 
 		out = append(out, st)
 	}
 	return services.Ok(out)
+}
+
+// projectVersionTarget 告诉前端「这条项目要求该装/激活哪个具体版本」。
+type projectVersionTarget struct {
+	Version   string `json:"version"`
+	From      string `json:"from"`      // installed=已装可直接激活；upstream=从上游列表挑的；spec=上游没有、按声明精确版本装
+	Installed bool   `json:"installed"` // true 时前端只需切换激活，不必下载
+}
+
+// EnvProjectVersionTarget 把项目体检里的一条版本要求解析成一个具体版本号。
+//
+// 为什么不让前端自己算：版本声明是区间（^20.11 / >=18 / 20.x），要判断「哪个版本满足」
+// 必须和体检表格用的是同一套语义，否则会出现「表格说缺 20，按钮却去装 22」。
+// 优先级：已装的满足者（直接激活）→ 上游列表里的最高满足版 → 声明写死的完整版本。
+func (s *EnvironmentService) EnvProjectVersionTarget(runtime, spec string) *services.ApiResult {
+	if r := s.checkEnv(); r != nil {
+		return r
+	}
+	rt := envengine.Runtime(runtime)
+	if installs, err := s.App.Env.InstalledVersions(rt); err == nil {
+		versions := make([]string, 0, len(installs))
+		for _, ins := range installs {
+			versions = append(versions, ins.Version)
+		}
+		if v := envengine.MatchInstalledVersion(spec, versions); v != "" {
+			return services.Ok(projectVersionTarget{Version: v, From: "installed", Installed: true})
+		}
+	}
+	// 走 RefreshVersions：体检里点「安装」是要真的把版本装上，不能按 24h 缓存挑，
+	// 否则可能选中一个上游已经下架的版本（函数内部有 2 分钟节流）。
+	cands := s.App.Env.RefreshVersions(rt)
+	ver, from := envengine.ResolveSpecVersion(spec, cands)
+	if ver == "" {
+		return services.FailMsg(fmt.Sprintf("没有找到满足 %s 的可下载版本，请手动选择具体版本", spec))
+	}
+	return services.Ok(projectVersionTarget{Version: ver, From: from})
 }
 
 // EnvProjectDeps 只读检查项目目录（及其祖先）里 PHP / Node 生态的依赖现状：

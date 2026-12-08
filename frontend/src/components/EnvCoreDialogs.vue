@@ -13,8 +13,28 @@
 import { useI18n } from 'vue-i18n'
 import RuntimeLogView from './RuntimeLogView.vue'
 import QdModal from './QdModal.vue'
-defineProps<{ ctx: any }>()
+const props = defineProps<{ ctx: any }>()
 const { t } = useI18n()
+
+// 只有一个已装版本且它就是当前激活时，下拉里没有任何可选项，别摆一个空控件占位。
+const canSwitchActive = (row: any) =>
+  row.installed.length > 1 || (row.installed.length === 1 && row.installed[0] !== row.active)
+
+// 下拉只是「切换」入口，不是当前值的展示位：选完必须手动复位成占位项，
+// 否则 DOM 会把它选中的版本一直显示着，跟左边的当前激活版本重复成两遍。
+function onSwitchActive(row: any, ev: Event) {
+  const el = ev.target as HTMLSelectElement
+  const v = el.value
+  el.value = ''
+  if (v) props.ctx.setActiveFromProject(row, v)
+}
+
+// 「未安装」更准确的意思是「没有满足声明的已装版本」——本机可能装了别的大版本。
+// 悬停说清这一点，免得看着「已装 v26 / 要求 22」判未安装以为是 bug。
+function noMatchHint(row: any): string {
+  if (!row.installed.length) return t('projectCheckNoMatchEmptyHint')
+  return t('projectCheckNoMatchHint', { spec: row.require, installed: row.installed.join(' / ') })
+}
 </script>
 
 <template>
@@ -198,6 +218,7 @@ const { t } = useI18n()
               <th>{{ t('projectCheckRequire') }}</th>
               <th>{{ t('projectCheckMatched') }}</th>
               <th>{{ t('projectCheckActive') }}</th>
+              <th>{{ t('projectCheckAction') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -209,20 +230,33 @@ const { t } = useI18n()
               </td>
               <td>
                 <span v-if="row.matched" class="pc-ok">{{ row.matched }}</span>
-                <span v-else class="pc-bad">{{ t('projectCheckNoMatch') }}</span>
+                <span v-else class="pc-bad" :title="noMatchHint(row)">{{ t('projectCheckNoMatch') }}</span>
               </td>
               <td>
                 <span v-if="row.active" class="mono">{{ row.active }}</span>
                 <span v-else class="muted">—</span>
+                <!-- 下拉只当「切换」动作入口：:value 固定空串，否则它会把当前激活版本
+                     再显示一遍，和左边的 mono 文本重复成「1.27.4 1.27.4」。 -->
                 <select
-                  v-if="row.installed.length"
+                  v-if="canSwitchActive(row)"
                   class="pc-select"
-                  :value="row.active"
-                  @change="ctx.setActiveFromProject(row, ($event.target as HTMLSelectElement).value)"
+                  :value="''"
+                  @change="onSwitchActive(row, $event)"
                 >
                   <option value="">{{ t('projectCheckSwitch') }}</option>
                   <option v-for="v in row.installed" :key="v" :value="v">{{ v }}</option>
                 </select>
+              </td>
+              <!-- 没装到满足声明的版本时，就地补上：解析具体版本 → 安装 → 自动激活 → 重新体检。
+                   这行按钮把「关面板、找运行时、翻列表选版本、装完再回来」四步收成一次点击。 -->
+              <td>
+                <button
+                  v-if="!row.matched"
+                  class="link-btn"
+                  :disabled="!!ctx.projectBusy[row.runtime]"
+                  @click="ctx.installForProject(row)"
+                >{{ ctx.projectBusy[row.runtime] ? t('projectCheckInstalling') : t('projectCheckInstall') }}</button>
+                <span v-else class="muted">—</span>
               </td>
             </tr>
           </tbody>

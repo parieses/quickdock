@@ -1,8 +1,8 @@
 package env
 
 import (
-	"context"
 	"encoding/json"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"sync"
@@ -28,7 +28,15 @@ import (
 //     推事件给前端，界面随之更新。
 
 // versTTL 上游拉取成功后的有效期。
-const versTTL = 1 * time.Hour
+//
+// 原来 1 小时：运行时版本迭代没那么快，而 23 个运行时都是启动时一起拉的，
+// 过期时刻几乎重合，于是每到整点就一次「23 个全量打上游」——实测一天 348 次
+// 上游请求，网络活动面板每小时冒出一大片。6 小时档配合 versCachePut 里的抖动，
+// 一天仍有 4 轮巡检；现在改成 24 小时，后台巡检实际退化为「每天补一次」，
+// 真正的及时性交给两个由用户动作触发的强制刷新：
+//   - 打开某个运行时详情（EnvironmentPage 的 loadAvailable(force)）；
+//   - 点安装 / 更新前确认一次最新版（见 services/env 的 EnvRefreshVersions）。
+const versTTL = 24 * time.Hour
 
 // versFailTTL 拉取失败（只剩内置兜底清单）的记录时长。
 // 失败也要记：不记的话每次打开总览都会对不可达的源再试一遍，这正是
@@ -226,6 +234,14 @@ func versCachePut(key string, rt Runtime, vs []string, upstream bool, now time.T
 	if !upstream {
 		ttl = versFailTTL
 	}
+	// 抖动只加在成功项上：失败项用 10 分钟短 TTL，语义是「尽快重试」，
+	// 抖成 10~12 分钟只会让这个语义变模糊；而整点全量那一波本来就是成功项。
+	// 抖动把过期时刻打散后，每轮巡检通常只碰到一两个运行时。
+	if upstream {
+		if jitter := int64(ttl / 5); jitter > 0 {
+			ttl += time.Duration(rand.Int64N(jitter))
+		}
+	}
 	versCacheEnsureLoaded()
 	versCacheMu.Lock()
 	versCache[key] = versCacheEntry{
@@ -239,6 +255,48 @@ func versCachePut(key string, rt Runtime, vs []string, upstream bool, now time.T
 	if upstream {
 		emitVersionsUpdate(rt, vs)
 	}
+}
+
+// versForceMinInterval 「用户动作触发的强制刷新」的最小间隔。
+//
+// 强制刷新是同步打上游的（进详情、点安装），如果用户在两三个运行时之间来回点，
+// 每次切换都真的发一轮请求，就又回到「点一下冒一串网络活动」的老毛病。
+// 两分钟内刚拉过就直接用缓存——这个窗口内上游也不会有新版本。
+const versForceMinInterval = 2 * time.Minute
+
+// ForceRefreshVersions 忽略 TTL 立即拉一次上游版本列表，并同步返回结果。
+//
+// 用于「用户主动要求知道最新」的两个场景：进入某个运行时详情、点安装/更新。
+// 与 AvailableVersions 的区别是不走「先给旧值 + 后台刷新」，而是等这次拉取完成
+// （失败时退回缓存或内置清单），调用方拿到的就是本次的结果。
+func ForceRefreshVersions(rt Runtime, sourceID, custom string) []string {
+	def := registry[rt]
+	key := versCacheKey(rt, sourceID, custom)
+	if def.versURL == "" || def.versParse == nil {
+		// 没有上游版本源（外部程序类）时按普通读路径处理。
+		return AvailableVersions(rt, sourceID, custom)
+	}
+	if e, ok := versCacheGet(key); ok && len(e.vs) > 0 && time.Since(e.fetchedAt) < versForceMinInterval {
+		return e.vs
+	}
+	vs, upstream := fetchUpstreamVersions(rt)
+	// 这次没拉到上游：已有的真实列表比内置兜底清单准，保留它，只把 TTL 压成
+	// 失败短 TTL（10 分钟）让后台稍后重试——直接拿兜底清单覆盖会把用户手上
+	// 「能装的最新版」换成一份可能滞后半年的静态清单。
+	if !upstream {
+		if e, ok := versCacheGet(key); ok && len(e.vs) > 0 {
+			versCachePut(key, rt, e.vs, false, time.Now())
+			return e.vs
+		}
+	}
+	if len(vs) == 0 {
+		if e, ok := versCacheGet(key); ok {
+			return e.vs
+		}
+		return nil
+	}
+	versCachePut(key, rt, vs, upstream, time.Now())
+	return vs
 }
 
 // ---- 后台刷新 ----
@@ -274,29 +332,30 @@ func refreshVersions(rt Runtime, sourceID, custom string) {
 
 // StartVersionRefresher 启动后台版本列表刷新：启动后先补一遍，之后每
 // versRefreshInterval 巡检一次，只刷新已过期的运行时。
-// ctx 取消即退出（应用关闭时与看门狗一起收拾）。
-func StartVersionRefresher(ctx context.Context) {
-	go func() {
-		defer logger.RecoverToLog("env:vers-refresh")
-		// 稍等再开跑：让主窗口先画出来，别和应用启动时的 PATH 扫描抢网络与磁盘。
+//
+// quit 关闭即退出。**阻塞到退出才返回**：它由 AppService.StartModule 在独立
+// 协程里调用，这样「设置里关掉环境版本检查」才能真的停掉这条循环，
+// 而不是只把统计藏起来、后台继续每小时联网。
+func StartVersionRefresher(quit <-chan struct{}) {
+	defer logger.RecoverToLog("env:vers-refresh")
+	// 稍等再开跑：让主窗口先画出来，别和应用启动时的 PATH 扫描抢网络与磁盘。
+	select {
+	case <-quit:
+		return
+	case <-time.After(4 * time.Second):
+	}
+	for {
+		refreshExpiredVersions(quit)
 		select {
-		case <-ctx.Done():
+		case <-quit:
 			return
-		case <-time.After(4 * time.Second):
+		case <-time.After(versRefreshInterval):
 		}
-		for {
-			refreshExpiredVersions(ctx)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(versRefreshInterval):
-			}
-		}
-	}()
+	}
 }
 
 // refreshExpiredVersions 把「没缓存或已过期」的运行时逐个补拉一次。
-func refreshExpiredVersions(ctx context.Context) {
+func refreshExpiredVersions(quit <-chan struct{}) {
 	now := time.Now()
 	var targets []Runtime
 	for _, rt := range runtimeOrder {
@@ -318,7 +377,7 @@ func refreshExpiredVersions(ctx context.Context) {
 	var wg sync.WaitGroup
 	for _, rt := range targets {
 		select {
-		case <-ctx.Done():
+		case <-quit:
 			wg.Wait()
 			return
 		case sem <- struct{}{}:

@@ -71,7 +71,8 @@ func TestDetectVersionHints_GoMod(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "go.mod", "module quickdock\n\ngo 1.23.2\n\nrequire (\n\tgo.uber.org/zap v1.27.0\n)\n")
 	h, ok := findHint(DetectVersionHints(dir), RuntimeGo)
-	if !ok || h.Version != "1.23.2" {
+	// go 指令是「最低要求」，按区间记录（>=），否则精确匹配会把 1.27 判成不满足 1.23.2。
+	if !ok || h.Version != ">=1.23.2" {
 		t.Errorf("go.mod go 指令解析错误: %+v", h)
 	}
 }
@@ -80,7 +81,7 @@ func TestDetectVersionHints_GoModToolchainWins(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "go.mod", "module quickdock\n\ngo 1.23.2\n\ntoolchain go1.24.0\n")
 	h, ok := findHint(DetectVersionHints(dir), RuntimeGo)
-	if !ok || h.Version != "1.24.0" {
+	if !ok || h.Version != ">=1.24.0" {
 		t.Errorf("toolchain 应优先于 go 指令: %+v", h)
 	}
 }
@@ -157,23 +158,86 @@ func TestMatchInstalledVersion(t *testing.T) {
 		{"18.20.0", "18.20.0"},  // 精确命中
 		{"v20.11.1", "20.11.1"}, // v 前缀
 		{"18", "18.20.0"},       // 大版本前缀
-		{"^8.1", "8.1.10"},      // 前缀内取最高（8.1.10 > 8.1.2）
-		{">=8.1.0", "8.1.10"},   // 三段无命中，回退到两段
-		{"8", "8.3.4"},          // 大版本下取最高
-		{"1.23.2", "1.23.2"},    // go
-		{"2", ""},               // 段边界：2 不匹配 20.x / 23.x
-		{"3", ""},               // 无匹配
-		{"", ""},                // 空声明
-		{"^8.1.0", "8.1.10"},    // 三段前缀回退
-		{"8.1", "8.1.10"},       // 两段精确前缀
+		// ^ 是「同主版本内」，不是「同前两段」：^8.1 允许 8.3.4（>8.1 且 <9）。
+		{"^8.1", "8.3.4"},
+		// 开放上界：同一个列表里最高的 23.1.0 也满足（真实场景每个列表只装一个运行时的版本）。
+		{">=8.1.0", "23.1.0"},
+		{"8", "8.3.4"},         // 大版本下取最高
+		{"1.23.2", "1.23.2"},   // go
+		{"2", ""},              // 段边界：2 不匹配 20.x / 23.x
+		{"3", ""},              // 无匹配
+		{"", ""},               // 空声明
+		{"^8.1.0", "8.3.4"},    // 同主版本内取最高
+		{"8.1", "8.1.10"},      // 两段裸版本 = 这条线
+		{">=18", "23.1.0"},     // >=18 没有上界，23 也算满足
+		{">=1.26.0", "23.1.0"}, // go.mod 的 go 指令（最低要求）
+		// 精确三段声明不做前缀回退：本机只有 8.3.4，不能说满足 8.1.0。
+		{"8.1.0", ""},
+		{"1.26.0", ""},
 	}
 	for _, c := range cases {
 		if got := MatchInstalledVersion(c.spec, installed); got != c.want {
 			t.Errorf("MatchInstalledVersion(%q) = %q, want %q", c.spec, got, c.want)
 		}
 	}
+	// 高版本不无条件兜底：^18 的上界是 19，只装了 20/23 时不该判成满足。
+	if got := MatchInstalledVersion("^18", []string{"20.11.1", "23.1.0"}); got != "" {
+		t.Errorf("^18 不应把 20/23 当满足: got=%q", got)
+	}
 	if got := MatchInstalledVersion("18", nil); got != "" {
 		t.Errorf("空安装列表应返回空: %q", got)
+	}
+}
+
+func TestVersionSatisfies(t *testing.T) {
+	cases := []struct {
+		spec, ver string
+		want      bool
+	}{
+		{">=18", "22.9.0", true},
+		{">=18 <21", "22.9.0", false},
+		{">=18 <21", "20.11.0", true},
+		{"^20.11.0", "22.9.0", false},
+		{"^20.11.0", "20.20.1", true},
+		{"^20.11.0", "20.10.0", false},
+		{"~20.11.0", "20.11.9", true},
+		{"~20.11.0", "20.12.0", false},
+		{"20", "20.11.1", true},
+		{"20", "21.0.0", false},
+		{"20.x", "20.5.0", true},
+		{"*", "1.0.0", true},
+		{"lts/*", "22.9.0", true},
+		{"^8.2", "8.4.1", true},
+		{"^8.2", "9.0.0", false},
+		{"^18 || ^20", "20.11.0", true},
+		{"^18 || ^20", "19.0.0", false},
+		{"=1.21.0", "1.21.0", true},
+		{"1.21.0", "1.21.1", false},
+		{"v22.9.0", "22.9.0", true},
+	}
+	for _, c := range cases {
+		if got := VersionSatisfies(c.spec, c.ver); got != c.want {
+			t.Errorf("VersionSatisfies(%q, %q) = %v, want %v", c.spec, c.ver, got, c.want)
+		}
+	}
+}
+
+func TestResolveSpecVersion(t *testing.T) {
+	cands := []string{"v22.9.0", "v20.20.1", "v18.20.4"}
+	cases := []struct {
+		spec, wantVer, wantFrom string
+	}{
+		{"^20", "v20.20.1", "upstream"},
+		{">=18", "v22.9.0", "upstream"},
+		{"^17.0.0", "17.0.0", "spec"}, // 上游没有，按声明装完整三段
+		{"^17", "", ""},               // 上游没有、声明又不精确：不猜
+		{"lts/*", "v22.9.0", "upstream"},
+	}
+	for _, c := range cases {
+		ver, from := ResolveSpecVersion(c.spec, cands)
+		if ver != c.wantVer || from != c.wantFrom {
+			t.Errorf("ResolveSpecVersion(%q) = (%q,%q), want (%q,%q)", c.spec, ver, from, c.wantVer, c.wantFrom)
+		}
 	}
 }
 

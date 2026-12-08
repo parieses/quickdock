@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"quickdock/internal/logger"
+	"quickdock/internal/netlog"
 )
 
 // Runtime 受管运行时类型
@@ -1161,6 +1162,15 @@ const (
 	fallbackFetchTimeout = 15 * time.Second
 )
 
+// metaTransport 给「元数据类」请求（版本列表 / 资源摘要 / 源体检）套一层 netlog，
+// 让它们在「网络活动 → 后台模块」里出现。
+//
+// 刻意不套下载：安装包是用户点出来的、流量以 MB 计，混进来会让面板里冒出
+// 几十 MB 的「后台外发」，那是在制造误导而不是提供可见性。
+func metaTransport(inner http.RoundTripper) http.RoundTripper {
+	return netlog.Wrap(netlog.Env, inner)
+}
+
 // fetchURLCode 同 fetchURL，但同时带回 HTTP 状态码（0 表示连接层失败、没有响应）。
 // 供「源体检」区分「404 地址已失效」与「连不上」两类完全不同的故障。
 //
@@ -1170,7 +1180,7 @@ const (
 // 覆盖掉了 —— 日志里只剩一句无信息量的 "Get ... context deadline exceeded"，
 // 无法区分「代理挂了」还是「站点本身不通」。
 func fetchURLCode(rawURL string) ([]byte, int, error) {
-	body, code, err := fetchURLOnce(rawURL, proxyFetchTimeout, ProxyTransport())
+	body, code, err := fetchURLOnce(rawURL, proxyFetchTimeout, metaTransport(ProxyTransport()))
 	if err == nil {
 		return body, code, nil
 	}
@@ -1179,7 +1189,7 @@ func fetchURLCode(rawURL string) ([]byte, int, error) {
 		return nil, code, err
 	}
 	// 只有连接层失败才可能是「代理配置异常 / 黑洞代理」，直连重试才有意义。
-	body2, code2, err2 := fetchURLOnce(rawURL, directFetchTimeout, &http.Transport{TLSHandshakeTimeout: 10 * time.Second})
+	body2, code2, err2 := fetchURLOnce(rawURL, directFetchTimeout, metaTransport(&http.Transport{TLSHandshakeTimeout: 10 * time.Second}))
 	if err2 == nil {
 		return body2, code2, nil
 	}
@@ -1193,7 +1203,7 @@ func fetchURLCode(rawURL string) ([]byte, int, error) {
 // 两个地址都不通时界面要转圈 70s 以上。代理本身异常的情形主地址的直连
 // 重试早已成功返回，不会流到这里，所以兜底不必再重复双尝试。
 func fetchURLFallback(rawURL string) ([]byte, error) {
-	body, _, err := fetchURLOnce(rawURL, fallbackFetchTimeout, ProxyTransport())
+	body, _, err := fetchURLOnce(rawURL, fallbackFetchTimeout, metaTransport(ProxyTransport()))
 	return body, err
 }
 

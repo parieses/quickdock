@@ -166,7 +166,7 @@ func probeOnce(rawURL, method string, timeout time.Duration) (int, string, error
 		if err != nil {
 			return nil, err
 		}
-		return (&http.Client{Transport: tr, CheckRedirect: noFollowRedirect}).Do(req)
+		return (&http.Client{Transport: metaTransport(tr), CheckRedirect: noFollowRedirect}).Do(req)
 	}
 
 	// 代理与直连必须用不同的 ctx：代理可能一直挂到超时，那个 ctx 已经耗尽，

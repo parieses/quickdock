@@ -727,6 +727,15 @@ func (m *Manager) AvailableVersions(rt Runtime) []string {
 	return AvailableVersions(rt, "", "")
 }
 
+// RefreshVersions 忽略缓存有效期立即检查一次上游版本（进入运行时详情 / 点安装前）。
+// 两分钟内刚拉过时直接返回缓存，避免反复切换运行时打穿上游限额。
+func (m *Manager) RefreshVersions(rt Runtime) []string {
+	if _, err := m.adapter(rt); err != nil {
+		return nil
+	}
+	return ForceRefreshVersions(rt, "", "")
+}
+
 // InstalledVersions 返回某运行时已安装的全部版本（便携 + 系统 + 导入目录，已合并别名/备注/激活状态）。
 // 读检测结果缓存，与 List 同源。
 func (m *Manager) InstalledVersions(rt Runtime) ([]Install, error) {
