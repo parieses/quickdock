@@ -1,7 +1,9 @@
 package db
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"strings"
 )
@@ -41,8 +43,15 @@ type Script struct {
 	Pinned      bool `json:"pinned"`
 	// MCPAllowed 允许外部 AI 客户端（MCP）触发本脚本。默认关：
 	// 跑脚本等于任意代码执行，必须由用户逐个脚本明确点头。
-	MCPAllowed bool   `json:"mcpAllowed"`
-	Tags       string `json:"tags"` // CSV
+	MCPAllowed bool `json:"mcpAllowed"`
+	// HTTPAllowed 允许本机 HTTP 客户端触发本脚本。与 MCPAllowed 分开：
+	// 两个入口的信任模型不同（MCP 客户端是 AI，HTTP 调用方是外部程序），
+	// 用户给其中一个开口不代表愿意同时开另一个。
+	HTTPAllowed bool `json:"httpAllowed"`
+	// TriggerID 该脚本的 HTTP 触发凭证（hex，空 = 未生成）。
+	// 下发到前端时会掩码显示，只在触发器面板里可见——它等价于「能跑这条脚本」。
+	TriggerID string `json:"triggerId"`
+	Tags      string `json:"tags"` // CSV
 	// 以下为运行聚合，由 FinishScriptRun 维护，前端列表直接用，不必二次查询。
 	RunCount       int    `json:"runCount"`
 	FailCount      int    `json:"failCount"`
@@ -62,20 +71,22 @@ type Script struct {
 }
 
 const scriptCols = `id, name, description, lang, entry, interpreter, default_args,
-	timeout_sec, concurrency, auto_install, pinned, mcp_allowed, tags,
+	timeout_sec, concurrency, auto_install, pinned, mcp_allowed, http_allowed, trigger_id, tags,
 	run_count, fail_count, last_run, last_status, last_duration_ms,
 	sort, watch_path, watch_enabled, created_at, updated_at`
 
 func scanScript(row interface{ Scan(...interface{}) error }) (Script, error) {
 	var s Script
-	var autoInstall, pinned, mcpAllowed, watchEnabled int
+	var autoInstall, pinned, mcpAllowed, httpAllowed, watchEnabled int
 	err := row.Scan(&s.ID, &s.Name, &s.Description, &s.Lang, &s.Entry, &s.Interpreter,
 		&s.DefaultArgs, &s.TimeoutSec, &s.Concurrency, &autoInstall, &pinned, &mcpAllowed,
+		&httpAllowed, &s.TriggerID,
 		&s.Tags, &s.RunCount, &s.FailCount, &s.LastRun, &s.LastStatus, &s.LastDurationMs,
 		&s.Sort, &s.WatchPath, &watchEnabled, &s.CreatedAt, &s.UpdatedAt)
 	s.AutoInstall = autoInstall != 0
 	s.Pinned = pinned != 0
 	s.MCPAllowed = mcpAllowed != 0
+	s.HTTPAllowed = httpAllowed != 0
 	// 列默认是 1：只在显式 0 时才是关。写成 != 0 就够，不需要额外归一。
 	s.WatchEnabled = watchEnabled != 0
 	return s, err
@@ -147,12 +158,13 @@ func (d *Database) CreateScript(s *Script) (*Script, error) {
 	s.UpdatedAt = s.CreatedAt
 	_, err := d.conn.Exec(`INSERT INTO scripts
 		(id, name, description, lang, entry, interpreter, default_args,
-		 timeout_sec, concurrency, auto_install, pinned, mcp_allowed, tags,
+		 timeout_sec, concurrency, auto_install, pinned, mcp_allowed, http_allowed, trigger_id, tags,
 		 run_count, fail_count, last_run, last_status, last_duration_ms,
 		 sort, watch_path, created_at, updated_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		s.ID, s.Name, s.Description, s.Lang, s.Entry, s.Interpreter, s.DefaultArgs,
 		s.TimeoutSec, s.Concurrency, b2i(s.AutoInstall), b2i(s.Pinned), b2i(s.MCPAllowed),
+		b2i(s.HTTPAllowed), s.TriggerID,
 		s.Tags, s.RunCount, s.FailCount, s.LastRun, s.LastStatus, s.LastDurationMs,
 		s.Sort, s.WatchPath, s.CreatedAt, s.UpdatedAt)
 	if err != nil {
@@ -178,6 +190,72 @@ func (d *Database) SetScriptWatchEnabled(id string, enabled bool) error {
 		return fmt.Errorf("脚本不存在")
 	}
 	return nil
+}
+
+// SetScriptHTTPAllowed 单独开关某条脚本的 HTTP 触发授权（不动其它元数据）。
+// 与 SetScriptWatchEnabled 同一条理由：一次单击不该变成一次全字段覆盖。
+// 不在这里顺带生成 trigger_id——那件事由 EnsureScriptTriggerID 负责，
+// 因为「关掉」时不该留下一个刚生成又立刻失效的凭证。
+func (d *Database) SetScriptHTTPAllowed(id string, enabled bool) error {
+	res, err := d.conn.Exec(`UPDATE scripts SET http_allowed = ?, updated_at = ? WHERE id = ?`,
+		b2i(enabled), now(), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("脚本不存在")
+	}
+	return nil
+}
+
+// EnsureScriptTriggerID 取该脚本的触发凭证，没有就生成一个。
+func (d *Database) EnsureScriptTriggerID(id string) (string, error) {
+	sc, err := d.GetScript(id)
+	if err != nil {
+		return "", err
+	}
+	if sc.TriggerID != "" {
+		return sc.TriggerID, nil
+	}
+	return d.RotateScriptTriggerID(id)
+}
+
+// RotateScriptTriggerID 换一个新的触发凭证，返回新值。
+//
+// 立即生效且旧 URL 立刻失效：这是「怀疑泄漏」时的唯一止血手段，所以不做
+// 平滑过渡——留着旧值等于泄漏的那份还能继续用。
+func (d *Database) RotateScriptTriggerID(id string) (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("生成触发凭证失败: %w", err)
+	}
+	tid := hex.EncodeToString(b)
+	res, err := d.conn.Exec(`UPDATE scripts SET trigger_id = ?, updated_at = ? WHERE id = ?`,
+		tid, now(), id)
+	if err != nil {
+		return "", err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return "", fmt.Errorf("脚本不存在")
+	}
+	return tid, nil
+}
+
+// GetScriptByTriggerID 按触发凭证反查脚本（HTTP 触发 /t/<triggerId> 用）。
+func (d *Database) GetScriptByTriggerID(triggerID string) (*Script, error) {
+	// 空串必须直接拒绝：老库的 trigger_id 默认是 ''，不加这一条，
+	// 一个空路径段就能匹配到第一条脚本。
+	if strings.TrimSpace(triggerID) == "" {
+		return nil, fmt.Errorf("触发凭证为空")
+	}
+	s, err := scanScript(d.conn.QueryRow(`SELECT `+scriptCols+` FROM scripts WHERE trigger_id = ?`, triggerID))
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, fmt.Errorf("触发凭证无效")
+		}
+		return nil, err
+	}
+	return &s, nil
 }
 
 // ListScripts 列出全部脚本：置顶优先、其次手动排序、最后按创建时间。
@@ -212,6 +290,15 @@ func (d *Database) GetScript(id string) (*Script, error) {
 }
 
 // UpdateScript 保存脚本元数据（不动运行聚合列，那些只由 FinishScriptRun 写）。
+//
+// 刻意不写 trigger_id 与 http_allowed：
+//   - trigger_id：前端回传的是打开弹窗时那份快照，用户可能在编辑期间轮换过
+//     凭证。让通用保存去覆盖它，等于「保存设置就把已发给外部系统的地址作废」；
+//   - http_allowed：外部触发授权是一个独立决定，走 SetScriptHTTPAllowed。
+//     若跟着整份表单回写，前端漏认这个字段就会静默把用户开过的口子关掉
+//     （或反过来把没开过的打开）。
+//
+// 两者都只能通过 Ensure/Rotate/Set 这几个专门方法改。
 func (d *Database) UpdateScript(s *Script) error {
 	normalizeScript(s)
 	s.UpdatedAt = now()

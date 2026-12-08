@@ -177,3 +177,136 @@ func (d *Database) ClearActivityWhere(kind string, sinceTs int64) error {
 	_, err := d.conn.Exec(query, args...)
 	return err
 }
+
+// ---- 洞察：活跃分布 / 沉寂条目 ----
+//
+// 两项都只读 activity 与 usage_frecency，不新增表、不新增写入。
+// 口径与已知失真见 services/activity.go 的说明，前端必须标注「估算」。
+
+// ActivityBucket 一类操作在窗口内的估算驻留。
+type ActivityBucket struct {
+	Kind   string `json:"kind"`
+	Ms     int64  `json:"ms"`     // 相邻事件间隔求和（已封顶）
+	Events int    `json:"events"` // 参与计算的有效间隔数
+}
+
+// ActivityDistribution 活跃分布载荷。
+type ActivityDistribution struct {
+	Days    int              `json:"days"`
+	Buckets []ActivityBucket `json:"buckets"`
+	TotalMs int64            `json:"totalMs"`
+	Events  int              `json:"events"` // 有效间隔总数
+	Enough  bool             `json:"enough"` // 事件数够不够展示（<20 没意义）
+}
+
+const (
+	activityGapMaxMs = 2 * 60 * 60 * 1000 // 超过 2h 视为「人不在」，不计入驻留
+	activityGapCapMs = 30 * 60 * 1000     // 单段封顶 30min，防一条离群值吃掉全图
+	activityEnoughN  = 20                 // 低于此事件数不展示分布
+)
+
+// ActivityDistributionOf 按相邻事件的间隔估算各类操作的驻留时长。
+//
+// 不是真实停留时间：activity 只记事件点且有 90s 去重与 800 行裁剪，
+// 用户在页面里静止的分钟会被算给上一个事件。取「相邻间隔归属前一条」，
+// 过滤 >2h 的长空闲，单段封顶 30min。
+func (d *Database) ActivityDistributionOf(days int) (*ActivityDistribution, error) {
+	if days <= 0 {
+		days = 7
+	}
+	since := time.Now().AddDate(0, 0, -days).UnixMilli()
+
+	rows, err := d.Query(
+		`WITH seq AS (
+			SELECT kind, created_ts,
+			       LEAD(created_ts) OVER (ORDER BY created_ts) AS next_ts
+			FROM activity
+			WHERE created_ts > 0 AND created_ts >= ?
+		)
+		SELECT kind,
+		       SUM(CASE WHEN next_ts > created_ts AND next_ts - created_ts <= ?
+		                THEN MIN(next_ts - created_ts, ?) ELSE 0 END) AS ms,
+		       SUM(CASE WHEN next_ts > created_ts AND next_ts - created_ts <= ?
+		                THEN 1 ELSE 0 END) AS events
+		FROM seq GROUP BY kind ORDER BY ms DESC`,
+		since, activityGapMaxMs, activityGapCapMs, activityGapMaxMs)
+	if err != nil {
+		return nil, err
+	}
+
+	out := &ActivityDistribution{Days: days, Buckets: make([]ActivityBucket, 0, len(rows))}
+	for _, r := range rows {
+		b := ActivityBucket{
+			Kind:   str(r["kind"]),
+			Ms:     int64(integer(r["ms"])),
+			Events: integer(r["events"]),
+		}
+		if b.Ms <= 0 {
+			continue
+		}
+		out.Buckets = append(out.Buckets, b)
+		out.TotalMs += b.Ms
+		out.Events += b.Events
+	}
+	out.Enough = out.Events >= activityEnoughN
+	return out, nil
+}
+
+// DormantItem 用过但久未再用的网页条目（与「从未打开」的 stale 互斥）。
+type DormantItem struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Value      string `json:"value"`
+	LastUsedTs int64  `json:"lastUsedTs"`
+	UsageCount int    `json:"usageCount"`
+}
+
+// DormantItemsOf 查 usage_count>0 且最后一次使用早于 days 天的网页条目。
+//
+// 最后使用时间取两处最大值：usage_frecency.last_used（命令面板路径）与
+// activity(kind=item).created_ts（工作区点开路径）——只取前者会把工作区
+// 常用、面板不用的书签误判成沉寂。两者都没有记录时跳过（宁可少报）。
+//
+// 已知盲区：activity 有 800 行裁剪与 90s 去重，很久以前的一次打开可能已
+// 被裁掉；usage_count 本身是可靠的「用过」信号，但不含时间。因此这里给
+// 的是「近期没见过的用过条目」，不是精确的最后打开时间。
+func (d *Database) DormantItemsOf(days int, limit int) ([]DormantItem, error) {
+	if days <= 0 {
+		days = 90
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	cutoff := time.Now().AddDate(0, 0, -days).UnixMilli()
+
+	rows, err := d.Query(
+		`WITH last_use AS (
+			SELECT i.id, i.name, i.value, i.usage_count,
+			       MAX(
+			         COALESCE((SELECT uf.last_used FROM usage_frecency uf
+			                   WHERE uf.key = 'item:' || i.id), 0),
+			         COALESCE((SELECT MAX(a.created_ts) FROM activity a
+			                   WHERE a.kind = 'item' AND a.ref_id = i.id), 0)
+			       ) AS last_used_ts
+			FROM items i WHERE i.type = '网页' AND i.usage_count > 0
+		)
+		SELECT id, name, value, usage_count, last_used_ts
+		FROM last_use
+		WHERE last_used_ts > 0 AND last_used_ts < ?
+		ORDER BY last_used_ts ASC LIMIT ?`, cutoff, limit)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]DormantItem, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, DormantItem{
+			ID:         str(r["id"]),
+			Name:       str(r["name"]),
+			Value:      str(r["value"]),
+			UsageCount: integer(r["usage_count"]),
+			LastUsedTs: int64(integer(r["last_used_ts"])),
+		})
+	}
+	return out, nil
+}

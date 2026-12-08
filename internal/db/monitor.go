@@ -79,6 +79,14 @@ type Monitor struct {
 	// 与 MaintenanceUntil 是两件事：维护窗口是「别探测」（会留下数据缺口），
 	// 静默是「探测但别吵我」——凌晨备份导致的间歇抖动正属于后者。
 	MuteUntil int64 `json:"muteUntil"`
+
+	// 内容变化检测基线（运行态，不随「编辑监控」写入）：
+	// hash 为空表示还没建立基线，本轮只记录不告警。
+	ContentHash      string `json:"contentHash"`
+	ContentChangedAt int64  `json:"contentChangedAt"`
+	// RuntimeContentHash 由本轮探测写入，不落库、不进 JSON。
+	// 探测函数签名保持 (up, code, latency, err) 不变，靠这个字段把正文摘要带回来。
+	RuntimeContentHash string `json:"-" db:"-"`
 }
 
 // MonitorLog 单次检测记录
@@ -91,6 +99,7 @@ type MonitorLog struct {
 	StatusCode int    `json:"statusCode"`
 	LatencyMs  int    `json:"latencyMs"`
 	Error      string `json:"error"`
+	Changed    bool   `json:"changed"` // 内容变化模式：本轮正文与基线不同
 }
 
 // MonitorStat 统计指标（近 24 小时）
@@ -116,7 +125,8 @@ const monCols = `id, name, kind, target, url, method, interval_sec, timeout_sec,
 	down_alert_threshold, consecutive_down,
 	group_name, latency_alert_ms,
 	http_headers, http_body,
-	sort, created_at, deleted_at, maintenance_until, mute_until`
+	sort, created_at, deleted_at, maintenance_until, mute_until,
+	content_hash, content_changed_at`
 
 const logWindowSec = int64(24 * 3600) // 统计窗口：近 24 小时
 // maxLogsPerMonitor 每个监控保留的检测日志上限。
@@ -177,7 +187,8 @@ func scanMonitor(rows interface{ Scan(...interface{}) error }) (Monitor, error) 
 		&alertThresh, &m.ConsecutiveDown,
 		&groupName, &latencyAlert,
 		&m.HTTPHeaders, &m.HTTPBody,
-		&m.Sort, &m.CreatedAt, &m.DeletedAt, &m.MaintenanceUntil, &m.MuteUntil)
+		&m.Sort, &m.CreatedAt, &m.DeletedAt, &m.MaintenanceUntil, &m.MuteUntil,
+		&m.ContentHash, &m.ContentChangedAt)
 	m.Kind = normalizeMonitorKind(m.Kind)
 	m.Target = strings.TrimSpace(m.Target)
 	m.FollowRedirects = follow != 0
@@ -262,12 +273,12 @@ func (d *Database) CreateMonitor(m *Monitor) (*Monitor, error) {
 			 down_alert_threshold, consecutive_down,
 			 group_name, latency_alert_ms,
 			 http_headers, http_body,
-			 sort, created_at, deleted_at, maintenance_until, mute_until)
+			 sort, created_at, deleted_at, maintenance_until, mute_until, content_hash, content_changed_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', 0, 0, 0, '', ?,
 			 ?, 0, 0, ?, ?,
 			 ?, 0, ?, ?,
 			 ?, ?,
-			 ?, ?, '', 0, 0)`,
+			 ?, ?, '', 0, 0, '', 0)`,
 		m.ID, m.Name, m.Kind, m.Target, m.URL, m.Method, m.IntervalSec, m.TimeoutSec, m.ExpectedStatus,
 		b2i(m.FollowRedirects), b2i(m.Enabled), b2i(m.NotifyDown), b2i(m.NotifyUp),
 		b2i(m.SkipTLSVerify),
@@ -542,15 +553,32 @@ func (d *Database) UpdateMonitorCert(id string, expiresAt, lastWarned int64) err
 	return e
 }
 
+// UpdateMonitorContentHash 更新正文基线。hash 为空表示本轮没拿到正文，保留旧基线；
+// changedAt 为 0 表示只是刷新基线、本轮没有判定为变化，同样保留旧时刻。
+func (d *Database) UpdateMonitorContentHash(id, hash string, changedAt int64) error {
+	if hash == "" {
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, e := d.conn.Exec(
+		`UPDATE monitors SET content_hash = ?,
+		 content_changed_at = CASE WHEN ? > 0 THEN ? ELSE content_changed_at END
+		 WHERE id = ?`,
+		hash, changedAt, changedAt, id,
+	)
+	return e
+}
+
 // AddMonitorLog 写入一条检测日志，并按需裁剪到 maxLogsPerMonitor 条
 func (d *Database) AddMonitorLog(l *MonitorLog) error {
 	l.ID = newID()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if _, err := d.conn.Exec(
-		`INSERT INTO monitor_logs (id, monitor_id, checked_at, checked_ts, status, status_code, latency_ms, error)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		l.ID, l.MonitorID, l.CheckedAt, l.CheckedTs, l.Status, l.StatusCode, l.LatencyMs, l.Error,
+		`INSERT INTO monitor_logs (id, monitor_id, checked_at, checked_ts, status, status_code, latency_ms, error, changed)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		l.ID, l.MonitorID, l.CheckedAt, l.CheckedTs, l.Status, l.StatusCode, l.LatencyMs, l.Error, b2i(l.Changed),
 	); err != nil {
 		return err
 	}
@@ -593,7 +621,7 @@ func (d *Database) GetMonitorLogs(id string, limit int) ([]MonitorLog, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	rows, err := d.conn.Query(
-		`SELECT id, monitor_id, checked_at, checked_ts, status, status_code, latency_ms, error
+		`SELECT id, monitor_id, checked_at, checked_ts, status, status_code, latency_ms, error, changed
 		 FROM monitor_logs WHERE monitor_id = ? ORDER BY checked_ts DESC LIMIT ?`, id, limit)
 	if err != nil {
 		return nil, err
@@ -602,9 +630,11 @@ func (d *Database) GetMonitorLogs(id string, limit int) ([]MonitorLog, error) {
 	var out []MonitorLog
 	for rows.Next() {
 		var l MonitorLog
-		if err := rows.Scan(&l.ID, &l.MonitorID, &l.CheckedAt, &l.CheckedTs, &l.Status, &l.StatusCode, &l.LatencyMs, &l.Error); err != nil {
+		var changed int
+		if err := rows.Scan(&l.ID, &l.MonitorID, &l.CheckedAt, &l.CheckedTs, &l.Status, &l.StatusCode, &l.LatencyMs, &l.Error, &changed); err != nil {
 			return nil, err
 		}
+		l.Changed = changed != 0
 		out = append(out, l)
 	}
 	return out, rows.Err()
@@ -622,12 +652,12 @@ func (d *Database) GetMonitorLogsSince(id string, sinceTs, limit int64) ([]Monit
 	var err error
 	if sinceTs > 0 {
 		rows, err = d.conn.Query(
-			`SELECT id, monitor_id, checked_at, checked_ts, status, status_code, latency_ms, error
+			`SELECT id, monitor_id, checked_at, checked_ts, status, status_code, latency_ms, error, changed
 			 FROM monitor_logs WHERE monitor_id = ? AND checked_ts >= ? ORDER BY checked_ts DESC LIMIT ?`,
 			id, sinceTs, limit)
 	} else {
 		rows, err = d.conn.Query(
-			`SELECT id, monitor_id, checked_at, checked_ts, status, status_code, latency_ms, error
+			`SELECT id, monitor_id, checked_at, checked_ts, status, status_code, latency_ms, error, changed
 			 FROM monitor_logs WHERE monitor_id = ? ORDER BY checked_ts DESC LIMIT ?`, id, limit)
 	}
 	if err != nil {
@@ -637,9 +667,11 @@ func (d *Database) GetMonitorLogsSince(id string, sinceTs, limit int64) ([]Monit
 	var out []MonitorLog
 	for rows.Next() {
 		var l MonitorLog
-		if err := rows.Scan(&l.ID, &l.MonitorID, &l.CheckedAt, &l.CheckedTs, &l.Status, &l.StatusCode, &l.LatencyMs, &l.Error); err != nil {
+		var changed int
+		if err := rows.Scan(&l.ID, &l.MonitorID, &l.CheckedAt, &l.CheckedTs, &l.Status, &l.StatusCode, &l.LatencyMs, &l.Error, &changed); err != nil {
 			return nil, err
 		}
+		l.Changed = changed != 0
 		out = append(out, l)
 	}
 	return out, rows.Err()

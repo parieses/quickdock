@@ -76,6 +76,18 @@ func (d *Database) PrevContentHash(itemID string) string {
 	return str(r["content_hash"])
 }
 
+// ItemChanged 读单个条目上一轮的「内容已变化」标记。
+//
+// 浅检查（不抓正文）只关心存活，但它同样是整行覆盖写：不先把旧标记带回来，
+// 用户点一次「检查」，书签页的「已变化」列表就空了——而那次检查根本没看过正文。
+func (d *Database) ItemChanged(itemID string) bool {
+	r, err := d.QueryOne("SELECT changed FROM item_health WHERE item_id = ?", itemID)
+	if err != nil || r == nil {
+		return false
+	}
+	return integer(r["changed"]) == 1
+}
+
 // UpsertItemHealth 写入检查结果（覆盖旧行）。
 func (d *Database) UpsertItemHealth(h ItemHealth) error {
 	changed := 0

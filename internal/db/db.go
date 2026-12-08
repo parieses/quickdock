@@ -52,6 +52,8 @@ var validTables = map[string]bool{
 	"schedule_runs":    true,
 	"monitors":         true,
 	"monitor_logs":     true,
+	"feed_sources":     true,
+	"feed_entries":     true,
 	"plugin_exec_logs": true,
 	"ai_conversations": true,
 	"ai_messages":      true,

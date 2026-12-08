@@ -84,9 +84,12 @@ var syncExtraTables = []string{
 	"todos",           // 待办 / 看板
 	"scheduled_tasks", // 定时任务
 	"monitors",        // 站点监控
-	"plugins",         // 已装插件记录与配置（不含插件文件）
-	"plugin_data",     // 插件写入的数据
-	"usage_frecency",  // 使用频率（影响列表排序）
+	// 订阅源与抓下来的条目：用户自己加的源和攒下来的文章，换机不该丢。
+	"feed_sources",
+	"feed_entries",
+	"plugins",        // 已装插件记录与配置（不含插件文件）
+	"plugin_data",    // 插件写入的数据
+	"usage_frecency", // 使用频率（影响列表排序）
 	// 提示词库：自己攒的话术，换台机器应该还在。
 	// 内置条目也一起带过去——source_key 相同，恢复后种子不会重复插。
 	"ai_prompts",

@@ -357,7 +357,11 @@ var baseTables = []string{
 		created_at TEXT NOT NULL,
 		deleted_at TEXT DEFAULT '',
 		maintenance_until INTEGER NOT NULL DEFAULT 0,
-		mute_until INTEGER NOT NULL DEFAULT 0
+		mute_until INTEGER NOT NULL DEFAULT 0,
+		-- 内容变化检测的基线：hash 是本轮正文的规范化摘要，changed_at 是上次判定变化的时刻。
+		-- 二者都是运行态，不参与「编辑监控」的字段回填（见 UpdateMonitor）。
+		content_hash TEXT NOT NULL DEFAULT '',
+		content_changed_at INTEGER NOT NULL DEFAULT 0
 	)`,
 
 	`CREATE TABLE IF NOT EXISTS monitor_logs (
@@ -368,7 +372,8 @@ var baseTables = []string{
 		status TEXT NOT NULL DEFAULT 'down',
 		status_code INTEGER NOT NULL DEFAULT 0,
 		latency_ms INTEGER NOT NULL DEFAULT 0,
-		error TEXT DEFAULT ''
+		error TEXT DEFAULT '',
+		changed INTEGER NOT NULL DEFAULT 0
 	)`,
 
 	`CREATE TABLE IF NOT EXISTS plugin_exec_logs (
@@ -959,6 +964,15 @@ var ftsTables = []string{
 		auto_install INTEGER NOT NULL DEFAULT 0,
 		pinned INTEGER NOT NULL DEFAULT 0,
 		mcp_allowed INTEGER NOT NULL DEFAULT 0,
+		-- http_allowed：允许通过本机 HTTP 触发执行（逐脚本授权，默认关）。
+		-- 与 mcp_allowed 是两个独立的口子：MCP 面向 AI 客户端，HTTP 面向
+		-- 外部程序/定时器。用一个开关兼管两者会让「给 AI 开了」变成
+		-- 「顺带对任何拿到 token 的本地进程也开了」。
+		http_allowed INTEGER NOT NULL DEFAULT 0,
+		-- trigger_id：每脚本独立的触发凭证（32 位十六进制，空 = 未生成）。
+		-- 令牌下沉到脚本级后，泄漏一条不影响其它脚本；URL 里也不再出现脚本 id，
+		-- 攻击面收敛成「知道这条随机串」。
+		trigger_id TEXT NOT NULL DEFAULT '',
 		tags TEXT NOT NULL DEFAULT '',
 		run_count INTEGER NOT NULL DEFAULT 0,
 		fail_count INTEGER NOT NULL DEFAULT 0,
@@ -1022,6 +1036,39 @@ var ftsTables = []string{
 	// 重拉」跟着一起动，而这张表只有书签页会读。
 	// content_hash 用来判断「内容是否悄悄变了」（同 URL 但页面已换），
 	// 只在用户勾选深度检查时写入，平时为空。
+	// 订阅源与抓下来的条目。条目按 (source_id, guid) 去重，重复抓取不会刷屏；
+	// 不写进 items 表是为了不污染书签统计与沉寂判定，收藏/稍后读用 starred 标记。
+	`CREATE TABLE IF NOT EXISTS feed_sources (
+		id TEXT PRIMARY KEY,
+		name TEXT NOT NULL DEFAULT '',
+		url TEXT NOT NULL DEFAULT '',
+		kind TEXT NOT NULL DEFAULT 'auto',
+		enabled INTEGER NOT NULL DEFAULT 1,
+		interval_min INTEGER NOT NULL DEFAULT 60,
+		keywords TEXT NOT NULL DEFAULT '',
+		last_fetch_at TEXT NOT NULL DEFAULT '',
+		last_fetch_ts INTEGER NOT NULL DEFAULT 0,
+		etag TEXT NOT NULL DEFAULT '',
+		last_modified TEXT NOT NULL DEFAULT '',
+		last_error TEXT NOT NULL DEFAULT '',
+		sort INTEGER NOT NULL DEFAULT 0,
+		created_at TEXT NOT NULL
+	)`,
+
+	`CREATE TABLE IF NOT EXISTS feed_entries (
+		id TEXT PRIMARY KEY,
+		source_id TEXT NOT NULL,
+		guid TEXT NOT NULL DEFAULT '',
+		title TEXT NOT NULL DEFAULT '',
+		url TEXT NOT NULL DEFAULT '',
+		summary TEXT NOT NULL DEFAULT '',
+		published_at TEXT NOT NULL DEFAULT '',
+		fetched_at TEXT NOT NULL DEFAULT '',
+		read INTEGER NOT NULL DEFAULT 0,
+		starred INTEGER NOT NULL DEFAULT 0,
+		UNIQUE(source_id, guid)
+	)`,
+
 	`CREATE TABLE IF NOT EXISTS item_health (
 		item_id TEXT PRIMARY KEY,
 		status TEXT NOT NULL DEFAULT '',
@@ -1334,6 +1381,10 @@ func (d *Database) migrate() error {
 		{"monitors", "maintenance_until", "INTEGER NOT NULL DEFAULT 0"},
 		// monitors: 告警静默窗口（继续探测、只压推送），与维护窗口互补。
 		{"monitors", "mute_until", "INTEGER NOT NULL DEFAULT 0"},
+		// 内容变化基线：老库补空串/0，第一次检测只建基线不告警。
+		{"monitors", "content_hash", "TEXT NOT NULL DEFAULT ''"},
+		{"monitors", "content_changed_at", "INTEGER NOT NULL DEFAULT 0"},
+		{"monitor_logs", "changed", "INTEGER NOT NULL DEFAULT 0"},
 		// scheduled_tasks: 通知渠道拆成 CSV（system=系统通知 / webhook=机器人）。
 		// 老库一律补成「两个都要」，与升级前"notify 一开就双发"的行为一致。
 		{"scheduled_tasks", "notify_channels", "TEXT NOT NULL DEFAULT 'system,webhook'"},
@@ -1392,6 +1443,10 @@ func (d *Database) migrate() error {
 		// 单脚本监听开关：全局总闸（trigger.json 的 WatchEnabled）管「监听循环开不开」，
 		// 这一列管「这条脚本参不参与」。默认 1 = 升级后行为不变（有路径就监听）。
 		{"scripts", "watch_enabled", "INTEGER NOT NULL DEFAULT 1"},
+		// 逐脚本 HTTP 触发授权 + 每脚本独立触发凭证。默认 0 / '' 表示
+		// 「升级前没有这个能力」：老用户拿到的是更严的边界，不会凭空多出一个入口。
+		{"scripts", "http_allowed", "INTEGER NOT NULL DEFAULT 0"},
+		{"scripts", "trigger_id", "TEXT NOT NULL DEFAULT ''"},
 		// Ctrl+K 搜索排除标记（1 = 不出现在命令面板结果里）。四张表同一个语义：
 		// 老库补 0 表示照旧参与搜索，升级后搜索结果不会突然变少。
 		{"workspaces", "no_search", "INTEGER NOT NULL DEFAULT 0"},
@@ -1482,6 +1537,8 @@ func (d *Database) migrate() error {
 		// 专注统计固定按时间区间扫（今日/7 天/30 天），按任务累计则按 todo_id 分组。
 		`CREATE INDEX IF NOT EXISTS idx_focus_sessions_started ON focus_sessions(started_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_focus_sessions_todo ON focus_sessions(todo_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_feed_entries_source ON feed_entries(source_id, fetched_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_feed_sources_due ON feed_sources(enabled, last_fetch_ts)`,
 		// 知识库：切片永远按来源取（重建索引时整份删、预览时整份列），没有这条
 		// 就是每次全表扫。source_id+idx 的唯一性已由建表的 UNIQUE 约束保证。
 		`CREATE INDEX IF NOT EXISTS idx_kb_chunks_source ON kb_chunks(source_id, idx)`,
