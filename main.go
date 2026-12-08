@@ -17,8 +17,11 @@ import (
 	"time"
 
 	"quickdock/internal/db"
+	"quickdock/internal/deeplink"
 	envengine "quickdock/internal/env"
 	"quickdock/internal/logger"
+	"quickdock/internal/module"
+	"quickdock/internal/netlog"
 	"quickdock/internal/platform"
 	"quickdock/internal/plugin"
 	"quickdock/internal/sysutil"
@@ -33,6 +36,7 @@ import (
 	downloadsvc "quickdock/services/download"
 	dshsvc "quickdock/services/dsh"
 	envsvc "quickdock/services/env"
+	feedsvc "quickdock/services/feed"
 	frecencysvc "quickdock/services/frecency"
 	gitsvc "quickdock/services/git"
 	itemsvc "quickdock/services/item"
@@ -41,6 +45,7 @@ import (
 	mailboxsvc "quickdock/services/mailbox"
 	mcpsvc "quickdock/services/mcp"
 	monitorsvc "quickdock/services/monitor"
+	netactivitysvc "quickdock/services/netactivity"
 	netdisksvc "quickdock/services/netdisk"
 	notesvc "quickdock/services/note"
 	notifysvc "quickdock/services/notify"
@@ -435,6 +440,10 @@ func main() {
 	// 详见 elevated_cli.go。
 	runElevatedCLI()
 
+	// 首启就带深链（应用还没在跑，用户直接点了链接）：先记下来，等主窗口就绪再执行。
+	// 此处只取参数、不解析：解析与执行都要用到后面才装配好的动作目录。
+	startupDeepLink := deeplink.Extract(os.Args)
+
 	// 数据目录迁移的收尾：把数据库搬到新目录，并删掉旧目录。
 	//
 	// 之所以在启动时做（而不是迁移当时），是因为迁移发生在应用运行时——
@@ -711,6 +720,12 @@ func main() {
 	// 更新服务门面：承载自动更新领域方法（检测/下载/重启/后台检查），单独绑定为独立 Wails service
 	updateSvc := updatesvc.NewUpdateService(appService, changelogMD, changelogEnMD)
 
+	// 模块总闸：把「导航可见」与「后台是否真跑」绑到一起，可热启停。
+	moduleSvc := services.NewModuleService(appService)
+
+	// 网络活动：QuickDock 自己的后台外发记录 + 整机连接快照（只读、不常驻）。
+	netActivitySvc := netactivitysvc.NewNetActivityService(appService)
+
 	// 剪贴板服务门面：承载剪贴板历史领域方法（宿主保留系统监听层），单独绑定为独立 Wails service
 	clipSvc := clipboardsvc.NewClipboardService(appService)
 
@@ -744,6 +759,11 @@ func main() {
 	// 书签门面：浏览器书签导入（解析在 internal/bookmark）+ 死链检查（internal/linkcheck）
 	// + 查重 + 策展统计。书签就是「网页」类型项目，不另开表，故与资源树共用 items。
 	bookmarkSvc := bookmarksvc.NewBookmarkService(appService)
+	// 书签健康检查（含正文变化）的常驻循环由 lifecycle 统一启动，DB 就绪后才有意义。
+	appService.StartBookmarkHealthFn = bookmarkSvc.StartLinkCheckScheduler
+	// RSS / Atom 订阅抓取循环同样由 lifecycle 统一启动。
+	feedSvc := feedsvc.NewFeedService(appService)
+	appService.StartFeedSchedulerFn = feedSvc.StartScheduler
 	portSvc := portsvc.NewPortService(appService)
 	// 天气请求必须留在宿主：WebView2 跟随系统代理，代理端口没起时前端 fetch 全超时。
 	weatherSvc := weathersvc.NewWeatherService()
@@ -798,6 +818,11 @@ func main() {
 	// 启动收尾：清掉上次进程遗留的 running 记录（否则并发闸门永久卡死）、
 	// 恢复 HTTP 触发监听、起事件监听循环。必须在 DB 就绪之后。
 	appService.StartScriptRuntimeFn = scriptSvc.Startup
+
+	// 统一动作目录：深链与 MCP 的 dispatch 工具共用同一批动作（见 internal/action）。
+	// 装配在这里是因为它需要三个门面实例；执行器只在真正被调用时才读 DB，
+	// 因此此时 DB 尚未打开也不影响装配。
+	actionCatalog = buildActionCatalog(todoSvc, noteSvc, scriptSvc)
 	// SSH 面板的「问 AI」走本地 SSE（见 services/ai/ai_ask_stream.go）。
 	// 注册只能发生在这里：prompt 组装在 sshx、流式端点在 ai，两边互相 import 会成环。
 	aiSvc.RegisterAskStream("ssh", sshSvc.AskOverStream)
@@ -815,6 +840,8 @@ func main() {
 	// 脚本域工具（script_list / script_runs / script_log / script_run）复用同一实例，
 	// 不另建一份：并发闸门（同一脚本不许并发）在实例内部，另建等于开了后门。
 	mcpSvc.Script = scriptSvc
+	// 统一动作目录：action_dispatch 与深链走同一批执行器（见 deeplink_main.go）。
+	mcpSvc.Actions = actionCatalog
 
 	// 总览聚合门面：九路首屏数据一次返回，800ms 内回多少给多少。
 	// 依赖上面的领域门面实例，顺序不能提前到它们创建之前。
@@ -857,10 +884,19 @@ func main() {
 				if win := GetMainWindow(); win != nil {
 					showMainWindow(win)
 				}
+				// 第二次启动时带的参数里可能有 quickdock:// 深链（用户点了链接，
+				// 系统拉起新进程，单实例机制把它带到这里）。先显示窗口再执行：
+				// 动作失败时至少有界面能弹出原因，而不是「点了链接什么都没发生」。
+				// 放到 goroutine：回调在框架的实例协调路径里，同步做 DB 写入会拖住发送方。
+				if raw := deeplink.Extract(data.Args); raw != "" {
+					go dispatchDeepLink(raw)
+				}
 			},
 		},
 		Services: []application.Service{
 			application.NewService(appService),
+			application.NewService(moduleSvc),
+			application.NewService(netActivitySvc),
 			application.NewService(envSvc),
 			application.NewService(storageSvc),
 			application.NewService(dshSvc),
@@ -882,6 +918,7 @@ func main() {
 			application.NewService(snapshotSvc),
 			application.NewService(itemSvc),
 			application.NewService(bookmarkSvc),
+			application.NewService(feedSvc),
 			application.NewService(portSvc),
 			application.NewService(weatherSvc),
 			application.NewService(mailboxSvc),
@@ -905,6 +942,9 @@ func main() {
 
 	applyPlatformAppOptions(&opts)
 	app := application.New(opts)
+	// 深链执行完要广播事件，而它只能在 New 之后存在（opts 里的二次启动回调
+	// 是闭包，调用时这个变量已经赋值）。
+	appInstance = app
 
 	// 先把插件共享资源（common.css / common.js）同步到 ~/.quickdock/plugins/builtin/
 	// 必须早于插件加载，确保宿主注入的兼容样式/脚本是最新版本。
@@ -917,6 +957,9 @@ func main() {
 	// 传入 App 引用给 AppService
 	appService.SetApp(app)
 
+	// 深链结果槽：前端挂载后主动来取一次（首启带参数时 Emit 会丢，槽不会）。
+	appService.TakePendingDeepLink = takePendingDeepLink
+
 	// 启动本地 AI 流式服务（127.0.0.1 随机端口，供前端 fetch 流式读取）
 	aiSvc.StartAIStreamServer()
 
@@ -928,10 +971,21 @@ func main() {
 		updatesvc.ResolvePendingUpdate(appVersion)
 	}
 
-	// 启动后台定时检查（仅"检查+通知"，下载/重启复用手动检测路径）
-	updateSvc.StartAutoUpdateChecker()
+	// 自动更新检查：包进 StartModule，让「设置里关掉」与「退出应用」共用同一条
+	// 停止路径。首次启动不再在这里直接拉起——交给 ServiceStartup 的模块总闸，
+	// 否则用户关掉它之后每次启动都会被强行打开。
+	appService.StartUpdateCheckerFn = func() {
+		appService.StartModule(module.Update, func(quit <-chan struct{}) {
+			updateSvc.StartAutoUpdateChecker()
+			<-quit
+			updateSvc.StopAutoUpdateChecker()
+		})
+	}
 	// 退出路径统一收尾：常驻循环要能被退出信号终止（与 StopAIJobsFn 同纪律）
 	appService.StopUpdateCheckerFn = updateSvc.StopAutoUpdateChecker
+
+	// 后台模块总闸：ServiceStartup 里按持久化开关逐个拉起（关闭的不启动）。
+	appService.StartEnabledModulesFn = moduleSvc.StartEnabled
 
 	// 注入版本号到 AppService（供前端获取）
 	appService.AppVersion = appVersion
@@ -1022,6 +1076,21 @@ func main() {
 	// 保存主窗口引用供 tray.go 使用
 	SetMainWindow(mainWindow)
 	appService.MainWindow = mainWindow
+
+	// 首启深链：等主窗口就绪再执行（动作可能需要 DB，且失败时要能弹 toast）。
+	// 不等前端加载完成——结果进 pending 槽，前端挂载后自己来取，
+	// 这样「窗口刚起、页面还没渲染」这种时序不会被当成失败。
+	if startupDeepLink != "" {
+		raw := startupDeepLink
+		go func() {
+			select {
+			case <-mainWindowReady:
+			case <-time.After(10 * time.Second):
+				logger.W("[deeplink] 主窗口 10s 内未就绪，仍尝试执行启动深链")
+			}
+			dispatchDeepLink(raw)
+		}()
+	}
 	// 让插件窗口创建时对齐到主窗口所在显示器（多屏场景）
 	appService.PluginWindowMgr.SetMainWindow(mainWindow)
 
@@ -1224,7 +1293,9 @@ func initUpdater(app *application.App, version string) error {
 	}
 	transport := baseTransport.Clone()
 	transport.Proxy = updaterProxyFunc
-	httpClient := &http.Client{Transport: transport, Timeout: 0}
+	// 挂 netlog：更新检查是每 24 小时一次的后台外发，用户应当能在
+	// 「网络活动」里看到它到底连了 GitHub 还是镜像站。
+	httpClient := &http.Client{Transport: netlog.Wrap(netlog.Update, transport), Timeout: 0}
 
 	// endpoint provider：从签名 manifest 拉取更新信息并验签。
 	// 镜像重试由 NewMirrorUpdaterProvider 包装（国内网络加速），Check/Download

@@ -9,6 +9,7 @@ import (
 	dshcore "quickdock/internal/dsh"
 	"quickdock/internal/env"
 	"quickdock/internal/logger"
+	"quickdock/internal/module"
 	"quickdock/internal/plugin"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -153,6 +154,14 @@ type AppService struct {
 	// 退出时调一次。与 StopAIJobsFn 同因：这些进程不随宿主退出而结束。
 	ShutdownExtAIFn func()
 
+	// TakePendingDeepLink 取走一条待前端消费的深链跳转结果（返回 JSON 串，空 = 没有）。
+	//
+	// 由 main 注入：解析与执行在 main 侧（它握有统一动作目录），这里只做
+	// 「交给前端」这一步。设计成「前端来取」而不是「后端往前端推」，是因为
+	// 首启带参数时前端可能还没加载完，单纯 Emit 会静默丢掉——pending 是唯一
+	// 数据源，emit 只是提醒，两边都安全。
+	TakePendingDeepLink func() string
+
 	// 标记"这是一次真退出"，令主窗口的 WindowClosing 钩子放行而不是取消关闭并隐藏到托盘。
 	// 更新时（RestartApp 拉起安装器 → app.Quit）必须先调用，否则 cleanup() 里的
 	// window.Close() 会被钩子 event.Cancel() 掉，窗口不销毁、进程退出不干净。
@@ -193,6 +202,26 @@ type AppService struct {
 	// 放在这里而不是 main.go 里直接调：main 里 DB 还没打开。
 	StartScriptRuntimeFn func()
 
+	// StartBookmarkHealthFn 注入书签健康检查的常驻循环（实现在 services/bookmark）。
+	// 与脚本运行时同因：子包 import services，宿主不能在 lifecycle 里反向引用它。
+	StartBookmarkHealthFn func()
+
+	// StartFeedSchedulerFn 注入 RSS/Atom 抓取循环（实现在 services/feed）。
+	StartFeedSchedulerFn func()
+
+	// StartUpdateCheckerFn 注入自动更新检查循环（实现在 services/update）。
+	//
+	// 以前只有 Stop 注入点、Start 在 update 包自己的生命周期里拉起，导致
+	// 「设置里关掉更新检查」只能停不能开。现在两边都从这里走，模块开关
+	// 才是一对可逆的操作。
+	StartUpdateCheckerFn func()
+
+	// StartEnabledModulesFn 按持久化的模块开关拉起后台循环（实现在 services/module_service）。
+	//
+	// lifecycle 不再逐个直呼 Start*，否则「用户关掉的模块」会在每次启动时
+	// 被无条件重新拉起——那正是这次要修的问题。
+	StartEnabledModulesFn func()
+
 	// ClipNoteFn 把浏览器扩展的网页剪藏写进笔记树。
 	// 同 StartCredentialAPIFn 的原因：实现在 services/note 子包，宿主不能反向引用。
 	// HTTP 端点在 services/credentials，笔记服务在 services/note，两边都只认宿主，
@@ -230,10 +259,14 @@ type AppService struct {
 	schedWake   chan struct{} // 定时任务调度器
 	monitorWake chan struct{} // 网站监控检查器
 
-	// 调度器退出通道：ServiceShutdown 时关闭，令三个常驻 goroutine 干净退出，
-	// 避免 DB 已关闭后它们仍触发并访问导致 use-after-close panic。
+	// 调度器退出通道：ServiceShutdown 时关闭，令尚未模块化的常驻 goroutine 干净退出。
 	schedulerQuit     chan struct{}
 	schedulerQuitOnce sync.Once
+
+	// 模块级启停：一个后台模块一条退出通道，让「只关 RSS」不等同于「全停」。
+	// modulesMu 保护 map 本身；各通道的关闭由 StopModule 统一收口。
+	modulesMu   sync.Mutex
+	moduleQuits map[module.ID]chan struct{}
 
 	// schedWG 跟踪三个常驻循环本体；taskWG 跟踪它们派生出的探测/执行协程。
 	//
@@ -251,9 +284,6 @@ type AppService struct {
 	// 本地服务自愈看门狗的取消函数。原先传 context.Background()，应用退出清理时
 	// 它会一直跑到进程结束，甚至把刚被 StopAll 停掉的服务又拉起来。
 	EnvWatchdogCancel func()
-
-	// 上游版本列表后台刷新的取消函数（见 SetApp 里的 StartVersionRefresher）。
-	EnvVersionsCancel func()
 
 	// 剪贴板变更信号（容量 1，丢弃式发送做合并）：Win32 消息线程只置信号，
 	// 真正的读取/解析/入库在 startClipboardWorker 起的协程上执行（见 clipboard_sys.go）。
@@ -341,9 +371,8 @@ func (a *AppService) SetApp(app *application.App) {
 		env.SetVersionsUpdateHook(func(rt env.Runtime, vs []string) {
 			app.Event.Emit("quickdock:env:versions", envVersionsEvent{Runtime: string(rt), Versions: vs})
 		})
-		versCtx, versCancel := context.WithCancel(context.Background())
-		a.EnvVersionsCancel = versCancel
-		env.StartVersionRefresher(versCtx)
+		// 版本巡检不在这里启动：它已经是普通后台模块（module.Env），由
+		// StartEnabled 按用户的启停配置统一拉起，这样「设置里关掉」才真的会停。
 		// Everything 启动预热：常驻状态取自 states.json，是整个应用唯一的进程生命周期门禁；
 		// 关了常驻却仍被文件搜索开关拉起会让 UI 与后台矛盾。引擎内部再判断已装/未运行/能否建索引，
 		// 把冷索引空窗挪出用户交互期。

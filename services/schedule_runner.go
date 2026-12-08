@@ -13,6 +13,7 @@ import (
 
 	"quickdock/internal/db"
 	"quickdock/internal/logger"
+	"quickdock/internal/module"
 	"quickdock/internal/platform"
 
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
@@ -482,10 +483,7 @@ func validateCronExpr(expr string) error {
 // 但无需引入额外依赖，且与进程内状态天然一致。
 func (a *AppService) StartScheduleRunner() {
 	a.schedWake = make(chan struct{}, 1)
-	a.schedWG.Add(1)
-	// 常驻循环：panic 落盘后不重抛，避免一次异常让整个调度器静默停摆
-	go logger.CapturePanicInGo("schedule:loop", func() {
-		defer a.schedWG.Done()
+	a.StartModule(module.Schedule, func(quit <-chan struct{}) {
 		// 历史补齐放在常驻循环内部、scheduleLoop 之前执行，而不是留在这里的调用方线程上。
 		//
 		// 时序没有变化：补齐依然早于第一次扫描到期任务，所以「重启后第一次定时执行
@@ -493,9 +491,12 @@ func (a *AppService) StartScheduleRunner() {
 		// Wails v3 要等所有 ServiceStartup 返回才 Run 窗口（见 lifecycle.go 的打点注释），
 		// 而这个函数内部是「每个 AI 任务 4 次库操作 + 合并历史会话」的遍历，
 		// 任务与历史会话一多就是纯粹的启动延迟。
+		//
+		// 补齐本身幂等，所以「关掉模块再启用」重新跑一遍没有额外代价；
+		// 反而是必要的——停用期间新建的 AI 任务也要有空间。
 		a.ensureAllAISpaces()
-		a.scheduleLoop()
-	})()
+		a.scheduleLoop(quit)
+	})
 }
 
 // ensureAllAISpaces 启动时幂等补齐 AI 任务的专属空间，并把历史会话收敛成一条。
@@ -578,15 +579,20 @@ func (a *AppService) RescheduleAfterRestore(id string) {
 	a.wakeScheduler()
 }
 
-func (a *AppService) scheduleLoop() {
+func (a *AppService) scheduleLoop(quit <-chan struct{}) {
 	defer logger.RecoverPanic("schedule runner")
-	time.Sleep(3 * time.Second)
+	// 首轮延迟 3 秒，但等待要可被停止信号打断（关掉模块应立即退出）。
+	select {
+	case <-quit:
+		return
+	case <-time.After(3 * time.Second):
+	}
 	for {
 		a.checkScheduledTasks()
 		dur := a.nextScheduleWait()
 		timer := time.NewTimer(dur)
 		select {
-		case <-a.schedulerQuit:
+		case <-quit:
 			timer.Stop()
 			return
 		case <-timer.C:

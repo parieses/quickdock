@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { logErr } from '../utils/logger'
-import { ref, computed, onMounted, onUnmounted, watch, inject, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, inject, nextTick, defineAsyncComponent } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { X, Palette, Keyboard, Database, Info, Sun, Moon, Monitor as MonitorIcon, RotateCcw, Bot, Wrench, ExternalLink, ScrollText, History, ListOrdered, Clipboard, Bell, ShieldCheck, Settings, ArrowUp } from '@lucide/vue'
+import { X, Palette, Keyboard, Database, Info, Sun, Moon, Monitor as MonitorIcon, RotateCcw, Bot, Wrench, ExternalLink, ScrollText, History, ListOrdered, Clipboard, Bell, ShieldCheck, Settings, ArrowUp, Network } from '@lucide/vue'
 import { useTheme } from '../composables/useTheme'
 import { unwrap } from '../utils/api'
 import { i18n } from '../i18n'
@@ -23,6 +23,9 @@ import SettingsSnapshot from './SettingsSnapshot.vue'
 import SettingsSync from './SettingsSync.vue'
 import SettingsTools from './SettingsTools.vue'
 import LogViewer from './LogViewer.vue'
+// 动态引入而不是静态：注册表那边也懒加载同一个组件，静态引会让它的代码被
+// 打进两份 chunk（设置包 + 页面包）。Vite 会按同一个 import 复用同一切块。
+const NetworkActivityPage = defineAsyncComponent(() => import('./NetworkPage.vue'))
 import ActivityPage from './ActivityPage.vue'
 import RecycleBinPage from './RecycleBinPage.vue'
 import SettingsWinmgr from './SettingsWinmgr.vue'
@@ -278,6 +281,11 @@ const footerItems = computed(() => {
     { key: 'logs', label: t('navLogs'), icon: ScrollText,
       desc: crashHint || t('logsDesc'), alert: crashHint,
       badge: badge?.count ?? 0, badgeTone: badge?.tone ?? 'danger' },
+    // 网络活动：12-08 从一级导航迁来。它跟日志是同一类东西——打开看一张表、
+    // 判断出了什么问题，不是每天要用的功能，不该和「笔记 / 脚本 / SSH」抢侧栏。
+    // 侧栏里的注册项保留但默认隐藏，所以 Ctrl+K 仍搜得到、想常驻也能恢复。
+    { key: 'network', label: t('navNetwork'), icon: Network,
+      desc: t('netPageDesc'), alert: '', badge: 0, badgeTone: 'count' },
     { key: 'about', label: t('appName'), icon: Info, desc: t('aboutDesc'),
       alert: '', badge: 0, badgeTone: 'count' },
   ]
@@ -1945,6 +1953,12 @@ async function toggleAutoStart() {
           <!-- 日志查看器（从导航栏迁入的专属设置项） -->
           <div v-else-if="activePage === 'logs'" class="content-page content-logs">
             <LogViewer :new-crash-count="entryCrashCount" @crash-cleared="entryCrashCount = 0" />
+          </div>
+
+          <!-- 网络活动（同上，12-08 从一级导航迁入）：content-flush 让表格撑满宽度，
+               组件自己管左右留白；它的高度随内容走，滚动交给设置内容区。 -->
+          <div v-else-if="activePage === 'network'" class="content-page content-flush">
+            <NetworkActivityPage embedded />
           </div>
 
           <!-- 空状态：无 activePage（或落到未知路由）时回落到统一的「选菜单」提示，

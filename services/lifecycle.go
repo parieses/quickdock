@@ -11,6 +11,7 @@ import (
 	"quickdock/internal/db"
 	"quickdock/internal/lock"
 	"quickdock/internal/logger"
+	"quickdock/internal/module"
 	"quickdock/internal/platform"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -31,6 +32,10 @@ func (a *AppService) ServiceStartup(ctx context.Context, options application.Ser
 		return err
 	}
 	a.DB = database
+	// 全局退出通道：模块化之后大多数循环用自己的通道，这个留给尚未迁移的循环，
+	// 同时保证 StopSchedulers 的兜底分支不会因为 nil 提前返回。
+	// 以前由 StartReminderScheduler 顺手创建，现在那个函数走 StartModule 了。
+	a.schedulerQuit = make(chan struct{})
 	// AI 目录搬到 ai/ 之后（platform.MigrateAILayout 在启动最早期做），
 	// 库里存着的老路径要跟着改：图片相对路径、后台任务日志、无目录任务的 cwd。
 	// 放在这里是因为改 SQL 必须先有连接；必须早于任何 AI 读取，否则首屏读到的
@@ -198,28 +203,31 @@ func (a *AppService) ServiceStartup(ctx context.Context, options application.Ser
 	}
 	stage("托盘与全局热键")
 
-	// 启动待办定时提醒调度器（常驻后台轮询，到期推送系统通知）
-	a.StartReminderScheduler()
-	stage("待办提醒调度器")
-
-	// 脚本域：收尾遗留运行 + 事件监听 + 恢复 HTTP 触发。
+	// 后台模块统一按持久化开关拉起：用户关掉的模块这次真的不启动。
 	//
-	// 必须排在调度器**之前**：收尾把上次进程遗留的 status='running' 改成失败，
-	// 而并发闸门是「同一脚本同时只跑一个」。顺序反过来的话，一个到点的脚本任务
-	// 可能先撞上那条永远不会结束的旧记录，被判「正在运行中」而跳过——表现是
-	// 「重启后第一次定时执行总是被跳过」，且没有任何报错。
-	if a.StartScriptRuntimeFn != nil {
-		a.StartScriptRuntimeFn()
+	// 启动顺序由 moduleBootOrder 决定（脚本运行时必须早于定时任务），不是这里的
+	// 书写顺序。兜底分支保留旧的「全启」行为：万一注入缺失，宁可多跑几个循环，
+	// 也不要因为一个接线错误让后台功能整体消失——那是最难排查的一类故障。
+	if a.StartEnabledModulesFn != nil {
+		a.StartEnabledModulesFn()
+	} else {
+		a.StartReminderScheduler()
+		if a.StartScriptRuntimeFn != nil {
+			a.StartScriptRuntimeFn()
+		}
+		a.StartScheduleRunner()
+		a.StartMonitorChecker()
+		if a.StartBookmarkHealthFn != nil {
+			a.StartBookmarkHealthFn()
+		}
+		if a.StartFeedSchedulerFn != nil {
+			a.StartFeedSchedulerFn()
+		}
+		if a.StartUpdateCheckerFn != nil {
+			a.StartUpdateCheckerFn()
+		}
 	}
-	stage("脚本运行时")
-
-	// 启动定时任务调度器（精确定时器，到期执行 打开软件/目录/网址/命令/脚本/HTTP）
-	a.StartScheduleRunner()
-	stage("定时任务调度器")
-
-	// 启动网站监控检查器（仿 UptimeRobot，按 interval 定时探测并记录在线率）
-	a.StartMonitorChecker()
-	stage("网站监控检查器")
+	stage("后台模块")
 
 	// dsh web 自动启动：QuickDock 起来后延迟 5s 在后台拉起 dsh 服务（默认开启，
 	// 可在「环境管理 → DeepSeek Harness」用开关关闭）。只起服务不开窗口，用户点侧边栏 dsh
@@ -268,9 +276,9 @@ func (a *AppService) ServiceShutdown() error {
 	}
 	// 版本列表后台刷新同样要停：它的拉取最长 30s，退出后继续跑只会在
 	// 已关闭的数据目录/网络上白耗一次，还会拖住进程退出。
-	if a.EnvVersionsCancel != nil {
-		a.EnvVersionsCancel()
-	}
+	// 走 StopModule 而不是单独的取消函数：env 已经是普通后台模块，
+	// 用户开关与退出清理共用同一条通道。
+	a.StopModule(module.Env)
 
 	// 先停止所有插件并关闭插件窗口，避免它们在 DB 关闭后仍尝试写入，
 	// 导致 panic 或数据丢失（原顺序先关 DB，而插件子进程/goja 仍在运行）。
