@@ -188,6 +188,9 @@ const KIND_PAGE: Record<string, string> = {
   todo: 'todo',
   ai: 'ai',
   imap: 'dashboard',
+  // 书签的「N 个网页内容有更新」：落到阅读页的书签 tab，由 BookmarkPage
+  // 按 pendingTarget 切到「已变化」。（页面 id 是复数 bookmarks，不是 bookmark）
+  bookmark: 'bookmarks',
 }
 
 type NavTarget = { page: string; target: string } | { settingsPage: string }

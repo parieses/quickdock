@@ -350,7 +350,7 @@ const fBody = ref('')
 const NEEDS_BODY = ['POST', 'PUT', 'PATCH'] as const
 const showBodyFields = computed(() => (NEEDS_BODY as readonly string[]).includes(fMethod.value))
 
-const MATCH_TYPES = ['none', 'contains', 'not_contains', 'regex']
+const MATCH_TYPES = ['none', 'contains', 'not_contains', 'regex', 'changed']
 
 /** 探测类型清单，值与后端 db.MonitorKind* 一一对应。 */
 const KINDS = ['http', 'tcp', 'process', 'cmd', 'dns', 'ping'] as const
@@ -1742,8 +1742,9 @@ onUnmounted(() => {
           <select v-model="fContentMatchType" class="modal-input">
             <option v-for="mt in MATCH_TYPES" :key="mt" :value="mt">{{ t('mon_match_' + mt) }}</option>
           </select>
-          <input v-if="fContentMatchType !== 'none'" v-model="fContentMatchPattern" class="modal-input mt-2"
+          <input v-if="fContentMatchType !== 'none' && fContentMatchType !== 'changed'" v-model="fContentMatchPattern" class="modal-input mt-2"
             :placeholder="t('mon_match_pattern_ph')" />
+          <p v-if="fContentMatchType === 'changed'" class="field-hint">{{ t('mon_match_changed_hint') }}</p>
         </template>
 
         <div class="toggle-row">

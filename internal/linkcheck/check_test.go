@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -63,7 +64,7 @@ func TestCheckRejectsNonHTTP(t *testing.T) {
 
 // 深度检查要给出稳定的内容摘要：同内容两次结果必须一致，否则「内容已变」全是误报。
 func TestCheckContentHashStable(t *testing.T) {
-	body := "<html><body>hello</body></html>"
+	body := `<html><body><h1>Hello QuickDock</h1><p>这是正文内容，用于验证摘要口径。</p></body></html>`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(body))
 	}))
@@ -80,5 +81,33 @@ func TestCheckContentHashStable(t *testing.T) {
 	// 非深度检查不抓正文
 	if c := Check(context.Background(), srv.URL, false); c.ContentHash != "" {
 		t.Errorf("非深度检查不该有摘要")
+	}
+}
+
+// 摘要只认正文文本：脚本、注释、随机 class/token 每次请求都不同，
+// 把它们算进摘要会让「内容已变化」每轮都命中——这正是通知刷屏的根因。
+func TestTextDigestIgnoresNonContentNoise(t *testing.T) {
+	base := `<html><head><meta name="csrf-token" content="TOKEN"><script>var t="TOKEN";</script>` +
+		`<style>.c-TOKEN{color:red}</style></head>` +
+		`<body><div class="c-TOKEN">正文第一段</div><!-- build:TOKEN --><p>正文第二段，长度够做摘要。</p></body></html>`
+
+	a := textDigest([]byte(strings.ReplaceAll(base, "TOKEN", "aaaa1111")))
+	b := textDigest([]byte(strings.ReplaceAll(base, "TOKEN", "bbbb2222")))
+	if a == "" {
+		t.Fatal("正文摘要为空")
+	}
+	if a != b {
+		t.Errorf("token/class/注释变化不该影响摘要: %s vs %s", a, b)
+	}
+
+	// 正文真的改了一个字就必须命中，否则功能等于失效
+	c := textDigest([]byte(strings.ReplaceAll(base, "正文第一段", "正文第一段落")))
+	if c == a {
+		t.Error("正文变化未反映到摘要")
+	}
+
+	// 剥完几乎没有文本的页面（纯 JS 骨架）不给基线，避免每轮都算「变了」
+	if d := textDigest([]byte(`<html><body><div id="app"></div><script>render()</script></body></html>`)); d != "" {
+		t.Errorf("无正文页面应返回空摘要，实际 %s", d)
 	}
 }

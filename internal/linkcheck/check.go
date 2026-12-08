@@ -15,8 +15,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
+
+	"quickdock/internal/netlog"
 )
 
 // Status 探测结果分类。前端按这几种上色，不再自己判 HTTP 码。
@@ -48,6 +51,49 @@ const timeout = 10 * time.Second
 // 判断「页面内容变没变」不需要全文：头部包含标题、导航与主体开头，改版必然命中。
 // 全量读会为了几百条收藏拉出几百 MB 流量。
 const hashLimit = 256 << 10
+
+// digestRunes 参与摘要的正文文本上限（字符，不是字节：UTF-8 中文一字符三字节，
+// 按字节截断会把一个汉字切成两半，摘要随编码位置漂移）。
+const digestRunes = 64 << 10
+
+// 规范化用正则。与 services 里监控探针的 monitorBodyHash 同一套思路，
+// 但那边要保留 HTML 结构做关键字匹配，这里只留文本——目的不同，不能复用同一个函数。
+var (
+	htmlNoiseRe   = regexp.MustCompile(`(?is)<(script|style|noscript)[^>]*>.*?</(script|style|noscript)>`)
+	htmlCommentRe = regexp.MustCompile(`(?s)<!--.*?-->`)
+	htmlTagRe     = regexp.MustCompile(`(?s)<[^>]*>`)
+)
+
+// textDigest 计算「可读正文」的摘要，而不是原始 HTML 的摘要。
+//
+// 直接对响应体做 sha256 会在每一轮都命中「内容已变化」：现代页面的 head 里
+// 有 CSRF token、nonce、内联 JSON 与构建时随机生成的 class 名，每次请求都不同。
+// 实测一份 556 条的收藏里有 201 条每轮都报变化，通知中心被瞬间刷满——
+// 这种告警等于没有，还会把真变化埋掉。
+//
+// 所以先剥脚本/样式/注释，再去掉全部标签只留文本节点，折叠空白后取前 64K 字符。
+// 代价是「只改了图片或链接、正文没动」不再算变化（本来也不该叫内容变化），
+// 换来的是「正文真的换了文字才报」。纯 JS 渲染、剥完没有文本的页面返回空串，
+// 调用方按「没有基线」处理，不会误报。
+func textDigest(body []byte) string {
+	if len(body) == 0 {
+		return ""
+	}
+	s := htmlNoiseRe.ReplaceAllString(string(body), " ")
+	s = htmlCommentRe.ReplaceAllString(s, " ")
+	s = htmlTagRe.ReplaceAllString(s, " ")
+	r := []rune(strings.Join(strings.Fields(s), " "))
+	if len(r) > digestRunes {
+		r = r[:digestRunes]
+	}
+	// 文本太少说明只是个骨架（SPA 首屏、跳转页、纯图页）：不给基线，
+	// 否则它们每轮都算「变了」——正是这条通知最没有信息量的来源。
+	if len(r) < 16 {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(string(r)))
+	return hex.EncodeToString(sum[:])
+}
 
 // userAgent 用真实浏览器 UA。
 //
@@ -85,9 +131,9 @@ func Check(ctx context.Context, rawURL string, deep bool) Result {
 	res := Result{Code: resp.StatusCode, FinalURL: resp.Request.URL.String()}
 
 	if deep {
-		h := sha256.New()
-		if _, e := io.Copy(h, io.LimitReader(resp.Body, hashLimit)); e == nil {
-			res.ContentHash = hex.EncodeToString(h.Sum(nil))
+		// 摘要口径见 textDigest：只算可读正文，不算原始 HTML。
+		if body, e := io.ReadAll(io.LimitReader(resp.Body, hashLimit)); e == nil {
+			res.ContentHash = textDigest(body)
 		}
 	} else {
 		// 不读正文也要把连接收干净，否则连接池里全是半截连接
@@ -106,6 +152,9 @@ func Check(ctx context.Context, rawURL string, deep bool) Result {
 // 不设 Transport 超时，超时统一由 context 控制（同一份配置同时管 DNS、连接、
 // 读取三段），避免两个超时互相遮盖导致「到底卡在哪一段」说不清。
 var httpClient = &http.Client{
+	// 挂 netlog：书签死链探测是用户最容易感知为「后台偷偷联网」的一条，
+	// 每小时一遍全量请求，面板上必须能看到它连了哪些站点。
+	Transport: netlog.Wrap(netlog.BookmarkHealth, nil),
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 8 {
 			return http.ErrUseLastResponse
