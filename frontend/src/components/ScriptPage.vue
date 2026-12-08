@@ -39,6 +39,7 @@ import {
   ExportScript, ImportScript, DeleteScriptRuns, HealScriptRun, ApplyScriptPatch,
   StartTrigger, StopTrigger, TriggerStatus, RotateTriggerToken, TestWatchPath,
   GetWatchStatus, SetWatchEnabled, SetScriptWatchEnabled,
+  SetScriptHTTPAllowed, ScriptTriggerInfo, RotateScriptTriggerID,
   CopyScript, TrustScript, GetScriptBindings, SearchScriptLogs,
 } from '../../bindings/quickdock/services/script/scriptservice'
 import { SelectLocalFile, SelectSavePath } from '../../bindings/quickdock/services/appservice'
@@ -59,6 +60,9 @@ interface ScriptRec {
   id: string; name: string; description: string; lang: string; entry: string
   interpreter: string; defaultArgs: string; timeoutSec: number; concurrency: number
   autoInstall: boolean; pinned: boolean; mcpAllowed: boolean; tags: string
+  // 外部触发授权与凭证：与 mcpAllowed 独立（MCP 面向 AI，HTTP 面向外部程序）。
+  // 只在触发器面板里管理，不随设置表单保存。
+  httpAllowed?: boolean; triggerId?: string
   runCount: number; failCount: number; lastRun: string; lastStatus: string
   lastDurationMs: number; sort: number; watchPath: string; watchEnabled?: boolean
   createdAt: string; updatedAt: string
@@ -86,6 +90,8 @@ interface ScriptBinding {
 }
 interface LogHit { runId: string; line: number; text: string; time: string }
 interface TriggerInfo { enabled: boolean; running: boolean; port: number; token: string; url: string }
+/** 逐脚本触发信息（Go 侧 ScriptTriggerInfo 的 data）。 */
+interface ScriptTrigger { allowed: boolean; triggerId: string; url: string; running: boolean; port: number }
 /** 与 Go 侧 script.ScriptInput 同构（Wails 生成的是 $models.ScriptInput，不从这里导出）。 */
 interface ScriptForm {
   id: string; name: string; description: string; lang: string; entry: string
@@ -813,8 +819,10 @@ const TEMPLATES: ScriptTemplate[] = [
     tags: '',
     files: {
       'main.py': `# -*- coding: utf-8 -*-
-"""抓取网页标题，并把结果追加到 QD_DATA_DIR/crawl.log。
+"""抓取网页标题，并把结果追加到 QD_DATA_DIR/logs/crawl.log。
 
+QD_DATA_DIR 是 QuickDock 的数据目录，logs/ 就是它自己写运行日志的地方，
+脚本输出放一起，查问题时不用两个地方翻。
 依赖：requests（见同目录 requirements.txt）。首次运行前先点「安装依赖」。
 只改 URL 就能用；要抓正文时在 fetch 之后接 BeautifulSoup 即可。
 """
@@ -839,7 +847,9 @@ def main():
     title = fetch_title(URL)
     print(f"{datetime.now():%H:%M:%S} {URL} -> {title}")
 
-    out = os.path.join(os.environ.get("QD_DATA_DIR", "."), "crawl.log")
+    log_dir = os.path.join(os.environ.get("QD_DATA_DIR", "."), "logs")
+    os.makedirs(log_dir, exist_ok=True)
+    out = os.path.join(log_dir, "crawl.log")
     with open(out, "a", encoding="utf-8") as f:
         f.write(f"{datetime.now().isoformat(timespec='seconds')}\\t{URL}\\t{title}\\n")
 
@@ -1150,10 +1160,58 @@ async function toggleScriptWatch(v: boolean) {
 // ---------- HTTP 触发 ----------
 const triggerOpen = ref(false)
 const trigger = ref<TriggerInfo>({ enabled: false, running: false, port: 0, token: '', url: '' })
+// 当前脚本的授权与专属地址（/t/<triggerId>）。与上面的全局状态分开看：
+// 全局是「触发服务开没开」，这里是「这条脚本让不让外部程序调」。
+const scriptTrigger = ref<ScriptTrigger>({ allowed: false, triggerId: '', url: '', running: false, port: 0 })
 
 async function openTrigger() {
   triggerOpen.value = true
-  await refreshTrigger()
+  await Promise.all([refreshTrigger(), refreshScriptTrigger()])
+}
+async function refreshScriptTrigger() {
+  const id = current.value?.id
+  if (!id) return
+  try {
+    const r = unwrap<ScriptTrigger>(await ScriptTriggerInfo(id))
+    if (r) scriptTrigger.value = r
+  } catch (e) {
+    // 打不开面板不该连全局服务状态一起看不到：这里只记日志，交给上面的 refreshTrigger 报错
+    logErr('ScriptPage.scriptTrigger', e)
+  }
+}
+// 逐脚本授权开关：单独调后端（不随设置表单保存），改完立刻同步列表行，
+// 避免用户关掉再点开列表还显示成已授权。
+async function toggleScriptHttp(v: boolean) {
+  const id = current.value?.id
+  if (!id) return
+  try {
+    const r = unwrap<ScriptTrigger>(await SetScriptHTTPAllowed(id, v))
+    if (r) scriptTrigger.value = r
+    const row = scripts.value.find((x) => x.id === id)
+    if (row) row.httpAllowed = v
+    toastOK(v ? t('scr_httpAllowedOn') : t('scr_httpAllowedOff'))
+  } catch (e) {
+    toastErr(getErrorMessage(e))
+    logErr('ScriptPage.httpAllowed', e)
+  }
+}
+async function copyScriptTriggerUrl() {
+  if (!scriptTrigger.value.url) return
+  await copyToClipboard(scriptTrigger.value.url)
+  toastOK(t('scr_copied'))
+}
+// 轮换：旧地址立刻失效。外部系统那边要同步换，所以给一句明确的确认文案。
+async function rotateScriptTrigger() {
+  const id = current.value?.id
+  if (!id) return
+  try {
+    const r = unwrap<ScriptTrigger>(await RotateScriptTriggerID(id))
+    if (r) scriptTrigger.value = r
+    toastOK(t('scr_scriptTriggerRotated'))
+  } catch (e) {
+    toastErr(getErrorMessage(e))
+    logErr('ScriptPage.rotateScriptTrigger', e)
+  }
 }
 async function refreshTrigger() {
   try {
@@ -1676,6 +1734,9 @@ onBeforeUnmount(() => {
               <div class="scr-tabs-gap" />
             </div>
             <p class="scr-hint">{{ envScope === 'global' ? t('scr_envGlobalHint') : t('scr_envHint') }}</p>
+            <p class="scr-hint">
+              {{ t('scr_envCredHint') }} <code class="scr-code">cred:name</code>
+            </p>
             <table class="scr-table">
               <thead><tr>
                 <th>{{ t('scr_envKey') }}</th><th>{{ t('scr_envValue') }}</th>
@@ -1973,6 +2034,25 @@ onBeforeUnmount(() => {
           </span>
           <span v-if="trigger.port">:{{ trigger.port }}</span>
         </div>
+        <!-- 逐脚本授权与专属地址：推荐的调用方式。凭证只在这条 URL 里，
+             泄漏一条不影响其它脚本，也不像全局令牌那样能触发全部脚本。 -->
+        <div v-if="current" class="scr-field">
+          <label>{{ t('scr_httpAllowed') }}</label>
+          <div class="scr-inline">
+            <QdSwitch :model-value="scriptTrigger.allowed" @update:model-value="toggleScriptHttp" />
+            <span>{{ scriptTrigger.allowed ? t('scr_httpAllowedOn') : t('scr_httpAllowedOff') }}</span>
+          </div>
+          <span class="scr-field-hint">{{ t('scr_httpAllowedHint') }}</span>
+        </div>
+        <div v-if="current && scriptTrigger.url" class="scr-field">
+          <label>{{ t('scr_triggerUrlPerScript') }}</label>
+          <div class="scr-inline">
+            <input :value="scriptTrigger.url" readonly class="mono" />
+            <button class="scr-btn sm" @click="copyScriptTriggerUrl">{{ t('scr_copy') }}</button>
+            <button class="scr-btn sm" @click="rotateScriptTrigger">{{ t('scr_rotate') }}</button>
+          </div>
+          <span class="scr-field-hint">{{ t('scr_triggerUrlPerScriptHint') }}</span>
+        </div>
         <div v-if="trigger.token" class="scr-field">
           <label>{{ t('scr_token') }}</label>
           <div class="scr-inline">
@@ -2182,6 +2262,7 @@ onBeforeUnmount(() => {
 
 .scr-panel { flex: 1 1 auto; overflow: auto; padding: var(--space-4) var(--space-5); }
 .scr-hint { font-size: var(--text-caption); color: var(--color-text-caption); margin: 0 0 var(--space-3); line-height: 1.6; }
+.scr-code { font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--text-caption); padding: 1px 5px; border-radius: var(--radius-sm); background: var(--color-bg-tertiary); border: 1px solid var(--color-border); color: var(--color-text-secondary); }
 .scr-table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
 .scr-table th { text-align: left; font-weight: 500; color: var(--color-text-caption); font-size: var(--text-caption); padding: var(--space-2); border-bottom: 1px solid var(--color-border); }
 .scr-table td { padding: var(--space-2); border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); }

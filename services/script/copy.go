@@ -18,7 +18,8 @@ import (
 // 站点的」是这类面板最高频的第二个动作。复制时保留解释器/参数/超时/并发
 // 这些「调试过的设定」，但**不复制**下面三样：
 //   - WatchPath：两个脚本监听同一路径会同时触发，等于一次文件变化跑两遍；
-//   - MCPAllowed：外部可触发的授权必须逐个脚本重新点头；
+//   - 外部触发授权（MCPAllowed / HTTPAllowed）：必须逐个脚本重新点头，
+//     副本静默继承等于「复制一次就多开一个入口」；
 //   - Pinned：复制品挤到置顶区只会把用户自己的排序打乱。
 func (s *ScriptService) CopyScript(id string) *services.ApiResult {
 	if s.App.DB == nil {

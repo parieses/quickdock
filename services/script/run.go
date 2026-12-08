@@ -3,6 +3,7 @@ package script
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -28,6 +29,10 @@ const (
 	TriggerMCP    = "mcp"
 	TriggerAI     = "ai"
 	TriggerEvent  = "event"
+	// TriggerDeepLink quickdock://script/run/<id> 深链触发。
+	// 与 http 分开记：排查「谁在跑我的脚本」时，地址栏链接和外部程序
+	// 是两种完全不同的来源，合并成一个值就分不出来了。
+	TriggerDeepLink = "deeplink"
 	// TriggerDeps 装依赖：它不是脚本运行，但走同一套 run 记录与日志，
 	// 于是前端一套历史/日志组件就够，不必再画一个「安装输出」弹窗。
 	TriggerDeps = "deps"
@@ -255,11 +260,16 @@ func (s *ScriptService) execute(ctx context.Context, sc *db.Script, run *db.Scri
 		return "fail", -1, time.Since(started), "解释器解析失败：" + err.Error()
 	}
 
-	envList, envErr := s.buildEnv(sc, run.ID)
+	envList, envSecrets, envErr := s.buildEnv(sc, run.ID)
 	if envErr != nil {
 		// 变量组装失败不该静默丢掉——那会让脚本用一个「看起来配了但没生效」
 		// 的环境跑，结果对不上还查不出原因。
 		batcher.add("stderr", "环境变量组装失败："+envErr.Error())
+		// 密码库引用失败必须中止：继续跑的话脚本会拿着字面量
+		// `{{cred:openai}}` 去发请求，接口回 401 却看不出是配置问题。
+		if errors.Is(envErr, ErrCredRef) {
+			return "fail", -1, time.Since(started), envErr.Error()
+		}
 	}
 
 	// 自动装依赖：只在有依赖文件、且没有成功标记时做一次。
@@ -286,6 +296,7 @@ func (s *ScriptService) execute(ctx context.Context, sc *db.Script, run *db.Scri
 		Args:        args,
 		Prefix:      prefix,
 		Env:         envList,
+		Redact:      func(s string) string { return redactValues(s, envSecrets) },
 		Timeout:     time.Duration(sc.TimeoutSec) * time.Second,
 	}
 	res := scriptrun.Run(ctx, spec, interp, run.LogPath, combined)
@@ -367,7 +378,16 @@ func (s *ScriptService) runDeps(ctx context.Context, sc *db.Script, run *db.Scri
 		batcher.add("stderr", "依赖安装器解析失败："+err.Error())
 		return false
 	}
-	spec.Env, _ = s.buildEnv(sc, run.ID)
+	envList, envSecrets, envErr := s.buildEnv(sc, run.ID)
+	if envErr != nil {
+		batcher.add("stderr", "环境变量组装失败："+envErr.Error())
+		if errors.Is(envErr, ErrCredRef) {
+			return false
+		}
+	}
+	spec.Env = envList
+	// 装依赖的输出也可能带密钥（私有源地址带 token），同一条脱敏规则。
+	spec.Redact = func(line string) string { return redactValues(line, envSecrets) }
 	// 装依赖给 15 分钟上限：pip 在慢网下装 torch 能跑十分钟以上，但也不能
 	// 无限——它和「运行脚本」抢同一个并发闸门。
 	spec.Timeout = 15 * time.Minute

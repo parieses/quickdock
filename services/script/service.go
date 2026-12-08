@@ -25,6 +25,7 @@ import (
 
 	"quickdock/internal/db"
 	"quickdock/internal/logger"
+	"quickdock/internal/module"
 	"quickdock/internal/platform"
 	"quickdock/internal/scriptrun"
 	"quickdock/internal/sysutil"
@@ -98,23 +99,35 @@ func (s *ScriptService) Startup() {
 	if s.App.DB == nil {
 		return
 	}
+	// 收尾与清理是「进程级」的一次性工作，不随模块开关走：
+	// 停用期间也要把上次退出遗留的 running 记录收掉，否则重新启用后第一条任务
+	// 会被并发闸门挡住（同一脚本同时只跑一个，而那条旧记录永远不会结束）。
 	if n, err := s.App.DB.FailStaleScriptRuns(); err != nil {
 		logger.W("[script] 收尾遗留运行记录失败: %v", err)
 	} else if n > 0 {
 		logger.I("[script] 收尾 %d 条上次退出时未结束的运行记录", n)
 	}
 	go s.cleanTrash()
-	// 老配置没有 watchConfigured 字段 → 按原行为默认开监听，不能因零值静默关掉。
-	if cfg, err := s.loadTriggerConfig(); err == nil && cfg.WatchConfigured && !cfg.WatchEnabled {
-		logger.I("[script] 文件变化监听已被用户关闭，跳过启动")
-	} else {
-		s.StartWatcher()
-	}
-	if cfg, err := s.loadTriggerConfig(); err == nil && cfg.Enabled {
-		if err := s.startTrigger(cfg); err != nil {
-			logger.W("[script] 恢复 HTTP 触发失败: %v", err)
+
+	s.App.StartModule(module.Script, func(quit <-chan struct{}) {
+		// 老配置没有 watchConfigured 字段 → 按原行为默认开监听，不能因零值静默关掉。
+		// 读配置失败也启动：宁可多监听一个目录，也不要因为一次读盘失败让
+		// 「文件变化自动跑」静默失效（原实现就是这个取舍）。
+		if cfg, err := s.loadTriggerConfig(); err != nil || !(cfg.WatchConfigured && !cfg.WatchEnabled) {
+			s.StartWatcher()
+		} else {
+			logger.I("[script] 文件变化监听已被用户关闭，跳过启动")
 		}
-	}
+		if cfg, err := s.loadTriggerConfig(); err == nil && cfg.Enabled {
+			if err := s.startTrigger(cfg); err != nil {
+				logger.W("[script] 恢复 HTTP 触发失败: %v", err)
+			}
+		}
+		// 挂在这里等同于「模块运行中」的状态来源，同时保证停用时的清理
+		// 与退出应用走同一条路径（StopForModule 不改配置）。
+		<-quit
+		s.StopForModule()
+	})
 }
 
 // cleanTrash 删除 30 天前的脚本回收目录。
@@ -156,12 +169,14 @@ type ScriptInput struct {
 	DefaultArgs string `json:"defaultArgs"`
 	TimeoutSec  int    `json:"timeoutSec"`
 	// Concurrency 同时运行实例上限（1 = 互斥，最大 8）。
-	Concurrency int    `json:"concurrency"`
-	AutoInstall bool   `json:"autoInstall"`
-	Pinned      bool   `json:"pinned"`
-	MCPAllowed  bool   `json:"mcpAllowed"`
-	Tags        string `json:"tags"`
-	Sort        int    `json:"sort"`
+	Concurrency int  `json:"concurrency"`
+	AutoInstall bool `json:"autoInstall"`
+	Pinned      bool `json:"pinned"`
+	MCPAllowed  bool `json:"mcpAllowed"`
+	// HTTP 触发授权刻意不在这里：它走 SetScriptHTTPAllowed 单独改，
+	// 不随整份表单保存（见 db.UpdateScript 的注释）。
+	Tags string `json:"tags"`
+	Sort int    `json:"sort"`
 	// WatchPath 事件触发监听的路径（空 = 不监听）。
 	WatchPath string `json:"watchPath"`
 }

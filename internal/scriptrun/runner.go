@@ -59,6 +59,10 @@ type Spec struct {
 	Prefix []string
 	// Env 完整环境变量（调用方已在 os.Environ 基础上合并，此处直接给 cmd.Env）。
 	Env []string
+	// Redact 可选：落盘与回调前的行内替换，用来抹掉变量引用出来的密钥。
+	// 在 runner 里做而不是在调用方做，是因为日志文件由这里直接写（writeLine），
+	// 只处理 sink 等于「前端干净、磁盘明文」——那是最糟的一种脱敏。
+	Redact func(string) string
 	// Timeout <= 0 表示不限时。
 	Timeout time.Duration
 }
@@ -259,8 +263,8 @@ func Run(ctx context.Context, spec Spec, ip Interpreter, logPath string, sink Si
 	var logFile *os.File
 	if logPath != "" {
 		if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err == nil {
-			// 0644：日志里可能有变量值（脱敏在服务层），不需要 0600 那么严，
-			// 但也不给组/其他写权限。
+			// 0644：日志里可能有变量值（已在 writeLine 里按 spec.Redact 脱敏），
+			// 不需要 0600 那么严，但也不给组/其他写权限。
 			if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644); err == nil {
 				logFile = f
 				defer logFile.Close()
@@ -268,7 +272,13 @@ func Run(ctx context.Context, spec Spec, ip Interpreter, logPath string, sink Si
 		}
 	}
 
+	redact := spec.Redact
+	if redact == nil {
+		redact = func(s string) string { return s }
+	}
+
 	writeLine := func(s string) {
+		s = redact(s)
 		if logFile != nil {
 			_, _ = logFile.WriteString(s + "\n")
 		}
@@ -302,6 +312,9 @@ func Run(ctx context.Context, spec Spec, ip Interpreter, logPath string, sink Si
 		Env:     spec.Env,
 		Timeout: spec.Timeout,
 		OnLine: func(stream, line string) {
+			// 先脱敏再分流：日志文件、末段摘要（会落进 script_runs.summary）、
+			// 前端实时流三条下游都用同一份文本，避免其中一条漏成明文。
+			line = redact(line)
 			if stream == "stderr" {
 				writeLine("[err] " + line)
 			} else {

@@ -129,6 +129,17 @@ func (s *ScriptService) StopTrigger() *services.ApiResult {
 	return services.Ok(nil)
 }
 
+// StopForModule 模块被停用时的停止：停监听与 HTTP 服务，但**不改配置**。
+//
+// 不能复用 StopTrigger：那个会把 cfg.Enabled 写回 false，用户重新启用模块后
+// 触发服务不会自己回来——等于「关一下模块顺手把外部系统的调用地址作废了」。
+func (s *ScriptService) StopForModule() {
+	s.StopWatcher()
+	s.triggerMu.Lock()
+	s.stopTriggerLocked()
+	s.triggerMu.Unlock()
+}
+
 // TriggerStatus 查询状态（含端口与令牌，令牌在本机界面上展示）。
 func (s *ScriptService) TriggerStatus() *services.ApiResult {
 	s.triggerMu.Lock()
@@ -185,6 +196,9 @@ func (s *ScriptService) startTrigger(cfg triggerConfig) error {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "app": "quickdock-script"})
 	})
 	mux.HandleFunc("/run/", s.handleTriggerRun)
+	// 每脚本独立凭证通道：URL 里不带脚本 id、也不带全局令牌，
+	// 泄漏一条不影响其它脚本。两条路由共用同一套授权闸门。
+	mux.HandleFunc("/t/", s.handleTriggerByID)
 	mux.HandleFunc("/scripts", s.handleTriggerList)
 
 	// 端口可能被占（上次没退干净 / 用户自己开了别的服务）。
@@ -245,11 +259,8 @@ func (s *ScriptService) stopTriggerLocked() {
 // （Windows 上没有作业对象，Linux 上也没建进程组），留下的是「看不见还在跑」
 // 的孤儿——下次启动收尾时它们还会继续往同一个数据文件里写。
 func (s *ScriptService) Shutdown() {
-	s.StopWatcher()
-
-	s.triggerMu.Lock()
-	s.stopTriggerLocked()
-	s.triggerMu.Unlock()
+	// 与「模块停用」同一个动作：停监听 + 停 HTTP 服务，配置原样保留。
+	s.StopForModule()
 
 	s.cancels.Range(func(k, v any) bool {
 		if cancel, ok := v.(context.CancelFunc); ok {
@@ -286,20 +297,24 @@ func (s *ScriptService) handleTriggerRun(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "缺少脚本 id"})
 		return
 	}
+	// 脚本级授权闸门。全局令牌只证明「调用方拿得到这台机器上的配置」，
+	// 不证明「用户同意让外部触发这条脚本」——后者是逐脚本决定，与 MCP 同口径。
+	// 之前这里漏了这一步，等于拿到令牌就能跑任意脚本，脚本页上的开关形同虚设。
+	sc, err := s.App.DB.GetScript(id)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "脚本不存在"})
+		return
+	}
+	if !scriptAllowsHTTP(sc) {
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"error": "脚本「" + sc.Name + "」未开启 HTTP 触发，请在脚本设置里勾选后才能被外部调用",
+		})
+		return
+	}
 
-	var body struct {
-		Args []string `json:"args"`
-	}
-	if data, err := io.ReadAll(io.LimitReader(r.Body, 64<<10)); err == nil && len(data) > 0 {
-		if err := json.Unmarshal(data, &body); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求体必须是 JSON，如 {\"args\":[\"--days\",\"7\"]}"})
-			return
-		}
-	}
-	argsJSON := ""
-	if len(body.Args) > 0 {
-		b, _ := json.Marshal(body.Args)
-		argsJSON = string(b)
+	argsJSON, ok := readTriggerArgs(w, r)
+	if !ok {
+		return
 	}
 
 	res := s.RunScriptWithTrigger(id, argsJSON, TriggerHTTP)
@@ -316,9 +331,79 @@ func (s *ScriptService) handleTriggerRun(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "run": res.Data})
 }
 
+// handleTriggerByID POST /t/<triggerId>：每脚本独立凭证的触发入口。
+//
+// 为什么不再要求全局令牌：令牌下沉到脚本级之后，这条随机串本身就是凭证——
+// 再叠一层全局令牌等于「两个都要发出去」，而全局令牌能触发所有脚本，
+// 泄漏的代价远大于它在这里带来的那点额外保护。授权边界改为：
+// 知道某条脚本的随机串 + 该脚本 http_allowed=1。
+func (s *ScriptService) handleTriggerByID(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "只支持 POST"})
+		return
+	}
+	if !isLoopback(r.RemoteAddr) {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "只接受本机请求"})
+		return
+	}
+	tid := strings.TrimPrefix(r.URL.Path, "/t/")
+	tid = strings.Trim(tid, "/")
+	if tid == "" || strings.ContainsAny(tid, `/\`) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "缺少触发凭证"})
+		return
+	}
+	sc, err := s.App.DB.GetScriptByTriggerID(tid)
+	if err != nil {
+		// 不区分「没有这条凭证」与「脚本已删」：两者对外都只是「无效」，
+		// 区分开来等于给枚举者一个「这个 id 曾经存在」的探测信号。
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "触发凭证无效"})
+		return
+	}
+	if !scriptAllowsHTTP(sc) {
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"error": "脚本「" + sc.Name + "」未开启 HTTP 触发",
+		})
+		return
+	}
+	argsJSON, ok := readTriggerArgs(w, r)
+	if !ok {
+		return
+	}
+	res := s.RunScriptWithTrigger(sc.ID, argsJSON, TriggerHTTP)
+	if res.Code != 0 {
+		status := http.StatusBadRequest
+		if strings.Contains(res.Msg, "正在运行") {
+			status = http.StatusConflict
+		}
+		writeJSON(w, status, map[string]any{"error": res.Msg})
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "run": res.Data})
+}
+
+// readTriggerArgs 解析可选的 {"args":["--days","7"]} 请求体。
+// 解析失败时已经写好响应，调用方直接 return。
+func readTriggerArgs(w http.ResponseWriter, r *http.Request) (string, bool) {
+	var body struct {
+		Args []string `json:"args"`
+	}
+	if data, err := io.ReadAll(io.LimitReader(r.Body, 64<<10)); err == nil && len(data) > 0 {
+		if err := json.Unmarshal(data, &body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求体必须是 JSON，如 {\"args\":[\"--days\",\"7\"]}"})
+			return "", false
+		}
+	}
+	if len(body.Args) == 0 {
+		return "", true
+	}
+	b, _ := json.Marshal(body.Args)
+	return string(b), true
+}
+
 // handleTriggerList GET /scripts：给外部系统发现「能触发谁」。
 //
-// 只暴露 id / name / tags，不暴露正文与变量——令牌泄漏时少丢一点。
+// 只暴露已授权的脚本，且只给 id / name / tags：令牌泄漏时少丢一点。
+// 未授权的脚本连「存在」都不该暴露——那是一条免费的资产清单。
 func (s *ScriptService) handleTriggerList(w http.ResponseWriter, r *http.Request) {
 	if !s.checkToken(r) || !isLoopback(r.RemoteAddr) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "令牌无效"})
@@ -331,10 +416,20 @@ func (s *ScriptService) handleTriggerList(w http.ResponseWriter, r *http.Request
 	}
 	out := make([]map[string]any, 0, len(list))
 	for _, sc := range list {
-		out = append(out, map[string]any{
+		// 未授权的脚本不出现在发现接口里：否则「有哪些脚本」本身就是一条
+		// 不需要任何授权就能拿到的资产清单。
+		if !scriptAllowsHTTP(&sc) {
+			continue
+		}
+		item := map[string]any{
 			"id": sc.ID, "name": sc.Name, "lang": sc.Lang,
 			"tags": sc.Tags, "lastStatus": sc.LastStatus,
-		})
+		}
+		// 带上触发地址：调用方拿到它就能直接 POST，不用再自己拼规则。
+		if sc.TriggerID != "" {
+			item["triggerUrl"] = s.triggerURLFor(sc.TriggerID)
+		}
+		out = append(out, item)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"scripts": out})
 }
@@ -389,3 +484,100 @@ type triggerServer struct {
 
 // 供 MCP 层判断「这个脚本允不允许外部触发」。
 func scriptAllowsMCP(sc *db.Script) bool { return sc != nil && sc.MCPAllowed }
+
+// scriptAllowsHTTP 同上，但看 HTTP 授权位。两个开关刻意不复用：
+// 给 AI 开了脚本执行，不等于同意任何拿到令牌的本地程序也能跑它。
+func scriptAllowsHTTP(sc *db.Script) bool { return sc != nil && sc.HTTPAllowed }
+
+// ---------- 逐脚本触发授权（前端绑定） ----------
+
+// scriptTriggerPort 取实际监听端口（未启动时回落配置值，0 = 没配过）。
+//
+// 必须用实际端口：占用顺延后配置里那个端口没人监听，照着它拼地址会连不上。
+func (s *ScriptService) scriptTriggerPort() int {
+	s.triggerMu.Lock()
+	defer s.triggerMu.Unlock()
+	if s.trigger != nil {
+		return s.trigger.port
+	}
+	if cfg, err := s.loadTriggerConfig(); err == nil {
+		return cfg.Port
+	}
+	return 0
+}
+
+// triggerURLFor 拼某条脚本的触发地址。凭证在路径里，不放 query：
+// query 更容易被日志、浏览器历史、代理原样记录下来。
+func (s *ScriptService) triggerURLFor(triggerID string) string {
+	if triggerID == "" {
+		return ""
+	}
+	return fmt.Sprintf("http://127.0.0.1:%d/t/%s", s.scriptTriggerPort(), triggerID)
+}
+
+// SetScriptHTTPAllowed 开关某条脚本的外部触发授权。
+//
+// 开启时顺手确保凭证存在：用户勾上就该拿到一个能用的地址，而不是先看到
+// 一个空框、再猜哪个按钮会把地址填出来。
+func (s *ScriptService) SetScriptHTTPAllowed(id string, enabled bool) *services.ApiResult {
+	if s.App.DB == nil {
+		return services.FailMsg("数据库未就绪")
+	}
+	if err := s.App.DB.SetScriptHTTPAllowed(id, enabled); err != nil {
+		return services.Fail(err)
+	}
+	if enabled {
+		if _, err := s.App.DB.EnsureScriptTriggerID(id); err != nil {
+			return services.Fail(err)
+		}
+	}
+	s.emit(EventChanged, map[string]any{"scriptId": id, "reason": "httpAllowed"})
+	return s.ScriptTriggerInfo(id)
+}
+
+// ScriptTriggerInfo 取某条脚本的触发地址与授权状态（触发器面板用）。
+func (s *ScriptService) ScriptTriggerInfo(id string) *services.ApiResult {
+	if s.App.DB == nil {
+		return services.FailMsg("数据库未就绪")
+	}
+	sc, err := s.App.DB.GetScript(id)
+	if err != nil {
+		return services.Fail(err)
+	}
+	tid := sc.TriggerID
+	// 已授权但没有凭证（老数据 / 直接改库）：补一个，否则面板上地址永远空白。
+	if sc.HTTPAllowed && tid == "" {
+		if tid, err = s.App.DB.EnsureScriptTriggerID(id); err != nil {
+			return services.Fail(err)
+		}
+	}
+	s.triggerMu.Lock()
+	running := s.trigger != nil
+	s.triggerMu.Unlock()
+	return services.Ok(map[string]any{
+		"allowed":   sc.HTTPAllowed,
+		"triggerId": tid,
+		// 未授权时不给地址：一个「看着能用但一调就 403」的 URL 比没有更误导。
+		"url":     triggerURLOrEmpty(sc.HTTPAllowed, s.triggerURLFor(tid)),
+		"running": running,
+		"port":    s.scriptTriggerPort(),
+	})
+}
+
+func triggerURLOrEmpty(allowed bool, url string) string {
+	if !allowed {
+		return ""
+	}
+	return url
+}
+
+// RotateScriptTriggerID 轮换某条脚本的触发凭证（旧地址立刻失效）。
+func (s *ScriptService) RotateScriptTriggerID(id string) *services.ApiResult {
+	if s.App.DB == nil {
+		return services.FailMsg("数据库未就绪")
+	}
+	if _, err := s.App.DB.RotateScriptTriggerID(id); err != nil {
+		return services.Fail(err)
+	}
+	return s.ScriptTriggerInfo(id)
+}
