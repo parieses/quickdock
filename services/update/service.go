@@ -274,6 +274,10 @@ func (a *UpdateService) StartAutoUpdateChecker() {
 	}
 	if a.autoStop == nil {
 		a.autoStop = make(chan struct{})
+		// Once 必须一起重置：Stop 用 once 保证只 close 一次，用完不复位的话，
+		// 「关掉模块再启用」时新的那一刻 once 已经是 done，Stop 会变成空操作，
+		// 循环再也停不下来。
+		a.autoStopOnce = sync.Once{}
 	}
 	stop := a.autoStop
 	go func() {
@@ -324,11 +328,15 @@ func (a *UpdateService) StartAutoUpdateChecker() {
 }
 
 // StopAutoUpdateChecker 令自动更新循环退出（幂等）。退出路径在关 DB 之前调。
+//
+// 停完把 autoStop 置回 nil，让 StartAutoUpdateChecker 能重新建通道 + 重置 once，
+// 这样「设置里关掉更新检查再打开」才真的能恢复检查，而不是表面启停。
 func (a *UpdateService) StopAutoUpdateChecker() {
 	if a.autoStop == nil {
 		return
 	}
 	a.autoStopOnce.Do(func() { close(a.autoStop) })
+	a.autoStop = nil
 }
 
 // backgroundCheck 单次后台检查。

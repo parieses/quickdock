@@ -6,40 +6,131 @@ import (
 
 	"quickdock/internal/db"
 	"quickdock/internal/logger"
+	"quickdock/internal/module"
 
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
 // StartReminderScheduler 启动待办定时提醒调度器（常驻 goroutine）
 // 每 10 秒轮询一次，对「已到提醒时间、未完成、未发送」的待办推送系统通知。
+//
+// 走 StartModule 而不是自己起 goroutine：这样「设置里关掉待办提醒」与
+// 「退出应用」是同一条停止路径，不会出现「关了还在发通知」的半死状态。
 func (a *AppService) StartReminderScheduler() {
-	a.schedulerQuit = make(chan struct{})
-	a.schedWG.Add(1)
-	go func() {
-		defer a.schedWG.Done()
-		defer logger.RecoverPanic("reminder scheduler")
-		// 延迟 3 秒启动，确保通知服务已完成 ServiceStartup 初始化
-		time.Sleep(3 * time.Second)
+	a.StartModule(module.Reminder, func(quit <-chan struct{}) {
+		// 延迟 3 秒启动，确保通知服务已完成 ServiceStartup 初始化；
+		// 等待期间收到停止信号要能立刻退出。
+		select {
+		case <-quit:
+			return
+		case <-time.After(3 * time.Second):
+		}
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-a.schedulerQuit:
+			case <-quit:
 				return
 			case <-ticker.C:
 				a.checkReminders()
 			}
 		}
-	}()
+	})
 }
 
-// StopSchedulers 关闭调度器退出通道，令常驻 goroutine 干净退出。
-// 必须在 ServiceShutdown 关闭数据库之前调用。
+// ---------- 模块启停 ----------
+
+// StartModule 幂等启动一个后台模块；fn 收到 quit 后必须返回。
+//
+// 为什么按模块维护独立通道、而不复用 schedulerQuit：那是全局单通道，
+// close 一次全停——用户想关掉 RSS，就得连监控、调度、待办提醒一起停。
+// 独立通道让「关一个」和「全退出」共用同一条代码路径，同时互不牵连。
+func (a *AppService) StartModule(id module.ID, fn func(quit <-chan struct{})) {
+	a.modulesMu.Lock()
+	if a.moduleQuits == nil {
+		a.moduleQuits = make(map[module.ID]chan struct{}, 8)
+	}
+	if _, running := a.moduleQuits[id]; running {
+		a.modulesMu.Unlock()
+		return // 幂等：重复点「启用」不会起第二个循环
+	}
+	quit := make(chan struct{})
+	a.moduleQuits[id] = quit
+	a.modulesMu.Unlock()
+
+	a.RunInScheduler(func() {
+		defer a.forgetModule(id, quit)
+		fn(quit)
+	})
+}
+
+// forgetModule 只清自己那一份：期间可能已经 Stop 过又被 Start，
+// 新那份不该被这次退出抹掉，否则「运行中」状态会与真实情况错位。
+func (a *AppService) forgetModule(id module.ID, quit chan struct{}) {
+	a.modulesMu.Lock()
+	if cur, ok := a.moduleQuits[id]; ok && cur == quit {
+		delete(a.moduleQuits, id)
+	}
+	a.modulesMu.Unlock()
+}
+
+// StopModule 停止一个模块，返回是否真的停了一个在跑的模块。
+func (a *AppService) StopModule(id module.ID) bool {
+	a.modulesMu.Lock()
+	quit, ok := a.moduleQuits[id]
+	if ok {
+		delete(a.moduleQuits, id)
+	}
+	a.modulesMu.Unlock()
+	if !ok {
+		return false
+	}
+	close(quit)
+	return true
+}
+
+// ModuleRunning 报告模块循环当前是否在跑。
+func (a *AppService) ModuleRunning(id module.ID) bool {
+	a.modulesMu.Lock()
+	defer a.modulesMu.Unlock()
+	_, ok := a.moduleQuits[id]
+	return ok
+}
+
+// StopSchedulers 关闭所有常驻循环。必须在 ServiceShutdown 关闭数据库之前调用。
+//
+// 先按模块逐个停，再关全局通道兜底：模块化之后正常路径上所有循环都挂在
+// 各自的通道上，全局通道只剩「尚未迁移的循环」这一种用途。两条都执行是为了
+// 不漏停——多 close 一个没人监听的通道没有任何代价。
 func (a *AppService) StopSchedulers() {
+	a.modulesMu.Lock()
+	ids := make([]module.ID, 0, len(a.moduleQuits))
+	for id := range a.moduleQuits {
+		ids = append(ids, id)
+	}
+	a.modulesMu.Unlock()
+	for _, id := range ids {
+		a.StopModule(id)
+	}
+
 	if a.schedulerQuit == nil {
 		return
 	}
 	a.schedulerQuitOnce.Do(func() { close(a.schedulerQuit) })
+}
+
+// SchedulerQuit 暴露全局退出通道给尚未纳入模块化的常驻循环。
+// 新写的循环请用 StartModule，不要再用这个。
+func (a *AppService) SchedulerQuit() <-chan struct{} { return a.schedulerQuit }
+
+// RunInScheduler 把子包的常驻循环纳入 schedWG，保证退出时 DB 不会先于它关闭。
+func (a *AppService) RunInScheduler(fn func()) {
+	a.schedWG.Add(1)
+	go func() {
+		defer a.schedWG.Done()
+		defer logger.RecoverPanic("scheduler task")
+		fn()
+	}()
 }
 
 // schedulerDrainTimeout 退出时等待常驻协程收尾的宽限期。

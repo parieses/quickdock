@@ -2,7 +2,9 @@ package services
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -20,32 +22,53 @@ import (
 
 	"quickdock/internal/db"
 	"quickdock/internal/logger"
+	"quickdock/internal/module"
+	"quickdock/internal/netlog"
 	"quickdock/internal/platform"
 	"quickdock/internal/sysutil"
 
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
-// 共享 HTTP Transport（连接池复用）：普通探测用默认传输，跳过 TLS 校验用独立单例
+// 共享 HTTP Transport（连接池复用）：普通探测用默认传输，跳过 TLS 校验用独立单例。
+// 两者都挂 netlog：监控探针是固定的定时外发请求，用户有权在面板上看到它连了谁。
 var (
-	monitorDefaultTransport = http.DefaultTransport
-	monitorSkipTLSTransport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
+	monitorDefaultTransport = netlog.Wrap(netlog.Monitor, http.DefaultTransport)
+	monitorSkipTLSTransport = netlog.Wrap(netlog.Monitor, &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}})
 )
 
 // monitorRegexCache 按 pattern 缓存编译后的正则（探测是定时高频操作，避免每次重编译）
 var monitorRegexCache sync.Map // pattern → *regexp.Regexp
+
+// monitorNoiseRe 剥掉脚本与样式：公告页/价格页的动态部分几乎都在这里，
+// 不剥的话「内容变了」每轮都会命中，告警彻底失去意义。
+var monitorNoiseRe = regexp.MustCompile(`(?is)<(script|style)[^>]*>.*?</(script|style)>`)
+
+// monitorBodyHash 规范化正文后取 SHA-256。与 linkcheck 的摘要口径不同（那边是原始前 256KB），
+// 这里特意折叠空白并去脚本，牺牲一点灵敏度换「只在真的换了内容时提醒」。
+func monitorBodyHash(body []byte) string {
+	if len(body) == 0 {
+		return ""
+	}
+	s := monitorNoiseRe.ReplaceAllString(string(body), " ")
+	r := []rune(strings.Join(strings.Fields(s), " "))
+	const maxRunes = 256 << 10
+	if len(r) > maxRunes {
+		r = r[:maxRunes]
+	}
+	sum := sha256.Sum256([]byte(string(r)))
+	return hex.EncodeToString(sum[:])
+}
 
 // StartMonitorChecker 启动网站监控检查器（仿 UptimeRobot）。
 // 同样采用精确定时器：每次检测后按 interval 计算最近待检监控的等待时长并精确 sleep，
 // 监控增删改/启停时用 monitorWake 立即唤醒重排。
 func (a *AppService) StartMonitorChecker() {
 	a.monitorWake = make(chan struct{}, 1)
-	a.schedWG.Add(1)
-	// 常驻循环：panic 落盘后不重抛，避免一次异常让整个监控静默停摆
-	go logger.CapturePanicInGo("monitor:loop", func() {
-		defer a.schedWG.Done()
-		a.monitorLoop()
-	})()
+	// 常驻循环 panic 由 RunInScheduler 兜底落盘后不重抛，避免一次异常让整个监控静默停摆
+	a.StartModule(module.Monitor, func(quit <-chan struct{}) {
+		a.monitorLoop(quit)
+	})
 }
 
 func (a *AppService) wakeMonitorChecker() {
@@ -63,15 +86,21 @@ func (a *AppService) WakeMonitorChecker() {
 	a.wakeMonitorChecker()
 }
 
-func (a *AppService) monitorLoop() {
+func (a *AppService) monitorLoop(quit <-chan struct{}) {
 	defer logger.RecoverPanic("monitor checker")
-	time.Sleep(3 * time.Second)
+	// 首轮延迟 3 秒让窗口先出来，但这段等待必须可被停止信号打断：
+	// 用户在设置里关掉监控后，后台不该还挂着 3 秒才真正退出。
+	select {
+	case <-quit:
+		return
+	case <-time.After(3 * time.Second):
+	}
 	for {
 		a.runDueMonitors()
 		dur := a.nextMonitorWait()
 		timer := time.NewTimer(dur)
 		select {
-		case <-a.schedulerQuit:
+		case <-quit:
 			timer.Stop()
 			return
 		case <-timer.C:
@@ -166,6 +195,20 @@ func (a *AppService) checkOneMonitor(m *db.Monitor) (string, string) {
 	checkedAt := nowStr()
 	checkedTs := time.Now().Unix()
 
+	// 内容变化：只在已建立基线且与本轮不同时成立。首次检测只记基线不告警，
+	// 抓不到正文（非 HTTP / 请求失败）时保留旧基线，避免「失败一次就算变化」。
+	contentChanged := false
+	if current.ContentMatchType == "changed" && current.Kind == db.MonitorKindHTTP {
+		if hash := current.RuntimeContentHash; hash != "" {
+			contentChanged = current.ContentHash != "" && current.ContentHash != hash
+			changedAt := int64(0)
+			if contentChanged {
+				changedAt = checkedTs
+			}
+			_ = a.DB.UpdateMonitorContentHash(m.ID, hash, changedAt)
+		}
+	}
+
 	_ = a.DB.AddMonitorLog(&db.MonitorLog{
 		MonitorID:  m.ID,
 		CheckedAt:  checkedAt,
@@ -174,6 +217,7 @@ func (a *AppService) checkOneMonitor(m *db.Monitor) (string, string) {
 		StatusCode: code,
 		LatencyMs:  latency,
 		Error:      errMsg,
+		Changed:    contentChanged,
 	})
 	_ = a.DB.UpdateMonitorStatus(m.ID, status, checkedAt, checkedTs, latency, code, errMsg)
 
@@ -304,6 +348,16 @@ func (a *AppService) checkOneMonitor(m *db.Monitor) (string, string) {
 		}
 		a.sendWebhookNotify(title, body)
 		a.PushNotification("monitor", "success", title, body, "monitor", m.ID)
+	}
+
+	// 内容变化是独立事件：不改 last_status、不参与连续失败计数，也不受 NotifyUp 影响。
+	// 复用 NotifyDown 作为这条监控的「告警总开关」——多一个开关对这样一个低频事件不值得。
+	if contentChanged && current.NotifyDown && !muted {
+		title := "🔄 内容已变化：" + current.Name
+		body := strings.TrimSpace(current.URL) + "\n页面正文与上次检测不同"
+		a.NotifyDesktop("mon-change-"+current.ID+"-"+time.Now().Format("150405"), title, body)
+		a.sendWebhookNotify(title, body)
+		a.PushNotification("monitor", "info", title, body, "monitor", current.ID)
 	}
 
 	// 状态翻转（up↔down）实时广播，给前端角标用。monitorDown 角标原本只靠 60s 轮询
@@ -724,6 +778,7 @@ func probeHTTP(m *db.Monitor) (up bool, code int, latencyMs int, errMsg string) 
 	// 变量名不能叫 body：上面那个 body 是请求体（io.Reader），
 	// 同名 := 会撞上「no new variables on left side」，而且类型也不同。
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+	m.RuntimeContentHash = monitorBodyHash(respBody)
 
 	if !matchesExpected(resp.StatusCode, m.ExpectedStatus) {
 		return false, resp.StatusCode, latency,
@@ -836,6 +891,10 @@ func matchesContent(body []byte, m *db.Monitor) bool {
 	}
 	s := string(body)
 	switch m.ContentMatchType {
+	case "changed":
+		// 变化判定在 checkOneMonitor 里按基线做，这里不参与 up/down 判定。
+		// 否则内容一变就把监控标成 down，uptime 统计会被彻底污染。
+		return true
 	case "contains":
 		return strings.Contains(s, m.ContentMatchPattern)
 	case "not_contains":

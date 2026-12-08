@@ -1,13 +1,31 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { GripVertical, Eye, EyeOff, RotateCcw, ListOrdered } from '@lucide/vue'
+import { GripVertical, Eye, EyeOff, RotateCcw, ListOrdered, Power } from '@lucide/vue'
 import { useNavPrefs } from '../composables/useNavPrefs'
 import { useDragSort } from '../composables/useDragSort'
 import type { ToastAPI } from '../types'
+import { List as ListModules, SetEnabled as SetModuleEnabled } from '../../bindings/quickdock/services/moduleservice'
+import { unwrap } from '../utils/api'
+import { getErrorMessage } from '../utils/error'
+import { logErr } from '../utils/logger'
+import QdSwitch from './QdSwitch.vue'
+import ConfirmDialog from './ConfirmDialog.vue'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const props = defineProps<{ visible: boolean }>()
+
+/**
+ * 模块状态。刻意不从 bindings 引：List() 返回的是 ApiResult（Data 为 any），
+ * Wails 不会为它生成 model 类型，硬引会拿到一个不存在的导出。
+ */
+interface ModuleState {
+  id: string
+  enabled: boolean
+  running: boolean
+  network: boolean
+  pages: string[]
+}
 
 // 侧栏与这里共用同一份偏好数据源，改完立即在侧栏生效（无需重启）
 const { orderedNav, hiddenNav, hideNav, showNav, showAllNav, reorderNav, resetNav } = useNavPrefs()
@@ -48,6 +66,57 @@ function resetAll() {
 function restoreAll() {
   showAllNav()
   toast?.success?.(t('navRestoreAllDone'))
+}
+
+// ---------- 后台模块总闸 ----------
+// 与上面的导航显隐是两件事：那边只是把图标藏起来，这边是真的停掉后台循环。
+// 两个开关分开摆，是为了让「我把它藏了」和「我把它关了」不再混为一谈。
+const modules = ref<ModuleState[]>([])
+const pendingOff = ref<ModuleState | null>(null)
+
+async function loadModules() {
+  try {
+    modules.value = unwrap<ModuleState[]>(await ListModules()) ?? []
+  } catch (e) {
+    logErr('SettingsNav:modules', e)
+  }
+}
+
+// 设置页是 v-if 控制显隐的，打开时重新取一次状态：停用可能发生在别的入口
+watch(() => props.visible, (v) => {
+  if (v) void loadModules()
+}, { immediate: true })
+
+/** 关闭前要逐条列出后果。只写「关闭模块」用户根本不知道会连带停掉什么。 */
+function impactKeys(id: string): string[] {
+  return [1, 2, 3].map((n) => `mod_${id}Impact${n}`).filter((k) => te(k)).map((k) => t(k))
+}
+
+function requestToggle(m: ModuleState, next: boolean) {
+  if (!next) {
+    pendingOff.value = m
+    return
+  }
+  void applyToggle(m, true)
+}
+
+async function applyToggle(m: ModuleState, enabled: boolean) {
+  try {
+    unwrap(await SetModuleEnabled(m.id, enabled))
+    await loadModules()
+    toast?.success?.(enabled ? t('modEnabledToast', { name: t(`mod_${m.id}`) }) : t('modDisabledToast', { name: t(`mod_${m.id}`) }))
+  } catch (e) {
+    toast?.error?.(getErrorMessage(e))
+    logErr('SettingsNav:module', e)
+    // 失败后回读真实状态：界面不能停在「看起来关了、其实还在跑」
+    await loadModules()
+  }
+}
+
+function confirmOff() {
+  const m = pendingOff.value
+  pendingOff.value = null
+  if (m) void applyToggle(m, false)
 }
 </script>
 
@@ -100,6 +169,40 @@ function restoreAll() {
     </div>
 
     <p class="snv-foot">{{ t('navSettingsFallback') }}</p>
+
+    <section class="snv-mods">
+      <div class="snv-mods-head">
+        <Power :size="15" />
+        <div>
+          <p class="snv-title">{{ t('modTitle') }}</p>
+          <p class="snv-sub">{{ t('modDesc') }}</p>
+        </div>
+      </div>
+      <ul class="snv-mod-list">
+        <li v-for="m in modules" :key="m.id" class="snv-mod-row">
+          <div class="snv-mod-text">
+            <p class="snv-mod-name">
+              {{ t('mod_' + m.id) }}
+              <span v-if="m.network" class="snv-mod-tag">{{ t('modNetworkTag') }}</span>
+            </p>
+            <p class="snv-mod-desc">{{ t('mod_' + m.id + 'Desc') }}</p>
+          </div>
+          <QdSwitch
+            :model-value="m.enabled"
+            :label="t('mod_' + m.id)"
+            @update:model-value="(v: boolean) => requestToggle(m, v)"
+          />
+        </li>
+      </ul>
+    </section>
+
+    <ConfirmDialog
+      :visible="!!pendingOff"
+      :message="pendingOff ? t('modOffConfirm', { name: t('mod_' + pendingOff.id) }) : ''"
+      :details="pendingOff ? impactKeys(pendingOff.id) : []"
+      @confirm="confirmOff"
+      @cancel="pendingOff = null"
+    />
   </div>
 </template>
 
@@ -161,4 +264,27 @@ function restoreAll() {
   cursor: pointer;
   padding: 0;
 }
+
+/* ---- 后台模块 ---- */
+.snv-mods { display: flex; flex-direction: column; gap: var(--space-4); padding-top: var(--space-5); border-top: 1px solid var(--color-border); }
+.snv-mods-head { display: flex; align-items: flex-start; gap: var(--space-4); color: var(--color-accent-ink); }
+.snv-mod-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.snv-mod-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-tertiary);
+}
+.snv-mod-text { flex: 1; min-width: 0; }
+.snv-mod-name { margin: 0; display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-md); color: var(--color-text-primary); }
+.snv-mod-tag {
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: 0 var(--space-2);
+}
+.snv-mod-desc { margin: var(--space-1) 0 0; font-size: var(--text-sm); color: var(--color-text-secondary); line-height: 1.5; }
 </style>
