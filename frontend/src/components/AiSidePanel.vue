@@ -30,6 +30,10 @@ import { renderDocxInto, renderPdfInto, renderXlsxInto } from '../utils/aiOffice
 const props = defineProps<{
   // 面板开合。状态留在父组件：工具栏按钮的 is-active 与 Ctrl+Shift+B 都要读它
   open: boolean
+  // 当前会话 id（'' = 还没落库的空白任务）。标签页是「这条对话的产物窗口」，
+  // 组件本身不随会话重建，必须靠这个 key 判断换对话了，否则新建对话时
+  // 还挂着上一条对话打开的文件。
+  convKey?: string
   // 本任务全部回复的产物合集（父组件按消息算好传入）
   artifacts: AIArtifact[]
 }>()
@@ -399,6 +403,36 @@ watch([frameKey, frameContent], ([key, content]) => {
 }, { immediate: true })
 
 onUnmounted(() => { if (frameTimer !== null) clearTimeout(frameTimer) })
+
+// —— 换会话 = 标签页整体作废 ——
+// 标签页里的文件、草稿、CodeMirror 实例都属于「刚才那条对话」，跟着对话走。
+// 组件常驻（aside 只是 v-if 显隐），不主动清的话新建对话时还开着上一条对话
+// 的文件标签，用户会以为那是本对话的产物。
+function resetTabs() {
+  destroyCm()
+  tabs.value = []
+  activeTabId.value = 0
+  // iframe 的 srcdoc 一起清：frameTabKey 还指着旧 id 时，下次开 HTML 产物
+  // 会被当成「同一页内容变了」直接换内容，跳过了「先空后写」那一拍。
+  if (frameTimer !== null) { clearTimeout(frameTimer); frameTimer = null }
+  frameTabKey = 0
+  frameSrcDoc.value = ''
+}
+
+watch(() => props.convKey ?? '', (next, prev) => {
+  // '' → 具体 id 是「空白任务落库成正式会话」，仍是同一段对话，
+  // 刚在落地页打开/产生的标签页要留着（清掉等于把用户正看的东西抽走）。
+  if (prev === '' && next) return
+  resetTabs()
+  // 新建对话回到落地页：这里没有任何产物可看，面板一起收起，
+  // 别留一条只有 + 号的空标签行（那看着像坏了）。
+  if (!next) {
+    emit('update:open', false)
+    return
+  }
+  // 切到另一条已有对话且面板正开着：给一个首页，列这条对话自己的产物。
+  if (props.open) ensureTab()
+})
 
 // —— PDF / office（docx、xlsx）渲染 ——
 // 后端只回传 base64 字节，转换在这里做（三个库都动态加载，见 utils/aiOfficePreview）。

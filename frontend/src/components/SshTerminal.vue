@@ -937,6 +937,56 @@ onMounted(async () => {
   // 可见 URL 的 provider 在 open 之后注册：LinkProviderService 已随 Terminal
   // 构造就绪，open 后注册最稳，也确保 renderer 已挂上。
   linkProviderDisposable = term.registerLinkProvider(visibleLinkProvider)
+
+  // ---- 备用缓冲区（vim / less / tmux）里的滚轮 ----
+  //
+  // xterm 自己的实现（CoreBrowserTerminal 里 `!buffer.hasScrollback` 的分支）是：
+  // 先 consumeWheelEvent 把像素增量折算成「行数」，再把这个结果整个丢掉，最后
+  // 无条件只发**一条** ESC[A/B。后果是鼠标滚一格（100px ≈ 6 行）在 vim 里只走 1 行；
+  // 触控板的连续小增量还被乘 0.3、要走好几帧才凑够 1 行——手感就是一格一格地跳。
+  //
+  // 这里接管：算出几行就发几条，并且**合成一个字符串一次发出**（sendInput 走串行
+  // 写链，每条都是一次 IPC，逐条发等于把卡顿换个位置）。像素模式把不足一行的
+  // 余量攒进 wheelAcc 留给下一帧，连续滚动时每帧都能落到对应行数。
+  //
+  // 只在「备用缓冲区 + 程序没开鼠标上报」时接管：程序自己启用了 mouse
+  // （vim 的 set mouse=a、htop、tmux 的 mouse on）时滚轮是 SGR 鼠标序列，
+  // 必须原样交给 xterm 上报，截走会变成方向键，那些程序里就滚不动了。
+  let wheelAcc = 0
+  term.attachCustomWheelEventHandler((ev) => {
+    if (!term || term.buffer.active.type !== 'alternate') return true
+    if (term.modes.mouseTrackingMode !== 'none') return true
+    if (ev.shiftKey || !ev.deltaY) return true
+
+    // 一格滚轮按 3 行算（≈34px/行），与 Windows Terminal 的手感一致。
+    let lines: number
+    if (ev.deltaMode === 1) {
+      lines = Math.trunc(ev.deltaY) // 行模式：deltaY 本身就是行数
+    } else if (ev.deltaMode === 2) {
+      lines = Math.trunc(ev.deltaY) * term.rows // 页模式
+    } else {
+      if (wheelAcc * ev.deltaY < 0) wheelAcc = 0 // 换方向：别把上一方向的余量带过来
+      wheelAcc += ev.deltaY / 34
+      lines = Math.trunc(wheelAcc)
+      if (!lines) {
+        // 不足一行也要吞掉：放给 xterm 它会无条件发一条方向键，等于白滚。
+        ev.preventDefault()
+        return false
+      }
+      wheelAcc -= lines
+    }
+    // 猛甩一次最多 10 行：别把几百条方向键塞进同一次写。
+    lines = Math.max(-10, Math.min(10, lines))
+
+    const up = term.modes.applicationCursorKeysMode ? '\x1bOA' : '\x1b[A'
+    const down = term.modes.applicationCursorKeysMode ? '\x1bOB' : '\x1b[B'
+    sendInput((lines < 0 ? up : down).repeat(Math.abs(lines)))
+    // 自定义处理器返回 false 只表示「xterm 别再处理」，不会阻止默认行为，
+    // 得自己 preventDefault，否则外层滚动容器还会跟着滚一次。
+    ev.preventDefault()
+    return false
+  })
+
   // OSC 7 工作目录：必须注册在任何 term.write 之前。数据流只有两条——attach()
   // 的回放帧与 Events.On(EVENT_DATA) 的实时帧，二者都在本行之后才经 writeQueue
   // 进 term.write，所以这里注册能接住首批输出里的 OSC 7。

@@ -4923,9 +4923,12 @@ onUnmounted(() => {
       </template>
     </section>
 
+    <!-- conv-key 传当前会话 id（'' = 还没落库的空白任务）：面板靠它判断「换会话了」，
+         把上一条对话打开的标签页整体作废，避免新建对话里还挂着别人的文件。 -->
     <AiSidePanel
       ref="sidePanelRef"
       :open="sideOpen"
+      :conv-key="activeId"
       :artifacts="convArtifacts"
       @update:open="sideOpen = $event"
     />
