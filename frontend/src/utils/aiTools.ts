@@ -9,6 +9,7 @@ import {
   Bell, Bot, Braces, Bug, Camera, Clock, FilePlus, FileSearch, FileText, FolderTree, GitBranch, Globe, HelpCircle,
   LayoutList, Link as LinkIcon, ListChecks, MousePointerClick, Network, PackagePlus, PenLine, Play, Plus, Search, Sparkles, Square,
   StickyNote, Terminal, Wrench,
+  Server,
 } from '@lucide/vue'
 import type { AIArtifact, AIMessage, AIRuleFile, AISource, AIToolCall } from '../types/ai'
 import { compactPastedBlocks } from './aiPaste'
@@ -230,6 +231,11 @@ const TOOL_ICON: Record<string, Component> = {
   spawn_agent: Network,
   plugin_execute: Play, plugin_open: LayoutList, plugin_list: LayoutList,
   env_list: ListChecks, env_start: Play, env_stop: Square, env_status: Bug,
+  // env_control（内置 AI 的服务启停）：扳手系里用「播放/方块」都不准——它是
+  // start/stop/restart 三合一，用拨杆开关的语义（Gauge 在环境页指仪表盘）。
+  env_control: Server,
+  // 配置读写：读是「打开配置文件」，写回是「改文件」，与 file_read/file_edit 同族。
+  env_config_read: FileText, env_config_write: PenLine,
   port_list: LayoutList, log_list: FileText, log_read: FileText,
   monitor_list: Clock, monitor_check_now: Clock, monitor_logs: Clock,
   schedule_list: Clock, schedule_runs: Clock, schedule_run_now: Play,
@@ -283,6 +289,9 @@ const TOOL_VERB: Record<string, string> = {
   plugin_execute: 'aiToolVerbPlugin', plugin_open: 'aiToolVerbOpen', plugin_list: 'aiToolVerbList',
   env_list: 'aiToolVerbQuery', env_start: 'aiToolVerbStart', env_stop: 'aiToolVerbStop',
   env_status: 'aiToolVerbQuery', port_list: 'aiToolVerbQuery',
+  // env_control 是 start/stop/restart 三合一，动词用「运行」而不是某个具体动作。
+  env_control: 'aiToolVerbRun',
+  env_config_read: 'aiToolVerbRead', env_config_write: 'aiToolVerbWrite',
   log_list: 'aiToolVerbQuery', log_read: 'aiToolVerbRead',
   monitor_list: 'aiToolVerbQuery', monitor_check_now: 'aiToolVerbCheck', monitor_logs: 'aiToolVerbQuery',
   schedule_list: 'aiToolVerbQuery', schedule_runs: 'aiToolVerbQuery', schedule_run_now: 'aiToolVerbRun',
