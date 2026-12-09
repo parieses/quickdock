@@ -1637,6 +1637,11 @@ func (d *Database) migrate() error {
 	if err := d.backfillClipboardTextType(); err != nil {
 		return fmt.Errorf("回填 clipboard_entries.text_type 失败: %w", err)
 	}
+	// 图片条目的 text_type 兼作「OCR 文字 / 用户复制的路径」标记：
+	// 升级前已经写好 OCR 文字的行没有这个标记，复制时会把识别文字当文件路径。
+	if err := d.backfillClipboardOCRMarker(); err != nil {
+		return fmt.Errorf("回填图片 OCR 标记失败: %w", err)
+	}
 
 	// 数据迁移：知识库分组。
 	//

@@ -154,15 +154,19 @@ func (a *ClipboardService) writeEntryToClipboard(entry *db.ClipboardEntry, hwnd 
 // writeImageEntryToClipboard 图片条目的回写。
 //
 // 图片条目有两种来源，必须分开处理：
-//   - 纯图片（截图/网页图片）：只写 CF_DIB；
+//   - 纯图片（截图/网页图片）：只写 CF_DIB；后台 OCR 写回的文字虽然也在
+//     text_content 里，但 text_type=ocr 标记了它不是用户复制的东西；
 //   - 「复制的图片文件」：条目上还带着文件路径，需要一次会话里同时写
 //     CF_HDROP(文件) + CF_DIB(图片)。旧实现先写文件再写图片，两次 EmptyClipboard
 //     把文件格式冲掉了，粘到资源管理器没有任何反应。
 //
 // 图片文件缺失（历史清理/被手动删除）时退化为只写文件路径，而不是整条失败。
 func (a *ClipboardService) writeImageEntryToClipboard(entry *db.ClipboardEntry, hwnd uintptr, readErr error) error {
+	// 图片条目的 text_content 有两种来源：用户复制的文件路径，和后台 OCR 识别出的
+	// 文字。后者只是搜索/展示用的副产品，绝不能在这里被当成文件路径写进剪贴板，
+	// 否则「点一下截图」会把识别文字贴到目标程序里。
 	paths := []string(nil)
-	if entry.TextContent != "" {
+	if entry.TextType != db.ClipboardTextTypeOCR && entry.TextContent != "" {
 		paths = strings.Split(entry.TextContent, "\n")
 	}
 	if readErr != nil || entry.ImagePath == "" {

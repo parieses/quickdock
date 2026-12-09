@@ -10,6 +10,11 @@ import (
 	"github.com/google/uuid"
 )
 
+// ClipboardTextTypeOCR 标记图片条目的 text_content 是后台识别出来的文字，
+// 不是用户真正复制的内容（图片文件条目的 text_content 是文件路径列表）。
+// 复制/粘贴必须按这个标记区分：OCR 文字只用于搜索与卡片展示，绝不进系统剪贴板。
+const ClipboardTextTypeOCR = "ocr"
+
 // ClipboardEntry 剪贴板历史条目
 type ClipboardEntry struct {
 	ID          string `json:"id"`
@@ -429,6 +434,71 @@ func (d *Database) backfillClipboardTextType() error {
 	return tx.Commit()
 }
 
+// clipboardPathLike 判断一行是不是「用户复制的文件路径」。
+// Windows 绝对路径只会是盘符开头或 UNC；OCR 出来的正文里即便偶尔夹一行路径，
+// 也很难每行都长这样，所以「所有非空行都像绝对路径」才当作路径列表。
+var clipboardPathLike = regexp.MustCompile(`^(?:[A-Za-z]:[\\/]|\\\\)`)
+
+func looksLikeClipboardPathList(s string) bool {
+	saw := false
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		saw = true
+		if !clipboardPathLike.MatchString(line) {
+			return false
+		}
+	}
+	return saw
+}
+
+// backfillClipboardOCRMarker 给升级前已经写好 OCR 文字的图片条目补上标记，
+// 否则老条目仍会被 writeImageEntryToClipboard 当成「复制了几个文件」。
+// 幂等：只处理 text_type 为空的行；识别成路径列表的行保持原样。
+func (d *Database) backfillClipboardOCRMarker() error {
+	rows, err := d.conn.Query(`SELECT id, text_content FROM clipboard_entries
+		WHERE content_type = 'image' AND (text_type IS NULL OR text_type = '')
+		AND text_content IS NOT NULL AND text_content <> ''`)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id, text string
+		if err := rows.Scan(&id, &text); err != nil {
+			rows.Close()
+			return err
+		}
+		if !looksLikeClipboardPathList(text) {
+			ids = append(ids, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	tx, err := d.conn.Begin()
+	if err != nil {
+		return err
+	}
+	stmt, err := tx.Prepare(`UPDATE clipboard_entries SET text_type = ? WHERE id = ?`)
+	if err != nil {
+		tx.Rollback()
+		return err
+	}
+	defer stmt.Close()
+	for _, id := range ids {
+		if _, err := stmt.Exec(ClipboardTextTypeOCR, id); err != nil {
+			tx.Rollback()
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // TogglePinClipboardEntry 切换剪贴板条目的收藏状态
 func (d *Database) TogglePinClipboardEntry(id string) (bool, error) {
 	d.mu.Lock()
@@ -523,16 +593,19 @@ func (d *Database) UpdateClipboardNote(id, note string) error {
 // 走同一条 SQL —— SearchClipboardEntries 只 LIKE text_content）。
 //
 // 只在 text_content 仍为空时更新：复制图片**文件**时那一列存的是文件路径列表，
-// 那是用户复制的东西本身，不能被识别结果顶掉。返回是否真的写入了，
+// 那是用户复制的东西本身，不能被识别结果顶掉。写入时同时把 text_type 标成
+// "ocr"——图片条目借用这一列区分「认出来的字」与「用户复制的路径」，
+// 否则复制图片时会把 OCR 文字当文件路径写进剪贴板。返回是否真的写入了，
 // 调用方据此决定要不要广播一次刷新。
 func (d *Database) UpdateClipboardImageText(id, text string) (bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
 	res, err := d.conn.Exec(
-		"UPDATE clipboard_entries SET text_content = ? "+
-			"WHERE id = ? AND content_type = 'image' AND (text_content IS NULL OR text_content = '')",
-		text, id,
+		"UPDATE clipboard_entries SET text_content = ?, text_type = ? "+
+			"WHERE id = ? AND content_type = 'image' AND (text_content IS NULL OR text_content = '') "+
+			"AND (text_type IS NULL OR text_type = '')",
+		text, ClipboardTextTypeOCR, id,
 	)
 	if err != nil {
 		return false, err

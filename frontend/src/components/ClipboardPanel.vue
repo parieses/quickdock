@@ -803,6 +803,9 @@ const PASTE_QUEUE_GAP_MS = 300
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 function queuePreview(e: ClipboardEntry): string {
+  // OCR 文字只是图片的副产品，入队后真正粘贴出去的仍是图片。
+  // 队列标签若显示识别文字，用户会误以为贴出去的是文字。
+  if (e.contentType === 'image' && e.textType === 'ocr') return t('tagImage')
   const s = (e.textContent || '').replace(/\s+/g, ' ').trim()
   return s.length > 30 ? s.slice(0, 30) + '…' : (s || e.contentType)
 }
@@ -1290,9 +1293,12 @@ async function pollRefresh() {
         changed = true
       }
       // 图片的 textContent 会被后台 OCR 事后写入（识别截图里的字，供搜索命中），
-      // 属于「同一行的可变内容」，必须一起同步——否则要先切页面/重开才看得到。
-      if (cur.contentType === 'image' && cur.textContent !== fresh.textContent) {
+      // text_type 同时变成 ocr 标记。属于「同一行的可变内容」，两者都要同步——
+      // 否则要先切页面/重开才看得到，队列标签也会继续把识别文字当粘贴内容。
+      if (cur.contentType === 'image' &&
+          (cur.textContent !== fresh.textContent || cur.textType !== fresh.textType)) {
         cur.textContent = fresh.textContent
+        cur.textType = fresh.textType
         changed = true
       }
     }
@@ -1642,6 +1648,7 @@ onUnmounted(() => {
             </div>
           </div>
           <div v-if="entry.imageHash && entry.textContent" class="cb-img-path" :title="entry.textContent">
+            <span v-if="entry.textType === 'ocr'" class="cb-ocr-badge">{{ t('cbOcrBadge') }}</span>
             {{ entry.textContent }}
           </div>
         </template>
@@ -2110,6 +2117,12 @@ onUnmounted(() => {
 .cb-img-path {
   font-size: var(--text-caption); color: var(--color-text-caption);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* 图片卡片下的文字可能是 OCR 副产品，标注来源避免误以为「点一下会贴文字」 */
+.cb-ocr-badge {
+  display: inline-block; margin-right: var(--space-2); padding: 0 4px;
+  border: 1px solid var(--color-border); border-radius: var(--radius-xs);
+  color: var(--color-text-muted); font-size: var(--text-2xs);
 }
 
 /* 文本卡片：默认 3 行，超过就给「展开全文」 */
