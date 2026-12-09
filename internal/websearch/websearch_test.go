@@ -2,6 +2,24 @@ package websearch
 
 import "testing"
 
+// Bing 结果页：按 b_algo 分块，标题/摘要都从同一块里取。
+func TestParseBingResults(t *testing.T) {
+	body := []byte(`<ul>
+<li class="b_algo" data-id="1"><h2><a href="https://go.dev/doc/">Go <b>文档</b></a></h2><p>官方 <b>文档</b> 首页</p></li>
+<li class="b_algo" data-id="2"><h2><a href="https://www.bing.com/ck/a?u=a1aHR0cHM6Ly9leGFtcGxlLmNvbS9wYWdl">中转链接</a></h2></li>
+</ul>`)
+	results := parseBingResults(body)
+	if len(results) != 2 {
+		t.Fatalf("应解析出 2 条，实际 %d", len(results))
+	}
+	if results[0].URL != "https://go.dev/doc/" || results[0].Title != "Go 文档" || results[0].Snippet != "官方 文档 首页" {
+		t.Errorf("第一条错误: %+v", results[0])
+	}
+	if results[1].URL != "https://example.com/page" {
+		t.Errorf("Bing 跳转包装没有解包: %q", results[1].URL)
+	}
+}
+
 // html 端点的解析：链接解包 + 标题/摘要按位配对。
 func TestParseHTMLResults(t *testing.T) {
 	body := []byte(`<div class="result">

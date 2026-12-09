@@ -4,16 +4,18 @@
 // 模型没法自己找资料——它要么凭训练记忆编造来源，要么只能问用户「网址是啥」。
 // web_search 补的就是这一环：搜 → 拿到 URL 列表 → web_fetch 读正文。
 //
-// 引擎选择：首选 DuckDuckGo 的 HTML 端点（免 key、免计费、无配额谈判）。
-// 刻意不做 Bing/Google 官方 API——都要 key 和计费配置，一旦默认引擎带门槛，
-// 这个能力对没配置的用户就等于不存在。DDG 反爬收紧（403/challenge）时
-// 错误文案会引导用户自建 SearXNG 并配置端点（见 Search 的错误说明）。
+// 引擎选择：首选 Bing 网页版（国内网络可达、免 key、免计费），失败再依次尝试
+// DuckDuckGo 的 html / lite 端点。刻意不走 Bing/Google 官方 API——都要 key 和
+// 计费配置，一旦默认引擎带门槛，这个能力对没配置的用户就等于不存在。
+// 三个端点全挂时错误文案提示检查网络/代理；应用里并没有「搜索端点」设置，
+// 早期注释里让用户去 AI 设置配 SearXNG 的说法是错的，已一并改掉。
 //
 // 叶子包：不 import internal 下其它包，错误文案留调用点拼。
 package websearch
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
@@ -33,8 +35,9 @@ type Result struct {
 }
 
 const (
-	// searchTimeout 单次搜索的总超时。
-	searchTimeout = 12 * time.Second
+	// searchTimeout 单个引擎的单次请求超时。三个引擎串行兜底，
+	// 每个 12s → 最坏 36s，已经超过用户愿意等 AI 一轮的耐心，故压到 6s。
+	searchTimeout = 6 * time.Second
 	// searchMaxBytes 响应体上限。
 	searchMaxBytes = 2 << 20
 	// searchUA DDG 对无 UA 请求直接拒绝；伪装成普通浏览器（与 web_fetch 同策略，
@@ -45,9 +48,11 @@ const (
 
 // Search 搜索并返回最多 count 条结果。
 //
-// 依次尝试 html 端点（信息全：标题+摘要）与 lite 端点（反爬更宽松、无摘要格式化）；
-// 两端都失败时返回最后一个错误。错误可能是网络不通，也可能是 DDG 的反爬挑战
-// ——后者靠响应特征识别并给出可操作的文案。
+// 依次尝试 bing（国内可达、标题+摘要全）、ddg html、ddg lite；全部失败时把
+// 三个引擎各自的错误一起回给调用方，避免只看到最后一个错误而误以为只挂了一个。
+// 错误可能是网络不通，也可能是反爬挑战——后者靠响应特征识别并给出可操作文案。
+// 每个引擎一次请求，串行兜底不并发：并发会把三个请求都打出去，对反爬引擎反而
+// 更容易触发验证。
 func Search(ctx context.Context, query string, count int) ([]Result, error) {
 	if strings.TrimSpace(query) == "" {
 		return nil, fmt.Errorf("query 不能为空")
@@ -59,11 +64,12 @@ func Search(ctx context.Context, query string, count int) ([]Result, error) {
 		count = 20
 	}
 
-	var lastErr error
+	var errs []string
 	for _, engine := range []struct {
 		name  string
 		parse func(body []byte) []Result
 	}{
+		{"bing", parseBingResults},
 		{"html", parseHTMLResults},
 		{"lite", parseLiteResults},
 	} {
@@ -72,16 +78,20 @@ func Search(ctx context.Context, query string, count int) ([]Result, error) {
 		}
 		body, err := fetchSearchPage(ctx, engine.name, query)
 		if err != nil {
-			lastErr = err
+			errs = append(errs, engine.name+": "+err.Error())
 			continue
 		}
-		if note := antiBotNote(body); note != "" {
-			lastErr = fmt.Errorf("%s", note)
-			continue
+		// 反爬特征只适用于 DDG：Bing 正常页里也带 "challenge"（挑战玩法/脚本），
+		// 一并检查会把好结果误判成验证码页。
+		if engine.name != "bing" {
+			if note := antiBotNote(body); note != "" {
+				errs = append(errs, engine.name+": "+note)
+				continue
+			}
 		}
 		results := engine.parse(body)
 		if len(results) == 0 {
-			lastErr = fmt.Errorf("搜索引擎返回了页面但没有解析出结果（可能是页面结构变化）")
+			errs = append(errs, engine.name+": 返回了页面但没有解析出结果（可能是页面结构变化）")
 			continue
 		}
 		if len(results) > count {
@@ -89,16 +99,19 @@ func Search(ctx context.Context, query string, count int) ([]Result, error) {
 		}
 		return results, nil
 	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("没有可用的搜索通道")
+	if len(errs) == 0 {
+		return nil, fmt.Errorf("没有可用的搜索通道")
 	}
-	return nil, lastErr
+	return nil, fmt.Errorf("已尝试 Bing / DuckDuckGo html / DuckDuckGo lite 均失败：%s；请检查网络或代理设置", strings.Join(errs, " | "))
 }
 
 // fetchSearchPage 抓一个搜索端点的 HTML。
 func fetchSearchPage(ctx context.Context, engine, query string) ([]byte, error) {
 	var target string
 	switch engine {
+	case "bing":
+		// cn.bing.com 在国内直连可达；setlang=zh-cn 让中文查询返回中文结果。
+		target = "https://cn.bing.com/search?q=" + url.QueryEscape(query) + "&setlang=zh-cn"
 	case "html":
 		target = "https://html.duckduckgo.com/html/?q=" + url.QueryEscape(query)
 	case "lite":
@@ -138,12 +151,46 @@ func antiBotNote(body []byte) string {
 	lower := strings.ToLower(string(body))
 	if strings.Contains(lower, "anomaly") || strings.Contains(lower, "challenge") ||
 		strings.Contains(lower, "captcha") {
-		return "搜索引擎触发了反爬验证。可以稍后再试；如果持续出现，建议自建一个 SearXNG 实例并在 AI 设置里配置搜索端点"
+		return "搜索引擎触发了反爬验证。可以稍后再试，或检查本机代理 / 网络设置；已知网址可以直接让 web_fetch 打开"
 	}
 	return ""
 }
 
 // —— HTML 解析 ——
+
+// bingLinkRe Bing 结果链接：<h2><a href="...">标题</a></h2>。
+// 摘要在同一条 <li class="b_algo"> 里的 <p>（class 名每季都在变，只认标签）。
+var bingLinkRe = regexp.MustCompile(`(?s)<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
+var bingSnippetRe = regexp.MustCompile(`(?s)<p[^>]*>(.*?)</p>`)
+
+// decodeBingLink 处理 Bing 的 /ck/a?u=a1<base64url> 跳转包装；直链原样返回。
+// 不解包就会把 bing.com/ck/a 这种中转地址交给模型，WebFetch 再撞一次反爬。
+func decodeBingLink(href string) string {
+	href = strings.TrimSpace(stripTags(href))
+	if href == "" {
+		return ""
+	}
+	if strings.HasPrefix(href, "//") {
+		href = "https:" + href
+	}
+	u, err := url.Parse(href)
+	if err != nil {
+		return ""
+	}
+	if u.Host != "" && strings.HasSuffix(strings.ToLower(u.Host), "bing.com") && u.Path == "/ck/a" {
+		raw := u.Query().Get("u")
+		if strings.HasPrefix(raw, "a1") {
+			if decoded, derr := base64.RawURLEncoding.DecodeString(raw[2:]); derr == nil {
+				return string(decoded)
+			}
+		}
+		return ""
+	}
+	if u.Host == "" {
+		return ""
+	}
+	return u.String()
+}
 
 // ddgHTMLLinkRe html 端点的结果链接：class="result__a"，href 是 DDG 跳转包装。
 var ddgHTMLLinkRe = regexp.MustCompile(`(?s)<a[^>]+class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
@@ -219,6 +266,31 @@ func pairUp(links [][2]string, snippets []string) []Result {
 		r := Result{Title: title, URL: u}
 		if i < len(snippets) {
 			r.Snippet = stripTags(snippets[i])
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// parseBingResults 按 <li class="b_algo"> 分块解析 Bing 结果页。
+// 不写一个大正则跨块匹配：某条缺摘要时大正则会把下一条的标题当摘要。
+func parseBingResults(body []byte) []Result {
+	page := string(body)
+	blocks := strings.Split(page, `<li class="b_algo"`)
+	out := make([]Result, 0, len(blocks))
+	for _, block := range blocks[1:] {
+		m := bingLinkRe.FindStringSubmatch(block)
+		if m == nil {
+			continue
+		}
+		u := decodeBingLink(m[1])
+		title := stripTags(m[2])
+		if u == "" || title == "" {
+			continue
+		}
+		r := Result{Title: title, URL: u}
+		if s := bingSnippetRe.FindStringSubmatch(block); s != nil {
+			r.Snippet = stripTags(s[1])
 		}
 		out = append(out, r)
 	}
