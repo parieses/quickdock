@@ -11,8 +11,11 @@ package plugin
 //
 // 用 go/ast 而非正则：正则分不清 os.Remove 和 mypkg.Remove。静态分析确实会漏判
 // （路径动态拼接等），但 native 插件运行期拦不住，放行漏判等于把边界交给插件自己，
-// 因此没有 skip 逃生舱：声明补全或源码修正后才可安装。goja 插件不需要审计，
+// 因此比对本身没有 skip 逃生舱：声明补全或源码修正后才算通过。goja 插件不需要审计，
 // 它的 host.* 调用天然受控。
+//
+// 注意：只发二进制、不带 Go 源码的 native 插件无法做静态自证，安装期目前
+// 只记日志、不拦截（见 installer.go）。这是临时的放行口径，不是审计通过。
 
 import (
 	"fmt"
@@ -73,7 +76,8 @@ type PermissionAudit struct {
 	Skipped []string
 	// ScannedFiles 实际纳入审计的源码文件（相对路径）。
 	// 空列表意味着「没有可审计的源码」，不是「源码干净」——只发二进制的
-	// native 插件无法做静态自证，安装期同样要拒绝。
+	// native 插件无法做静态自证。安装期目前对这种情况只记日志、不拦截
+	// （见 installer.go），但语义上仍应视为「未审计」而非「已通过」。
 	ScannedFiles []string
 }
 

@@ -5,14 +5,16 @@ import { AlertTriangle } from '@lucide/vue'
 
 const { t } = useI18n()
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   visible: boolean
   message: string
   /** 明细行（如插件权限清单）：有内容才显示，等宽字体逐行列出 */
   details?: string[]
+  /** readable = 权限清单这种自然语言明细；mono = 路径/命令等需要逐字核对的原文 */
+  detailsVariant?: 'mono' | 'readable'
   /** 可选勾选框标签（如「保留数据」）。确认时经 update:checkbox 交回父组件 */
   checkboxLabel?: string
-}>()
+}>(), { detailsVariant: 'mono' })
 
 const emit = defineEmits<{
   (e: 'confirm'): void
@@ -42,12 +44,14 @@ function onConfirm() {
   <Teleport to="body">
     <Transition name="dialog">
       <div v-if="visible" v-dialog class="confirm-overlay" @mousedown.self="emit('cancel')" @keydown="onKeydown">
-        <div ref="panelRef" class="confirm-panel" @mousedown.stop>
+        <div ref="panelRef" class="confirm-panel"
+             :class="{ 'is-wide': detailsVariant === 'readable' }" @mousedown.stop>
           <div class="confirm-icon">
             <AlertTriangle :size="24" />
           </div>
           <p class="confirm-message">{{ message }}</p>
-          <ul v-if="details && details.length" class="confirm-details">
+          <ul v-if="details && details.length" class="confirm-details"
+              :class="{ readable: detailsVariant === 'readable' }">
             <li v-for="(d, i) in details" :key="i">{{ d }}</li>
           </ul>
           <label v-if="checkboxLabel" class="confirm-check">
@@ -77,6 +81,9 @@ function onConfirm() {
   padding: var(--space-8); text-align: center;
   box-shadow: 0 12px 48px var(--color-bg-overlay);
 }
+/* 权限清单要放得下「读取 C:\Windows\System32\drivers\etc」这种整句，
+   360px 会把它折成三四行，看起来像乱码。 */
+.confirm-panel.is-wide { width: min(480px, 90vw); }
 .confirm-icon { color: var(--color-warning-ink); margin-bottom: var(--space-5); }
 .confirm-message { font-size: var(--text-base); color: var(--color-text-primary); margin: 0 0 var(--space-8); line-height: 1.6; }
 /* 明细清单：等宽左对齐，权限声明这类内容需要逐字可核对 */
@@ -88,6 +95,21 @@ function onConfirm() {
   font-family: ui-monospace, Consolas, monospace; font-size: var(--text-sm);
   color: var(--color-text-secondary); line-height: 1.7;
   word-break: break-all;
+}
+/* 自然语言明细（权限清单）：等宽 + break-all 会把 Windows 路径切碎，
+   改用常规字体、按词折行并逐行留出间距；插件名加粗，免责声明弱化。 */
+.confirm-details.readable {
+  font-family: inherit; font-size: var(--text-sm); line-height: 1.7;
+  word-break: normal; overflow-wrap: anywhere;
+  display: flex; flex-direction: column; gap: var(--space-2);
+  max-height: 260px;
+}
+.confirm-details.readable li:first-child {
+  color: var(--color-text-primary); font-weight: 600;
+}
+.confirm-details.readable li:last-child {
+  color: var(--color-text-muted); font-size: var(--text-xs);
+  margin-top: var(--space-2);
 }
 .confirm-check {
   display: flex; align-items: center; gap: var(--space-3); justify-content: center;

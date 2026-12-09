@@ -87,7 +87,7 @@ async function togglePerm(category: string, revoked: boolean) {
 // 命令目录 / 权限确认 / 市场源三块共享状态：权限确认框只有一个实例，
 // 市场页作为子组件也调 confirmPermissions，两处安装入口共用它。
 const { catalog, loadCommandCatalog, loadCommandParams, commandTrigger } = usePluginCommandCatalog()
-const { permDialog, confirmPermissions, resolvePermissionConfirm, permissionsToLines } = usePluginPermissions()
+const { permDialog, confirmPermissions, resolvePermissionConfirm, permissionsToLines, formatPermissionLine } = usePluginPermissions()
 const {
   marketSources, marketOffline, loadMarketSources, saveMarketSources,
   isValidSourceUrl, newSourceId,
@@ -566,7 +566,9 @@ async function buildPermDetails<T>(
     }
     ok++
     lines.push(`${labelOf(it)} — ${prev.name} v${prev.version}`)
-    if (prev.permissions.length) lines.push(...prev.permissions.map((p) => '  · ' + p))
+    if (prev.permissions.length) {
+      lines.push(...prev.permissions.map((p) => '  · ' + formatPermissionLine(p)))
+    }
     else lines.push(`  · ${t('pluginPermNone')}`)
   }
   // 声明是插件自己写的，宿主无法担保真实性；这句话必须跟着清单一起出现，
@@ -1252,6 +1254,7 @@ onUnmounted(() => {
       :visible="permDialog.visible"
       :message="t(permDialog.titleKey)"
       :details="permDialog.details"
+      details-variant="readable"
       @confirm="resolvePermissionConfirm(true)"
       @cancel="resolvePermissionConfirm(false)"
     />

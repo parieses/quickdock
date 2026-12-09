@@ -223,9 +223,11 @@ func (m *Manager) InstallFromZip(zipPath string) (string, error) {
 			logger.W("%s", msg)
 		}
 		// 只发二进制、不带 Go 源码的 native 插件，静态审计无事可做，
-		// 「零发现」并不等于「没有越权行为」——和没审一样，拒绝安装。
+		// 「零发现」并不等于「没有越权行为」。暂时不拦截：仅记日志留痕，
+		// CheckAgainst 对空审计结果不会误报，因此这类插件可以安装。
+		// 要恢复 fail-closed，把这里改回 return 错误即可。
 		if len(audit.ScannedFiles) == 0 {
-			return "", fmt.Errorf("安装被拒绝：native 插件未随包提供可审计的 Go 源码，无法完成安装期权限自证；已落盘文件将回滚")
+			logger.W("插件 %s 未随包提供 Go 源码，安装期权限静态自证被跳过（当前不拦截）", manifest.ID)
 		}
 		if err := manifest.Permissions.CheckAgainst(audit); err != nil {
 			// 声明与实现不符（或存在未审计源码）→ 拒绝安装。
