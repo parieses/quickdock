@@ -13,8 +13,8 @@ import PageHeader from './PageHeader.vue'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  Braces, Check, Cloud, Copy, Database, Download, Eye, EyeOff, GitBranch, Globe, KeyRound,
-  LockKeyhole, MoreHorizontal, Plus, RefreshCw, Shield, Terminal, Trash2, Upload, Wand2,
+  AlertTriangle, Braces, Check, Cloud, Copy, Database, Download, Eye, EyeOff, GitBranch, Globe,
+  KeyRound, LockKeyhole, MoreHorizontal, Plus, RefreshCw, Shield, Terminal, Trash2, Upload, Wand2,
 } from '@lucide/vue'
 import { unwrap } from '../utils/api'
 import { logErr } from '../utils/logger'
@@ -752,6 +752,20 @@ onUnmounted(() => {
       </div>
     </PageHeader>
 
+    <!-- 换机 / 重装 / 换 Windows 账户后的主动提示。Status.available 是后端用
+         DPAPI 试着解一次密钥得出的，不把 DEK 载入内存；解不开时列表可能还是空的，
+         若不说清原因，用户只会以为「密码库空了」而不是「有备份没导入」。 -->
+    <div v-if="status && !status.available" class="cred-key-warn" role="alert">
+      <AlertTriangle :size="16" class="cred-key-warn-icon" />
+      <div class="cred-key-warn-text">
+        <p class="cred-key-warn-title">{{ t('credKeyUnreadableTitle') }}</p>
+        <p class="cred-key-warn-desc">{{ t('credKeyUnreadableDesc') }}</p>
+      </div>
+      <button class="btn btn-secondary" @click="openTransfer('import')">
+        {{ t('credKeyUnreadableAction') }}
+      </button>
+    </div>
+
     <!-- 开启状态：常驻一条说明条。密钥只在用户点「复制」时由后端写剪贴板，
          页面上不显示明文——它等价于密码库的读取权限，没必要挂在屏幕上。 -->
     <div v-if="status?.extensionEnabled" class="cred-ext">
@@ -982,6 +996,21 @@ onUnmounted(() => {
   height: 100%;
   min-height: 0;
 }
+
+/* 密钥解不开的提示条：用 warn 语义色但没有 warn token，
+   这里借 accent 边框 + 常规底色，避免新造一套颜色体系。 */
+.cred-key-warn {
+  display: flex; align-items: flex-start; gap: var(--space-4);
+  margin: var(--space-4) var(--space-6) 0;
+  padding: var(--space-4) var(--space-5);
+  background: var(--color-bg-tertiary);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-md);
+}
+.cred-key-warn-icon { flex-shrink: 0; color: var(--color-accent-ink); }
+.cred-key-warn-text { flex: 1; min-width: 0; }
+.cred-key-warn-title { margin: 0; font-size: var(--text-md); color: var(--color-text-primary); }
+.cred-key-warn-desc { margin: var(--space-1) 0 0; font-size: var(--text-sm); color: var(--color-text-secondary); line-height: 1.6; }
 
 /* ---- 页头：条数 + 隐私 badge + 自动锁定 ---- */
 .cred-meta {

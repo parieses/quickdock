@@ -10,6 +10,7 @@ import { copyToClipboard } from '../utils/clipboard'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Check, Copy, Lock, ShieldCheck } from '@lucide/vue'
+import QdModal from './QdModal.vue'
 import {
   LockStatus, LockNow, SetAutoLock,
   SetStartupPassword, ChangeStartupPassword, RemoveStartupPassword,
@@ -36,6 +37,9 @@ const oldPwd = ref('')
 const newPwd = ref('')
 const confirmPwd = ref('')
 const recoveryCode = ref('')
+// 恢复码只显示这一次，关掉就再也拿不到。确认勾选是最后一道闸，
+// 不让「顺手关掉弹层」变成「换机后密码库等于没设过」。
+const recoveryConfirmed = ref(false)
 const msg = ref('')
 const msgOk = ref(false)
 
@@ -104,10 +108,12 @@ async function submit() {
     if (mode.value === 'set') {
       const res = unwrap<{ recoveryCode?: string }>(await SetStartupPassword(newPwd.value))
       recoveryCode.value = res?.recoveryCode || ''
+      recoveryConfirmed.value = false
       hasPassword.value = true
     } else if (mode.value === 'change') {
       const res = unwrap<{ recoveryCode?: string }>(await ChangeStartupPassword(oldPwd.value, newPwd.value))
       recoveryCode.value = res?.recoveryCode || ''
+      recoveryConfirmed.value = false
       hasPassword.value = true
     } else if (mode.value === 'remove') {
       unwrap(await RemoveStartupPassword(oldPwd.value))
@@ -165,7 +171,9 @@ async function copyRecovery() {
 }
 
 function dismissRecovery() {
+  if (!recoveryConfirmed.value) return
   recoveryCode.value = ''
+  recoveryConfirmed.value = false
   setMsg(t('securityRecoverySaved'), true)
 }
 </script>
@@ -175,16 +183,35 @@ function dismissRecovery() {
     <h3 class="section-title">{{ t('securityTitle') }}</h3>
     <p class="section-desc">{{ t('securityDesc') }}</p>
 
-    <!-- 恢复码：一次性展示，必须显眼到不会被忽略 -->
-    <div v-if="recoveryCode" class="sec-recovery">
-      <p class="sec-recovery-title"><ShieldCheck :size="15" />{{ t('securityRecoveryTitle') }}</p>
+    <!-- 恢复码：一次性展示，必须显眼到不会被忽略。
+         用全局模态而不是页内块：设置面板本身是一层全屏遮罩，页内提示会被
+         「直接关掉设置」绕过——这正是恢复码最容易丢的路径。QdModal 层级在
+         设置之上，未确认时关不掉，确认勾选才真正成为最后一道闸。 -->
+    <QdModal
+      v-if="recoveryCode"
+      :model-value="true"
+      :close-on-mask="false"
+      width="520px"
+      @update:model-value="(v: boolean) => { if (!v) dismissRecovery() }"
+    >
+      <template #header>
+        <h3 class="sec-recovery-title"><ShieldCheck :size="15" />{{ t('securityRecoveryTitle') }}</h3>
+      </template>
       <code class="sec-recovery-code">{{ recoveryCode }}</code>
       <p class="sec-recovery-hint">{{ t('securityRecoveryHint') }}</p>
-      <div class="setting-control sec-recovery-actions">
-        <button class="btn btn-secondary" @click="copyRecovery"><Copy :size="13" />{{ t('securityCopy') }}</button>
-        <button class="btn btn-primary" @click="dismissRecovery"><Check :size="13" />{{ t('securitySaved') }}</button>
-      </div>
-    </div>
+      <label class="sec-recovery-confirm">
+        <input v-model="recoveryConfirmed" type="checkbox" />
+        <span>{{ t('securityRecoveryConfirm') }}</span>
+      </label>
+      <template #footer>
+        <div class="setting-control sec-recovery-actions">
+          <button class="btn btn-secondary" @click="copyRecovery"><Copy :size="13" />{{ t('securityCopy') }}</button>
+          <button class="btn btn-primary" :disabled="!recoveryConfirmed" @click="dismissRecovery">
+            <Check :size="13" />{{ t('securitySaved') }}
+          </button>
+        </div>
+      </template>
+    </QdModal>
 
     <div class="setting-row">
       <span class="setting-label">{{ t('securityPassword') }}</span>
@@ -273,18 +300,11 @@ function dismissRecovery() {
   color: var(--color-accent-ink);
 }
 
-.sec-recovery {
-  margin-bottom: var(--space-7);
-  padding: var(--space-6);
-  background: var(--color-accent-bg);
-  border: 1px solid var(--color-accent-border);
-  border-radius: var(--radius-md);
-}
 .sec-recovery-title {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin: 0 0 var(--space-4);
+  margin: 0;
   font-size: var(--text-md);
   font-weight: 600;
   color: var(--color-accent-ink);
@@ -307,6 +327,13 @@ function dismissRecovery() {
   line-height: 1.6;
   color: var(--color-text-muted);
 }
+.sec-recovery-confirm {
+  display: flex; align-items: flex-start; gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-md); color: var(--color-text-primary);
+  cursor: pointer;
+}
+.sec-recovery-confirm input { margin-top: 3px; accent-color: var(--color-accent); cursor: pointer; }
 .sec-recovery-actions {
   justify-content: flex-end;
 }
