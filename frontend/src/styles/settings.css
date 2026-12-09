@@ -139,6 +139,34 @@
 }
 .about-row-wrap .menu-row { padding-top: var(--space-5); }
 
+/* 统一页头：除 about（有自己的 hero）与满高自滚动的 logs/history/network 外，
+   每个设置页顶部共用一段「图标 + 标题 + 一句话说明」。功能页一个个长出来之后，
+   「到了哪一页」只剩侧栏高亮一个信号，页内没有任何标题——页头补上这个锚点，
+   也让所有页共享同一个入口节奏。数据直接来自 menuItems，页内不再自造标题。 */
+.settings-page-head {
+  display: flex; align-items: center; gap: var(--space-6);
+  width: 100%; max-width: var(--settings-max);
+  margin: 0 0 var(--space-6);
+  padding: var(--space-9) var(--page-gutter) 0;
+}
+.settings-page-head-icon {
+  flex-shrink: 0;
+  width: 40px; height: 40px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: var(--radius-md);
+  background: var(--color-accent-bg);
+  color: var(--color-accent-ink);
+}
+.settings-page-head-text { min-width: 0; }
+.settings-page-head-title {
+  margin: 0; font-size: var(--text-xl); font-weight: 600; color: var(--color-text-primary);
+}
+.settings-page-head-desc {
+  margin: var(--space-1) 0 0; font-size: var(--text-sm); line-height: 1.5;
+  color: var(--color-text-caption);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
 /* === 右侧内容 === */
 /* 回顶按钮的定位锚点：flex:1 / min-width:0 缺一个，内部滚动区宽度都会算不准 */
 .settings-content-wrap {
@@ -182,8 +210,9 @@
   align-items: center; justify-content: center;
   /* 左右读 --page-gutter（24）：设置面板虽是全屏覆盖，内容列也该和普通页同一条
      左基准线。原来是 32px + 居中限宽，720 的列被推到内容区正中，左缘比任何一页
-     都深 100px 以上，切进设置像换了个应用。 */
-  padding: var(--space-10) var(--page-gutter) 56px;
+     都深 100px 以上，切进设置像换了个应用。顶部 20：上面多半还有统一页头，
+     页头自身带了 32px 的顶距，这里再留 40px 会把第一张卡推到半屏以下。 */
+  padding: var(--space-7) var(--page-gutter) 56px;
 }
 
 .content-empty {
@@ -438,7 +467,23 @@
 /* 720 而不是 600：设置页里最宽的是存储路径行（标签 + 输入框 + 两个按钮），
    600 会把「选择目录」挤到换行；720 刚好放得下一行，同时没宽到需要扫视。 */
 .content-inner { width: 100%; max-width: var(--settings-max); }
-.section { width: 100%; max-width: var(--settings-max); }
+/* 设置分区：平铺排版，不装卡片壳。试过把每个 .section 收进 card-bg 圆角盒，
+   结论是更丑：
+   ① 档案列表 / 快照 / MCP 服务器项这些次级块本身就是 card-bg 卡片，装进同色
+      大卡片后变成「盒中盒」，深色主题下只剩两层边框在互相区分；
+   ② 偏好设置一页 6 段，每段一圈边框 + 20px 内边距，整页被切成一堆灰板；
+   ③ 半数页面只有一段，卡片壳毫无信息量，页头还浮在壳外。
+   现在的分区语言：标题 + 说明 + 控件直接排在页面上，层级靠字号与留白表达；
+   card-bg 只留给真正的「对象」（列表项、用量面板），与四级面层语义一致。 */
+.section {
+  width: 100%; max-width: var(--settings-max);
+}
+/* 段与段之间：空白 + 发丝线。线上留白略大于线下，让分隔线读作「上一段结束」 */
+.section + .section {
+  margin-top: var(--space-9);
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--color-border);
+}
 /* 兜底：本页直接子元素默认铺满内容列，并和其他页同宽。
  * 有些子组件（导航项显隐 .snv、通知 .nt-panel、工具管理）根节点既没写 width 也没写
  * max-width，靠内容自宽——父容器一旦从「贴左」改成「居中」，它们要么缩成一条挤在中间，
@@ -455,9 +500,7 @@
   padding-bottom: var(--space-5);
   border-bottom: 1px solid var(--color-border);
 }
-/* 段间距 28→20px、说明与控件 20→8px、说明压成小字：一屏能多看一段。
-   原先段落过松——标题、说明、控件各自拉开，整页像被拆散。 */
-.section + .section { margin-top: var(--space-7); }
+/* 段间距在上方 .section 卡片处统一；说明压成小字：一屏能多看一段。 */
 .section-title { font-size: var(--text-lg); font-weight: 600; color: var(--color-text-primary); margin: 0 0 var(--space-4); }
 /* 说明文字用 muted 而不是 disabled：后者是「不可用」的语义色，长句读起来发虚 */
 .section-desc { font-size: var(--text-caption); line-height: 1.5; color: var(--color-text-caption); margin: 0 0 var(--space-4); }
@@ -804,8 +847,10 @@
 .ai-ext-form {
   display: flex; flex-direction: column; gap: 10px;
   margin-top: var(--space-4); padding: var(--space-5);
-  border: 1px solid var(--card-border-color); border-radius: var(--radius-md);
-  background: var(--color-card-bg);
+  border: 1px solid var(--color-border); border-radius: var(--radius-md);
+  /* 凹槽（bg-tertiary）而不是 card-bg：分区已是裸排版，卡片底色要留给
+     列表对象；「正在编辑的一份表单」用输入面层级，和路径框/进度条同族 */
+  background: var(--color-bg-tertiary);
 }
 
 /* 名称与类型同行：这两格都短，各占一半比纵向堆四行省一屏 */

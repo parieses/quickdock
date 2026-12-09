@@ -47,6 +47,7 @@ import { navEntries } from '../pages/registry'
 import { GetValue, SetValue } from '../../bindings/quickdock/services/appservice'
 import { PickFolderPath } from '../../bindings/quickdock/services/plugin/pluginservice'
 import { GetAppVersion, CheckForUpdates, DownloadUpdate, RestartApp, GetUpdateState, GetChangelog } from '../../bindings/quickdock/services/update/updateservice'
+import { GetLogsInfo } from '../../bindings/quickdock/services/system/systemservice'
 import type { AIProfile } from '../../bindings/quickdock/services/ai/models'
 // UpdateStatus 改从 ../types 取：接口统一返回 ApiResult 后 bindings 不再生成它的 model
 import type { ToastAPI, UpdateStatus, ChangelogEntry } from '../types'
@@ -64,7 +65,7 @@ const props = defineProps<{
   initialPage?: string
 }>()
 
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; 'open-quickstart': [] }>()
 
 const { markSeen, settingsBadge } = navBadges()
 
@@ -154,6 +155,16 @@ const menuItems = computed(() => [
   { key: 'notify',     label: t('mon_nf_title'),   icon: Bell,      desc: t('notifyUnifiedDesc') },
   { key: 'ai',         label: t('navAi'),          icon: Bot,       desc: t('aiSettingsDesc') },
 ])
+
+// 页头：内容页顶部统一渲染「图标 + 标题 + 一句话说明」，数据直接来自 menuItems。
+// 功能页一个个长出来后，「到了哪一页」只剩侧栏高亮一个信号，页内没有任何标题。
+// about 有自己的 hero、logs / history / network 是满高自滚动的整页组件，都不重复挂。
+const HEADERLESS_PAGES = new Set(['about', 'logs', 'history', 'network'])
+const pageHeader = computed(() => {
+  const key = activePage.value
+  if (!key || HEADERLESS_PAGES.has(key)) return null
+  return menuItems.value.find((m) => m.key === key) ?? null
+})
 
 // ---- 旧 key 别名 ----
 // 合并后旧 key 会失效，但历史深链散落在各入口（旧版引导页传 'snapshot'、
@@ -639,6 +650,44 @@ async function doRestart() {
   } catch (e: any) {
     // 以前这里是 catch (e) { logErr('SettingsModal', e) }，任何失败都被静默吞掉，用户只能看到"点了没反应"
     updateResult.value = getErrorMessage(e)
+  }
+}
+
+// ---- 反馈问题（应用内直提 GitHub Issues）----
+//
+// 以前反馈 = 自己开浏览器、自己描述环境、自己翻日志贴上去，链路长到大多数人
+// 放弃。现在这里组装好标题与正文（描述 + 版本/系统 + 可选的日志摘要折叠块），
+// 打开的就是预填好的 issue 编辑页——用户只需登录 GitHub 点提交。
+// 标签没法用 URL 设置（要仓库权限），来源标记用标题前缀「[反馈]」代替。
+const FEEDBACK_ISSUE_URL = 'https://github.com/parieses/quickdock/issues/new'
+const feedbackText = ref('')
+const feedbackIncludeDiag = ref(true)
+const feedbackBusy = ref(false)
+
+async function submitFeedback() {
+  const desc = feedbackText.value.trim()
+  if (!desc || feedbackBusy.value) return
+  feedbackBusy.value = true
+  try {
+    // 日志摘要折叠在 <details> 里：默认收起，维护者点开才看，不吓到其他读者。
+    let diag = ''
+    if (feedbackIncludeDiag.value) {
+      try {
+        const info = unwrap<{ currentFile: string; recentLines: string[] }>(await GetLogsInfo(120))
+        const lines = (info?.recentLines || []).slice().reverse().join('\n')
+        diag = `\n\n<details><summary>${t('feedbackDiagSummary', { file: info?.currentFile || 'log' })}</summary>\n\n\`\`\`\n${lines}\n\`\`\`\n</details>`
+      } catch (e) {
+        logErr('SettingsModal:feedbackDiag', e) // 摘要拿不到不阻断：描述本身就是主体
+      }
+    }
+    const title = '[反馈] ' + desc.split('\n')[0].trim().slice(0, 40)
+    const body = `${desc}\n\n---\n- ${t('feedbackRowVersion')}: ${appVersion.value || '0.0.0'}\n- ${t('feedbackRowOS')}: ${navigator.platform || 'unknown'}${diag}`
+    const url = `${FEEDBACK_ISSUE_URL}?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`
+    Browser.OpenURL(url).catch((e: any) => logErr('SettingsModal:feedbackOpen', e))
+    toast.success(t('feedbackOpened'))
+    feedbackText.value = ''
+  } finally {
+    feedbackBusy.value = false
   }
 }
 
@@ -1488,6 +1537,16 @@ async function toggleAutoStart() {
         <!-- 右侧内容：外层只给回顶按钮当定位锚点，滚动仍发生在 .settings-content -->
         <div class="settings-content-wrap">
         <div ref="contentRef" class="settings-content" @scroll.passive="onContentScroll">
+          <!-- 统一页头：见 pageHeader 注释。随内容滚动，不吸顶 -->
+          <header v-if="pageHeader" class="settings-page-head">
+            <span class="settings-page-head-icon">
+              <component :is="pageHeader.icon" :size="20" />
+            </span>
+            <div class="settings-page-head-text">
+              <h2 class="settings-page-head-title">{{ pageHeader.label }}</h2>
+              <p class="settings-page-head-desc">{{ pageHeader.desc }}</p>
+            </div>
+          </header>
           <!-- 关于（版本信息 / 更新 / 诊断） -->
           <div v-if="activePage === 'about'" class="content-page content-left">
             <!-- 产品信息 Hero -->
@@ -1579,6 +1638,32 @@ async function toggleAutoStart() {
                   {{ t('updateRestart') }}
                 </button>
               </div>
+            </div>
+
+            <!-- 反馈问题：应用内直提 GitHub Issues（正文预填，用户登录后点提交即可） -->
+            <div class="section">
+              <h3 class="section-title">{{ t('feedbackTitle') }}</h3>
+              <p class="section-desc">{{ t('feedbackDesc') }}</p>
+
+              <textarea
+                v-model="feedbackText"
+                class="feedback-text qd-mt-3"
+                rows="4"
+                :placeholder="t('feedbackPlaceholder')"
+                spellcheck="false"
+              />
+              <label class="feedback-check">
+                <input v-model="feedbackIncludeDiag" type="checkbox" />
+                {{ t('feedbackIncludeDiag') }}
+              </label>
+              <div class="action-row qd-mt-3">
+                <button
+                  class="btn btn-primary"
+                  :disabled="!feedbackText.trim() || feedbackBusy"
+                  @click="submitFeedback"
+                >{{ t('feedbackSubmit') }}</button>
+              </div>
+              <p class="result-hint">{{ t('feedbackPublicNote') }}</p>
             </div>
 
             <!-- 版本更新日志（内嵌 CHANGELOG.md，最新在前；当前版本默认展开） -->
@@ -1933,7 +2018,10 @@ async function toggleAutoStart() {
 
           <!-- 导航项显隐 / 排序：被隐藏的导航项在这里总能找回来 -->
           <div v-else-if="activePage === 'navigation'" class="content-page content-left">
-            <SettingsNav :visible="activePage === 'navigation'" />
+            <SettingsNav
+              :visible="activePage === 'navigation'"
+              @open-quickstart="emit('open-quickstart')"
+            />
           </div>
 
           <!-- 打开工具管理 -->
@@ -2023,6 +2111,20 @@ async function toggleAutoStart() {
 </template>
 
 <style scoped>
+/* 反馈问题：输入框与勾选行。settings.css 没有裸 textarea 的通用样式，这里就地给 */
+.feedback-text {
+  width: 100%; max-width: var(--settings-max); resize: vertical; min-height: 88px;
+  padding: var(--space-4);
+  background: var(--color-bg-tertiary); border: 1px solid var(--card-border-color);
+  border-radius: var(--radius-md); color: var(--color-text-primary);
+  font: inherit; line-height: 1.6;
+}
+.feedback-text:focus { outline: none; border-color: var(--color-accent); }
+.feedback-check {
+  display: inline-flex; align-items: center; gap: var(--space-3);
+  margin-top: var(--space-3); color: var(--color-text-secondary);
+  font-size: var(--text-sm); cursor: pointer; user-select: none;
+}
 /* 已跳过版本行：标签+版本号在左、恢复按钮在右，避免与下载按钮挤成一团。
    样式放本组件 scoped 块，不动公共 styles/*.css（WebView2 不支持 :has() 等新选择器）。 */
 .skip-row {
