@@ -94,12 +94,14 @@ func (d *Database) SearchAllItems(query string) ([]CollectionItem, error) {
 
 	// items_fts 虚拟表自身含 id/name/value 列，与 items 表同名，SELECT 必须加 items. 前缀限定
 	// 只读路径用读锁（RLock）：命令面板全量池扫描不再阻塞写操作（OpenItem 的 usage_count 自增等）。
+	// LIMIT 500（原 200）：统一检索层加了每组「查看全部」展开后，面板真正消费的
+	// 条数变多了；FTS5 按 rank 排序取头部，扩到 500 的额外成本只是序列化。
 	d.mu.RLock()
 	rows, err := d.conn.Query(`SELECT `+("items."+strings.ReplaceAll(itemCols, ", ", ", items."))+`
 		FROM items_fts JOIN items ON items.rowid = items_fts.rowid
 		WHERE items_fts MATCH ?
 		ORDER BY rank
-		LIMIT 200`, ftsQuery)
+		LIMIT 500`, ftsQuery)
 	if err != nil {
 		d.mu.RUnlock()
 		return nil, err

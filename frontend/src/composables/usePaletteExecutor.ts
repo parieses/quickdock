@@ -26,6 +26,7 @@ import {
   OpenTodoFromPalette,
   SaveUrlAsItem,
 } from '../../bindings/quickdock/services/appservice'
+import { CopyClipboardEntry } from '../../bindings/quickdock/services/clipboard/clipboardservice'
 import { OpenItem, OpenItemWithQuery } from '../../bindings/quickdock/services/collection/collectionservice'
 import { RevealInExplorer } from '../../bindings/quickdock/services/system/systemservice'
 import { DlAdd, DlEnable } from '../../bindings/quickdock/services/download/downloadservice'
@@ -438,6 +439,40 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
       } catch (e) {
         toast?.error?.(t('pluginOpFailed') + ': ' + getErrorMessage(e))
       }
+    } else if (result.type === 'clipboard-entry' && result.clipboardId) {
+      // 剪贴板历史命中：回车 = 该条复制回系统剪贴板（与剪贴板页点击语义一致——
+      // 只放回，不模拟 Ctrl+V；面板独立浮窗没有「刚才那个程序」可贴）。
+      // 不写使用历史：frecency 由 CopyClipboardEntry 后端的 copy_count 维护，
+      // 前端再记一次等于双份。
+      try {
+        unwrap(await CopyClipboardEntry(result.clipboardId))
+        toast?.success?.(t('copied'))
+      } catch (e) {
+        console.error('[CmdPalette] CopyClipboardEntry:', e)
+        toast?.error?.(getErrorMessage(e))
+      }
+      void deps.closePalette()
+    } else if (result.type === 'kb' && result.kbQuery) {
+      // 知识库命中：跳知识库页并用原查询词直接检索。面板是独立浮窗，与主窗口
+      // JS 状态不互通——先发 palette:locate（KnowledgePage watch pendingTarget
+      // 取走 search: 前缀的查询词），再交后端隐藏面板 + 唤起主窗口 + 切页
+      // （顺序同场景/集合分支：隐藏后 WebView 可能被节流，事件要先发）。
+      try {
+        Events.Emit('palette:locate', {
+          page: 'knowledge',
+          target: 'search:' + result.kbQuery,
+          kind: 'kb',
+          id: result.kbQuery,
+        })
+      } catch (e) {
+        console.error('[CmdPalette] palette:locate:', e)
+      }
+      try {
+        await NavigateMainWindow('knowledge')
+      } catch (e) {
+        console.error('[CmdPalette] NavigateMainWindow:', e)
+      }
+      void deps.closePalette()
     } else if (result.type === 'clipboard-action' && result.clipAction) {
       if (result.clipAction === 'open-url' && result.url) {
         try {

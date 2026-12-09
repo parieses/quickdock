@@ -12,13 +12,13 @@
 // 先被哪个 matcher 认领，就只出现在那个分组里。MATCHERS 的数组顺序即执行顺序，
 // 与原先的内联顺序逐条对齐，不要随意重排。
 
-import { Puzzle, Play, Power, Gauge, ListChecks, FolderKanban, FolderOpen, FileText, GitBranch, SquareTerminal, Sparkles } from '@lucide/vue'
+import { Puzzle, Play, Power, Gauge, ListChecks, FolderKanban, FolderOpen, FileText, GitBranch, SquareTerminal, Sparkles, ClipboardList, BookOpen } from '@lucide/vue'
 import { commandTitle, pluginName } from '../../utils/localize'
 import { evaluate, format, convertExpression } from '../../utils/calc'
 import type { CollectionItem, EnvRuntimeInfo, EnvServiceStatus } from '../../types'
 import type { PluginCmdIndex, PluginScore } from '../usePluginIndex'
 import { ENV_GROUP_ALIASES, ENV_RUNTIME_ALIASES, todoSubtitle } from './types'
-import type { CmdNote, CmdTodo, LcIndex, NavSearchItem, ResultGroup, SearchResult } from './types'
+import type { CmdNote, CmdTodo, CmdClipboardHit, CmdKBHit, LcIndex, NavSearchItem, ResultGroup, SearchResult } from './types'
 import { ITEM_TYPE, APP_CATEGORY_OTHER, APP_CATEGORY_SYSTEM } from '../../constants/itemTypes'
 
 export interface MatchCtx {
@@ -33,6 +33,9 @@ export interface MatchCtx {
   backendItems: CollectionItem[]
   backendNotes: CmdNote[]
   backendTodos: CmdTodo[]
+  // 统一检索层新增两路：剪贴板历史文本 / 知识库命中块（均无本地池，全靠后端）
+  backendClipboard: CmdClipboardHit[]
+  backendKb: CmdKBHit[]
   fileResults: SearchResult[]
   clipboardUrlSource: string
   /** 「快速导航」候选（registry 里带 component 的内容页，已由编排层筛好） */
@@ -65,6 +68,35 @@ function queryWords(qLC: string): string[] {
 }
 
 export type Matcher = (ctx: MatchCtx) => MatchOutcome | null
+
+// ---- 统一打分（2026-12-09 统一检索层）----
+//
+// 之前每个 matcher 各排各的：items 按类型权重+分数、notes 纯频次、apps 纯频次、
+// system 不排——同一个「相关度」在不同分组里是不同量纲，跨组比较无从谈起。
+// 现在统一：rankScore = 命中分(0-100) + min(20, 频次)；组内排序、跨组比较、
+// 「最佳匹配」内部排序都读这一个数（ranking.ts 的 unifiedWeight）。
+//
+// 频次封顶 20 而不是插件组的 30：频次是「你常用它」的加权，不是命中本身，
+// 封顶后一条 60 分的包含命中加满频次也追不上 75 分的前缀命中——相关度优先，
+// 这正是「默认按相关度合并排序」要的口径。
+export function unifiedScore(r: SearchResult): number {
+  return (r.rankScore ?? r.score ?? 0) + Math.min(20, r.frecencyScore || 0)
+}
+
+/** matcher 侧的入列权重：命中分 + 封顶频次（频次有值才加，一次算好写进 rankScore） */
+function weighted(score: number, frecency?: number): number {
+  return score + Math.min(20, frecency || 0)
+}
+
+/**
+ * 后端检索路的位置分桶。后端（FTS5 rank / bm25 / created_at）已排好序，位置即
+ * 相关度档位：头部 3 条 68（强于 60 的包含命中、弱于 75 的前缀命中），中部 10
+ * 条 60，其余 55。不做 bm25 精确换算——bm25 是无上界的相对值，跨表不可比，
+ * 分桶给出的档位对「合并排序」已经足够。
+ */
+function backendHitScore(pos: number): number {
+  return pos < 3 ? 68 : pos < 10 ? 60 : 55
+}
 
 // 0. 单位换算（「10km to mi」这类），与 1 共用 calculator 分组
 export function matchConvert(ctx: MatchCtx): MatchOutcome | null {
@@ -188,6 +220,7 @@ export function matchItems(ctx: MatchCtx): MatchOutcome | null {
         : e.nameLC.startsWith(qLC) ? 75
           : e.nameLC.includes(qLC) ? 60
             : e.valueLC.includes(qLC) ? 55 : 0
+    const frec = ctx.frecencyScore('item:' + item.id)
     itemResults.push({
       type: isQuicklink ? 'quicklink' : 'item',
       label: item.name,
@@ -195,17 +228,20 @@ export function matchItems(ctx: MatchCtx): MatchOutcome | null {
       icon: ctx.itemIcon(item),
       iconBase64: item.icon || undefined,
       item,
-      frecencyScore: ctx.frecencyScore('item:' + item.id),
+      frecencyScore: frec,
       score: itemScore,
+      rankScore: weighted(itemScore, frec),
     })
   }
 
   // 3a. 后端 FTS 兜底：本地池上限之外的条目（见 useCommandSearch 里 backendItems 注释）。
-  // 后端已经筛过了，不再做二次匹配。
-  for (const item of ctx.backendItems) {
+  // 后端已按 rank 排好序，相关度用位置分桶（backendHitScore），不再一律 55——
+  // 头部命中应该和本地的前缀命中（75）掰手腕，尾巴命中排到包含命中（60）之后。
+  for (const [i, item] of ctx.backendItems.entries()) {
     if (seen.has(item.id)) continue
     seen.add(item.id)
     const isQuicklink = !!item.value && item.value.includes('{query}')
+    const frec = ctx.frecencyScore('item:' + item.id)
     itemResults.push({
       type: isQuicklink ? 'quicklink' : 'item',
       label: item.name,
@@ -213,15 +249,18 @@ export function matchItems(ctx: MatchCtx): MatchOutcome | null {
       icon: ctx.itemIcon(item),
       iconBase64: item.icon || undefined,
       item,
-      frecencyScore: ctx.frecencyScore('item:' + item.id),
-      score: 55,
+      frecencyScore: frec,
+      score: backendHitScore(i),
+      rankScore: weighted(backendHitScore(i), frec),
     })
   }
 
-  // 应用类型条目优先；同权重时按相关度与频次排序
+  // 应用类型条目小幅优先（+8，原 +1000 会把应用顶到跨组比较的另一个量纲上，
+  // 让 item 组在动态组序里恒压过其它组——组序要的是可比的相关度，不是类别特权）；
+  // 同权重时按统一权重（命中分 + 封顶频次）排。
   itemResults.sort((a, b) => {
-    const wa = (a.item?.type === ITEM_TYPE.APP ? 1000 : 0) + (a.score || 0) + Math.min(30, a.frecencyScore || 0)
-    const wb = (b.item?.type === ITEM_TYPE.APP ? 1000 : 0) + (b.score || 0) + Math.min(30, b.frecencyScore || 0)
+    const wa = (a.item?.type === ITEM_TYPE.APP ? 8 : 0) + (a.rankScore || a.score || 0)
+    const wb = (b.item?.type === ITEM_TYPE.APP ? 8 : 0) + (b.rankScore || b.score || 0)
     return wb - wa
   })
   if (itemResults.length === 0) return null
@@ -284,32 +323,38 @@ export function matchNotes(ctx: MatchCtx): MatchOutcome | null {
         : namePrefixAll ? 75
           : nameHasAll ? 60
             : words.every(w => e.contentLC.includes(w)) ? 55 : 50
+    const frec = ctx.frecencyScore('note:' + n.id)
     noteResults.push({
       type: 'note',
       label: n.name || n.keyword,
       desc: (n.content || '').slice(0, 80),
       note: n,
-      frecencyScore: ctx.frecencyScore('note:' + n.id),
+      frecencyScore: frec,
       score,
+      rankScore: weighted(score, frec),
     })
   }
 
   // 4a. 后端全文兜底：内容/标签命中而本地扫描漏掉的笔记（本地只扫名称 + 拼音）。
-  for (const n of ctx.backendNotes) {
+  // 同 items 的兜底口径：位置分桶而不是一律 60/55。
+  for (const [i, n] of ctx.backendNotes.entries()) {
     if (seen.has('note-' + n.id)) continue
     seen.add('note-' + n.id)
-    const nameLC = (n.name || n.keyword || '').toLowerCase()
+    const frec = ctx.frecencyScore('note:' + n.id)
     noteResults.push({
       type: 'note',
       label: n.name || n.keyword,
       desc: (n.content || '').slice(0, 80),
       note: n,
-      frecencyScore: ctx.frecencyScore('note:' + n.id),
-      score: nameLC.includes(qLC) ? 60 : 55,
+      frecencyScore: frec,
+      score: backendHitScore(i),
+      rankScore: weighted(backendHitScore(i), frec),
     })
   }
 
-  noteResults.sort((a, b) => (b.frecencyScore || 0) - (a.frecencyScore || 0))
+  // 原来纯按频次排：一条 100 分的标题等值命中会被三条常打开的 60 分命中压到
+  // 底下——相关度优先，频次只做封顶加权（unifiedScore 口径）。
+  noteResults.sort((a, b) => (b.rankScore || b.score || 0) - (a.rankScore || a.score || 0))
   if (noteResults.length === 0) return null
   return { groups: [{ type: 'note', label: ctx.t('cmdGroupNotes'), results: noteResults }] }
 }
@@ -335,9 +380,10 @@ export function matchTodos(ctx: MatchCtx): MatchOutcome | null {
       desc: todoSubtitle(td, ctx.t),
       todo: td,
       score,
+      rankScore: score,
     })
   }
-  todoResults.sort((a, b) => (b.score || 0) - (a.score || 0))
+  todoResults.sort((a, b) => (b.rankScore || 0) - (a.rankScore || 0))
   if (todoResults.length === 0) return null
   return { groups: [{ type: 'todo', label: ctx.t('cmdGroupTodos'), results: todoResults }] }
 }
@@ -369,6 +415,7 @@ export function matchRepos(ctx: MatchCtx): MatchOutcome | null {
       icon: GitBranch,
       repoPath: r.path,
       score,
+      rankScore: score,
     })
   }
 
@@ -403,6 +450,7 @@ export function matchSshHosts(ctx: MatchCtx): MatchOutcome | null {
       icon: SquareTerminal,
       sshHostId: h.id,
       score,
+      rankScore: score,
     })
   }
 
@@ -427,6 +475,7 @@ export function matchApps(ctx: MatchCtx): MatchOutcome | null {
         : e.nameLC.startsWith(qLC) ? 75
           : aliasMatch ? 60
             : e.nameLC.includes(qLC) ? 60 : 0
+    const frec = ctx.frecencyScore('app:' + app.name)
     appResults.push({
       type: 'app',
       label: app.name,
@@ -435,14 +484,18 @@ export function matchApps(ctx: MatchCtx): MatchOutcome | null {
       iconBase64: app.iconBase64,
       appPath: app.path,
       appCategory: app.category,
-      frecencyScore: ctx.frecencyScore('app:' + app.name),
+      frecencyScore: frec,
       score: appScore,
+      rankScore: weighted(appScore, frec),
     })
   }
 
-  appResults.sort((a, b) => (b.frecencyScore || 0) - (a.frecencyScore || 0))
+  // 原来纯按频次排（命中分被无视）：敲全名「chrome」时 100 分的等值命中反而排
+  // 在三条 60 分的常开应用后面。统一权重口径：命中分优先、频次封顶加权。
+  appResults.sort((a, b) => (b.rankScore || b.score || 0) - (a.rankScore || a.score || 0))
   if (appResults.length === 0) return null
-  return { groups: [{ type: 'app', label: ctx.t('cmdGroupApps'), results: appResults.slice(0, 8) }] }
+  // 30 条兜底（原来 8）：折叠交给每组「查看全部」，这里是防极端情况的硬顶。
+  return { groups: [{ type: 'app', label: ctx.t('cmdGroupApps'), results: appResults.slice(0, 30) }] }
 }
 
 // 6. 系统命令
@@ -459,10 +512,13 @@ export function matchSystem(ctx: MatchCtx): MatchOutcome | null {
           : cmd.keywords.some(k => k === qLC) ? 90
             : cmd.keywords.some(k => k.startsWith(qLC)) ? 65
               : e.labelLC.includes(qLC) ? 60 : 0
-    sysResults.push({ type: 'system', label: cmd.label, desc: cmd.desc, icon: cmd.icon, cmd, score: sysScore })
+    sysResults.push({ type: 'system', label: cmd.label, desc: cmd.desc, icon: cmd.icon, cmd, score: sysScore, rankScore: sysScore })
   }
 
   if (sysResults.length === 0) return null
+  // 原来不排序（按系统命令声明顺序出列）：命中分没有参与位次，「设置」里三条
+  // 同时命中时谁是前缀命中谁是包含命中全凭运气。统一权重口径。
+  sysResults.sort((a, b) => (b.rankScore || 0) - (a.rankScore || 0))
   return { groups: [{ type: 'system', label: ctx.t('cmdGroupSystem'), results: sysResults }] }
 }
 
@@ -648,6 +704,8 @@ export function matchEnv(ctx: MatchCtx): MatchOutcome | null {
 
 // 7.6 Everything 文件搜索（效率工具）
 // fileResults 由 useCommandSearch 的 130ms 防抖异步填充，命中后编排层随 ref 变化自动重算。
+// es.exe 已按文件名相关度排好序：位置分桶给分（原 50 分一刀切），让命中的文件组
+// 也能参与动态组序——头部文件命中（68）会浮到弱相关分组之前，弱命中留在后段。
 export function matchFiles(ctx: MatchCtx): MatchOutcome | null {
   const { seen } = ctx
   const hits = ctx.fileResults.filter((r) => {
@@ -655,9 +713,9 @@ export function matchFiles(ctx: MatchCtx): MatchOutcome | null {
     if (seen.has(k)) return false
     seen.add(k)
     return true
-  })
+  }).map((r, i) => ({ ...r, score: backendHitScore(i), rankScore: backendHitScore(i) }))
   if (hits.length === 0) return null
-  return { groups: [{ type: 'file', label: ctx.t('cmdGroupFiles'), results: hits.slice(0, 20) }] }
+  return { groups: [{ type: 'file', label: ctx.t('cmdGroupFiles'), results: hits }] }
 }
 
 // 7.7 场景 / 工作空间集合（侧栏能搜到、命令面板此前搜不到）。
@@ -775,6 +833,72 @@ export function matchClipboard(ctx: MatchCtx): ResultGroup[] {
   return [{ type: 'clipboard-action', label: ctx.t('cmdGroupClipboard'), results: suggest }]
 }
 
+// 7.9 剪贴板历史文本（统一检索层新增）。
+//
+// 后端 LIKE 已按置顶 + 时间排好序：位置分桶给分，再叠加封顶频次——经常复制回
+// 来的那几条会浮到同档命中之前。desc 截 80 字供列表行，完整正文在 clipboardText
+// （预览面板与回车复制要用原文，不能跟着截）。
+// 回车动作是「复制回剪贴板」（usePaletteExecutor），与剪贴板浮窗的点击语义一致；
+// 只搜文本条目：image/file 条目的 text_content 为空，LIKE 天然不会命中。
+export function matchClipboardEntries(ctx: MatchCtx): MatchOutcome | null {
+  const { seen } = ctx
+  const rows: SearchResult[] = []
+  for (const [i, e] of (ctx.backendClipboard || []).entries()) {
+    const key = 'clip:' + e.id
+    if (seen.has(key)) continue
+    seen.add(key)
+    const text = e.textContent || ''
+    if (!text) continue
+    const frec = ctx.frecencyScore('clip:' + e.id)
+    const s = backendHitScore(i)
+    rows.push({
+      type: 'clipboard-entry',
+      label: text.split(/\r?\n/, 1)[0].slice(0, 80) || '(空)',
+      desc: text.slice(0, 80),
+      icon: ClipboardList,
+      clipboardId: e.id,
+      clipboardText: text,
+      frecencyScore: frec,
+      score: s,
+      rankScore: weighted(s, frec),
+    })
+  }
+  rows.sort((a, b) => (b.rankScore || 0) - (a.rankScore || 0))
+  if (rows.length === 0) return null
+  return { groups: [{ type: 'clipboard-entry', label: ctx.t('cmdGroupClipboardHistory'), results: rows }] }
+}
+
+// 7.10 知识库命中块（统一检索层新增）。
+//
+// 只走 FTS 关键词路（后端 SearchChunksFTS，bm25 已排序）：位置分桶给分。命中是
+// 「段落」不是文档，回车跳知识库页用原查询词检索（kbQuery）——面板里看片段只是
+// 信号，精确阅读与追问都在知识库页完成。分组名刻意用「知识库」与 kb 导航命令一致。
+export function matchKb(ctx: MatchCtx): MatchOutcome | null {
+  const { seen } = ctx
+  const rows: SearchResult[] = []
+  for (const [i, h] of (ctx.backendKb || []).entries()) {
+    const key = 'kb:' + h.chunkId
+    if (seen.has(key)) continue
+    seen.add(key)
+    const s = backendHitScore(i)
+    // label = 文档名（+ 标题路径）：同一文档命中多块时归拢成可读的一行；
+    // 正文摘要在 desc，块全文由知识库页展示，这里不拖整段。
+    const heading = h.heading ? ' · ' + h.heading : ''
+    rows.push({
+      type: 'kb',
+      label: (h.sourceName || 'KB') + heading,
+      desc: (h.text || '').slice(0, 80),
+      icon: BookOpen,
+      kbQuery: ctx.q,
+      kbSourceName: h.sourceName,
+      score: s,
+      rankScore: s,
+    })
+  }
+  if (rows.length === 0) return null
+  return { groups: [{ type: 'kb', label: ctx.t('cmdGroupKb'), results: rows }] }
+}
+
 // AI 兜底：任何非空输入都给一条「交给 AI 处理」的保底项。
 //
 // 恒在 MATCHERS 末尾、分数压到 1（进不了「最佳匹配」）：它是「搜不到想要的
@@ -817,5 +941,7 @@ export const MATCHERS: Matcher[] = [
   matchPlugins,
   matchEnv,
   matchFiles,
+  matchClipboardEntries,
+  matchKb,
   matchAiFallback,
 ]

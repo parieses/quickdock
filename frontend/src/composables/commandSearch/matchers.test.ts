@@ -317,12 +317,15 @@ describe('matchers', () => {
     expect(groupOf(runMatchOnly(stopped), 'env')!.results.map(r => r.envAction)).toEqual(['start'])
   })
 
-  it('文件：同一路径只出现一次，最多 20 条', () => {
+  it('文件：同一路径只出现一次；matcher 不再截断（折叠交每组「查看全部」），并带位置分桶分', () => {
     const mk = (i: number) => ({
       type: 'file' as const, label: `f${i}`, filePath: `C:\\f${i}.txt`, score: 50,
     })
     const ctx = makeCtx({ q: 'f', qLC: 'f', fileResults: [...Array(25)].map((_, i) => mk(i)) })
-    expect(groupOf(runMatchOnly(ctx), 'file')!.results).toHaveLength(20)
+    const results = groupOf(runMatchOnly(ctx), 'file')!.results
+    expect(results).toHaveLength(25)
+    // 头部命中分高于尾部（es.exe 已按相关度排序，位置即档位）
+    expect(results[0].score).toBeGreaterThan(results[results.length - 1].score!)
   })
 
   it('计算器：算出结果即终止，不再往下搜条目', () => {
@@ -518,5 +521,96 @@ describe('AI 兜底', () => {
   it('calculator 命中即 stop，不再产生兜底分组', () => {
     const ctx = makeCtx({ q: '=1+1', qLC: '=1+1' })
     expect(groupOf(runMatchOnly(ctx), 'ai-ask')).toBeUndefined()
+  })
+})
+
+// 统一检索层新增两路（2026-12-09）：剪贴板历史 / 知识库块，以及动态组序。
+describe('统一检索层', () => {
+  it('剪贴板历史：后端行直通 clipboard-entry 分组，带 id 与完整正文', () => {
+    const ctx = makeCtx({
+      q: '报告', qLC: '报告',
+      backendClipboard: [
+        { id: 'c1', contentType: 'text', textContent: '周报第一行\n第二行', createdAt: 1 },
+        { id: 'c2', contentType: 'text', textContent: '另一条', createdAt: 2 },
+      ],
+    })
+    const g = groupOf(runMatchOnly(ctx), 'clipboard-entry')!
+    expect(g.results).toHaveLength(2)
+    expect(g.results[0].clipboardId).toBe('c1')
+    // label 取首行，clipboardText 保留完整正文（复制要用原文）
+    expect(g.results[0].label).toBe('周报第一行')
+    expect(g.results[0].clipboardText).toBe('周报第一行\n第二行')
+  })
+
+  it('剪贴板历史：头部命中分高于尾部（位置分桶），常复制的再加频次加权', () => {
+    const ctx = makeCtx({
+      q: 'x', qLC: 'x',
+      backendClipboard: [
+        { id: 'c1', contentType: 'text', textContent: 'x1', createdAt: 1 },
+        { id: 'c2', contentType: 'text', textContent: 'x2', createdAt: 2 },
+        { id: 'c3', contentType: 'text', textContent: 'x3', createdAt: 3 },
+        { id: 'c4', contentType: 'text', textContent: 'x4', createdAt: 4 },
+      ],
+      frecencyScore: (k) => (k === 'clip:c4' ? 10 : 0),
+    })
+    const rows = groupOf(runMatchOnly(ctx), 'clipboard-entry')!.results
+    // c4 排到第一：60 档 + 10 频次 = 70 > c1 的 68 档头部，频次加权真的参与排序
+    expect(rows[0].clipboardId).toBe('c4')
+    // 同档内仍是相关度优先：尾部是最低档（55）的 c4 之外的条目按档位排
+    expect(rows[rows.length - 1].score).toBeLessThan(rows[0].rankScore!)
+  })
+
+  it('知识库：后端块直通 kb 分组，带原查询词（回车跳转检索用）', () => {
+    const ctx = makeCtx({
+      q: '部署', qLC: '部署',
+      backendKb: [
+        { chunkId: 'k1', sourceId: 's1', sourceName: '运维手册', heading: '部署', text: '如何部署……' },
+      ],
+    })
+    const g = groupOf(runMatchOnly(ctx), 'kb')!
+    expect(g.results).toHaveLength(1)
+    expect(g.results[0].kbQuery).toBe('部署')
+    expect(g.results[0].label).toContain('运维手册')
+  })
+
+  it('动态组序：头部分高的组整体排到弱命中组之前', () => {
+    // note 组头部 100（标题与查询等值）必须排在 item 组 60（包含命中）之前。
+    const note = { id: 'n1', name: '部署', content: '', isFolder: false, parentId: '', keyword: '' } as any
+    const item = { id: 'i1', name: '部署工具', value: '', type: '文件' } as any
+    const ctx = makeCtx({
+      q: '部署', qLC: '部署',
+      lc: {
+        items: [{ item, nameLC: '部署工具', valueLC: '' }],
+        notes: [{ note: note, nameLC: '部署', contentLC: '' }],
+        apps: [], sys: [],
+      },
+      backendNotes: [],
+    })
+    const groups = runMatchOnly(ctx)
+    const noteIdx = groups.findIndex(g => g.type === 'note')
+    const itemIdx = groups.findIndex(g => g.type === 'item')
+    expect(noteIdx).toBeGreaterThanOrEqual(0)
+    expect(itemIdx).toBeGreaterThanOrEqual(0)
+    // 100 分的笔记组 > 75 分的条目组：动态组序把最相关的组整体浮到顶
+    expect(noteIdx).toBeLessThan(itemIdx)
+  })
+
+  it('笔记排序：相关度优先于频次（100 分等值命中压过 60 分常开命中）', () => {
+    const best = { id: 'n1', name: '周报', content: '', isFolder: false, parentId: '', keyword: '' } as any
+    const often = { id: 'n2', name: '周报备忘', content: '', isFolder: false, parentId: '', keyword: '' } as any
+    const ctx = makeCtx({
+      q: '周报', qLC: '周报',
+      lc: {
+        items: [], apps: [], sys: [],
+        notes: [
+          { note: often, nameLC: '周报备忘', contentLC: '' },
+          { note: best, nameLC: '周报', contentLC: '' },
+        ],
+      },
+      frecencyScore: (k) => (k === 'note:n2' ? 20 : 0),
+    })
+    const rows = groupOf(runMatchOnly(ctx), 'note')!.results
+    // often：60 分 + 20 频次 = 80；best：100 分 + 0 频次 = 100 → best 第一
+    expect(rows[0].note?.id).toBe('n1')
   })
 })

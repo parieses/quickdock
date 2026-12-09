@@ -717,6 +717,11 @@ html.qd-backdrop {
   --color-window-bg-2: rgba(20, 23, 31, 0.62);
   --color-editor-bg: rgba(22, 27, 36, 0.70);
   --color-acrylic-bg: rgba(12, 14, 19, 0.90);
+  /* 命令面板专档。0.90 是「技术上在透、感知上没透」：实测 0.90 深底合成后
+     (24,26,30)，与实色 (12,14,19) 肉眼无法区分（2026-12-09 用户反馈「材质不生效」
+     的真因——链路本身没断）。0.72 时材质占 28%，玻璃感可见；白字压在最亮壁纸
+     （240）合成约 (80,83,86) 仍可读。插件窗口 iframe 内容不可控，保持 0.90。 */
+  --color-palette-bg: rgba(12, 14, 19, 0.72);
   /* 设置面板刻意**不**在这里改半透明：它是 inset:0 的全屏覆盖层，
      试过 0.92，结果会隐约透出底下被盖住的 Dashboard 卡片轮廓（不只是壁纸），
      像两层界面叠在一起。保持 :root 那个实性别名；命令面板那档才是"中间值"。 */
@@ -737,6 +742,8 @@ html.qd-backdrop[data-theme="light"] {
   --color-window-bg-2: rgba(255, 255, 255, 0.88);
   --color-editor-bg: rgba(255, 255, 255, 0.90);
   --color-acrylic-bg: rgba(246, 247, 249, 0.97);
+  /* 浅色容错更小（深色文字压亮底），面板档比深色侧再实一档。 */
+  --color-palette-bg: rgba(246, 247, 249, 0.92);
   --color-select-bg: #e4eaf9;
   --color-text-selection: rgba(91, 140, 255, 0.34);
   --color-text-selection-dim: rgba(91, 140, 255, 0.16);
@@ -761,9 +768,9 @@ html.qd-backdrop .plugin-standalone {
    用「外壳 > 组件根」限定，避免误伤同名类在主窗口里的实例 —— 例如
    .clipboard-panel 在主窗口剪贴板页是 .app-content 的孙级（下面会被透明化），
    在 Ctrl+` 浮窗里才是承载窗口底的那一层。
-   .palette-standalone 本来就是 transparent；命令面板与插件窗口改走更实的
-   --color-acrylic-bg：它们内容区没有铺满的实色卡片，窗口底太透会让搜索框 /
-   iframe 内容直接压在壁纸上。
+   .palette-standalone 本来就是 transparent；命令面板与插件窗口不再直接露材质，
+   改走各自的专档底色（见下方两条规则）：内容区没有铺满的实色卡片，完全透明
+   会让搜索框 / iframe 内容直接压在壁纸上。
    .note-standalone 是 NotePanel.vue 自己的根节点，组件自己撑满窗口，
    App.vue 不再套同名外壳，故用与剪贴板同款的单层「外壳 > 组件根」写法。 */
 html.qd-backdrop .clipboard-standalone > .clipboard-panel,
@@ -773,7 +780,11 @@ html.qd-backdrop .note-standalone {
   background: var(--color-window-bg);
 }
 
-html.qd-backdrop .palette-standalone > .palette-root,
+/* 命令面板：专档 0.72/0.92，让 Acrylic 真正看得见（理由见 token 定义处）。
+   插件窗口 iframe 内容不可控（白底网页多），保持 0.90 近实底护住可读性。 */
+html.qd-backdrop .palette-standalone > .palette-root {
+  background: var(--color-palette-bg);
+}
 html.qd-backdrop .plugin-standalone > .plugin-window {
   background: var(--color-acrylic-bg);
 }

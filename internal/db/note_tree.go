@@ -637,7 +637,7 @@ func (d *Database) SearchNotes(q string) ([]Note, error) {
 		rows, err := d.conn.Query(`SELECT `+noteColsQualified+` FROM notes_fts
 			JOIN notes ON notes.rowid = notes_fts.rowid
 			WHERE notes_fts MATCH ? AND notes.keyword <> ?
-			ORDER BY rank LIMIT 300`, match, NoteQuickKeyword)
+			ORDER BY rank LIMIT 500`, match, NoteQuickKeyword)
 		if err != nil {
 			// 索引偶发不可用不该让搜索整个失败，下面还有 LIKE 兜底。
 			logger.W("[note] 全文检索失败，回退 LIKE: %v", err)

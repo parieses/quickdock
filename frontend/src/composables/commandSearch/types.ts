@@ -17,6 +17,10 @@ export type ResultType =
   | 'ssh'
   // AI 兜底：任何输入都能交给 AI 处理（面板检索的保底项，恒在列表最后）
   | 'ai-ask'
+  // 统一检索层新增（2026-12-09）：剪贴板历史文本命中（回车复制回剪贴板）
+  | 'clipboard-entry'
+  // 知识库命中块（回车跳知识库页并带原查询词检索）
+  | 'kb'
 
 export interface SearchResult {
   type: ResultType
@@ -78,6 +82,14 @@ export interface SearchResult {
   // AI 兜底命中：真正要交给 AI 的原文（与 label 一致，单独存是为了 label
   // 被「命令标题: 输入」这类截断逻辑改写时原文不受影响）
   aiAskText?: string
+  // 剪贴板历史命中：条目 id 交给 CopyClipboardEntry 回填；text 是完整正文
+  // （desc 只截了 80 字，复制要原文）
+  clipboardId?: string
+  clipboardText?: string
+  // 知识库命中：回车跳知识库页，用产生这条结果的查询词直接检索
+  // （pendingTarget 单值通道装不下 sourceId + query 两层，检索页比定位源更常用）
+  kbQuery?: string
+  kbSourceName?: string
 }
 
 // 场景 / 集合的检索项：只留匹配与定位需要的字段。matcher 是纯函数，不该拖进
@@ -131,6 +143,26 @@ export interface CmdTodo {
   priority: string
   dueDate: string
   tags: string
+}
+
+// 剪贴板历史检索项：只带展示与回填需要的字段。与待办同口径——面板只做
+// 「检索 + 动作」，完整条目（图片路径/来源应用/置顶等）由剪贴板页自行按 id 加载。
+export interface CmdClipboardHit {
+  id: string
+  contentType: string
+  textContent: string
+  textType?: string
+  createdAt: number
+}
+
+// 知识库命中块：FTS 关键词路的行。检索排序用位置分桶（后端已按 bm25 排好），
+// 这里只留展示与跳转字段。
+export interface CmdKBHit {
+  chunkId: string
+  sourceId: string
+  sourceName: string
+  heading: string
+  text: string
 }
 
 export interface SystemCmd {

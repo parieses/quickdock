@@ -16,6 +16,7 @@ import { dropEmptyGroups, injectBestMatch, sortGroups } from './commandSearch/ra
 import { ITEM_TYPE } from '../constants/itemTypes'
 import type {
   CmdNote, CmdTodo, CmdRepo, CmdSshHost, CmdScene, CmdCollection, InstalledApp, LcIndex, NavSearchItem, RecentEntry, ResultGroup, SearchResult, SystemCmd,
+  CmdClipboardHit, CmdKBHit,
 } from './commandSearch/types'
 
 // 类型转发：调用方一直从本文件 import 这些类型，拆到 commandSearch/types 后
@@ -25,18 +26,21 @@ export type {
 } from './commandSearch/types'
 
 // SearchPalette 的合并载荷。后端 `Services.PaletteSearchResult` 字段名固定
-// （items/notes/todos），但 bindings 只给到 ApiResult —— notes/todos 的元素
-// 结构按 CmdNote/CmdTodo 断言（后端用的就是同一批行）。
+// （items/notes/todos/clipboard/kbHits），但 bindings 只给到 ApiResult —— notes/todos
+// 的元素结构按 CmdNote/CmdTodo 断言（后端用的就是同一批行）；clipboard/kbHits
+// 只留展示与跳转字段（CmdClipboardHit / CmdKBHit）。
 interface PaletteSearchPayload {
   items?: CollectionItem[]
   notes?: CmdNote[]
   todos?: CmdTodo[]
+  clipboard?: CmdClipboardHit[]
+  kbHits?: CmdKBHit[]
 }
 
-// 空载荷：后端对空查询返回三个空切片，调用前也要有一份兜底，
+// 空载荷：后端对空查询返回五个空切片，调用前也要有一份兜底，
 // 别让 null 一路传到模板的 `.length` 上。
 function emptyPalettePayload(): PaletteSearchPayload {
-  return { items: [], notes: [], todos: [] }
+  return { items: [], notes: [], todos: [], clipboard: [], kbHits: [] }
 }
 
 // ---- Dependencies type ----
@@ -199,6 +203,9 @@ export function useCommandSearch(deps: SearchDeps) {
   // 待办没有本地常驻池：items/notes 在 App.vue 有一份列表喂进来，待办没有，
   // 所以这一个区 100% 依赖后端检索（否则 Ctrl+K 永远搜不到待办）。
   const backendTodos = ref<CmdTodo[]>([])
+  // 统一检索层新增两路（剪贴板历史 / 知识库块）：同样没有本地池，全靠后端。
+  const backendClipboard = ref<CmdClipboardHit[]>([])
+  const backendKb = ref<CmdKBHit[]>([])
   let backendReqId = 0
   let backendTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -209,7 +216,7 @@ export function useCommandSearch(deps: SearchDeps) {
   // 必须带容量上限：原先只判断 TTL、从不删除，Map 会随「这次会话里敲过的每个前缀」一路长下去
   // —— TTL 只在读的时候比较，过期条目永远留在内存里。40 条足够覆盖来回删字的场景，
   // 超了按最久未用淘汰。
-  interface BackendHit { ts: number; items: CollectionItem[]; notes: CmdNote[]; todos: CmdTodo[] }
+  interface BackendHit { ts: number; items: CollectionItem[]; notes: CmdNote[]; todos: CmdTodo[]; clipboard: CmdClipboardHit[]; kb: CmdKBHit[] }
   const backendSearchCache = new Map<string, BackendHit>()
   const BACKEND_SEARCH_TTL = 30_000
   const BACKEND_SEARCH_MAX = 40
@@ -245,6 +252,8 @@ export function useCommandSearch(deps: SearchDeps) {
       backendItems.value = []
       backendNotes.value = []
       backendTodos.value = []
+      backendClipboard.value = []
+      backendKb.value = []
       return
     }
     // 命中缓存直接填，省一次 IPC 往返
@@ -253,13 +262,15 @@ export function useCommandSearch(deps: SearchDeps) {
       backendItems.value = cached.items
       backendNotes.value = cached.notes
       backendTodos.value = cached.todos
+      backendClipboard.value = cached.clipboard
+      backendKb.value = cached.kb
       return
     }
     backendTimer = setTimeout(() => {
       if (reqId !== backendReqId) return // 已被更新的输入取代
       void (async () => {
         try {
-          // 一次 IPC 拿三类结果（后端 SearchPalette 内部各自独立执行，
+          // 一次 IPC 拿五类结果（后端 SearchPalette 内部各自独立执行，
           // 单段 SQL 失败只让那一类为空，不拖垮整块）。
           const res = await SearchPalette(q)
           if (reqId !== backendReqId) return
@@ -267,15 +278,21 @@ export function useCommandSearch(deps: SearchDeps) {
           const items_ = payload.items || []
           const notes_ = (payload.notes || []) as CmdNote[]
           const todos_ = (payload.todos || []) as CmdTodo[]
-          cacheSetBackend(q, { ts: Date.now(), items: items_, notes: notes_, todos: todos_ })
+          const clip_ = payload.clipboard || []
+          const kb_ = payload.kbHits || []
+          cacheSetBackend(q, { ts: Date.now(), items: items_, notes: notes_, todos: todos_, clipboard: clip_, kb: kb_ })
           backendItems.value = items_
           backendNotes.value = notes_
           backendTodos.value = todos_
+          backendClipboard.value = clip_
+          backendKb.value = kb_
         } catch {
           if (reqId !== backendReqId) return
           backendItems.value = []
           backendNotes.value = []
           backendTodos.value = []
+          backendClipboard.value = []
+          backendKb.value = []
         }
       })()
     }, 140)
@@ -316,6 +333,8 @@ export function useCommandSearch(deps: SearchDeps) {
       backendItems: backendItems.value,
       backendNotes: backendNotes.value,
       backendTodos: backendTodos.value,
+      backendClipboard: backendClipboard.value,
+      backendKb: backendKb.value,
       fileResults: fileResults.value,
       clipboardUrlSource: clipboardUrlSource.value,
       navItems: navSearchItems,
@@ -461,8 +480,36 @@ export function useCommandSearch(deps: SearchDeps) {
   const recentExpanded = ref(false)
   function toggleRecentExpanded() { recentExpanded.value = !recentExpanded.value }
 
+  // ---- 查询分组的「查看全部」折叠（统一检索层，2026-12-09）----
+  //
+  // 上限治理的正确形状：不是放开到一次渲染全部命中（一次查询命中几百条会把
+  // 面板渲染打爆），也不是硬截断（截掉的就是「永远看不见」），而是每组默认
+  // 展示头部 N 条、组头给「查看全部」展开。displayFlat 从这里拍平，列表游标、
+  // 回车执行、预览面板拿到的都是截断后的同一份，不需要各处再对齐。
+  //
+  // 折叠状态按查询重置：换一个词，上一轮的展开意图没有意义，还回来只会让
+  // 新结果一上来就全部铺开。
+  const GROUP_SHOWN = 8
+  const expandedGroups = ref<Set<string>>(new Set())
+  function toggleGroupExpand(type: string) {
+    const next = new Set(expandedGroups.value)
+    if (next.has(type)) next.delete(type)
+    else next.add(type)
+    expandedGroups.value = next
+  }
+  watch(debouncedQuery, () => { expandedGroups.value = new Set() })
+
   const displayGroups = computed<ResultGroup[]>(() => {
-    if (debouncedQuery.value.trim()) return groupedResults.value
+    if (debouncedQuery.value.trim()) {
+      // 折叠投影：每组只留头部 N 条，totalCount 保留全量数供组头按钮展示。
+      // best 组最多 6 条、永不触发折叠；slice 不改原数组（groupedResults 是
+      // computed 缓存，原地 splice 会污染下一轮）。
+      return groupedResults.value.map(g => {
+        if (g.results.length <= GROUP_SHOWN) return g
+        if (expandedGroups.value.has(g.type)) return { ...g, totalCount: g.results.length }
+        return { ...g, results: g.results.slice(0, GROUP_SHOWN), totalCount: g.results.length }
+      })
+    }
     const all = recentResults.value
     if (all.length > 0) {
       const shown = recentExpanded.value ? all : all.slice(0, RECENT_VISIBLE)
@@ -536,9 +583,14 @@ export function useCommandSearch(deps: SearchDeps) {
     if (r.type === 'app' && r.appPath) return { title: r.label, subtitle: t('previewPath'), lines: [r.appPath] }
     if (r.type === 'file' && r.filePath) return { title: r.fileName || r.label, subtitle: t('cmdGroupFiles'), lines: [r.filePath] }
     if (r.type === 'clipboard-action' && r.url) return { title: r.label, subtitle: t('previewUrl'), lines: [r.url] }
+    // 剪贴板历史：预览给完整正文（desc 只截 80 字，正文可能很长），回车即复制
+    if (r.type === 'clipboard-entry') return { title: r.label, subtitle: t('cmdGroupClipboard'), lines: [r.clipboardText || r.desc || ''] }
+    // 知识库块：预览给块的来源与正文，回车跳知识库页检索
+    if (r.type === 'kb') return { title: r.label, subtitle: r.kbSourceName || t('cmdGroupKb'), lines: [r.desc || ''] }
     return null
   })
 
   return { groupedResults, recentResults, displayGroups, displayFlat, previewResult, recentCache,
-           flushSearch, RECENT_VISIBLE, recentExpanded, toggleRecentExpanded }
+           flushSearch, RECENT_VISIBLE, recentExpanded, toggleRecentExpanded,
+           GROUP_SHOWN, expandedGroups, toggleGroupExpand }
 }

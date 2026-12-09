@@ -52,6 +52,9 @@ import {
 } from '../../bindings/quickdock/services/kb/kbservice'
 
 import { reportError } from '../utils/reportError'
+// 命令面板知识库命中的深链：palette:locate → bridge.pendingTarget（target 带
+// 'search:' 前缀 = 用原查询词直接检索）。watch 挂在 runSearch 定义之后（见下方）。
+import { pendingTarget } from '../composables/bridge'
 // 与 internal/kb.SupportedExts 对齐（后端是权威，这里只是选择器过滤）。
 const KB_PICK_FILTER = [
   '*.md', '*.markdown',
@@ -843,6 +846,21 @@ function clearQuery() {
   searched.value = false
   searchFailed.value = ''
 }
+
+// 命令面板知识库命中（Ctrl+K）的深链消费：pendingTarget.target 带 'search:'
+// 前缀 = 把原查询词填进检索框并立即搜（不等 250ms 防抖，用户是从面板「带着
+// 问题」跳过来的）。页面可能尚未挂载（首次跳转），watch + immediate 兜住两条
+// 时序：目标先到（immediate 读存量）与目标后到（正常触发）。
+watch(pendingTarget, (p) => {
+  if (!p || p.page !== 'knowledge') return
+  if (!p.target.startsWith('search:')) return
+  const q = p.target.slice('search:'.length).trim()
+  if (!q) return
+  pendingTarget.value = null // 取走即清，避免 KeepAlive 恢复时重复注入
+  query.value = q
+  if (searchTimer) clearTimeout(searchTimer)
+  void runSearch()
+}, { immediate: true })
 
 // 高亮：按空格把查询拆成词，只标 2 字以上的词。
 // 用 split 的捕获组做切分，奇数下标就是命中片段 —— 不用 v-html，

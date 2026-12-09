@@ -79,6 +79,8 @@ export function targetValue(r: SearchResult): string {
     case 'calculator': return r.calcResult || ''
     case 'plugin': return r.label || ''
     case 'file': return r.filePath || ''
+    // 剪贴板历史：主值是完整正文（desc 只截 80 字）；知识库块没有可复制主值
+    case 'clipboard-entry': return r.clipboardText || ''
     default: return ''
   }
 }
@@ -152,6 +154,8 @@ export function usePaletteActions(deps: PaletteActionsDeps) {
       : (r.type === 'scene' || r.type === 'collection') ? t('cmdNavHint')
       : r.type === 'create' ? t('cmdExecute')
       : r.type === 'file' ? t('actReveal')
+      : r.type === 'clipboard-entry' ? t('actCopyValue')
+      : r.type === 'kb' ? t('actOpenKb')
       : (r.type === 'system' || r.type === 'plugin') ? t('actRun')
       : r.type === 'calculator' ? t('actCopyResult')
       : t('actOpen')

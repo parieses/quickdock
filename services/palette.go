@@ -28,6 +28,12 @@ type PaletteSearchResult struct {
 	Items []db.CollectionItem `json:"items"`
 	Notes []db.Note           `json:"notes"`
 	Todos []db.Todo           `json:"todos"`
+	// Clipboard / KbHits 统一检索层新增的两路（2026-12-09）。剪贴板只搜文本
+	// （LIKE 天然过滤掉 image/file 条目——它们的 text_content 为空），知识库只走
+	// FTS 关键词路、不走向量：向量召回要调 embedding，单次几百毫秒，进逐键
+	// 检索会把整条 IPC 拖垮。
+	Clipboard []db.ClipboardEntry `json:"clipboard"`
+	KbHits    []db.KBHit          `json:"kbHits"`
 }
 
 // SearchPalette 命令面板一次性检索项目 / 笔记 / 待办。
@@ -44,9 +50,11 @@ func (a *AppService) SearchPalette(query string) *ApiResult {
 		return r
 	}
 	out := PaletteSearchResult{
-		Items: []db.CollectionItem{},
-		Notes: []db.Note{},
-		Todos: []db.Todo{},
+		Items:     []db.CollectionItem{},
+		Notes:     []db.Note{},
+		Todos:     []db.Todo{},
+		Clipboard: []db.ClipboardEntry{},
+		KbHits:    []db.KBHit{},
 	}
 	q := strings.TrimSpace(query)
 	if q == "" {
@@ -73,10 +81,26 @@ func (a *AppService) SearchPalette(query string) *ApiResult {
 	}
 	// 20 条与 SearchTodos 原有上限保持一致：面板每个分组只展示前几条，
 	// 拉多了纯属浪费序列化。
-	if v, err := a.DB.SearchTodos(q, 20); err != nil {
+	// 50 条：面板按统一分只展示头部若干条。待办集合远小于剪贴板，50 足以
+	// 覆盖「查看全部」展开后的完整清单；原来的 20 是硬截断，展开按钮形同虚设。
+	if v, err := a.DB.SearchTodos(q, 50); err != nil {
 		logger.W("[palette-search] 待办检索失败: %v", err)
 	} else if v != nil {
 		out.Todos = v
+	}
+	// 50 条：面板按统一分只展示头部若干条，50 已远超展示所需；剪贴板表可达
+	// 数万行，LIKE 全表扫的成本随 limit 线性放大，这里刻意从紧。
+	if v, err := a.DB.SearchClipboardEntries(50, q, "", ""); err != nil {
+		logger.W("[palette-search] 剪贴板检索失败: %v", err)
+	} else if v != nil {
+		out.Clipboard = v
+	}
+	// 知识库关键词路 topN 10：命中块是「段落」不是文档，10 条足够面板给出
+	// 「库里有相关内容」的信号，精确检索仍应回到知识库页（结果行带跳转）。
+	if v, err := a.DB.SearchChunksFTS(q, 10, "", ""); err != nil {
+		logger.W("[palette-search] 知识库检索失败: %v", err)
+	} else if v != nil {
+		out.KbHits = v
 	}
 	return Ok(out)
 }

@@ -1,9 +1,15 @@
-// 命令面板结果的分组编排：最佳匹配置顶、跨组去重、分组优先级排序。
+// 命令面板结果的分组编排：最佳匹配置顶、跨组去重、分组动态排序。
 //
 // 这三件事都必须拿到「所有分组的并集」才能做对，所以留在编排侧而不进 matcher：
 // 去重要跨组删重复项，排序要同时看到所有 type。
 
 import type { ResultGroup, SearchResult } from './types'
+
+/** 组内统一权重：命中分 + 封顶频次（matcher 已把封顶频次算进 rankScore，缺省回退裸分）。
+ *  与 matchers.ts 的 unifiedScore 同口径——那里给 matcher 排序用，这里给跨组比较用。 */
+function unifiedWeight(r: SearchResult): number {
+  return (r.rankScore ?? (r.score || 0)) + Math.min(20, r.frecencyScore || 0)
+}
 
 // 同一实体的稳定标识：最佳匹配置顶后，要把这些条目从原分组里摘掉，
 // 否则同一条目会同时出现在「最佳匹配」和它自己的分组里。
@@ -86,10 +92,15 @@ export function injectBestMatch(groups: ResultGroup[], t: (k: string, n?: any) =
   groups.unshift({ type: 'best', label: t('cmdBestMatch'), results: show })
 }
 
-// 分组的固定展示顺序。没列出的 type 落到 99（末尾）。
+// 组间静态优先级：只做动态组序的**同分 tiebreak**，不再决定主顺序。
 //
-// file 恒排最后：Everything 一次能命中几十条，夹在中间会把下面的插件/系统命令全推走。
-// plugin 因此从「最后」退到倒数第二。
+// 2026-12-09 统一检索层：原来组间顺序完全由这张表硬编码（文件恒最后、导航在
+// 应用前……），「按相关度合并排序」无从谈起——一个 100 分的文件命中永远排在
+// 一组 55 分的弱命中后面。现在组权重 = 组内最高统一分，最相关的组整体浮到顶；
+// 这张表退到「两组最高分相同」时保留原有的语义偏好（应用 > 条目 > 待办 > 笔记…）。
+//
+// 每组内部的排序统一为统一权重口径（matchers.ts 逐 matcher 已改），这里不再
+// 重排组内——es.exe 的文件序、剪贴板动作的 100/99/98/97 都是有语义的次序。
 const GROUP_PRIORITY: Record<string, number> = {
   best: 0,
   'clipboard-action': 1,
@@ -106,12 +117,25 @@ const GROUP_PRIORITY: Record<string, number> = {
   'quicklink-inline': 6,
   todo: 6.5,
   note: 7,
+  'clipboard-entry': 7.2,
+  kb: 7.4,
   system: 8,
   env: 8.5,
   // 新建动作是明确的动作，排在实体结果之后、插件之前
   create: 8.7,
   plugin: 9,
   file: 9.5,
+}
+
+/** 组权重 = 组内最高统一分。空组不会被排到（dropEmptyGroups 在前），
+ *  防御性给 -1 让空组沉底而不是 NaN 打乱比较。 */
+function groupWeight(g: ResultGroup): number {
+  let w = -1
+  for (const r of g.results) {
+    const v = unifiedWeight(r)
+    if (v > w) w = v
+  }
+  return w
 }
 
 /**
@@ -126,7 +150,18 @@ export function dropEmptyGroups(groups: ResultGroup[]): void {
   }
 }
 
-/** 按固定优先级原地排序（JS sort 稳定，同优先级保持入列顺序） */
+/**
+ * 动态组序：组权重（组内最高统一分）降序，同分回退 GROUP_PRIORITY 静态表；
+ * 「最佳匹配」恒第一（它是合并流的头部，不该被任何单组压下去）。
+ * JS sort 稳定，同权重同优先级保持入列顺序。
+ */
 export function sortGroups(groups: ResultGroup[]): void {
-  groups.sort((a, b) => (GROUP_PRIORITY[a.type] ?? 99) - (GROUP_PRIORITY[b.type] ?? 99))
+  groups.sort((a, b) => {
+    if (a.type === 'best') return -1
+    if (b.type === 'best') return 1
+    const wa = groupWeight(a)
+    const wb = groupWeight(b)
+    if (wa !== wb) return wb - wa
+    return (GROUP_PRIORITY[a.type] ?? 99) - (GROUP_PRIORITY[b.type] ?? 99)
+  })
 }

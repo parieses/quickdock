@@ -463,7 +463,8 @@ const { envRuntimes, envStatuses, envMgmt, refreshEnv, executeEnvAction } = useE
 // ---- 搜索结果（useCommandSearch）----
 const {
   groupedResults, recentResults, displayGroups, displayFlat,
-  previewResult, recentCache, flushSearch, RECENT_VISIBLE, recentExpanded, toggleRecentExpanded
+  previewResult, recentCache, flushSearch, RECENT_VISIBLE, recentExpanded, toggleRecentExpanded,
+  GROUP_SHOWN, expandedGroups, toggleGroupExpand
 } = useCommandSearch({
   items, installedApps, notes, scenes, collections, repos, sshHosts, systemCommands, query, selectedIndex,
   pluginCmdIndex, clipboardUrlSource,
@@ -471,6 +472,17 @@ const {
   pinyinMatch, appIcon, getAppAliases, itemIcon, t, pluginIcons,
   envRuntimes, envStatuses, envMgmt,
 })
+
+// 组头展开按钮的双模分发：检索态走「每组查看全部」（按 group.type 记状态），
+// 空输入的「最近使用」走全局开关（原有的 recentExpanded）。
+const searchMode = computed(() => !!query.value.trim())
+function groupExpanded(group: { type: string }): boolean {
+  return searchMode.value ? expandedGroups.value.has(group.type) : recentExpanded.value
+}
+function toggleGroupExpanded(group: { type: string }): void {
+  if (searchMode.value) toggleGroupExpand(group.type)
+  else toggleRecentExpanded()
+}
 
 // ---- QuickLook 内容预览（选中即自动展示，无需按键）----
 // 选中项是文件/目录时交给 FilePreviewPane 出真实内容（图片、代码、PDF…）；
@@ -642,9 +654,16 @@ function onKeydown(e: KeyboardEvent) {
     case 'ArrowUp':
       e.preventDefault(); moveVertical(-1); break
     case 'ArrowRight':
-      e.preventDefault(); selectedIndex.value = (selectedIndex.value + 1) % Math.max(list.length, 1); scrollToSelected(); break
     case 'ArrowLeft':
-      e.preventDefault(); selectedIndex.value = (selectedIndex.value - 1 + list.length) % Math.max(list.length, 1); scrollToSelected(); break
+      // 输入框持有焦点时左右键归光标（移动插入位置、配合 Shift 选字），
+      // 不再当成「横向切换结果」——`=15*22` 想改一位数字却被结果选择抢占，
+      // 输入体验直接坏掉。结果导航上下键已够用（网格内上下也能到任意项）；
+      // 焦点不在输入框时（如点过结果区后），保留左右键横向导航。
+      if (navFocused()) break
+      e.preventDefault(); selectedIndex.value = e.key === 'ArrowRight'
+        ? (selectedIndex.value + 1) % Math.max(list.length, 1)
+        : (selectedIndex.value - 1 + list.length) % Math.max(list.length, 1)
+      scrollToSelected(); break
     case 'Enter':
       // Ctrl/Cmd+Enter 打开选中项的「动作菜单」；纯 Enter 执行选中项
       // 动作菜单锁定的是「此刻选中的那条」，同样要先把防抖里挂着的输入落成结果
@@ -1063,21 +1082,23 @@ onUnmounted(() => {
       <template v-for="(group, gIdx) in displayGroups" :key="group.type">
         <div class="group-header">
           <span class="group-title">{{ group.label }}</span>
+          <!-- 展开按钮双模：检索态按组折叠/展开（统一检索层的「查看全部」），
+               空输入态是「最近使用」的整体展开。阈值不同（8 / 15），状态源也不同。 -->
           <button
-            v-if="group.totalCount !== undefined && group.totalCount > RECENT_VISIBLE"
+            v-if="group.totalCount !== undefined && group.totalCount > (searchMode ? GROUP_SHOWN : RECENT_VISIBLE)"
             class="group-expand"
-            :title="recentExpanded ? t('cmdRecentCollapse') : t('cmdRecentExpand')"
-            @click.stop="toggleRecentExpanded()"
+            :title="groupExpanded(group) ? t('cmdRecentCollapse') : t('cmdRecentExpand')"
+            @click.stop="toggleGroupExpanded(group)"
             @mousemove.stop
           >
-            <ChevronUp v-if="recentExpanded" :size="12" />
+            <ChevronUp v-if="groupExpanded(group)" :size="12" />
             <ChevronDown v-else :size="12" />
           </button>
           <span class="group-count">{{ group.totalCount ?? group.results.length }}</span>
         </div>
         <div v-key-click
           v-for="(result, iIdx) in group.results"
-          :key="group.type + '-' + (result.item?.id || result.cmd?.id || result.note?.id || result.navTarget || result.createKind || result.url || iIdx)"
+          :key="group.type + '-' + (result.item?.id || result.cmd?.id || result.note?.id || result.navTarget || result.createKind || result.url || result.clipboardId || (result.type === 'kb' ? result.label : '') || iIdx)"
           :class="['result-item', { active: getFlatIndex(gIdx, iIdx) === selectedIndex, selected: selectedSet.has(getFlatIndex(gIdx, iIdx)) }]"
           @click="onResultClick(gIdx, iIdx, $event)"
           @mousemove="selectResult(gIdx, iIdx)"
@@ -1104,6 +1125,12 @@ onUnmounted(() => {
             </template>
             <template v-else-if="result.type === 'note' && result.note?.name">
               <span class="meta-tag">{{ result.note.isFolder ? t('notesFolder') : t('notesDoc') }}</span>
+            </template>
+            <template v-else-if="result.type === 'clipboard-entry'">
+              <span class="meta-tag"><CornerDownLeft :size="11" /> {{ t('actCopyValue') }}</span>
+            </template>
+            <template v-else-if="result.type === 'kb'">
+              <span class="meta-tag">{{ t('cmdGroupKb') }}</span>
             </template>
             <template v-else-if="result.type === 'scene' || result.type === 'collection'">
               <span class="meta-tag">{{ t(result.type === 'scene' ? 'cmdGroupScenes' : 'cmdGroupCollections') }}</span>
