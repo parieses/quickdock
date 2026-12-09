@@ -27,6 +27,9 @@ const (
 	bundleTxtBytes   = 512 << 10 // 单个日志最多带 512KB 尾部
 	bundleTxtLines   = 2000
 	bundleMaxCrash   = 5
+	// bundleMaxHelperLog 诊断包收录的更新 helper 日志份数：只有最近几次更新
+	// 的替换/回滚现场有意义，更早的只会占体积。
+	bundleMaxHelperLog = 3
 )
 
 // BundleResult 导出结果。Path 给前端显示与「打开所在文件夹」用。
@@ -121,6 +124,7 @@ func (s *DiagService) ExportBundle(logDays int) *services.ApiResult {
 
 	s.addLogs(res, logDays, addText)
 	s.addCrashes(zw, res)
+	s.addUpdateHelperLogs(res, addText)
 
 	if err := zw.Close(); err != nil {
 		return services.Fail(err)
@@ -300,7 +304,10 @@ func (s *DiagService) safeSettings() map[string]string {
 		return out
 	}
 	for _, k := range allow {
-		if v, err := s.App.DB.GetValue(k); err == nil && v != "" {
+		// GetSetting 而不是 GetValue：后者是前端绑定通道，非公开键会被静默拒绝，
+		// 诊断包会莫名少条目；这里是后端自读，走内部通道（键敏感度由上面的
+		// allow 白名单保证，与通道无关）。
+		if v, err := s.App.DB.GetSetting(k); err == nil && v != "" {
 			out[k] = v
 		}
 	}
@@ -415,6 +422,52 @@ func (s *DiagService) addCrashes(zw *zip.Writer, res *BundleResult) {
 			_, _ = io.WriteString(w, body)
 			res.Files++
 		}
+	}
+}
+
+// addUpdateHelperLogs 收录就地替换更新的 helper 日志（%TEMP%/wails-update-*.log）。
+//
+// 为什么要在包里：更新替换的回滚由 wails 的 helper 进程执行（备份 → 交换 →
+// 校验 → 启动失败自动还原旧版），整个过程只写在它自己的临时日志里，本进程的
+// 日志看不到。用户报「更新后出问题」时，这份日志是唯一的现场：它记录了替换
+// 是否发生、启动是否失败、有没有回滚、回滚是否成功（helper 退出码 12~20）。
+// helper 用完即删自己的一份 ready 标记但日志保留，取最近 bundleMaxHelperLog
+// 份（按修改时间，旧的没意义）。
+func (s *DiagService) addUpdateHelperLogs(res *BundleResult, addText func(string, string)) {
+	entries, err := os.ReadDir(os.TempDir())
+	if err != nil {
+		return
+	}
+	type item struct {
+		name string
+		mod  time.Time
+	}
+	var items []item
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), "wails-update-") || !strings.HasSuffix(e.Name(), ".log") {
+			continue
+		}
+		if info, iErr := e.Info(); iErr == nil {
+			items = append(items, item{name: e.Name(), mod: info.ModTime()})
+		}
+	}
+	for i := 0; i < len(items); i++ {
+		for j := i + 1; j < len(items); j++ {
+			if items[j].mod.After(items[i].mod) {
+				items[i], items[j] = items[j], items[i]
+			}
+		}
+	}
+	if len(items) > bundleMaxHelperLog {
+		items = items[:bundleMaxHelperLog]
+	}
+	for _, it := range items {
+		body, tErr := tailOfFile(filepath.Join(os.TempDir(), it.name), bundleTxtLines)
+		if tErr != nil {
+			res.Skipped = append(res.Skipped, "update/"+it.name)
+			continue
+		}
+		addText("update/"+it.name, body)
 	}
 }
 

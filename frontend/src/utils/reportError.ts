@@ -16,6 +16,8 @@
 import { useToast } from '../composables/useToast'
 import { getErrorMessage, isDialogCanceled } from './error'
 import { logErr } from './logger'
+import { diagnoseError } from './aiDiagnose'
+import { i18n } from '../i18n'
 
 export interface ReportErrorOptions {
   /** 不弹 toast，只记日志（调用方随后会统一汇总提示） */
@@ -41,7 +43,15 @@ export function reportError(e: unknown, tag: string, opts: ReportErrorOptions = 
 
   const toast = useToast()
   const text = opts.message ?? getErrorMessage(e) ?? ''
-  toast.error(text || opts.fallback || '')
+  // 错误 toast 默认带「一键诊断」：点一下把错误上下文 + 最近日志交给 AI 分析，
+  // 用户不用再自己去设置里翻日志、导诊断包（反馈 #14 的断裂闭环就断在这里）。
+  // 诊断是可选动作（不点就是普通报错提示），失败类 toast 有了它停留时长也会
+  // 自动放宽到 8s，来得及看清与点击。
+  const t = (k: string) => i18n.global.t(k)
+  toast.error(text || opts.fallback || '', {
+    label: t('diagQuickAction'),
+    run: () => { void diagnoseError(tag, text || opts.fallback || '') },
+  })
   logErr(tag, e)
   return true
 }
