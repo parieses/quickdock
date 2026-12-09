@@ -78,6 +78,7 @@ import {
 import TypeIcon from './TypeIcon.vue'
 import MailDetailDialog from './MailDetailDialog.vue'
 import WeeklyReviewDialog from './WeeklyReviewDialog.vue'
+import TodayDialog from './TodayDialog.vue'
 import type { WeeklyReview } from '../types/review'
 import QdBarChart from './charts/QdBarChart.vue'
 import QdSwitch from './QdSwitch.vue'
@@ -960,6 +961,9 @@ const review = ref<WeeklyReview | null>(null)
 const reviewLoading = ref(false)
 const reviewFailed = ref(false)
 const reviewOpen = ref(false)
+// 今日时间线弹框：原侧栏「今日视图」页的内容，12-09 起收进总览，
+// 从「接下来」卡片的「查看今日全部」进入。数据由弹框自己拉，不与九路快照耦合。
+const todayOpen = ref(false)
 // 未读订阅数与源数量只服务读数带那一格；订阅模块被关掉时保持 0，不弹错。
 const feedUnread = ref(0)
 const feedSources = ref(0)
@@ -2660,6 +2664,10 @@ onUnmounted(() => {
                 <CalendarDays :size="13" class="t-ic" />
                 <span class="card-title">{{ t('dashNextTitle') }}</span>
                 <span v-if="!activityFailed && !nextItems.length" class="card-count">{{ t('dashNextEmptyCount') }}</span>
+                <!-- 今日视图 12-09 起收进这里：卡片只给「接下来 5 件」，弹框看今天完整时间线。 -->
+                <button class="card-link" @click="todayOpen = true">
+                  {{ t('dashTodayViewAll') }}<ChevronRight :size="11" />
+                </button>
               </header>
               <p v-if="activityFailed" class="empty">
                 {{ t('dash_load_failed') }} <button class="qc-link" @click="loadSnapshot()">{{ t('retry') }}</button>
@@ -3238,6 +3246,9 @@ onUnmounted(() => {
       :data="review"
       @close="reviewOpen = false"
     />
+
+    <!-- 今日完整时间线（原侧栏「今日视图」页）。放根节点内，QdModal 自己 Teleport 到 body。 -->
+    <TodayDialog :visible="todayOpen" @close="todayOpen = false" />
   </div>
 </template>
 

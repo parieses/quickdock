@@ -22,7 +22,7 @@ import { defineAsyncComponent, type AsyncComponentLoader, type Component, type R
 import {
   FolderKanban, FileText, ListTodo, AlarmClock, Activity,
 	Clipboard, Server, SquareTerminal, Bot, BrainCircuit, Puzzle, LayoutDashboard, GitBranch, Search, BookOpen, Download,
-	KeyRound, Cloud, FileCode2, Bookmark, CalendarDays, Network,
+	KeyRound, Cloud, FileCode2, Bookmark, Network,
 } from '@lucide/vue'
 // 保活白名单从零依赖模块引（名字常量与组件里 defineOptions 共用同一份）
 import { KEEP_ALIVE_PAGES } from './keepAlive'
@@ -79,8 +79,8 @@ function lazy(loader: AsyncComponentLoader) {
 // 主窗口内容页的异步组件集中在此定义（替代此前散落在 App.vue 的 defineAsyncComponent）。
 const NoteManagerPage = lazy(() => import('../components/NoteManagerPage.vue'))
 const DashboardPage = lazy(() => import('../components/DashboardPage.vue'))
-// 今日视图：Dashboard 回答「现在有什么要紧事」，这一页回答「今天/这一周按时间怎么排」。
-const TodayPage = lazy(() => import('../components/TodayPage.vue'))
+// 今日视图（12-09 起）：不再单占侧栏导航，改为总览「接下来」卡片里的弹框
+// （components/TodayDialog.vue）。旧 id 由 PAGE_REDIRECTS 承接，落到总览。
 const GitPage = lazy(() => import('../components/GitPage.vue'))
 const PluginManagerPage = lazy(() => import('../components/PluginManagerPage.vue'))
 const TodoPage = lazy(() => import('../components/TodoPage.vue'))
@@ -180,6 +180,7 @@ export interface NavEntry {
 // netdisk → git → credentials → ssh → ai → dsh → plugins）。dashboard 放第一位：
 // 它是「今天要处理什么」的入口，而工作空间回答的是「打开哪个项目」，先看全局再看具体。
 // network 虽然排在这串里，但带 defaultHidden，首启不出现在侧栏（原因见该条的注释）。
+// 今日视图 12-09 起不在这串里：它的内容改由总览「接下来」卡片的弹框承载。
 export const navEntries: NavEntry[] = [
   // 总览：待办/服务健康/常驻环境/端口占用四块聚合。进 KeepAlive 白名单：
   // 它聚合了九路 IPC，每次切回来全部重拉是「先空白再刷出内容」最明显的一页。
@@ -190,7 +191,6 @@ export const navEntries: NavEntry[] = [
     listeners: (ctx) => ({ 'open-settings': ctx.openSettings }) },
   // workspace 是复合页（引导 / 空态 / 三栏），布局细节在 WorkspacePage 内部，
   // 注册表这边与其它内容页没有区别。
-  { id: 'today', labelKey: 'navToday', icon: CalendarDays, component: TodayPage },
   { id: 'workspace', labelKey: 'navWorkspace', icon: FolderKanban, component: WorkspacePage,
     listeners: (ctx) => ({ 'open-settings': ctx.openSettings }) },
   { id: 'notes', labelKey: 'navNotes', icon: FileText, component: NoteManagerPage },
@@ -265,6 +265,9 @@ export function findNavEntry(id: string): NavEntry | undefined {
 export const PAGE_REDIRECTS: Record<string, { page: string; tab?: string }> = {
   // 订阅并进书签页后仍要能直达订阅 tab，否则旧深链会落到「书签」上，用户以为丢数据了。
   feed: { page: 'bookmarks', tab: 'feed' },
+  // 今日视图 12-09 起收进总览弹框。旧深链 / Ctrl+K 历史项送来的 today 落到总览，
+  // 不再渲染空白页；命令行面板 / 深链白名单因此仍保留这个 id（对账测试靠重定向放行）。
+  today: { page: 'dashboard' },
 }
 
 /**

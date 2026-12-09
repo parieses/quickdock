@@ -1,8 +1,19 @@
 <script setup lang="ts">
-import PageHeader from './PageHeader.vue'
-import { ref, computed, onMounted, onActivated } from 'vue'
+/**
+ * 今日时间线弹框：从总览「接下来」卡片的「查看今日全部」进入。
+ *
+ * 原先「今日视图」是侧栏一级导航，但它的定位是「今天/这一周按时间怎么排」，
+ * 与总览回答的「现在有什么要紧事」是同一件事的展开，不值得单占一格导航。
+ * 12-09 起改为从总览打开；内容（日历 + 时间线）原样保留在弹框里。
+ *
+ * 数据 bug 修复：GetDayTimeline 返回 ApiResult.data = { from, to, items }，
+ * 不是裸的 TimelineItem[]。旧 TodayPage 直接把整个对象赋给 items，v-for
+ * 遍历不到数组 → 页面永远显示「这一天还没有安排」。这里按 .items 解包。
+ */
+import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CalendarDays, Clock3, BellRing, AlarmClock, Timer, RefreshCw, ChevronLeft, ChevronRight } from '@lucide/vue'
+import { Clock3, BellRing, AlarmClock, Timer, RefreshCw, ChevronLeft, ChevronRight } from '@lucide/vue'
+import QdModal from './QdModal.vue'
 import { GetDayTimeline } from '../../bindings/quickdock/services/appservice'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
@@ -10,6 +21,8 @@ import { logErr } from '../utils/logger'
 import { navigate, pendingOpenTodoId } from '../composables/bridge'
 import { buildMonthCells, parseDateOnly, todayString, weekRange } from '../utils/calendarDates'
 
+const props = defineProps<{ visible: boolean }>()
+const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 
 interface TimelineItem {
@@ -54,7 +67,6 @@ const viewMonth = ref(new Date().getMonth())
 const range = computed<[string, string]>(() =>
   view.value === 'week' ? weekRange(selectedDay.value) : [selectedDay.value, selectedDay.value],
 )
-
 const cells = computed(() => buildMonthCells(viewYear.value, viewMonth.value, today))
 const itemsByDay = computed(() => {
   const m = new Map<string, TimelineItem[]>()
@@ -65,27 +77,28 @@ const itemsByDay = computed(() => {
   }
   return m
 })
-const visibleItems = computed(() => (itemsByDay.value.get(selectedDay.value) || []).slice().sort((a, b) => a.at.localeCompare(b.at)))
-const dayCount = computed(() => items.value.length)
+const visibleItems = computed(() =>
+  (itemsByDay.value.get(selectedDay.value) || []).slice().sort((a, b) => a.at.localeCompare(b.at)),
+)
 
 async function load() {
   loading.value = true
   error.value = ''
   try {
     const [from, to] = range.value
-    const res = await GetDayTimeline(from, to)
-    items.value = (unwrap<TimelineItem[]>(res) || []) as TimelineItem[]
+    const data = unwrap<{ items: TimelineItem[] }>(await GetDayTimeline(from, to))
+    items.value = data?.items ?? []
   } catch (e: any) {
     error.value = getErrorMessage(e)
     items.value = []
-    logErr('today:load', e)
+    logErr('todayDialog:load', e)
   } finally {
     loading.value = false
   }
 }
 
-onMounted(load)
-onActivated(() => { void load() })
+// 每次打开都重拉：总览是 KeepAlive 页，后台待办/定时任务可能在关闭期间变了。
+watch(() => props.visible, (v) => { if (v) void load() })
 
 function selectDay(date: string) {
   selectedDay.value = date
@@ -96,53 +109,55 @@ function selectDay(date: string) {
   }
   if (view.value === 'week') void load()
 }
-
 function shiftMonth(delta: number) {
   const d = new Date(viewYear.value, viewMonth.value + delta, 1)
   viewYear.value = d.getFullYear()
   viewMonth.value = d.getMonth()
 }
-
+function setView(v: 'today' | 'week') {
+  view.value = v
+  if (v === 'today') selectedDay.value = today
+  void load()
+}
 function openItem(x: TimelineItem) {
+  // 弹框 Teleport 到 body，切页后不会随总览卸载；必须先关掉再跳，
+  // 否则新页面上会盖着一层时间线。
+  emit('close')
   if (x.refType === 'todo' && x.todoId) {
     pendingOpenTodoId.value = x.todoId
     navigate('todo')
     return
   }
-  if (x.refType === 'schedule' && x.refId) {
-    navigate('schedule')
-  }
+  if (x.refType === 'schedule' && x.refId) navigate('schedule')
 }
-
 function kindLabel(kind: string): string {
   const key = KIND_LABEL[kind]
   return key ? t(key) : kind
 }
-
 function timeOf(x: TimelineItem): string {
   return x.allDay ? t('todayAllDay') : x.at.slice(11, 16)
 }
 </script>
 
 <template>
-  <div class="today-page">
-    <PageHeader>
-      <template #titles>
-        <h2 class="qd-page-title">{{ t('navToday') }}</h2>
-        <span class="qd-page-sub">{{ t('todaySubtitle') }}</span>
-      </template>
-      <div class="qd-page-actions">
-        <div class="view-toggle">
-          <button :class="['vt-btn', { active: view === 'today' }]" @click="view = 'today'; void load()">{{ t('todayViewToday') }}</button>
-          <button :class="['vt-btn', { active: view === 'week' }]" @click="view = 'week'; void load()">{{ t('todayViewWeek') }}</button>
-        </div>
-        <button class="qd-btn" :disabled="loading" @click="load"><RefreshCw :size="13" />{{ t('refresh') }}</button>
+  <QdModal
+    v-if="visible"
+    :model-value="true"
+    :title="t('navToday')"
+    width="min(760px, 94vw)"
+    @update:model-value="emit('close')"
+  >
+    <div class="td-toolbar">
+      <div class="view-toggle">
+        <button :class="['vt-btn', { active: view === 'today' }]" @click="setView('today')">{{ t('todayViewToday') }}</button>
+        <button :class="['vt-btn', { active: view === 'week' }]" @click="setView('week')">{{ t('todayViewWeek') }}</button>
       </div>
-    </PageHeader>
+      <button class="qd-btn" :disabled="loading" @click="load"><RefreshCw :size="13" />{{ t('refresh') }}</button>
+    </div>
 
-    <p v-if="error" class="today-error">{{ error }}</p>
+    <p v-if="error" class="td-error">{{ error }}</p>
 
-    <div class="today-body">
+    <div class="td-body">
       <section class="pane cal-pane">
         <div class="cal-head">
           <button class="cal-nav" :title="t('todayPrevMonth')" @click="shiftMonth(-1)"><ChevronLeft :size="14" /></button>
@@ -165,7 +180,6 @@ function timeOf(x: TimelineItem): string {
         <div class="pane-head">
           <span>{{ selectedDay }}</span>
           <span class="pane-count">{{ visibleItems.length }}</span>
-          <span class="pane-total">{{ t('todayRangeCount', { n: dayCount }) }}</span>
         </div>
         <div class="pane-body">
           <p v-if="loading" class="pane-empty">{{ t('loading') }}</p>
@@ -183,24 +197,25 @@ function timeOf(x: TimelineItem): string {
         </div>
       </section>
     </div>
-  </div>
+  </QdModal>
 </template>
 
 <style scoped>
-.today-page { display: flex; flex-direction: column; height: 100%; overflow: hidden; background: var(--color-bg-primary); }
-.today-error { margin: 10px var(--space-7) 0; padding: var(--space-4); border-radius: var(--radius-sm); font-size: var(--text-sm); color: var(--color-danger-text); background: var(--color-danger-bg); border: 1px solid var(--color-danger-border); }
-.today-body { flex: 1; display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 14px; padding: 14px var(--space-7) var(--space-7); overflow: hidden; }
-.pane { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--card-border-color); border-radius: var(--radius-md); background: var(--color-card-bg); }
+/* QdModal 的 body 已提供 padding 与滚动，这里只做工具栏 + 两栏布局。 */
+.td-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-4); }
 .view-toggle { display: flex; gap: 2px; padding: 2px; border-radius: var(--radius-md); background: var(--color-bg-tertiary); }
 .vt-btn { padding: var(--space-1) var(--space-4); border: none; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-secondary); font-family: inherit; font-size: var(--text-xs); cursor: pointer; }
 .vt-btn.active { background: var(--color-accent-bg); color: var(--color-accent-ink); }
+.td-error { margin: 0 0 var(--space-4); padding: var(--space-4); border-radius: var(--radius-sm); font-size: var(--text-sm); color: var(--color-danger-text); background: var(--color-danger-bg); border: 1px solid var(--color-danger-border); }
+.td-body { display: grid; grid-template-columns: minmax(220px, 280px) 1fr; gap: 14px; min-height: 420px; }
+.pane { display: flex; flex-direction: column; min-height: 0; overflow: hidden; border: 1px solid var(--card-border-color); border-radius: var(--radius-md); background: var(--color-card-bg); }
 .cal-head { display: flex; align-items: center; justify-content: space-between; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--color-border); }
 .cal-title { font-size: var(--text-sm); color: var(--color-text-primary); font-variant-numeric: tabular-nums; }
 .cal-nav { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: none; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-muted); cursor: pointer; }
 .cal-nav:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .cal-weekdays { display: grid; grid-template-columns: repeat(7, 1fr); padding: var(--space-2) var(--space-3); font-size: var(--text-xs); color: var(--color-text-muted); text-align: center; }
 .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; padding: 0 var(--space-3); }
-.cal-cell { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 42px; padding: var(--space-1) 0; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-primary); font-family: inherit; font-size: var(--text-xs); cursor: pointer; }
+.cal-cell { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 38px; padding: var(--space-1) 0; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-primary); font-family: inherit; font-size: var(--text-xs); cursor: pointer; }
 .cal-cell:hover { background: var(--color-bg-hover); }
 .cal-cell.out-month { color: var(--color-text-muted); }
 .cal-cell.is-today .cal-day { color: var(--color-accent-ink); font-weight: 600; }
@@ -212,8 +227,7 @@ function timeOf(x: TimelineItem): string {
 .dot.k-focus, .dot.k-focus_running { background: var(--color-success); }
 .cal-hint { margin: auto var(--space-4) var(--space-4); font-size: var(--text-xs); color: var(--color-text-muted); line-height: 1.5; }
 .pane-head { display: flex; align-items: center; gap: var(--space-3); padding: 9px var(--space-5); flex-shrink: 0; font-size: var(--text-sm); color: var(--color-text-primary); border-bottom: 1px solid var(--color-border); }
-.pane-count, .pane-total { font-size: var(--text-xs); color: var(--color-text-secondary); }
-.pane-total { margin-left: auto; }
+.pane-count { font-size: var(--text-xs); color: var(--color-text-secondary); }
 .pane-body { flex: 1; overflow-y: auto; padding: var(--space-3); }
 .pane-empty { margin: 0; padding: var(--space-8) var(--space-5); font-size: var(--text-sm); color: var(--color-text-muted); }
 .tl-list { display: flex; flex-direction: column; gap: 2px; }
@@ -225,5 +239,5 @@ function timeOf(x: TimelineItem): string {
 .tl-title { font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-title.done { color: var(--color-text-muted); text-decoration: line-through; }
 .tl-sub { font-size: var(--text-xs); color: var(--color-text-muted); }
-@media (max-width: 900px) { .today-body { grid-template-columns: 1fr; } .cal-pane { display: none; } }
+@media (max-width: 720px) { .td-body { grid-template-columns: 1fr; } .cal-pane { display: none; } }
 </style>
