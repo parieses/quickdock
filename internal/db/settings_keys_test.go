@@ -22,7 +22,6 @@ func TestSettingKeysRegistered(t *testing.T) {
 	}
 	// 动态键：前端按 id 拼出来的那些，必须靠前缀放行
 	for _, k := range []string{
-		"openedSceneIds:ws-123",
 		"plugin_icon_demo.plugin",
 		"qd_weather_config",
 		"qd_day_prefs",
@@ -34,8 +33,13 @@ func TestSettingKeysRegistered(t *testing.T) {
 	}
 
 	// 未登记的键必须被拒：否则拼错一个字母就会静默写进一条读不到的行
+	// openedSceneIds:ws-123 也归入此类——带 workspaceId 后缀的旧键已随
+	// 工作空间概念废除（2026-12-05），裸键 openedSceneIds 走 publicSettingKeys。
 	if err := d.SetSetting("totally_unknown_key", "1"); err == nil {
 		t.Error("未登记的键不应写入成功")
+	}
+	if err := d.SetSetting("openedSceneIds:ws-123", "1"); err == nil {
+		t.Error("带 workspaceId 后缀的旧键不应再放行")
 	}
 }
 

@@ -108,16 +108,22 @@ var publicSettingKeys = map[string]bool{
 	"locale":          true,
 	"lastWorkspaceId": true,
 	"lastSceneId":     true,
+	// 已打开的场景标签页（JSON 数组，workspace.ts 读写）。
+	// 2026-12-05 删掉工作空间概念后前端改用裸键；裸键一度没登记进白名单，
+	// 表现是启动日志刷「不允许通过键值接口访问设置键」且标签页恢复失效。
+	"openedSceneIds": true,
 	// 总览卡片的顺序与显隐（单一 JSON，由前端 useDashPrefs 读写）
 	"dashboard_cards": true,
 }
 
 // publicSettingPrefixes 前端可读写的动态键前缀：
-//   - openedSceneIds:<workspaceId> 已打开的标签页
 //   - plugin_icon_<pluginId>       插件图标缓存
 //   - qd_                          各类前端自管配置（看板天气/日偏好/更新忽略版本/
 //     插件市场源/快照定时配置…）
-var publicSettingPrefixes = []string{"openedSceneIds:", "plugin_icon_", "qd_"}
+//
+// 原 openedSceneIds:<workspaceId> 前缀已随工作空间概念一并移除：
+// 键不再带 id（带 id 的键在空间 id 变化后会变成孤儿），见 workspace.ts openedTabsKey。
+var publicSettingPrefixes = []string{"plugin_icon_", "qd_"}
 
 // IsPublicSettingKey 判断某个键是否允许从绑定层（GetValue/SetValue）读写。
 func IsPublicSettingKey(key string) bool {

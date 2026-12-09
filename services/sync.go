@@ -25,8 +25,13 @@ const syncConfigKey = "sync_config"
 
 // getSyncConfig 读取统一同步配置（返回明文密码，供构造后端 / 回填 UI）。
 // 向后兼容：首次从旧的 webdav_config 键迁移到统一的 sync_config。
+//
+// 读写走 GetSetting/SetSetting（内部通道）：sync_config 是 internal 键，
+// GetValue/SetValue 那对是前端键值绑定通道、带公开键白名单校验，后端服务
+// 写自己的内部键必须走内部通道——走错的表现是同步配置保存/读取被静默拒绝
+// （与 2026-12-09 dsh_auto_start 同一批问题）。
 func (a *AppService) getSyncConfig() (*sync.Config, error) {
-	val, err := a.DB.GetValue(syncConfigKey)
+	val, err := a.DB.GetSetting(syncConfigKey)
 	if err == nil && val != "" && val != "{}" {
 		cfg := &sync.Config{}
 		if json.Unmarshal([]byte(val), cfg) == nil {
@@ -38,7 +43,7 @@ func (a *AppService) getSyncConfig() (*sync.Config, error) {
 		}
 	}
 	// 向后兼容：迁移旧的 webdav_config
-	old, err := a.DB.GetValue("webdav_config")
+	old, err := a.DB.GetSetting("webdav_config")
 	if err == nil && old != "" && old != "{}" {
 		wcfg := webdav.UnmarshalConfig(old)
 		cfg := &sync.Config{Type: "webdav", WebDAV: *wcfg}
@@ -73,7 +78,7 @@ func (a *AppService) saveSyncConfig(cfg *sync.Config) error {
 	if err != nil {
 		return err
 	}
-	return a.DB.SetValue(syncConfigKey, string(b))
+	return a.DB.SetSetting(syncConfigKey, string(b))
 }
 
 // GetSyncConfig 获取统一同步配置（密码为明文，供 UI 回填）。

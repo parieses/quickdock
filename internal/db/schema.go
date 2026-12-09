@@ -1694,6 +1694,26 @@ func (d *Database) migrate() error {
 		return fmt.Errorf("合并工作空间失败: %w", err)
 	}
 
+	// 数据迁移：标签页持久化键去工作空间化（openedSceneIds:<wsId> → openedSceneIds）。
+	// 12-05 删工作空间时前端改用裸键，但键值白名单只登记过带后缀的旧形态，
+	// 裸键读写全被拒——标签页恢复失效、启动日志刷 ERR（12-09 发现并修白名单）。
+	// 这里把遗留值搬进裸键：裸键已有非空值则以它为准（新链路写的就是它），
+	// 否则取 rowid 最新的一条遗留值；随后删光遗留键。两步都幂等，可重复执行。
+	if _, err := d.conn.Exec(`
+		INSERT OR REPLACE INTO app_state (key, value)
+		SELECT 'openedSceneIds',
+		       COALESCE(
+		           (SELECT value FROM app_state WHERE key = 'openedSceneIds' AND value <> ''),
+		           (SELECT value FROM app_state WHERE key LIKE 'openedSceneIds:%'
+		            ORDER BY rowid DESC LIMIT 1))
+		WHERE COALESCE((SELECT value FROM app_state WHERE key = 'openedSceneIds'), '') = ''
+		  AND EXISTS (SELECT 1 FROM app_state WHERE key LIKE 'openedSceneIds:%')`); err != nil {
+		return fmt.Errorf("迁移标签页持久化键失败: %w", err)
+	}
+	if _, err := d.conn.Exec(`DELETE FROM app_state WHERE key LIKE 'openedSceneIds:%'`); err != nil {
+		return fmt.Errorf("清理标签页遗留键失败: %w", err)
+	}
+
 	return nil
 }
 

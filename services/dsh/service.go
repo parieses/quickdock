@@ -278,7 +278,10 @@ func (s *DSHService) DSHSetAutoStart(enabled bool) *services.ApiResult {
 	if enabled {
 		v = "1"
 	}
-	if err := s.App.DB.SetValue(dshcore.AutoStartKey, v); err != nil {
+	// 用 SetSetting 而不是 SetValue：后者是前端键值绑定通道，带公开键白名单校验，
+	// 而 dsh_auto_start 是 internal 键——后端门面自己写自己的键必须走内部通道
+	// （2026-12-09 用户开关这个设置时报「不允许通过键值接口访问设置键」即此因）。
+	if err := s.App.DB.SetSetting(dshcore.AutoStartKey, v); err != nil {
 		return services.Fail(err)
 	}
 	return services.Ok(nil)
@@ -289,7 +292,7 @@ func (s *DSHService) dshAutoStartEnabled() bool {
 	if s.App.DB == nil {
 		return true
 	}
-	v, err := s.App.DB.GetValue(dshcore.AutoStartKey)
+	v, err := s.App.DB.GetSetting(dshcore.AutoStartKey)
 	if err != nil || v == "" {
 		return true
 	}
