@@ -361,6 +361,10 @@ func (s *aiStreamServer) handleInject(w http.ResponseWriter, r *http.Request) {
 		// Immediate 用户点了「立即发送」：打断正在生成的回答，立刻接走这句话。
 		// 老前端不带这个字段 → 行为与升级前完全一致（只入队，等当前这次调用结束）。
 		Immediate bool `json:"immediate"`
+		// Cancel 用户点了「撤回」：把这句话从队列里摘掉，不再接进对话。
+		// 摘不掉（已被接走）回 removed=false，前端如实提示。与 Immediate 互斥，
+		// Cancel 优先——撤回时 Message 是空的也无所谓。
+		Cancel bool `json:"cancel"`
 	}
 	// 插入只带文本，1 MiB 绰绰有余；仍然设上限，理由与 /ai/stream 相同。
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
@@ -369,6 +373,17 @@ func (s *aiStreamServer) handleInject(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
+	if req.Cancel {
+		res := s.svc.AICancelInject(req.ConvID, req.ID)
+		if res.Code != 0 {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, `{"ok":false,"reason":"inject-cancel-failed"}`)
+			return
+		}
+		removed, _ := res.Data.(map[string]bool)["removed"]
+		_, _ = io.WriteString(w, `{"ok":true,"removed":`+strconv.FormatBool(removed)+`}`)
+		return
+	}
 	res := s.svc.AIInjectMessage(req.ConvID, req.ID, req.Message, req.Immediate)
 	if res.Code != 0 {
 		w.WriteHeader(http.StatusInternalServerError)

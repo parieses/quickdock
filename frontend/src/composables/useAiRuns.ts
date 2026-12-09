@@ -381,6 +381,40 @@ export function useAiRuns(deps: AiRunsDeps) {
     }
   }
 
+  /** 「等待插入」横条上的撤回：把话退回输入框（可编辑后重发）。
+   *
+   *  没点过「立即发送」的：话只在本地账上，摘掉就行，纯前端。
+   *  点过的：话已经在后端队列里，要先请后端摘除——摘不掉说明已被接走
+   *  （成了对话的一部分），如实告诉用户撤不回。
+   *  「再次编辑」不单独做入口：撤回本身就把字放回输入框了，编辑和重发是同一步。 */
+  async function cancelInject(p: PendingInject) {
+    if (p.sent) {
+      const run = runs.value.find((r) => r.rid === p.rid)
+      const convId = run?.convId
+      if (convId) {
+        try {
+          await ensureStreamInfo()
+          const resp = await fetch(`http://127.0.0.1:${aiStreamPort.value}/ai/inject`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Stream-Token': aiStreamToken.value },
+            body: JSON.stringify({ convId, id: p.id, cancel: true }),
+          })
+          const body = await resp.json().catch(() => null)
+          if (!resp.ok || !body?.removed) {
+            toast.error(t('aiInjectCancelGone'))
+            return // 已被接走：横条留着（回执马上会把它换成正式气泡）
+          }
+        } catch {
+          // 请求失败 = 队列可能已经随这一轮注销（409 同类）。本地摘掉不算错：
+          // 这一轮收尾时它会因为不在后端队列里而不被当成已发送重发。
+          p.sent = false
+        }
+      }
+    }
+    dropPendingInject(p.id)
+    restoreInjectText(p.text)
+  }
+
   // 把「流式跑到一半的这一段」定格成一条正式消息。//
   // 插入会在这里把一轮切成两段：用户这句话之后模型说的是对它的回答，和前面那段
   // 不是同一条回复。不切的话，用户会看到自己的话排在「已经写了一半的回答」上面，
@@ -1362,6 +1396,8 @@ export function useAiRuns(deps: AiRunsDeps) {
     injectMessage,
     /** 「等待插入」横条上的立即发送 */
     rushInject,
+    /** 「等待插入」横条上的撤回：退回输入框，可编辑后重发 */
+    cancelInject,
     pendingInjects,
     pendingInjectsHere,
   }

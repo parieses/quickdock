@@ -167,6 +167,26 @@ func (q *injectQueue) pending() bool {
 	return len(q.items) > 0
 }
 
+// removeByID 把一句话从队列里摘掉（用户在「等待插入」横条上点了「撤回」）。
+//
+// 返回 false 的两种含义前端要区分开吗？不用——对用户来说结果一样：这句话
+// 已经不在队列里了，要么被接走（成了对话的一部分），要么本来就不在。
+// 已接走的（handed 里有）删不回来：它已经进了上下文和历史。
+func (q *injectQueue) removeByID(id string) bool {
+	if id == "" {
+		return false
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for i := range q.items {
+		if q.items[i].ID == id {
+			q.items = append(q.items[:i], q.items[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
 // registerInjectQueue 在 runAgent 里注册，返回的队列供循环取用。
 // 调用方必须配套 unregisterInjectQueue（defer），否则每问一次漏一个队列。
 func (a *AIService) registerInjectQueue(convID string) *injectQueue {
@@ -231,4 +251,21 @@ func (a *AIService) AIInjectMessage(convID, id, text string, immediate bool) *se
 	logger.I("[ai] 运行中插入消息 conv=%s id=%s 字数=%d 立即=%v 新入队=%v 已打断=%v",
 		convID, id, len([]rune(text)), immediate, added, cut)
 	return services.Ok(injectResult{Queued: true, Interrupted: cut})
+}
+
+// AICancelInject 把一句还在排队的插入消息摘出来（撤回）。
+//
+// removed=false 不算错误：这句话要么已经被接走（成了对话的一部分，撤不回来），
+// 要么这一轮刚好结束、队列已注销。前端拿到 false 就如实说「撤不回了」。
+func (a *AIService) AICancelInject(convID, id string) *services.ApiResult {
+	convID = strings.TrimSpace(convID)
+	q := a.injectQueueFor(convID)
+	if q == nil {
+		return services.Ok(map[string]bool{"removed": false})
+	}
+	removed := q.removeByID(strings.TrimSpace(id))
+	if removed {
+		logger.I("[ai] 撤回插入消息 conv=%s id=%s", convID, id)
+	}
+	return services.Ok(map[string]bool{"removed": removed})
 }

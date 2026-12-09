@@ -2132,10 +2132,13 @@ async function togglePlus() {
   nextTick(() => (activeId.value ? composerRef.value : heroRef.value)?.focus())
 }
 
-// 第一次打 / 时技能清单可能还没加载过（用户没开过 + 面板）：补拉一次，
-// 否则弹层永远是空的。扫描技能目录是磁盘 IO，不放在挂载时做。
-watch(slashQuery, (q) => {
-  if (q !== null && !skills.value.length) void loadSkills()
+// 第一次打 / 时技能清单可能还没加载过（用户没开过 + 面板）：补拉一次。
+// 之后每次「弹层从关到开」也重拉：技能列表没有别的失效通知（设置页改的、
+// 资源管理器里拷的都不经过本页），只用「列表为空」判断的话，改完技能回来
+// 打 / 看到的还是上一次的旧清单——正是「选技能时不是最新的」的来源。
+// query 从 null 变非 null 才触发：弹层开着继续打过滤词不会反复扫盘。
+watch(slashQuery, (q, old) => {
+  if (q !== null && (old === null || old === undefined || !skills.value.length)) void loadSkills()
 })
 
 
@@ -3546,6 +3549,7 @@ const {
   stop,
   pendingInjectsHere,
   rushInject,
+  cancelInject,
   runIds,
   forgetRun,
 } = useAiRuns({
@@ -3622,6 +3626,9 @@ onActivated(() => {
     lastListRefreshAt = now
     convReload = loadConversations()
     void loadSpaces()
+    // 技能清单跟着一起补：去设置页改了技能、或往技能目录里拷了新目录再切回来，
+    // 不重拉的话 / 弹层与 + 面板展示的都是切走前的旧快照。一次目录扫描，成本可忽略。
+    void loadSkills()
   }
 
   if (streamingHere.value) {
@@ -4794,6 +4801,13 @@ onUnmounted(() => {
               :title="t('aiInjectSendNowTip')"
               @click="rushInject(p)"
             >{{ p.rushed ? t('aiInjectRushing') : t('aiInjectSendNow') }}</button>
+            <!-- 撤回：话退回输入框，可改完再发。已发送（在后端队列里）的也允许点，
+                 由 cancelInject 去请后端摘除；摘不掉会提示「已被接走」。 -->
+            <button
+              class="ai-inject-cancel"
+              :title="t('aiInjectCancelTip')"
+              @click="cancelInject(p)"
+            >{{ t('aiInjectCancel') }}</button>
           </div>
         </div>
 
@@ -5139,6 +5153,21 @@ onUnmounted(() => {
 
 .ai-inject-rush:hover:not(:disabled) { background: var(--color-bg-tertiary); }
 .ai-inject-rush:disabled { color: var(--color-text-muted); cursor: default; }
+
+/* 「撤回」：与「立即发送」同族的轻量文字按钮，但用次要色——它是破坏性更低的
+   兜底动作（把话拿回来），不该和主推的「立即发送」抢同样的视觉权重。 */
+.ai-inject-cancel {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.ai-inject-cancel:hover { background: var(--color-bg-tertiary); color: var(--color-text-primary); }
 
 .ai-dock-approve {
   position: absolute;
