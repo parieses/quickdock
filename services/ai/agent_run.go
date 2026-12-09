@@ -2029,6 +2029,9 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 				lastPlanJSON = string(raw)
 			}
 		})
+		// 任务级计划审批（plan_submit 工具）：批准过的文件/命令在 await 前置快速通道
+		// 自动放行。gate 为 nil 的路径（子 agent）挂不进来，工具侧自己兜底（提示无需提交）。
+		toolCtx = aitools.WithPlanApproval(toolCtx, gate.requestPlan)
 		toolMsgs, recs := a.runToolCalls(toolCtx, turn.ToolCalls, turnIdx, turn.Content, seenCalls, cwd)
 		records = append(records, recs...)
 		tailStart := len(messages)

@@ -13,9 +13,10 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Check, ChevronDown, ListChecks, X } from '@lucide/vue'
 
-// 归档卡（被后续清单接续的旧清单）：默认折叠，标题标「历史」。
-// 续跑时模型另建清单会让旧清单冻结在半途，展开平铺会让人误以为任务回到起点。
-const props = defineProps<{
+// 归档卡（被后续清单接续的旧清单）：标题标「历史」。续跑时模型另建清单会让
+// 旧清单冻结在半途，展开平铺会让人误以为任务回到起点；当前所有卡都默认折叠，
+// 避免任务列表在对话里占掉大块篇幅，用户想看细项再点开。
+defineProps<{
   card: {
     items: Array<{ text: string; status: string; id?: string; stage?: number; dependsOn?: string[] }>
     note: string
@@ -32,8 +33,8 @@ const emit = defineEmits<{
 const { t } = useI18n()
 
 // 每张卡自带折叠状态：切会话 / 生成下一轮都是新卡片，不需要父组件去重置。
-// 归档卡初值为折叠；用户仍可手动点开看旧清单详细。
-const collapsed = ref(!!props.archived)
+// 默认折叠：正文才是主线，清单只在需要时点开。用户手动展开后状态随卡片走。
+const collapsed = ref(true)
 function onToggle(e: Event) {
   const el = e.target as HTMLDetailsElement
   if (el.open === !collapsed.value) return // 我们自己改 :open 引起的，不是用户点的

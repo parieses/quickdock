@@ -13,7 +13,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowRight } from '@lucide/vue'
+import { ArrowRight, FileText, SquareTerminal } from '@lucide/vue'
 import type { AIToolCall } from '../types/ai'
 import { toolTarget, toolVerb as aiToolVerb } from '../utils/aiTools'
 
@@ -53,6 +53,20 @@ const args = computed<Record<string, any>>(() => {
   } catch {
     return {}
   }
+})
+
+// ---- 任务级计划卡（plan_submit）----
+//
+// 与单条审批共用一张卡：批准/拒绝按钮、倒计时、拒绝理由输入全部复用，
+// 差别只在内容区——计划卡渲染整份清单（文件 + 命令），且没有「记住」选项
+// （后端 rememberable=false，计划放行本来就只活在本次执行里）。
+const isPlan = computed(() => props.call.name === 'plan_submit')
+const planFiles = computed(() => props.call.planFiles || [])
+const planCommands = computed(() => props.call.planCommands || [])
+/** 计划目标一句话（模型在 args.summary 里给的；解析失败给空，标题已能表意） */
+const planSummary = computed(() => {
+  const s = args.value.summary
+  return typeof s === 'string' ? s.trim() : ''
 })
 
 /** 「当前命令」只对真的在执行命令的工具显示：其余工具显示目标是文件路径，套「命令」是错的 */
@@ -143,7 +157,9 @@ const opts = computed<Opt[]>(() => {
   const list: Opt[] = [
     {
       id: 'allow',
-      label: t('aiApprovalAllowVerb', { verb: toolVerb(props.call.name) }),
+      label: isPlan.value
+        ? t('aiApprovalPlanAllow', { files: planFiles.value.length, commands: planCommands.value.length })
+        : t('aiApprovalAllowVerb', { verb: toolVerb(props.call.name) }),
       run: () => emit('allow', { skipEdits: skippedEdits.value, command: editedCommand.value }),
       disabled: allSkipped.value,
     },
@@ -176,7 +192,9 @@ const opts = computed<Opt[]>(() => {
     }
   }
   list.push({
-    id: 'deny', label: t('aiApprovalDeny'), danger: true,
+    id: 'deny',
+    label: isPlan.value ? t('aiApprovalPlanDeny') : t('aiApprovalDeny'),
+    danger: true,
     run: () => emit('deny', denyNote.value.trim() || undefined),
   })
   return list
@@ -275,7 +293,8 @@ defineExpose({ focus: () => cardEl.value?.focus() })
   <div ref="cardEl" class="ai-approve-card" tabindex="0">
     <div class="ai-approve-head">
       <div class="ai-approve-title">
-        {{ t('aiApprovalAskTitle', { verb: toolVerb(call.name) }) }}
+        <template v-if="isPlan">{{ t('aiApprovalPlanTitle') }}</template>
+        <template v-else>{{ t('aiApprovalAskTitle', { verb: toolVerb(call.name) }) }}</template>
         <span v-if="(count || 0) > 1" class="ai-approve-count">{{ t('aiApprovalProgress', { n: count }) }}</span>
       </div>
       <span v-if="secondsLeft > 0" class="ai-approve-count" :class="{ 'is-urgent': secondsLeft <= 10 }" :title="t('aiApprovalCountdown', { n: secondsLeft })">
@@ -300,6 +319,27 @@ defineExpose({ focus: () => cardEl.value?.focus() })
       <button v-if="isCmd && !cmdEditing" type="button" class="ai-approve-edit" @click="cmdEditing = true">
         {{ t('aiApprovalEditCmd') }}
       </button>
+    </div>
+
+    <!-- 任务级计划（plan_submit）：整份清单一次性过目。文件与命令逐行列出，
+         批准的语义写在底部提示里——「计划内不再打断、计划外照旧逐个问」。 -->
+    <div v-if="isPlan" class="ai-approve-plan">
+      <div v-if="planSummary" class="ai-approve-plan-summary">{{ planSummary }}</div>
+      <div v-if="planFiles.length" class="ai-approve-plan-group">
+        <div class="ai-approve-plan-k">{{ t('aiApprovalPlanFilesLabel', { n: planFiles.length }) }}</div>
+        <div v-for="f in planFiles" :key="'pf-' + f" class="ai-approve-plan-row">
+          <FileText :size="12" class="ai-approve-plan-icon" />
+          <span class="ai-approve-plan-mono">{{ f }}</span>
+        </div>
+      </div>
+      <div v-if="planCommands.length" class="ai-approve-plan-group">
+        <div class="ai-approve-plan-k">{{ t('aiApprovalPlanCommandsLabel', { n: planCommands.length }) }}</div>
+        <div v-for="c in planCommands" :key="'pc-' + c" class="ai-approve-plan-row">
+          <SquareTerminal :size="12" class="ai-approve-plan-icon" />
+          <span class="ai-approve-plan-mono">{{ c }}</span>
+        </div>
+      </div>
+      <div class="ai-approve-plan-hint">{{ t('aiApprovalPlanHint') }}</div>
     </div>
 
     <!-- 展开原始参数：摘要认工具、全量核命令。大 diff 不重复画，卡里已有 hunk 勾选区。 -->
@@ -441,6 +481,51 @@ defineExpose({ focus: () => cardEl.value?.focus() })
   line-height: 1.55;
   color: var(--color-warning-ink);
   word-break: break-word;
+}
+
+/* 任务级计划（plan_submit）：清单区。文件/命令逐行 mono 展示，
+   提示行说明批准的语义——这里是用户决定「一次性放行多大范围」的依据。 */
+.ai-approve-plan {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ai-approve-plan-summary {
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+}
+.ai-approve-plan-k {
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
+  margin-bottom: 3px;
+}
+.ai-approve-plan-group { display: flex; flex-direction: column; gap: 2px; }
+.ai-approve-plan-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-secondary);
+  font-size: var(--text-sm);
+}
+.ai-approve-plan-icon { flex: none; color: var(--color-text-muted); }
+.ai-approve-plan-mono {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  color: var(--color-text-secondary);
+  word-break: break-all;
+}
+.ai-approve-plan-hint {
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  color: var(--color-text-caption);
 }
 
 /* 逐 hunk 勾选区：一处编辑一行，文件名加粗、被替换内容作说明 */

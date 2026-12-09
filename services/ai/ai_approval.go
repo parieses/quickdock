@@ -24,6 +24,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +36,7 @@ import (
 	"quickdock/internal/logger"
 	mcpsrv "quickdock/internal/mcp"
 	"quickdock/services"
+	aitools "quickdock/services/ai/tools"
 )
 
 const (
@@ -49,6 +52,12 @@ const (
 	// 审批期间没有 token 流出，sseSink 那条「写失败 → cancel」的通路不会被触发，
 	// 所以只能主动问 Failed()。500ms 与 run 树的轮询同频，对人不可感知。
 	aiApprovalPoll = 500 * time.Millisecond
+
+	// aiPlanApprovalTimeout 等用户审批整份计划的上限。
+	//
+	// 比单条审批（90s）宽一倍多：计划卡要读的是一份清单——十几个文件、几条命令，
+	// 认真核对本来就需要一两分钟。超时同样按拒绝处理。
+	aiPlanApprovalTimeout = 180 * time.Second
 )
 
 // approvalMode 三态处置策略。
@@ -259,6 +268,16 @@ type approvalGate struct {
 	// 条命令。键改由宿主生成，callID 只随事件下发，用于展示与日志对号。
 	pending map[string]*pendingApproval
 	granted map[string]bool
+
+	// planFiles / planCmds 任务级计划（plan_submit）批准后的放行清单。
+	//
+	// 文件按归一化路径（相对 cwd 转绝对、Windows 下忽略大小写）精确匹配；
+	// 命令按原文精确匹配——**不做命令族归纳**：用户批准的是计划里列出的那几条，
+	// 「批准过 npm test」绝不等于「本会话放行一切 npm 命令」，后者正是
+	// 会话级 grant 保留命令族粒度也无法兜住的放大。清单只活在本次执行里：
+	// 不跨会话、不落库，run 结束随 gate 一起销毁。两表由 pMu 保护。
+	planFiles map[string]bool
+	planCmds  map[string]bool
 }
 
 func newApprovalGate(sink EventSink, convID string, database *db.Database, rules map[string]approvalMode, fullAccess bool, grants []aiApprovalGrant, cwd string) *approvalGate {
@@ -272,6 +291,8 @@ func newApprovalGate(sink EventSink, convID string, database *db.Database, rules
 		cwd:        cwd,
 		pending:    make(map[string]*pendingApproval),
 		granted:    make(map[string]bool),
+		planFiles:  make(map[string]bool),
+		planCmds:   make(map[string]bool),
 	}
 }
 
@@ -344,6 +365,14 @@ func (g *approvalGate) await(ctx context.Context, callID, name string, level int
 	//   - fsguard 写白名单：写操作只能在授权目录里，完全访问不是「整个磁盘都授权」。
 	// 这两层是能力边界，不是确认步骤，放开确认步骤不该连带放开它们。
 	if g.fullAccess {
+		return true, ""
+	}
+
+	// 任务级计划（plan_submit）批准过的操作：自动放行。
+	//
+	// 放在 askMu 之前：计划命中是「用户已经批量批准过」的快速通道，不该排在
+	// 单条审批的锁后面干等。planAllows 自带 pMu，与 requestPlan 的写侧互斥。
+	if g.planAllows(name, args) {
 		return true, ""
 	}
 
@@ -774,4 +803,158 @@ func applySkipEdits(args map[string]any, skip []int) (int, bool) {
 	}
 	args["edits"] = kept
 	return len(kept), true
+}
+
+// ---- 任务级计划审批（plan_submit，一次批准整份计划）----
+//
+// 动机与边界写在 tools/plan_submit.go 的文件头；这里只放闸门侧的实现。
+// 三个要点：
+//  1. 计划放行是 await 的**前置快速通道**（见 await 里的 planAllows 分支），
+//     只覆盖 file_write / file_edit / file_patch / doc_write 的目标路径与
+//     run_command 的原文命令；计划外的调用照常走单条审批。
+//  2. requestPlan 与单条审批共用 pending 表和 decide 回传通道（approvalKey 机制
+//     完全一致），前端不需要新的回传方法；差别只在事件载荷（planFiles /
+//     planCommands 清单）与超时（180s，读一份清单需要更久）。
+//  3. 与单条审批共用 askMu 串行：计划卡在等的时候，别的确认卡不会同时弹出来
+//     抢注意力——「一次只看一张卡」的原则在这里同样成立。
+
+// planAllows 判断这次调用是否落在已批准的计划里。无清单或没命中返回 false，
+// 调用方继续走常规审批——「计划外仍逐个确认」是这条功能的承诺，不能倒过来。
+func (g *approvalGate) planAllows(name string, args map[string]any) bool {
+	g.pMu.Lock()
+	defer g.pMu.Unlock()
+	if len(g.planFiles) == 0 && len(g.planCmds) == 0 {
+		return false
+	}
+	if name == "run_command" {
+		cmd, _ := args["command"].(string)
+		return g.planCmds[strings.TrimSpace(cmd)]
+	}
+	switch name {
+	case "file_write", "file_edit", "file_patch", "doc_write":
+		p, _ := args["path"].(string)
+		if p == "" {
+			return false
+		}
+		k, ok := planFileKey(g.cwd, p)
+		return ok && g.planFiles[k]
+	}
+	return false
+}
+
+// planFileKey 路径归一化：相对路径按本次 run 的工作目录转绝对，Clean 掉多余的
+// ./ 与 ..，Windows 下忽略大小写。归一化必须与工具 handler 的解析方式对齐
+// （file_write 也是相对 cwd 解析），否则计划里的相对路径在命中检查时对不上。
+func planFileKey(cwd, path string) (string, bool) {
+	p := strings.TrimSpace(path)
+	if p == "" {
+		return "", false
+	}
+	if !filepath.IsAbs(p) && cwd != "" {
+		p = filepath.Join(cwd, p)
+	}
+	p = filepath.Clean(p)
+	if runtime.GOOS == "windows" {
+		p = strings.ToLower(p)
+	}
+	return p, true
+}
+
+// applyPlan 把用户批准的计划写进放行清单（requestPlan 专调，锁由调用方持有纪律：
+// 实际持的是 askMu + 内部再取 pMu——写侧只有 requestPlan 一处，读侧 planAllows/await）。
+func (g *approvalGate) applyPlan(files, commands []string) {
+	g.pMu.Lock()
+	defer g.pMu.Unlock()
+	for _, f := range files {
+		if k, ok := planFileKey(g.cwd, f); ok {
+			g.planFiles[k] = true
+		}
+	}
+	for _, c := range commands {
+		if s := strings.TrimSpace(c); s != "" {
+			g.planCmds[s] = true
+		}
+	}
+}
+
+// requestPlan 计划级一次性审批：弹计划卡，等用户对整份计划表态。
+//
+// 由 tools/plan_submit 的 handler 经 ctx 回调进入（PlanApprovalFn）。批准后
+// applyPlan 落放行清单，返回 ok；拒绝/超时/断开时把带原因的说明回给模型——
+// 它要据此调整方案重新提交，所以拒绝说明必须能读出「为什么」。
+func (g *approvalGate) requestPlan(ctx context.Context, req aitools.PlanRequest) aitools.PlanVerdict {
+	g.askMu.Lock()
+	defer g.askMu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		g.record(req.CallID, "plan_submit", db.AIDecisionStopped, false)
+		return aitools.PlanVerdict{Note: "本次提问已停止"}
+	}
+	// 完全访问：确认环节整个不存在（见 await 同名分支），计划没有可批准的对象，
+	// 直接放行——否则模型会提交一份没人看的计划，白等 180 秒。
+	if g.fullAccess {
+		return aitools.PlanVerdict{Allowed: true}
+	}
+
+	ch := make(chan approvalDecision, 1)
+	approvalKey := "plan-" + uuid.New().String()
+	g.pMu.Lock()
+	g.pending[approvalKey] = &pendingApproval{ch: ch, callID: req.CallID}
+	g.pMu.Unlock()
+	defer func() {
+		g.pMu.Lock()
+		delete(g.pending, approvalKey)
+		g.pMu.Unlock()
+	}()
+
+	g.sink.Event("approval", map[string]any{
+		// callId 必须是模型的 fn_call_id：前端靠它把审批状态挂回那张工具卡
+		// （先发的 tool 事件用的就是它）；回传走 approvalKey，两者机制与单条审批一致。
+		"callId":        req.CallID,
+		"approvalKey":   approvalKey,
+		"convId":        g.convID,
+		"name":          "plan_submit",
+		"level":         "write",
+		"levelName":     "write",
+		"args":          req.Summary,
+		"argsFull":      "",
+		"argsTruncated": false,
+		"planFiles":     req.Files,
+		"planCommands":  req.Commands,
+		"riskNote":      "批准后，计划内的文件修改与命令执行不再逐个确认；计划外的操作仍会逐个询问",
+		"rememberable":  false,
+		"grantScope":    "",
+		"timeout":       int(aiPlanApprovalTimeout.Seconds()),
+	})
+
+	timer := time.NewTimer(aiPlanApprovalTimeout)
+	defer timer.Stop()
+	tick := time.NewTicker(aiApprovalPoll)
+	defer tick.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			g.record(req.CallID, "plan_submit", db.AIDecisionStopped, false)
+			return aitools.PlanVerdict{Note: "本次提问已停止"}
+		case <-timer.C:
+			logger.W("[ai-approval] 计划等待确认超时 conv=%s", g.convID)
+			g.record(req.CallID, "plan_submit", db.AIDecisionTimeout, false)
+			return aitools.PlanVerdict{Note: fmt.Sprintf("等待计划确认超时（%d 秒），计划未获批", int(aiPlanApprovalTimeout.Seconds()))}
+		case <-tick.C:
+			if g.sink.Failed() {
+				g.record(req.CallID, "plan_submit", db.AIDecisionDisconnected, false)
+				return aitools.PlanVerdict{Note: "连接已断开"}
+			}
+		case d := <-ch:
+			if !d.Allow {
+				g.record(req.CallID, "plan_submit", db.AIDecisionDeny, false)
+				note := strings.TrimSpace(d.RejectNote)
+				return aitools.PlanVerdict{Note: note}
+			}
+			g.applyPlan(req.Files, req.Commands)
+			g.record(req.CallID, "plan_submit", db.AIDecisionAllow, false)
+			return aitools.PlanVerdict{Allowed: true}
+		}
+	}
 }

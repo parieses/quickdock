@@ -331,6 +331,10 @@ export interface AIToolCall {
   // 多 hunk 编辑的逐块摘要（file_patch 审批事件下发，≥2 处才有）。
   // 审批卡按它渲染勾选区，勾掉的序号随 allow 传回后端剔除。
   hunks?: Array<{ index: number; path: string; brief: string }>
+  // 任务级计划（plan_submit 审批事件下发）：整份计划的文件与命令清单。
+  // 审批卡按它们渲染计划列表；批准一次，计划内操作不再逐个确认。
+  planFiles?: string[]
+  planCommands?: string[]
   // 审批倒计时（秒）+ 事件到达的本地时间戳。后端 timer 才是真正判定，前端只显示
   // 剩余秒数并在归零时替用户点「拒绝」，免得卡片凭空消失。
   timeout?: number

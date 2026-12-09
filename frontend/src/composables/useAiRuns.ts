@@ -797,6 +797,13 @@ export function useAiRuns(deps: AiRunsDeps) {
                   brief: String(h?.brief || ''),
                 }))
               }
+              // 任务级计划清单（plan_submit）：审批卡按它们渲染整份计划
+              at.planFiles = Array.isArray(data.planFiles)
+                ? data.planFiles.map((f: any) => String(f || '')).filter(Boolean)
+                : []
+              at.planCommands = Array.isArray(data.planCommands)
+                ? data.planCommands.map((c: any) => String(c || '')).filter(Boolean)
+                : []
               // 会话由后端下发：用户可能在这张卡等着的时候切走再切回，
               // 那时 activeId 已经不是发起审批的那个会话了。
               at.approvalConvId = String(data.convId || '')
