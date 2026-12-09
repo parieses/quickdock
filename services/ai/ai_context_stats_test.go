@@ -105,6 +105,99 @@ func TestAIContextStats(t *testing.T) {
 	}
 }
 
+// 会话级窗口覆盖必须盖过 active 模型条目自带的 ContextWindow。
+//
+// 回归背景：多模型档案里每个条目都能配窗口，modelContextWindowOf 优先读它。
+// 会话弹框的滑块只写档案级 cfg.ContextWindow 时，用户拖到 1M 生效的仍是
+// 条目上的 128K —— 弹框拿上一发实测 token 除以按 128K 算出的 ceiling，
+// 直接顶到 100%，看起来就像「切换了没生效」。
+func TestConvWindowOverrideBeatsModelEntry(t *testing.T) {
+	svc, d := newTestAIService(t)
+
+	conv, err := d.CreateAIConversation(db.NewAIConversation{Mode: "chat"})
+	if err != nil {
+		t.Fatalf("建会话失败: %v", err)
+	}
+	// 一个档案、两个模型：当前选中的那个自带 128K，另一个 1M。
+	// 覆盖若只写档案级字段，就会被子项的 128K 盖掉。
+	cfg := AIProfile{
+		ID:      "p-multi",
+		ModelID: "model-128k",
+		Model:   "model-128k",
+		Models: []AIModelEntry{
+			{ID: "model-128k", ContextWindow: 128000},
+			{ID: "model-1m", ContextWindow: 1000000},
+		},
+	}
+	if r := svc.AISaveProfiles(AISaveProfilesRequest{
+		Active:   cfg.ID,
+		Profiles: []AIProfile{cfg},
+	}); r.Code != 0 {
+		t.Fatalf("保存档案失败: %+v", r)
+	}
+	if err := d.SetAIConversationProfile(conv.ID, cfg.ID); err != nil {
+		t.Fatalf("绑定档案失败: %v", err)
+	}
+
+	// 未覆盖时生效的是子项的 128K。
+	base, ok := svc.aiProfileForRun("", conv.ID)
+	if !ok || modelContextWindowOf(base) != 128000 {
+		t.Fatalf("未覆盖时窗口应为子项 128000，实际 %d", modelContextWindowOf(base))
+	}
+
+	// 设成 1M 后，子弹窗的 128K 必须被盖掉（1000 KB）。
+	if r := svc.AISetContextWindow(conv.ID, 1000); r.Code != 0 {
+		t.Fatalf("设置窗口覆盖失败: %+v", r)
+	}
+	over, ok := svc.aiProfileForRun("", conv.ID)
+	if !ok {
+		t.Fatal("覆盖后取档案失败")
+	}
+	if got := modelContextWindowOf(over); got != 1000000 {
+		t.Errorf("覆盖后窗口应为 1000000，实际 %d", got)
+	}
+	// 档案原件不能被就地改写——cfg.Models 与缓存共享底层数组，
+	// 就地改会让别的会话跟着变成 1M。
+	fresh, _ := svc.getAIProfileByID(cfg.ID)
+	if got := modelContextWindowOf(fresh); got != 128000 {
+		t.Errorf("覆盖污染了档案原件：窗口变成 %d", got)
+	}
+
+	// 统计接口同样要按覆盖后的窗口给上限，弹框百分比才不会顶到 100%。
+	res := svc.AIContextStats(conv.ID)
+	if res.Code != 0 {
+		t.Fatalf("AIContextStats 失败: %+v", res)
+	}
+	view := res.Data.(AIContextStatsView)
+	if view.Window != 1000000 || view.WindowOverrideKB != 1000 {
+		t.Errorf("统计未按覆盖值给窗口: window=%d override=%d", view.Window, view.WindowOverrideKB)
+	}
+
+	// 清除覆盖后回到子项的 128K。
+	if r := svc.AISetContextWindow(conv.ID, 0); r.Code != 0 {
+		t.Fatalf("清除覆盖失败: %+v", r)
+	}
+	cleared, _ := svc.aiProfileForRun("", conv.ID)
+	if got := modelContextWindowOf(cleared); got != 128000 {
+		t.Errorf("清除覆盖后应回到 128000，实际 %d", got)
+	}
+}
+
+// 模型条目显式配了窗口时，来源应显示为「档案里配的」而不是「内置表匹配」。
+func TestContextWindowSourceModelEntry(t *testing.T) {
+	cfg := AIProfile{
+		Model:   "gpt-5.4-mini", // 内置表里是 400K
+		ModelID: "custom",
+		Models:  []AIModelEntry{{ID: "custom", ContextWindow: 1000000}},
+	}
+	if got := contextWindowSource(cfg); got != "profile" {
+		t.Errorf("模型条目配了窗口应为 profile，实际 %q", got)
+	}
+	if got := modelContextWindowOf(cfg); got != 1000000 {
+		t.Errorf("模型条目窗口应为 1000000，实际 %d", got)
+	}
+}
+
 // 缺少会话 id / 会话不存在时给可读错误，不返回半截数据。
 func TestAIContextStatsErrors(t *testing.T) {
 	svc, _ := newTestAIService(t)

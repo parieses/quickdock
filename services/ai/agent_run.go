@@ -1726,7 +1726,7 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 			// 顺带压输出预留：max_tokens 是预扣而非上限，上游把
 			// 「输入 + 预留输出」一起跟窗口比。只压历史不动它，仍然可能超。
 			if window <= 0 {
-				window = contextWindowOf(cfg)
+				window = modelContextWindowOf(cfg)
 			}
 			if out := window / 8; out >= 512 && (cfg.MaxTokens == 0 || cfg.MaxTokens > out) {
 				cfg.MaxTokens = out
@@ -1834,7 +1834,7 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 					// 同一个 max_tokens 掐在思考里。先把输出预算抬上去再重试。
 					// 思考模型的 reasoning 也吃输出预算，8192 对这类任务太小。
 					if turn.FinishReason == "length" {
-						raised := raisedMaxTokensOnLength(cfg.MaxTokens, contextWindowOf(cfg))
+						raised := raisedMaxTokensOnLength(cfg.MaxTokens, modelContextWindowOf(cfg))
 						if raised > cfg.MaxTokens {
 							logger.W("[ai] 输出被 length 截断，抬高 max_tokens 重试 conv=%s %d→%d 思考=%d字",
 								res.ConvID, cfg.MaxTokens, raised, reasoningBuf.Len())

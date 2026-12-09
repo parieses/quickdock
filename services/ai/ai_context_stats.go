@@ -317,9 +317,18 @@ func (a *AIService) AICompactConversation(convID string) *services.ApiResult {
 // 顺序必须与 contextWindowOf 完全对齐：两处一旦不一致，弹框就会标错来源，
 // 而「我以为它认得这个模型，其实只是默认猜了 128k」会直接误导用户去调配置。
 func contextWindowSource(cfg AIProfile) string {
+	// 与 modelContextWindowOf 同序：active 模型条目的显式窗口优先于档案级
+	// ContextWindow。漏掉这一条时，模型条目配了 1M 会被显示成「内置表匹配」
+	// 猜出来的 128K——用户看到的来源和真正生效的窗口对不上。
+	if e, _ := activeModelEntry(cfg); e.ContextWindow > 0 {
+		return "profile"
+	}
 	if cfg.ContextWindow > 0 {
 		return "profile"
 	}
+	// 名字必须与 contextWindowOf 用同一个：learned 缓存的键也是 cfg.Model
+	// （contextOverflow 存入时传的就是它）。换成 modelNameOf 会让来源标成
+	// table、实际窗口却按另一条名字算，比不改更难查。
 	name := strings.ToLower(strings.TrimSpace(cfg.Model))
 	if name == "" {
 		return "default"

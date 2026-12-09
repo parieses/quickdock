@@ -366,7 +366,7 @@ func (a *AIService) buildAIProfile(s AIProfile) (AIProfile, bool) {
 	// 认不出来的模型仍回落到 aiDefaultMax（见 ai_model_caps.go）。
 	// 这里只覆盖「配置来源」，不影响运行期的预算预留 / 截断抬高——那些改的是
 	// 本次调用手上的 cfg 副本，不回写档案。
-	cfg.MaxTokens = autoMaxTokensOf(modelNameOf(cfg), contextWindowOf(cfg))
+	cfg.MaxTokens = autoMaxTokensOf(modelNameOf(cfg), modelContextWindowOf(cfg))
 	if cfg.Temperature == 0 {
 		cfg.Temperature = aiDefaultTemp
 	}
@@ -520,6 +520,22 @@ func (a *AIService) withConvWindowOverride(cfg AIProfile, convID string) AIProfi
 		return cfg
 	}
 	cfg.ContextWindow = kb * 1000
+	// 多模型档案里真正生效的窗口是 active 模型条目的 ContextWindow
+	// （见 modelContextWindowOf）：它会盖掉档案级 cfg.ContextWindow。
+	// 只写后者，用户拖完滑块窗口纹丝不动——上一发实测 token 除以按小窗口
+	// 算出的 ceiling，弹框就顶到 100%。必须把 active 条目一起覆盖。
+	// 复制 slice 再改：cfg.Models 与全局档案缓存共享底层数组（同 withoutThinking）。
+	if e, ok := activeModelEntry(cfg); ok && len(cfg.Models) > 0 {
+		models := make([]AIModelEntry, len(cfg.Models))
+		copy(models, cfg.Models)
+		for i := range models {
+			if models[i].ID == e.ID {
+				models[i].ContextWindow = cfg.ContextWindow
+				break
+			}
+		}
+		cfg.Models = models
+	}
 	return cfg
 }
 
