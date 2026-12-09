@@ -26,6 +26,55 @@ import { writeStorageDebounced } from '../utils/storageQueue'
 
 const HIDDEN_KEY = 'qd_nav_hidden'
 const ORDER_KEY = 'qd_nav_order'
+const PRESET_KEY = 'qd_nav_preset'
+
+/**
+ * 角色化导航预设。只调显隐、不动排序（用户拖过的顺序一律尊重）。
+ *
+ * 按「你是谁」而不是「要几个功能」划分：开发者 / 办公 / 学生三套角色，
+ * 外加全功能兜底。17 项全铺开对新用户是「功能庞杂」的第一印象来源；
+ * 预设把「先关掉哪些」变成一次选择，且随时能在设置里换回来。
+ * ids 用 registry 里的 id，新增导航项默认落在「不在 ids 里」那一档 ——
+ * 与 defaultHidden 同理，新功能不会悄悄挤进用户选过的精简侧栏。
+ */
+export interface NavPreset {
+  id: string
+  labelKey: string
+  descKey: string
+  /** 'all' = registry 全量（含 defaultHidden 项） */
+  ids: string[] | 'all'
+}
+
+export const NAV_PRESETS: NavPreset[] = [
+  {
+    id: 'developer',
+    labelKey: 'navPresetDeveloper',
+    descKey: 'navPresetDeveloperDesc',
+    ids: [
+      'dashboard', 'workspace', 'notes', 'todo', 'schedule', 'script', 'monitor',
+      'clipboard', 'filesearch', 'environments', 'git', 'ssh', 'ai', 'credentials', 'plugins',
+    ],
+  },
+  {
+    id: 'office',
+    labelKey: 'navPresetOffice',
+    descKey: 'navPresetOfficeDesc',
+    ids: [
+      'dashboard', 'workspace', 'notes', 'todo', 'schedule', 'clipboard',
+      'filesearch', 'knowledge', 'bookmarks', 'netdisk', 'credentials', 'ai',
+    ],
+  },
+  {
+    id: 'student',
+    labelKey: 'navPresetStudent',
+    descKey: 'navPresetStudentDesc',
+    ids: [
+      'dashboard', 'workspace', 'notes', 'todo', 'schedule', 'clipboard',
+      'knowledge', 'bookmarks', 'download', 'ai',
+    ],
+  },
+  { id: 'all', labelKey: 'navPresetAll', descKey: 'navPresetAllDesc', ids: 'all' },
+]
 
 function readList(key: string): string[] {
   try {
@@ -56,6 +105,16 @@ function readInitialHidden(): string[] {
 // 拖拽排序会连续触发 persist()，每次同步 JSON.stringify + setItem 偏贵。
 const hiddenIds = ref<string[]>(readInitialHidden())
 const orderIds = ref<string[]>(readList(ORDER_KEY))
+// 当前选中的预设。空串 = 自定义（用户手动改过显隐/排序，或还没选过预设）。
+function readPreset(): string {
+  try {
+    const raw = localStorage.getItem(PRESET_KEY) || ''
+    return NAV_PRESETS.some((p) => p.id === raw) ? raw : ''
+  } catch {
+    return ''
+  }
+}
+const presetId = ref(readPreset())
 
 /**
  * registry 为准的全量有序列表：
@@ -110,6 +169,27 @@ function persist() {
   // 注意这一步把「锚点算出来的位置」也写成了显式顺序 —— 用户真的动过排序之后，
   // registry 再调整既有项的位置就不再影响他了（用户的手工排列优先，这是有意的）。
   writeStorageDebounced(ORDER_KEY, JSON.stringify(orderedNav.value.map((e) => e.id)))
+  writeStorageDebounced(PRESET_KEY, presetId.value)
+}
+
+/** 任何手工显隐/排序都让当前预设失效：选中的那一档是「谁配的」，不能撒谎。 */
+function markCustom() {
+  presetId.value = ''
+}
+
+/**
+ * 应用场景预设：只改显隐，保留用户已有的排序。
+ * 与 defaultHidden 一致，registry 新增但预设没列到的项默认隐藏 ——
+ * 用户选过「精简」就不该被新功能突然撑满侧栏。
+ */
+function applyPreset(id: string) {
+  const preset = NAV_PRESETS.find((p) => p.id === id)
+  if (!preset) return false
+  const keep = preset.ids === 'all' ? null : new Set(preset.ids)
+  hiddenIds.value = navEntries.filter((e) => keep && !keep.has(e.id)).map((e) => e.id)
+  presetId.value = preset.id
+  persist()
+  return true
 }
 
 /** 隐藏某项。至少留一个可见项，否则 nav 区空掉看起来像坏了 */
@@ -117,6 +197,7 @@ function hideNav(id: string): boolean {
   if (hiddenIds.value.includes(id)) return true
   if (visibleNav.value.length <= 1) return false
   hiddenIds.value = [...hiddenIds.value, id]
+  markCustom()
   persist()
   return true
 }
@@ -124,12 +205,14 @@ function hideNav(id: string): boolean {
 function showNav(id: string) {
   if (!hiddenIds.value.includes(id)) return
   hiddenIds.value = hiddenIds.value.filter((x) => x !== id)
+  markCustom()
   persist()
 }
 
 function showAllNav() {
   if (hiddenIds.value.length === 0) return
   hiddenIds.value = []
+  markCustom()
   persist()
 }
 
@@ -141,6 +224,7 @@ function moveNav(id: string, dir: -1 | 1): boolean {
   if (i < 0 || j < 0 || j >= ids.length) return false
   ;[ids[i], ids[j]] = [ids[j], ids[i]]
   orderIds.value = ids
+  markCustom()
   persist()
   return true
 }
@@ -157,6 +241,7 @@ function reorderNav(ids: string[]): boolean {
   if (ids.some((id) => !known.has(id))) return false
   if (ids.every((id, i) => id === current[i])) return false
   orderIds.value = [...ids]
+  markCustom()
   persist()
   return true
 }
@@ -173,9 +258,10 @@ function canMoveDown(id: string): boolean {
 
 /** 恢复出厂：清空显隐与排序偏好，完全回到 registry 顺序 */
 function resetNav() {
-  const changed = hiddenIds.value.length > 0 || orderIds.value.length > 0
+  const changed = hiddenIds.value.length > 0 || orderIds.value.length > 0 || !!presetId.value
   hiddenIds.value = []
   orderIds.value = []
+  markCustom()
   persist()
   return changed
 }
@@ -188,6 +274,8 @@ const navPrefs = {
   orderedNav,
   visibleNav,
   hiddenNav,
+  presetId,
+  applyPreset,
   hideNav,
   showNav,
   showAllNav,

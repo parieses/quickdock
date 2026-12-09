@@ -18,6 +18,14 @@
   <img src="image/main-ui.png" alt="QuickDock main window" width="920" />
 </p>
 
+## Quick start in 30 seconds
+
+1. Press `Ctrl+Space` to open the main window. On first launch a lightweight guide lets you pick a workflow (Minimal / Developer / Everything) and trims the sidebar right away; change it any time in Settings → Navigation.
+2. Press `Ctrl+K` to find projects, notes, todos and files — and to jump to any page by name, even one hidden from the sidebar.
+3. To use the AI, configure a model first (any provider key, or a local Ollama / LM Studio / vLLM endpoint), then ask right in the AI page without switching windows.
+
+> Moving to another PC? Read the "Machine migration" checklist in Feature details first: the credential vault is deliberately excluded from sync and needs its own `.qdvault` export.
+
 ---
 
 ## Contents
@@ -36,7 +44,7 @@ A developer's desktop usually has project folders, frequently used commands, API
 
 QuickDock puts them in one window, organized around a resource tree and global hotkeys, with screenshots, window tiling, local HTTPS sites, an AI assistant and a plugin system on the side.
 
-- **Resource tree** — workspace → scene → collection → item, with drag sorting, FTS5 full-text search and variable expansion
+- **Resource tree** — scene → collection → item, with drag sorting, FTS5 full-text search and variable expansion
 - **Hotkeys** — `Ctrl+Space` main window, `Ctrl+K` command palette, `` Ctrl+` `` clipboard, `F1` screenshot; all rebindable
 - **Runtimes** — languages, databases, middleware, network services and AI tools: install, switch versions, start/stop and read logs in-app
 - **AI** — a local agent that can edit files and run commands (per-step approval and rollback), multi-model chat, SSH sidebar, clipboard/note quick asks, plus an MCP server
@@ -80,8 +88,8 @@ Find it by these terms:
 
 | Feature | Default hotkey | Notes |
 |---------|----------------|-------|
-| Workspace / scene / collection / item | — | Four-level resource tree, 6 item types, drag sorting, FTS5 search. There is a single default workspace; data from older workspaces is merged in on upgrade. Workspaces / scenes / collections / items can each be marked "exclude from Ctrl+K search", hiding them across the resource tree, command palette, AI and MCP (with a settings toggle to reveal hidden entries). Scenes and collections can be named into collapsible groups; batch delete / move across collections, color flags and custom icons; scenes export / import as JSON — import always creates new scenes (duplicate names get a suffix), so moving to another machine or repo does not mean rebuilding the tree |
-| Command palette | `Ctrl+K` | Searches workspaces, scenes, collections, items, notes, todos, apps, files, plugin commands and system commands; backend resolves items / notes / todos in one pass; jump straight to any page anchored on a result. Type "new note / new todo" to create inline. URLs are saved as items; file results preview inline (images, code, Markdown, PDF, audio/video, archives, folders) |
+| Scene / collection / item | — | Three-level resource tree, 6 item types, drag sorting, FTS5 search. Scenes are the outermost level; data from older multi-workspace builds was merged into scenes on upgrade (same-named scenes combine, no items lost). Scenes / collections / items can each be marked "exclude from Ctrl+K search", hiding them across the resource tree, command palette, AI and MCP (with a settings toggle to reveal hidden entries). Scenes and collections can be named into collapsible groups; batch delete / move across collections, color flags and custom icons; scenes export / import as JSON — import can create a new scene (duplicate names get a suffix), merge by name, or create renamed copies, so moving to another machine or repo does not mean rebuilding the tree |
+| Command palette | `Ctrl+K` | Searches scenes, collections, items, notes, todos, apps, files, plugin commands and system commands; backend resolves items / notes / todos in one pass; jump straight to any page anchored on a result. Type "new note / new todo" to create inline. URLs are saved as items; file results preview inline (images, code, Markdown, PDF, audio/video, archives, folders) |
 | Clipboard history | `` Ctrl+` `` | Text, images and files; pinning, backend search, expiry cleanup, bulk clear, reveal in Explorer, save images, "paste as plain text / Markdown / JSON", multi-item paste queue, ignore by source window, pause capture. Screenshots and pasted images are OCR'd in the background and the text is written back onto the entry, so words inside a picture become searchable. Each opening refreshes to the newest entries; long text expands into a scrollable area with "Collapse" above it |
 | Clipboard rules | — | Clean copied content by condition: trim blanks, drop empty/duplicate lines, sort, JSON format, strip ANSI, URL decode, case conversion; priority ordering and dry-run with a simulated source window |
 | Quick notes | `Ctrl+Alt+N` | Tree-shaped Markdown notes, autosave, hide on blur; `[[wiki]]` links with backlinks, cross-links between notes / todos / items, graph view and block outline; left rail groups by recently edited; palette jumps to any note |
@@ -183,7 +191,7 @@ Find it by these terms:
 2. Run it; default install location is `%LOCALAPPDATA%\Programs\快启坞`, no admin rights needed
 3. Launch `QuickDock.exe`; a tray icon means startup finished
 
-Read the [guide](https://parieses.github.io/quickdock/guide.html) first if this is your first run; the same link is on the last Settings page (快启坞 QuickDock) and in the workspace empty state.
+Read the [guide](https://parieses.github.io/quickdock/guide.html) first if this is your first run; the same link is on the last Settings page (快启坞 QuickDock) and in the resource-tree empty state.
 
 Keep the default install path. In-place updates need write access; moving to `C:\Program Files\...` means UAC on every update and automatic updates will fail, leaving only a manual overwrite.
 
@@ -209,15 +217,14 @@ All of these can be changed under Settings → Hotkeys and Settings → Window M
 ## Feature details
 
 <details>
-<summary><b>Workspace & resources</b></summary>
+<summary><b>Scenes & resources</b></summary>
 
-- **Workspace**: a single default workspace — no creating or switching workspaces; on upgrade, data from older workspaces is merged into the default one (same-named scenes merge, no items lost)
-- **Scene**: a view group under a workspace, with tags, icons and colors
+- **Scene**: the outermost level of the resource tree, with tags, icons and colors
 - **Group**: scenes and collections can have a group name shown as a collapsible section; unnamed groups sink to the bottom. Scene exports keep groups intact across machines
 - **Collection**: a concrete resource folder; default tool, open strategy and plugin binding can be set per collection
 - **Item**: 6 types (web page, directory, app, command, tool, plugin); variables like `%WORKDIR%` expand on open
-- **Search**: FTS5 over items plus pinyin initials and substring matching in the command palette; workspaces, scenes, collections and items can individually opt out of `Ctrl+K` search. Hidden entries are filtered from the resource tree, command palette, AI tools and MCP results alike (Settings → Search scope), with a "show hidden items" escape hatch for editing
-- **Bookmarks**: imported bookmarks land in the default workspace under a scene of type "Bookmark" and collections of type "Web page collection"; the folder path is kept as the collection group name
+- **Search**: FTS5 over items plus pinyin initials and substring matching in the command palette; scenes, collections and items can individually opt out of `Ctrl+K` search. Hidden entries are filtered from the resource tree, command palette, AI tools and MCP results alike (Settings → Search scope), with a "show hidden items" escape hatch for editing
+- **Bookmarks**: imported bookmarks land under a scene of type "Bookmark" and collections of type "Web page collection"; the folder path is kept as the collection group name
 
 </details>
 
@@ -264,7 +271,7 @@ All of these can be changed under Settings → Hotkeys and Settings → Window M
 - **Per-hunk approval**: edits touching several places list each hunk in the approval card; unticked hunks are skipped, skipping all rejects the edit, and a 90-second timeout rejects too
 - **Browser control**: `browser_open` / `browser_tabs` / `screenshot` / `dom` / `eval` / `content` / `close`. With browser integration enabled and the extension installed, the vault reads "extension connected — AI can drive your browser" and uses your real browser with its login state; `browser_tabs` lists the tabs you already have open. Saving the connection key in the extension options reconnects immediately, without restarting the browser. Otherwise a headless Edge or Chrome is used and reclaimed after 10 minutes idle. `dom` clicks, fills and reads elements by CSS selector and works in live mode too; `eval` is headless-only (extension CSP blocks arbitrary scripts). Live mode opens only a new tab; `browser_close` closes only tabs the AI opened. If the extension drops while taking a screenshot, the shot falls back to the headless browser's current page and the result says so
 - **Computer use**: `screen_capture` / `window_list` / `computer_click` / `computer_type` / `computer_key` / `computer_scroll` add screenshots, clicking, typing, key combos and scrolling. Coordinates come from the latest screenshot's width and height. Windows only, writes approved separately, unavailable to sub-agents
-- **Code symbols and the web**: `code_symbols` finds definitions and references by exact identifier. Go files use a real AST: definitions carry the full signature and doc comment, references are tagged `call` / `assign` / `type` / `other`, and `kind=callers` returns only real calls. Pass `symbols[]` to scan several names in one pass, `file` to target one file, `outline=true` to list every top-level symbol, and `renameTo` to get a `{path,line,old,new}` preview without changing anything. The per-hit type is `symbolType`; the top-level `kind` is still the query scope (definitions / references / both). Other languages use regex, with limits of 60 definitions / 150 references / 4000 files / 6 seconds. `web_search` searches DuckDuckGo and `web_fetch` resumes long pages with `offset`. `html` / `svg` blocks render inline in a sandbox without `allow-same-origin`; project hooks now cover six events, and built-in skills ship with the app
+- **Code symbols and the web**: `code_symbols` finds definitions and references by exact identifier. Go files use a real AST: definitions carry the full signature and doc comment, references are tagged `call` / `assign` / `type` / `other`, and `kind=callers` returns only real calls. Pass `symbols[]` to scan several names in one pass, `file` to target one file, `outline=true` to list every top-level symbol, and `renameTo` to get a `{path,line,old,new}` preview without changing anything. The per-hit type is `symbolType`; the top-level `kind` is still the query scope (definitions / references / both). Other languages use regex, with limits of 60 definitions / 150 references / 4000 files / 6 seconds. `web_search` searches Bing first and falls back to DuckDuckGo's html / lite endpoints, and `web_fetch` resumes long pages with `offset`. `html` / `svg` blocks render inline in a sandbox without `allow-same-origin`; project hooks now cover six events, and built-in skills ship with the app
 - **Delegation board**: the trace drawer switches between list and board views; the board has in-progress / done / failed-or-cancelled columns, and any single subtask can be stopped
 
 </details>
@@ -294,9 +301,11 @@ All of these can be changed under Settings → Hotkeys and Settings → Window M
 
 - **Snapshots**: JSON snapshots stored in the DB, with daily / weekly automatic retention under Settings → Snapshots
 - **WebDAV sync**: full JSON backup to any WebDAV server, with password-protected configuration
-- **Vault package**: `.qdv` portable credential package sealed with a user password (the DB copy is DPAPI-bound and cannot be moved as-is)
+- **Vault package**: `.qdvault` portable credential package sealed with a user password (the DB copy is DPAPI-bound and cannot be moved as-is)
 - **Machine migration zip**: a `VACUUM INTO` database snapshot, a `quickdock-transfer.json` manifest and the data-directory files; select full machine or individual navigation features at export time, then merge on the target machine without switching directories or restarting
 - **Data directory move**: repack the whole directory into a new location; effective after restart
+
+**Before switching machines (the vault is deliberately excluded)**: ① on the old PC use Credentials → ⋯ → Export with a password (8+ characters) and carry the `.qdvault` file separately; ② if you set a startup password, make sure the one-time recovery code shown when you set it was saved — it is not synced either; ③ after restoring on the new PC, if the credentials page says "This PC cannot open the vault", click "Import encrypted backup" and enter the same password. Skipping these leaves an empty vault on the new machine — that is the security boundary, not a sync failure.
 
 </details>
 

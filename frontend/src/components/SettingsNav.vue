@@ -2,7 +2,7 @@
 import { computed, inject, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { GripVertical, Eye, EyeOff, RotateCcw, ListOrdered, Power } from '@lucide/vue'
-import { useNavPrefs } from '../composables/useNavPrefs'
+import { NAV_PRESETS, useNavPrefs } from '../composables/useNavPrefs'
 import { useDragSort } from '../composables/useDragSort'
 import type { ToastAPI } from '../types'
 import { List as ListModules, SetEnabled as SetModuleEnabled } from '../../bindings/quickdock/services/moduleservice'
@@ -14,6 +14,7 @@ import ConfirmDialog from './ConfirmDialog.vue'
 
 const { t, te } = useI18n()
 const props = defineProps<{ visible: boolean }>()
+const emit = defineEmits<{ 'open-quickstart': [] }>()
 
 /**
  * 模块状态。刻意不从 bindings 引：List() 返回的是 ApiResult（Data 为 any），
@@ -28,7 +29,7 @@ interface ModuleState {
 }
 
 // 侧栏与这里共用同一份偏好数据源，改完立即在侧栏生效（无需重启）
-const { orderedNav, hiddenNav, hideNav, showNav, showAllNav, reorderNav, resetNav } = useNavPrefs()
+const { orderedNav, hiddenNav, presetId, applyPreset, hideNav, showNav, showAllNav, reorderNav, resetNav } = useNavPrefs()
 
 const toast = inject<ToastAPI>('toast')
 
@@ -57,6 +58,13 @@ const { dragId, dragOverIndex, onDragStart, onDragOver, onDrop, onDragEnd, moveB
 })
 // moveByKey 走与拖拽同一条 ids()/onReorder 管道，最终仍落到 reorderNav，
 // 所以键盘重排与拖拽的持久化、隐藏项占位语义完全一致。
+
+/** 选预设只改显隐、不动排序；下面手动改过任何一项就会自动标成「自定义」。 */
+function choosePreset(id: string) {
+  const preset = NAV_PRESETS.find((p) => p.id === id)
+  if (!preset || !applyPreset(id)) return
+  toast?.success?.(t('navPresetApplied', { name: t(preset.labelKey) }))
+}
 
 function resetAll() {
   const changed = resetNav()
@@ -129,6 +137,28 @@ function confirmOff() {
         <p class="snv-sub">{{ t('navSettingsDesc') }}</p>
       </div>
     </div>
+
+    <section class="snv-presets">
+      <div class="snv-presets-head">
+        <p class="snv-title">{{ t('navPresetTitle') }}</p>
+        <p class="snv-sub">{{ t('navPresetDesc') }}</p>
+      </div>
+      <div class="snv-preset-grid">
+        <button
+          v-for="p in NAV_PRESETS"
+          :key="p.id"
+          type="button"
+          :class="['snv-preset', { active: presetId === p.id }]"
+          :aria-pressed="presetId === p.id"
+          @click="choosePreset(p.id)"
+        >
+          <span class="snv-preset-name">{{ t(p.labelKey) }}</span>
+          <span class="snv-preset-desc">{{ t(p.descKey) }}</span>
+        </button>
+      </div>
+      <p class="snv-preset-tip">{{ t('navPresetTip') }}</p>
+      <button class="btn btn-secondary" @click="emit('open-quickstart')">{{ t('qsReopen') }}</button>
+    </section>
 
     <ul class="snv-list">
       <li
@@ -211,6 +241,27 @@ function confirmOff() {
 .snv-head { display: flex; align-items: flex-start; gap: var(--space-4); color: var(--color-accent-ink); }
 .snv-title { margin: 0; font-size: var(--text-md); font-weight: 500; color: var(--color-text-primary); }
 .snv-sub { margin: var(--space-1) 0 0; font-size: var(--text-sm); color: var(--color-text-secondary); }
+
+/* 场景预设：三张等宽卡片，选中态用 accent 边框而不是填充色，
+   避免和下面「隐藏项」的灰态行混成一类。 */
+.snv-presets { display: flex; flex-direction: column; gap: var(--space-4); }
+.snv-presets-head { display: flex; flex-direction: column; gap: var(--space-1); }
+.snv-preset-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+@media (max-width: 620px) { .snv-preset-grid { grid-template-columns: 1fr; } }
+.snv-preset {
+  display: flex; flex-direction: column; gap: var(--space-1);
+  padding: var(--space-4); text-align: left;
+  background: var(--color-bg-tertiary); color: var(--color-text-primary);
+  border: 1px solid var(--color-border); border-radius: var(--radius-md);
+  cursor: pointer; font: inherit;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+.snv-preset:hover { background: var(--color-bg-hover); }
+.snv-preset:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.snv-preset.active { border-color: var(--color-accent); }
+.snv-preset-name { font-size: var(--text-md); font-weight: 500; }
+.snv-preset-desc { font-size: var(--text-sm); color: var(--color-text-secondary); line-height: 1.5; }
+.snv-preset-tip { margin: 0; font-size: var(--text-sm); color: var(--color-text-muted); }
 
 .snv-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
 .snv-row {

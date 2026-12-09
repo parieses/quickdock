@@ -212,7 +212,7 @@
             <li>Pomodoro runs a countdown on the todo page and notifies when it ends; a webhook can push it to your phone under Settings → Robot Notifications, where extra channels (Bark, Discord, Slack, Ntfy, Gotify and a generic JSON webhook) can be added alongside the six built-in bots.</li>
             <li>Subtasks can be renamed, moved up or down, and given their own due date; the in-page search filters by title and notes.</li>
             <li>Search a task title in the command palette and Enter jumps straight to it.</li>
-            <li>The Today view in the sidebar lines up todos, reminders, scheduled tasks and focus sessions on one timeline, with day and week ranges; click a date on the 6×7 calendar to see that day, dots colored by kind. The dashboard's Weekly Review card rolls up the last 7 days — todos completed, focus time, AI spend, script runs and site alerts — as a paragraph you can edit directly, or have AI rewrite it and save it as a note.</li>
+            <li>The "View today" button on the dashboard's Up next card opens the day timeline: todos, reminders, scheduled tasks and focus sessions on one timeline, with day and week ranges; click a date on the 6×7 calendar to see that day, dots colored by kind. The dashboard's Weekly Review card rolls up the last 7 days — todos completed, focus time, AI spend, script runs and site alerts — as a paragraph you can edit directly, or have AI rewrite it and save it as a note.</li>
           </ul>
         </section>
 
@@ -306,7 +306,7 @@
           <h2><span>15</span>Data &amp; backup</h2>
           <p>Everything lives in <code>~/.quickdock</code> by default; configuration is in <code>%APPDATA%\QuickDock</code>.</p>
           <ul>
-            <li><code>quickdock.db</code> is the main database (workspaces, todos, notes, the clipboard index); <code>images/</code> holds clipboard images, <code>plugins/</code> plugins, <code>logs/</code> logs.</li>
+            <li><code>quickdock.db</code> is the main database (scenes, collections, items, todos, notes, the clipboard index); <code>images/</code> holds clipboard images, <code>plugins/</code> plugins, <code>logs/</code> logs.</li>
             <li><b>Moving</b>: change the storage location under Settings → Storage &amp; Sync. The whole directory is packed and moved to the new drive, taking installed runtimes and environment variables with it, effective after a restart. Leave room on the target for the archive plus the unpacked copy.</li>
             <li><b>Cloud sync</b>: configure a WebDAV server on the same page for full JSON backups, keep several versions, restore in one click.</li>
             <li><b>Snapshot</b>: export everything to a JSON file and keep it somewhere. Importing overwrites current data — read the prompt first. A snapshot can be previewed to see how many items each module contains, created automatically every day or week, and older copies are pruned to a configurable maximum.</li>

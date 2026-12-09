@@ -51,6 +51,8 @@ const CommandPalette = defineAsyncComponent(() => import('./components/CommandPa
 const PluginPage = defineAsyncComponent(() => import('./components/PluginPage.vue'))
 const WindowManager = defineAsyncComponent(() => import('./components/WindowManager.vue'))
 const UpdatePrompt = defineAsyncComponent(() => import('./components/UpdatePrompt.vue'))
+// 30 秒上手弹框：只有首启 / 设置里主动重看时才加载，不进主 chunk。
+const QuickStartDialog = defineAsyncComponent(() => import('./components/QuickStartDialog.vue'))
 // SSH 终端窗口专用页：只在该独立窗口内加载，不进主窗口体积。
 //
 // dev 期 Vite 重跑 optimizeDeps 会换掉依赖的 ?v= 哈希，已经加载完的模块图再去拉
@@ -86,6 +88,14 @@ const { t } = useI18n()
 const { items, remove, error, success, confirm, confirmItems, resolveConfirm } = useToast();
 const showSettings = ref(false);
 const settingsPage = ref<string | undefined>(undefined);
+// 首启 30 秒上手。标记写 localStorage：它只管「这一台这个浏览器看过没有」，
+// 与用户偏好（导航预设）分开——后者在 useNavPrefs 里，是可改的产品设置。
+const QUICK_START_KEY = 'qd_quickstart_done'
+const showQuickStart = ref(false)
+function closeQuickStart() {
+  showQuickStart.value = false
+  try { localStorage.setItem(QUICK_START_KEY, '1') } catch (e) { logErr('App', e) }
+}
 // ---- 启动锁 ----
 // 唯一真相源在 Go（internal/lock），这里只是它的投影。主窗口与 5 个浮窗
 // 共用本 SPA（index.html + hash 路由），所以锁层只写在模板最外层一处，
@@ -346,7 +356,27 @@ onMounted(async () => {
     locked.value = !!p?.locked
     if (locked.value) releaseBootMask() // 极端时序：锁层已渲染，遮罩还没撤
   })
-  await store.initialize();
+  // 窗口材质类**必须最先设**：它只依赖后端启动期判定的生效值（启动日志里的
+  // 「本次生效=acrylic」），与前端 store、场景数据毫无关系。原来排在
+  // store.initialize() 之后，而那是个未保护的外部调用链——任何一环抛错都会
+  // 中止整个 onMounted，材质、主题、语言设置全部不执行，浮窗（Ctrl+K 等）
+  // 就永远拿不到 qd-backdrop，退回纯实色。放在最前 + 各自 try/catch，
+  // 后面的任何启动故障都不再连坐窗口材质。
+  // 必须读 effective（启动时判定的生效值）而不是配置里的档位 —— 用户在设置里
+  // 改了但还没重启时，窗口仍是实色；此时若先把 CSS 变透明，会露出一层
+  // 没有材质的白/黑底，比不改还难看。Win10 / 未启用时 effective 恒为 off，
+  // 这个 class 不会被加上，下面那组半透明 token 也就完全不生效。
+  // 浮窗（剪贴板/Ctrl+K 等）同样按 effective 判断：它们也套 Acrylic，必须一起把
+  // 根背景转透明，否则只露出 chromium 的实色底。两边由同一个进程级生效值驱动，
+  // 见 windows.go 的 floatingWindowBackdropEnabled / applyWindowBackdrop。
+  try {
+    const st = unwrap<{ effective?: string }>(await GetWindowBackdrop())
+    const backdropOn = !!st?.effective && st.effective !== 'off'
+    document.documentElement.classList.toggle('qd-backdrop', backdropOn)
+  } catch (e) { logErr('App.windowBackdrop', e) }
+  // initialize 内部的 fetch 已各自兜错，这里的保护是给「整链中止」兜底：
+  // 标签恢复、场景选择一旦抛错，不能带走它后面的深链/主题/语言/引导初始化。
+  try { await store.initialize() } catch (e) { logErr('App.initialize', e) }
   // 首启深链兜底：后端在窗口就绪时就把结果放进了槽里，但那时前端还没挂载，
   // 提醒事件已经丢了。挂载后主动取一次，取走即清空，不会重复跳转。
   void drainDeepLink();
@@ -360,23 +390,19 @@ onMounted(async () => {
     }
   } catch (e) { logErr('App', e) }
   applyTheme(currentTheme.value)
-  // 窗口材质：只有本次启动真的套上了系统材质，才把根背景改透明让材质透出来。
-  // 必须读 effective（启动时判定的生效值）而不是配置里的档位 —— 用户在设置里
-  // 改了但还没重启时，窗口仍是实色；此时若先把 CSS 变透明，会露出一层
-  // 没有材质的白/黑底，比不改还难看。Win10 / 未启用时 effective 恒为 off，
-  // 这个 class 不会被加上，下面那组半透明 token 也就完全不生效。
-  // 浮窗（剪贴板/Ctrl+K 等）同样按 effective 判断：它们也套 Acrylic，必须一起把
-  // 根背景转透明，否则只露出 chromium 的实色底。两边由同一个进程级生效值驱动，
-  // 见 windows.go 的 floatingWindowBackdropEnabled / applyWindowBackdrop。
-  try {
-    const st = unwrap<{ effective?: string }>(await GetWindowBackdrop())
-    const backdropOn = !!st?.effective && st.effective !== 'off'
-    document.documentElement.classList.toggle('qd-backdrop', backdropOn)
-  } catch (e) { logErr('App.windowBackdrop', e) }
   try {
     const saved = unwrap<string>(await GetValue('locale'))
     if (saved === 'en-US' || saved === 'zh-CN') {
       i18n.global.locale.value = saved
+    }
+  } catch (e) { logErr('App', e) }
+  // 首启 30 秒上手：等首帧与锁状态都稳定后再弹，别盖在锁层上或闪一下。
+  // 只在主窗口弹——浮窗是临时入口，弹引导会挡住用户本来要做的事。
+  try {
+    if (isMainWindow.value && !locked.value && localStorage.getItem(QUICK_START_KEY) !== '1') {
+      setTimeout(() => {
+        if (!locked.value && !showSettings.value) showQuickStart.value = true
+      }, 800)
     }
   } catch (e) { logErr('App', e) }
   // 跨 WebView 广播：主窗口切主题时，所有浮窗同步（每个窗口独立应用）
@@ -706,7 +732,12 @@ const activeConfirm = computed(() =>
       </div>
     </div>
 
-    <SettingsModal :visible="showSettings" :initialPage="settingsPage" @close="showSettings = false; settingsPage = undefined" />
+    <SettingsModal
+      :visible="showSettings"
+      :initialPage="settingsPage"
+      @close="showSettings = false; settingsPage = undefined"
+      @open-quickstart="showQuickStart = true"
+    />
     <UpdatePrompt
       :visible="updatePromptVisible"
       :version="updatePromptData?.version || ''"
@@ -717,6 +748,14 @@ const activeConfirm = computed(() =>
       @skip="skipUpdate"
     />
   </div>
+
+  <!-- 30 秒上手：主窗口专属，v-if 让弹框组件只在需要时才加载 -->
+  <QuickStartDialog
+    v-if="showQuickStart"
+    :visible="true"
+    @close="closeQuickStart"
+    @navigate="setPage"
+  />
 
   <!-- 全局浮层：主窗口 / 独立剪贴板窗口 / 命令面板窗口 共用 -->
   <QdSaveAsMenu />

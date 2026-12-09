@@ -26,6 +26,14 @@
   <img src="image/main-ui.png" alt="QuickDock 主界面" width="920" />
 </p>
 
+## 30 秒上手
+
+1. `Ctrl+Space` 唤出主窗口。首次启动会弹一个轻量引导：选一个工作方式（极简 / 开发者 / 全功能），侧栏立刻按需要收起；以后在「设置 → 导航」里随时换回来。
+2. `Ctrl+K` 搜项目、笔记、待办、文件，也能搜页面名直接跳过去——被隐藏的页面一样搜得到。
+3. 想让 AI 帮忙，先配好模型（各家 Key，或本机 Ollama / LM Studio / vLLM），然后在 AI 页直接问，不用切窗口。
+
+> 换机前先看一眼功能详解里的「跨机数据迁移」checklist：密码库刻意不随同步走，需要单独导出 `.qdvault`。
+
 ---
 
 ## 目录
@@ -44,7 +52,7 @@
 
 QuickDock 把它们收进同一个窗口，按资源树和快捷键组织，另外附带了截图、窗口排版、本地站点 HTTPS、AI 助手和插件系统。
 
-- **资源树**：工作空间 → 场景 → 集合 → 项目 四级结构，支持拖拽排序、FTS5 全文搜索、变量展开
+- **资源树**：场景 → 集合 → 项目 三级结构，支持拖拽排序、FTS5 全文搜索、变量展开
 - **快捷键**：`Ctrl+Space` 主窗口、`Ctrl+K` 命令面板、`` Ctrl+` `` 剪贴板、`F1` 截图，均可改键
 - **运行环境**：语言、数据库、中间件、网络服务到 AI 工具的运行时管理，安装、切换版本、启停、看日志都在应用内完成
 - **AI**：能改文件、跑命令的本地 agent（每步可审批、可回滚），多模型对话、SSH 终端侧栏、剪贴板与笔记的快捷问答，对外提供 MCP 服务
@@ -88,13 +96,13 @@ QuickDock 把它们收进同一个窗口，按资源树和快捷键组织，另�
 
 | 能力 | 默认热键 | 说明 |
 |------|---------|------|
-| 工作空间 / 场景 / 集合 / 项目 | — | 四级资源树，6 种项目类型，拖拽排序，FTS5 全文搜索。只有一个默认工作空间，升级时旧空间的数据自动并入；场景与集合可命名分组、按组折叠；工作空间 / 场景 / 集合 / 项目都可单独勾选「不参与 Ctrl+K 搜索」，资源树、命令面板、AI 与 MCP 一并隐藏（设置里可临时显示隐藏项）；可勾选批量删除与跨集合移动，可设标记颜色与自定义图标；场景可导出 / 导入 JSON，导入总是新建（重名自动加后缀）—— 换机器或换仓库不必从头重建 |
-| 命令面板 | `Ctrl+K` | 搜工作空间、场景、集合、项目、笔记、待办、应用、文件、插件命令、系统命令，结果按来源分组；项目 / 笔记 / 待办三类由后端一次查完，还能直接跳到任一功能页并停在那一条。输入「新建笔记 / 新建待办」可直接建条目并打开。URL 自动识别保存为项目；文件结果可在面板内直接预览（图片、代码、Markdown、PDF、音视频、压缩包与目录）；新建动作在面板内就地输入标题，不必先跳页 |
+| 场景 / 集合 / 项目 | — | 三级资源树，6 种项目类型，拖拽排序，FTS5 全文搜索。场景是资源树最外层，升级时旧版多工作空间的数据已自动并入场景，同名场景合并、条目不丢；场景与集合可命名分组、按组折叠；场景 / 集合 / 项目都可单独勾选「不参与 Ctrl+K 搜索」，资源树、命令面板、AI 与 MCP 一并隐藏（设置里可临时显示隐藏项）；可勾选批量删除与跨集合移动，可设标记颜色与自定义图标；场景可导出 / 导入 JSON，导入可选新建（重名自动加后缀）或按名字合并 / 改名后新建 —— 换机器或换仓库不必从头重建 |
+| 命令面板 | `Ctrl+K` | 搜场景、集合、项目、笔记、待办、应用、文件、插件命令、系统命令，结果按来源分组；项目 / 笔记 / 待办三类由后端一次查完，还能直接跳到任一功能页并停在那一条。输入「新建笔记 / 新建待办」可直接建条目并打开。URL 自动识别保存为项目；文件结果可在面板内直接预览（图片、代码、Markdown、PDF、音视频、压缩包与目录）；新建动作在面板内就地输入标题，不必先跳页 |
 | 剪贴板历史 | `` Ctrl+` `` | 监听文本、图片、文件。支持固定、全库搜索（后端下推）、过期清理、批量清空，文件条目可在资源管理器定位，图片可另存；截图与图片粘贴后会在后台识别出文字写回条目，图里的字直接参与搜索（不用再为一张截图另存后翻）；可「粘贴为纯文本 / Markdown / JSON」，或把多条加入队列连续粘贴；按来源窗口忽略、暂停捕获；每次唤出浮窗自动对齐最新条目，长文本展开后限高滚动，「收起」就在正文上方 |
 | 剪贴板自动规则 | — | 按条件清洗复制进来的内容：去空白、删空行、去重行、排序、JSON 格式化、去 ANSI 颜色、URL 解码、大小写转换。规则可排优先级，可模拟来源窗口试跑 |
 | 快捷笔记 | `Ctrl+Alt+N` | 树形 Markdown 笔记库，自动保存，失焦隐藏；正文支持 `[[wiki]]` 链接与反向链接，笔记 / 待办 / 项目条目可互相关联并点击跳转。另有关联图谱与块级大纲：图谱按链接力度导向排布，大纲可折叠到任意标题层级。左栏按「最近编辑」分组，命令面板可直接跳到任一篇 |
 | 书签 | — | 直接读本机 Chrome / Edge / Brave / Chromium / Vivaldi / Firefox 的书签（Chrome 系读 `Bookmarks` JSON，Firefox 复制 `places.sqlite` 再读），也可选浏览器导出的 HTML：文件夹映射成集合（多级路径进组名）、书签落成「网页」类型项目，归一化 URL 判重，重复导入幂等。导入后按需补全网站图标、可查死链（404 / 反爬 / 地址已变 / 内容已变四类）、合并重复条目、看收藏画像（从未打开、积压超 30 天、本周新增），也能把当前书签整份导出成浏览器可再导入的 Netscape HTML。**RSS / Atom 订阅并进同一个「阅读」页**：按源间隔抓取，条目入本地，关键词命中的新文章推送通知 |
-| 今日视图 | — | 待办、提醒、定时任务与专注按时间排成一列，日 / 周两个范围，6×7 月历可点日期查看当天安排，月历上的点按类型着色；重复待办按当前排期显示 |
+| 今日时间线 | — | 总览「接下来」卡片的「查看今日全部」按钮打开弹框：待办、提醒、定时任务与专注按时间排成一列，日 / 周两个范围，6×7 月历可点日期查看当天安排，月历上的点按类型着色；重复待办按当前排期显示 |
 | 本周复盘 | — | 总览卡片把近 7 天（滚动窗口，周一早上打开不会是空的）的完成待办、专注时长、AI 花费、脚本与定时任务成败、站点告警、新增内容汇总成一组数字；叙述默认按数字本地拼，可直接改，也可一键让 AI 写成一段话（走廉价档），复制或存为笔记 |
 | 后台模块 | — | 设置里的模块总闸管的是后台循环真跑不跑：订阅抓取、书签死链检查、网站监控、环境版本检查、检查更新、定时任务、待办提醒、脚本触发八个模块可单独停用，关闭前逐条列出影响什么，停用期间对应页面顶部出「就地重新打开」的提示条。与侧栏显隐是两个开关——藏起来不等于停下来 |
 | 网络活动 | — | 「设置 → 网络活动」（默认不在侧栏，Ctrl+K 可搜到）两个视角：「后台模块」列 QuickDock 自己连过哪些域名（RSS 抓取、死链探测、监控探针、更新检查四类，只记内存最近 512 条，重启即清空；AI 对话与下载是主动触发的，不计入）；「其他程序」是整机连接快照，只有 IP 与端口——HTTPS 内容不可见是系统层面限制，不是没做 |
@@ -195,7 +203,7 @@ QuickDock 把它们收进同一个窗口，按资源树和快捷键组织，另�
 2. 双击安装，默认装到 `%LOCALAPPDATA%\Programs\快启坞`，不需要管理员权限
 3. 运行 `QuickDock.exe`，任务栏出现托盘图标即启动完成
 
-首次使用建议看一遍[使用说明](https://parieses.github.io/quickdock/guide.html)；应用内设置最后一页（「快启坞 QuickDock」→ 版本信息与许可）与工作空间的空状态引导也放了同一个入口。
+首次使用建议看一遍[使用说明](https://parieses.github.io/quickdock/guide.html)；应用内设置最后一页（「快启坞 QuickDock」→ 版本信息与许可）与资源树的空状态引导也放了同一个入口。
 
 安装路径建议保持默认。就地替换更新需要对安装目录有写权限，改到 `C:\Program Files\...` 后每次更新都要过 UAC，自动更新会失败，只能手动覆盖。
 
@@ -235,21 +243,20 @@ QuickDock 把它们收进同一个窗口，按资源树和快捷键组织，另�
 ## 功能详解
 
 <details>
-<summary><b>工作空间与资源管理</b></summary>
+<summary><b>场景与资源管理</b></summary>
 
-- **工作空间**：只有一个默认工作空间，不再新建或切换；升级时自动把旧工作空间的数据并入默认空间，同名场景合并、条目不丢
-- **场景**：工作空间下的视图分组，支持标签、图标、颜色；书签导入会建「书签」类型场景
+- **场景**：资源树最外层，支持标签、图标、颜色；书签导入会建「书签」类型场景
 - **分组**：场景与集合都可以起个组名，侧栏按组折叠；没起名的沉在最后。导出场景包时分组跟着走，导到另一台机器不会散
 - **集合**：资源逻辑分组，四种打开策略；书签导入建「网页集合」类型集合，多级书签路径写进组名
 - **项目**：六种类型，`directory` 目录、`file` 文件、`url` 网页、`command` 终端命令、`app` 应用、`quicklink` 带参快捷方式
 
-全层级支持拖拽排序与 FTS5 全文搜索，场景标签与设置页导航项都长按拖动即可换位。工作空间、场景、集合、项目都能单独关掉「参与 Ctrl+K 搜索」：关掉后资源树、命令面板、AI 工具与 MCP 返回都不再包含它；设置 → 搜索范围里可打开「显示隐藏项」临时找回。`value`、命令、URL 支持 `{date}` `{time}` `{username}` `{clipboard}` 变量，打开时即时展开。
+全层级支持拖拽排序与 FTS5 全文搜索，场景标签与设置页导航项都长按拖动即可换位。场景、集合、项目都能单独关掉「参与 Ctrl+K 搜索」：关掉后资源树、命令面板、AI 工具与 MCP 返回都不再包含它；设置 → 搜索范围里可打开「显示隐藏项」临时找回。`value`、命令、URL 支持 `{date}` `{time}` `{username}` `{clipboard}` 变量，打开时即时展开。
 
 - **批量操作**：项目列表可勾选，批量删除或移到当前场景的其它集合，失败项单独回报
 - **外观**：条目可设标记颜色与自定义图标（256 KB 内的图片），列表里直接看出来是哪个环境
 - **附加参数**：命令类型拼在命令末尾，其它类型接在工具参数之后，同样支持变量
 - **快捷链接**：`quicklink` 类型支持 `{query}` 占位符，打开时弹窗问一句再拼进 URL
-- **只导出不导入**：场景可以导出成 JSON 随仓库走，没有导入入口。按名字匹配的静默合并不比重名更安全，宁可不开这个口子
+- **导出与导入**：场景可以导出成 JSON 随仓库走；导入时可选新建（重名自动加后缀）、按名字合并（同名沿用已有实体）或改名后新建，导入后回显最终落成什么名字
 
 </details>
 
@@ -302,9 +309,9 @@ QuickDock 把它们收进同一个窗口，按资源树和快捷键组织，另�
 </details>
 
 <details>
-<summary><b>今日视图</b></summary>
+<summary><b>今日时间线</b></summary>
 
-侧栏「今日视图」回答的是「今天 / 这一周按时间怎么排」——总览回答「现在有什么要紧事」，这是时间轴那一面的补充。
+总览「接下来」卡片右上角的「查看今日全部」按钮打开弹框，回答「今天 / 这一周按时间怎么排」——总览回答「现在有什么要紧事」，这是时间轴那一面的补充，不再单占侧栏一格。
 
 - 待办、提醒、定时任务与专注（含正在跑的一段）按时间排成一列，日 / 周两个范围；「今天」看一天，「本周」看七天
 - 6×7 月历可点日期查看当天安排，月历上的点按类型着色；重复待办按当前排期显示，改期请在待办页操作
@@ -442,7 +449,7 @@ AI 完成通知有前置判断：主窗口可见且当前停在 AI 对话页时�
 <details>
 <summary><b>命令面板</b></summary>
 
-全局搜索工作空间、场景、集合、项目，选中即可操作，支持键盘导航与多选批量处理。空输入时展示最近使用，可展开查看全部。
+全局搜索场景、集合、项目，选中即可操作，支持键盘导航与多选批量处理。空输入时展示最近使用，可展开查看全部。
 
 结果按来源分区，每区带标题与计数：最佳匹配、最近、项目、快速链接、笔记、待办、应用程序、文件（Everything）、插件命令、环境服务、系统命令、剪贴板建议，以及计算器与网页两组就地结果。
 
@@ -628,7 +635,7 @@ AI 完成通知有前置判断：主窗口可见且当前停在 AI 对话页时�
 - **浏览器交给 AI 操作**：`browser_open` / `browser_tabs` / `screenshot` / `dom` / `eval` / `content` / `close`；密码库页开「浏览器集成」并装扩展后状态显示「扩展已连接 · AI 可操作你的浏览器」，驱动你的真实浏览器与登录态，`browser_tabs` 能列出你已开的标签；在扩展选项页保存连接密钥会立即重连，不必重启浏览器。没连则用系统 Edge / Chrome 无头实例（10 分钟空闲回收）。`dom` 按 CSS 选择器点击、填表、读元素，协作模式也能用；`eval` 只在无头模式可用（扩展 CSP 禁止任意脚本）。协作模式只开新标签，`browser_close` 只关 AI 自己开的；截图时扩展恰好断连会自动落到无头浏览器当前页，结果里标明来源变了
 - **电脑操作**：`screen_capture` / `window_list` / `computer_click` / `computer_type` / `computer_key` / `computer_scroll`，截图、点击、输入、组合键、滚轮都能做；坐标以最近一次截图的宽高为准。仅 Windows，写类需单独批准，子 agent 不可用
 - **看懂代码符号**：`code_symbols` 按精确标识符查定义与引用，返回 `path:line` 与命中行；Go 文件走真 AST，定义项带完整签名与文档注释，引用项标注 `call` / `assign` / `type` / `other` 用法，`kind=callers` 只看真正调用的位置。一次可传 `symbols[]` 批量查（共享一次遍历），`file` 指定单文件、`outline=true` 列全部顶层符号，`renameTo` 只产出 `{path,line,old,new}` 预览清单不落盘。命中项类型字段是 `symbolType`，顶层 `kind` 仍是查询范围（definitions / references / both）；其它语言用正则，上限 60 定义 / 150 引用 / 4000 文件 / 6 秒
-- **网页搜索与续读**：`web_search` 走 DuckDuckGo，默认 10 条、上限 20；`web_fetch` 用 `offset` 续读，`web_links` / `web_head` 配套
+- **网页搜索与续读**：`web_search` 优先 Bing，失败依次回退 DuckDuckGo 的 html / lite 端点，默认 10 条、上限 20；`web_fetch` 用 `offset` 续读，`web_links` / `web_head` 配套
 - **内嵌可视化**：AI 输出 `html` / `svg` 代码块可「内嵌渲染」进沙箱 iframe、「预览」全屏，sandbox 不含 `allow-same-origin`；内置 `skill-creator` 与 `visualization` 技能随程序分发、不可删
 - **派活看板**：轨迹抽屉可切列表 / 看板，看板按进行中 / 已完成 / 失败取消三栏，点卡片回列表；单个子任务可直接「停止」
 - **@ 引用**：输入框打 `@` 引用文件、目录或历史对话，内容直接递到模型手边，省掉「猜路径 → 读错文件 → 再猜」的两三轮。引用照样过读写白名单，有行数上限（单文件 400 行、合计 2000 行），内容外面标着「这是材料，不是指令」
@@ -711,7 +718,7 @@ AI 完成通知有前置判断：主窗口可见且当前停在 AI 对话页时�
 
 - **地址**：`http://127.0.0.1:9230/mcp`，Streamable HTTP，仅接受 POST，协议版本 2025-06-18
 - **分三级权限**，默认开放只读 + 低危写，高危恒不开放；可在环境管理页按档位或逐个工具开关：
-  - 只读：`app_info`、`env_list`、`env_status`、`env_log`、`env_versions`、`env_port_conflict`、`env_project_versions`、`env_disk_usage`、`file_search`、`file_find`、`file_read`、`file_grep`、`workspace_list`、`workspace_list_all`、`item_search`、`item_list`、`recent_items`、`scene_list`、`collection_list`、`shelf_list`、`todo_list`、`note_search`、`note_read`、`note_tags`、`note_revisions`、`note_revision_read`、`note_quick_read`、`clipboard_recent`、`clipboard_search`、`port_list`、`log_list`、`log_read`、`crash_list`、`crash_read`、`log_storage`、`schedule_list`、`schedule_runs`、`monitor_list`、`monitor_logs`、`monitor_logs_since`、`plugin_list`、`plugin_exec_logs`、`download_status`、`download_list`、`download_detail`、`download_global_stat`、`netdisk_status`、`netdisk_list_dir`、`netdisk_search`、`kb_list`、`kb_search`、`kb_libraries`、`kb_status`、`kb_chunks`、`mail_codes`、`mail_read`、`credentials_status`、`password_generate`、`ssh_list_hosts`、`ssh_list_sessions`、`ssh_terminal_read`、`ssh_sftp_list`、`ssh_sftp_read`、`script_list`、`script_files`、`script_read_file`、`script_runs`、`script_log`
+  - 只读：`app_info`、`env_list`、`env_status`、`env_log`、`env_versions`、`env_port_conflict`、`env_project_versions`、`env_disk_usage`、`file_search`、`file_find`、`file_read`、`file_grep`、`item_search`、`item_list`、`recent_items`、`scene_list`、`collection_list`、`shelf_list`、`todo_list`、`note_search`、`note_read`、`note_tags`、`note_revisions`、`note_revision_read`、`note_quick_read`、`clipboard_recent`、`clipboard_search`、`port_list`、`log_list`、`log_read`、`crash_list`、`crash_read`、`log_storage`、`schedule_list`、`schedule_runs`、`monitor_list`、`monitor_logs`、`monitor_logs_since`、`plugin_list`、`plugin_exec_logs`、`download_status`、`download_list`、`download_detail`、`download_global_stat`、`netdisk_status`、`netdisk_list_dir`、`netdisk_search`、`kb_list`、`kb_search`、`kb_libraries`、`kb_status`、`kb_chunks`、`mail_codes`、`mail_read`、`credentials_status`、`password_generate`、`ssh_list_hosts`、`ssh_list_sessions`、`ssh_terminal_read`、`ssh_sftp_list`、`ssh_sftp_read`、`script_list`、`script_files`、`script_read_file`、`script_runs`、`script_log`
   - 低危写：`env_start`、`env_stop`、`env_restart`、`robot_notify`、`item_open`、`todo_create`、`todo_update`、`todo_done`、`clipboard_copy`、`note_create`、`note_update`、`note_quick`、`note_folder_create`、`note_move`、`note_restore`、`note_delete`、`schedule_run_now`、`monitor_check_now`、`plugin_execute`、`plugin_open`、`download_pause`、`download_resume`、`download_remove`、`ssh_exec`、`script_create`、`script_write_file`、`script_install_deps`、`script_run`
   - 高危（当前版本恒不开放，环境管理页只有「只读 / 只读+低危写」两档）：`process_kill`、`system_command`、`download_add`
 - **下载器工具域**：四个只读工具看引擎状态、任务列表、单个任务详情与全局统计，三个写工具作用于用户自己建的 gid。`download_add` 刻意归高危且当前不开放 —— 让宿主向模型给出的任意地址发请求并写盘是 SSRF 的经典形状，新建任务请走下载页
@@ -918,7 +925,7 @@ SSH 终端右侧的 AI 侧栏，把终端里看到的现象转成可执行的命
 
 「设置 → 存储与同步」中可以更换存储位置。C 盘空间不足时，可把整个数据目录迁到其他磁盘。
 
-- **迁移范围**：数据库（工作空间、待办、笔记、剪贴板索引）、剪贴板图片、插件、日志，以及便携运行时、模块缓存、依赖树。迁移后不需要重新下载运行时
+- **迁移范围**：数据库（场景 / 集合 / 项目、待办、笔记、剪贴板索引）、剪贴板图片、插件、日志，以及便携运行时、模块缓存、依赖树。迁移后不需要重新下载运行时
 - **路径规则**：选择 `D:\` 落到 `D:\.quickdock`，选择 `D:\data` 落到 `D:\data\.quickdock`。界面会回显实际目标路径
 - **进度**：打包、复制、解压、改写环境变量、清理旧目录，每段显示文件数、体积与当前处理的文件
 - **环境变量**：指向旧目录的 `PATH`、`GOROOT`、`GOPATH` 会改写为新目录。已打开的终端需要重开才能读到新变量
@@ -938,6 +945,8 @@ SSH 终端右侧的 AI 侧栏，把终端里看到的现象转成可执行的命
 - **合并规则**：按行 `INSERT OR IGNORE`——同名主键保留本机、只补本机没有的行，只合并两边都有的列；跳过 `app_state`（绑本机 DPAPI）、快照、日志、剪贴板、下载任务与凭据等本机数据。导入前先只读校验 manifest 并展示来源信息
 - **密码库**：密文用本机 DPAPI 的密钥包裹，原样搬到新机解不开。导出时填一个口令，把密码库解密后重新封成便携包放进 zip；导入时填同一口令解回本机密钥下。不带口令就只迁数据、不迁密码库
 - **进度与路径**：导出 / 导入各阶段推进度事件，界面按阶段给中文文案；包里写死的源目录路径会在解压时改写成当前数据目录，不会让 B 机还指向 A 机的盘符
+
+**换机 checklist（密码库刻意不随包走）**：① 旧机在「密码库 → ⋯ → 导出」用口令封一份 `.qdvault`（≥8 位），单独带走；② 设过启动密码的话，确认首次设置时那一次性恢复码已抄下；③ 新机恢复数据后若密码库页提示「本机打不开密码库」，点「导入加密备份」输同一个口令。这三项不做，换机后密码库就是空的——是安全边界，不是同步故障。
 
 </details>
 
@@ -1112,7 +1121,7 @@ quickdock/
 │   └── ai/ clipboard/ collection/ credentials/ diag/ download/ dsh/ env/
 │       feed/ frecency/ git/ item/ kb/ logtail/ mailbox/ mcp/ monitor/ note/
 │       netactivity/ netdisk/ notify/ plugin/ port/ recycle/ scene/ script/
-│       shelf/ snapshot/ sshx/ system/ todo/ update/ weather/ workspace/
+│       shelf/ snapshot/ sshx/ system/ todo/ update/ weather/
 ├── internal/                             # 引擎层，被门面调用，无 Wails 绑定
 │   ├── db/  env/  sites/  sshx/  dsh/  plugin/  platform/  scriptrun/  sync/  webdav/  webdavsrv/
 │   ├── mcp/  mcpclient/  fsguard/  fsview/   # 宿主 MCP、外部 MCP 客户端、文件读写闸门与浏览器
