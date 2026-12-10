@@ -4,6 +4,18 @@
 >
 > Release convention: add a `## vX.Y.Z` section per release (heading exactly matches the tag), optional `YYYY-MM-DD` date line, then `- ` bullets written as user-facing feature descriptions. Historical sections are append-only.
 
+## v0.0.67
+
+2026-12-10
+
+- AI approval gains plan mode: before touching anything the agent submits the full plan — files it will change and commands it will run — and a single approval covers everything inside it, while anything outside still asks step by step.
+- The command palette is now a unified search: clipboard history and the knowledge base join Ctrl+K, per-source caps are gone, results are scored by relevance plus usage and groups are ordered by their best hit, and every group offers "show all". A clipboard hit copies back to the system clipboard; a knowledge-base hit opens the KB page with your query already searched.
+- An interjection waiting to be sent can be withdrawn back into the composer for editing; the skill list shown when picking a skill is refreshed every time it opens.
+- The AI can manage runtimes through tools: start/stop environment-manager runtimes and read/write the frpc config; the context-window slider now takes effect after dragging.
+- Error toasts gain "Diagnose": version and recent logs are collected and pre-filled for the AI; Settings → About gains a feedback entry that files the problem on GitHub Issues with an auto-filled diagnostics summary.
+- First launch adds a 30-second onboarding guide and role-based navigation presets (developer / office / student / everything — visibility only, sort order untouched); the Today view moves into the Overview card; the Bookmarks and Feeds pages now let window material through like the knowledge base.
+- Fixes: the DSH autostart switch and sync-config saves no longer fail with "setting key not allowed", tab restore survives restarts, web search works on mainland networks again (Bing first, then DuckDuckGo), and OCR text on images is marked so the paste queue no longer treats it as the content to paste.
+
 ## v0.0.66
 
 2026-12-08

@@ -464,6 +464,24 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">Approve a whole AI plan at once; Ctrl+K now searches clipboard and knowledge base</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>AI approval grew a plan mode: before touching anything the agent submits the full plan — which files it will change and which commands it will run — and one approval covers it all, no more step-by-step interruptions; anything outside the plan still asks</li>
+          <li>Ctrl+K is now a true unified search: clipboard history and the knowledge base join projects / notes / todos / files, per-source caps are gone, results are scored by relevance and usage, and every group can "show all". A clipboard hit copies back to the system clipboard; a knowledge-base hit jumps there with your query</li>
+          <li>An interjection waiting to be sent can be withdrawn back into the composer for editing; the skill list shown when picking a skill is always fresh</li>
+          <li>The AI can manage runtimes now: start/stop environment-manager runtimes, read and write the frpc config; the context-window slider actually takes effect after dragging</li>
+          <li>Error toasts offer "Diagnose" — version and recent logs go straight to the AI; Settings → About can file the problem on GitHub with a prefilled diagnostics summary</li>
+          <li>A 30-second onboarding guide on first launch picks a sidebar preset (developer / office / student / everything), adjustable later in Settings → Navigation; the Today view moved into the Overview card, and the Bookmarks / Feeds page now lets window material through like the knowledge base</li>
+          <li>Fixed silent failures: the DSH autostart switch and sync-config saves no longer error with "setting key not allowed", tab restore survives restarts, and web search now leads with Bing so it works on mainland networks</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.66</span>
+          <span class="log-date">2026-12-08</span>
           <span class="log-title">RSS feeds, a Today view, and background modules you can really switch off</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -509,22 +527,6 @@
           <li>Git conflicts are resolved in place: ours / base / theirs side by side, pick a side, then continue or abort the rebase or merge</li>
           <li>Bulk complete / restate / delete in Todos; cancel a single netdrive transfer; restore deleted monitors right on the page</li>
           <li>Scenes import from JSON; script file-watching can be switched off; a single declared plugin capability can be revoked</li>
-        </ul>
-      </details>
-
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.63</span>
-          <span class="log-date">2026-12-03</span>
-          <span class="log-title">AI memory that lasts, one timeline for streaming and archived answers</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>The AI now reads its memory booklet before starting work: past pitfalls and conclusions for the current task get read first instead of rediscovered the hard way; when MEMORY.md nears its cap, entries clustered on one topic are distilled into the booklet automatically, leaving a one-line pointer behind.</li>
-          <li>Fixed end-of-task memory updates silently failing: the summarizer call had its whole output budget burned by reasoning, so nothing got written; reasoning is now disabled for that call and the budget is raised once on failure.</li>
-          <li>The live process panel and archived answers now share one skeleton: round headers show how many subtasks were spawned, sub-agent members appear as waves under the round that spawned them, and nothing changes shape after archiving; cards for reading or writing memory files say Read memory / Update memory instead of showing paths and edit counts.</li>
-          <li>The AI now knows today's date: instructions like today / tomorrow / this week are no longer guessed from training-data dates.</li>
-          <li>No more first-frame theme flicker; fixed dead black panes and squashed lists under material windows; bundled PDF preview assets and upgraded xlsx to fix a CVE.</li>
         </ul>
       </details>
 

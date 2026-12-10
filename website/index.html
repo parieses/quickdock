@@ -464,6 +464,24 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">AI 一次批整份计划，Ctrl+K 搜遍剪贴板与知识库</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>AI 改了审批方式：动手前先给你一份完整计划 —— 要改哪些文件、要跑哪些命令，一次批准之后计划内不再逐步打断，计划外仍然逐条确认</li>
+          <li>Ctrl+K 成了真正的统一搜索：剪贴板历史、知识库和项目 / 笔记 / 待办 / 文件一起搜，各来源的条数上限去掉了，结果按相关度与使用热度统一排序，每组还能「查看全部」；剪贴板命中回车即复制回剪贴板，知识库命中直接跳过去接着搜</li>
+          <li>AI 回答过程中插的话，在「等待插入」时可以直接撤回、退回输入框改完再发；选择技能时看到的清单也总是最新的</li>
+          <li>AI 能直接管环境了：启停环境管理里的运行时、读写 frpc 配置；上下文窗口的滑块拖完真正生效，不再只是显示变了</li>
+          <li>报错弹窗多了「一键诊断」，把版本和最近日志直接交给 AI 排查；设置 → 关于里能一键把问题提到 GitHub，诊断摘要自动带上</li>
+          <li>首次启动有一个 30 秒上手引导，按开发者 / 办公 / 学生 / 全功能选一套侧栏，之后在设置 → 导航里随时改；今日视图收进总览卡片，书签与订阅页也和知识库一样透出窗口材质</li>
+          <li>修掉几处静默故障：DSH 自启开关与同步配置保存报「不允许访问设置键」、重启后标签页恢复失效；联网搜索换 Bing 打头，国内网络也能用</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.66</span>
+          <span class="log-date">2026-12-08</span>
           <span class="log-title">RSS 订阅、今日视图，后台模块能真关掉了</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -509,22 +527,6 @@
           <li>Git 冲突就地解决：我方 / 基线 / 对方三路对比，选边写入后直接继续或中止 rebase、merge</li>
           <li>待办多选批量完成 / 改状态 / 删除；网盘传输可单条取消；监控删掉的站点在页面内就能捞回</li>
           <li>场景可导入 JSON；脚本的文件监听可一键关掉；插件能单独撤销某一类已声明的能力</li>
-        </ul>
-      </details>
-
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.63</span>
-          <span class="log-date">2026-12-03</span>
-          <span class="log-title">AI 记忆更耐用，过程条与归档一个样子</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>AI 开工前先翻记忆分册：与本次任务相关的踩坑和结论先读再用，不凭印象重走弯路；MEMORY.md 里同主题聚集的条目在逼近上限时自动蒸馏进分册、原地留一行结论指路，不再「挤爆就丢」。</li>
-          <li>修任务收尾记忆偶发不更新的问题：整理调用被推理模型把输出预算整段烧光、静默失败，现在显式关思考并在失败后抬预算重试一次。</li>
-          <li>过程条与历史「已完成」块统一成同一副骨架：轮次标题带「派几个子任务」，子任务成员按派活轮次分波插在各轮后面，归档后不再换形态；读写记忆文件的卡片显示「读取记忆 / 更新记忆」，不铺路径与修改数。</li>
-          <li>AI 现在知道今天几号：「今天 / 明天 / 这周」类指令不再靠训练语料里的日期猜，日期计算不再错。</li>
-          <li>主题首帧不再跳色，材质档窗口的死黑板与列表压扁修复；PDF 预览资源补齐、xlsx 组件升级修 CVE。</li>
         </ul>
       </details>
 
