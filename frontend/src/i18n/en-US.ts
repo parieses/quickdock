@@ -946,6 +946,7 @@ export default {
   svcWatchOn: 'Resident On',
   svcWatchOff: 'Resident Off',
   svcPort: 'Port',
+  svcPortLocate: 'Show who is listening on this port',
   svcMem: 'Memory',
   svcCPU: 'CPU',
   svcSampling: 'Sampling…',
@@ -1256,6 +1257,27 @@ export default {
   // Common (available on every runtime implementing DataDirProvider)
   task_common_dataDir: 'Open data directory',
   task_common_dataDir_desc: 'Opens the runtime data directory in the file manager (database files, object storage buckets, and so on).',
+  // Common (available on every runtime)
+  task_common_checkup: 'Environment checkup',
+  task_common_checkup_desc: 'Checks in one pass: is the program file there, which directory the system PATH points to, whether the service port is reachable, whether the config parses, and where the log lives. Start here when "I installed it but it does not work".',
+  // aria2
+  task_aria2_rpc: 'RPC address & secret',
+  task_aria2_rpc_desc: 'Shows the aria2 JSON-RPC and WebSocket addresses plus the secret, ready to paste into AriaNg or another frontend.',
+  task_aria2_stat: 'Current tasks',
+  task_aria2_stat_desc: 'One RPC call: live download/upload speed, active and waiting tasks, and the cumulative finished count. The log only carries errors — progress lives here.',
+  task_aria2_downloadDir: 'Open download folder',
+  task_aria2_downloadDir_desc: 'Opens the download directory currently configured for aria2.',
+  // Redis
+  task_redis_info: 'Runtime summary',
+  task_redis_info_desc: 'Picks the INFO fields people actually read: version, memory usage and peak, clients, hit rate, OPS and keyspace.',
+  task_redis_dbsize: 'Keys in current DB',
+  task_redis_dbsize_desc: 'Runs DBSIZE to show how many keys DB 0 holds right now.',
+  task_redis_url: 'Connection string',
+  task_redis_url_desc: 'Gives a redis:// connection string (port and requirepass included) ready to paste into code or a client.',
+  task_redis_flush: 'Flush current DB',
+  task_redis_flush_desc: 'Runs FLUSHDB: deletes every key in DB 0; other databases are untouched. Irreversible.',
+  task_redis_flush_confirmTitle: 'DB 0 will be flushed',
+  task_redis_flush_confirmText: 'Every key in DB 0 is deleted immediately and cannot be recovered; other databases are untouched. Old data still inside a persistence snapshot needs dump.rdb / appendonly.aof removed separately.',
   // OCR (built-in capability, no version, no process)
   task_ocr_models: 'Models & disk usage',
   task_ocr_models_desc: 'Shows engine availability plus every Paddle model file and its total size — for debugging failed recognition or freeing disk space.',

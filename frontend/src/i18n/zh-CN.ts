@@ -948,6 +948,7 @@ export default {
   svcWatchOn: '常驻开启',
   svcWatchOff: '常驻关闭',
   svcPort: '端口',
+  svcPortLocate: '查看该端口被谁占用',
   svcMem: '内存',
   svcCPU: 'CPU',
   svcSampling: '采样中…',
@@ -1258,6 +1259,27 @@ export default {
   // 通用（实现 DataDirProvider 的运行时都有）
   task_common_dataDir: '打开数据目录',
   task_common_dataDir_desc: '在文件管理器中打开该运行时的数据目录（数据库文件、对象存储桶等都在这里）。',
+  // 通用（所有运行时都有）
+  task_common_checkup: '环境自检',
+  task_common_checkup_desc: '一次性检查：程序文件是否在、系统 PATH 指向哪个目录、服务端口通不通、配置文件能否解析、日志在哪。排查「装了却用不了」时先点这个。',
+  // aria2
+  task_aria2_rpc: 'RPC 地址与密钥',
+  task_aria2_rpc_desc: '给出 aria2 的 JSON-RPC 地址、WebSocket 地址与 secret，可直接填进 AriaNg 或其它前端。',
+  task_aria2_stat: '当前任务摘要',
+  task_aria2_stat_desc: '通过 RPC 取一次全局状态：实时下载/上传速度、活动与等待中的任务、累计完成数。日志里只有错误，进度在这里看。',
+  task_aria2_downloadDir: '打开下载目录',
+  task_aria2_downloadDir_desc: '在文件管理器中打开 aria2 当前配置的下载保存目录。',
+  // Redis
+  task_redis_info: '运行状态摘要',
+  task_redis_info_desc: '从 INFO 里挑出真正有人看的字段：版本、内存占用与峰值、连接数、命中率、OPS 与键空间。',
+  task_redis_dbsize: '当前库键数',
+  task_redis_dbsize_desc: '执行 DBSIZE，看 DB 0 里现在有多少个键。',
+  task_redis_url: '连接串',
+  task_redis_url_desc: '给出可直接粘进代码或客户端的 redis:// 连接串（含端口与 requirepass 口令）。',
+  task_redis_flush: '清空当前库',
+  task_redis_flush_desc: '执行 FLUSHDB：清掉 DB 0 的全部键，其它库不受影响。不可恢复。',
+  task_redis_flush_confirmTitle: '将清空当前库（DB 0）',
+  task_redis_flush_confirmText: 'DB 0 里的所有键会被立即删除，无法撤销；其它库不受影响。如果只是不想要持久化快照里的旧数据，还需要另外删掉 dump.rdb / appendonly.aof。',
   // OCR（内建能力，无版本、无进程）
   task_ocr_models: '模型清单与占用',
   task_ocr_models_desc: '查看两个引擎的可用性、Paddle 模型各文件的落地情况与总占用，排查识别失败与清盘时用。',

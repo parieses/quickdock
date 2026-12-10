@@ -1332,7 +1332,134 @@ func (m *Manager) Start(rt Runtime, version string, onLog func(string)) error {
 			return fmt.Errorf("配置校验未通过: %w", cerr)
 		}
 	}
-	return sc.Start(context.Background(), version, onLog)
+	if err := sc.Start(context.Background(), version, onLog); err != nil {
+		return err
+	}
+	if msg := m.confirmStart(a, rt, version); msg != "" {
+		// 进程已经退出，留着的跟踪记录会让状态面继续显示「启动中」；
+		// 清掉后回到「已停止」，同时把原因抛给调用方（前端弹错误而不是静默）。
+		svcMgr.forget(rt)
+		return fmt.Errorf("%s", msg)
+	}
+	return nil
+}
+
+// startConfirmWindow 与 startExitGrace 是「启动后看一眼」的两个时长。
+//
+// 多数运行时的失败形态是「子进程起来、打一行错误、立刻退出」：Start 只负责把进程
+// 拉起来，返回 nil 时调用方以为成功，可紧接着状态面就从「启动中」跳回「已停止」，
+// 原因只留在日志文件里没人看。这个确认专门把这些情况转成一次明确的失败。
+//
+// 两个分支的等待时长不同，是因为它们的含义不同：
+//   - 进程还活着：只需要确认端口起没起。等太久会把「点启动 → 看到反应」拖成三秒空窗，
+//     而慢启动（首次初始化数据库）本来就该交给状态面显示「启动中」。
+//   - 进程已经退出：再宽限一下把端口等起来，避免把「交了棒但子进程还没开始监听」
+//     误报成崩溃。
+const (
+	startConfirmWindow = 3 * time.Second
+	startExitGrace     = 2 * time.Second
+)
+
+// confirmStart 确认服务是否真的起来了。返回空串表示「起来了，或还没到能下结论的时刻」。
+//
+// 判定需要端口这个客观锚点：Everything 这类 GUI、MCP/WebDAV 这类宿主进程内服务没有
+// 监听端口，从端口判断成败不成立，直接跳过。
+func (m *Manager) confirmStart(a RuntimeAdapter, rt Runtime, version string) string {
+	if rt == RuntimeStrata {
+		// Strata 自己有一套更细的确认（认它 `strata: ` 开头的错误行并翻成中文），
+		// 这里再等一遍只会让「首次下载引擎/模型」那次点击多等几秒。
+		return ""
+	}
+	sc, ok := a.(ServiceController)
+	if !ok {
+		return ""
+	}
+	port := sc.DefaultPort()
+	if port <= 0 {
+		return ""
+	}
+	start := time.Now()
+	for {
+		if isPortOpen(port) {
+			return ""
+		}
+		if !svcMgr.running(rt) {
+			// 父进程已经退出：可能 fork 出去的子进程还没开始监听，也可能就是失败了。
+			if waitPortOpen(port, startExitGrace) {
+				return ""
+			}
+			return m.startFailure(a, version, port)
+		}
+		if time.Since(start) >= startConfirmWindow {
+			// 进程还活着：交给状态面显示「启动中」，不能据此判失败。
+			return ""
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+}
+
+// startFailure 组装「为什么没起来」。能从日志里认出一行错误就带上它——
+// 这是用户唯一能据此动手的线索，比一句笼统的「启动失败」有用得多。
+func (m *Manager) startFailure(a RuntimeAdapter, version string, port int) string {
+	head := fmt.Sprintf("%s 启动后立即退出，端口 %d 未监听", a.DisplayName(), port)
+	lp, ok := a.(LogProvider)
+	if !ok {
+		return head + "（该运行时没有落盘启动日志，可尝试在命令行手动运行看报错）"
+	}
+	// LogGet 返回的就是日志尾部内容，正好拿来挑错误行——不必再问路径。
+	if tail, err := lp.LogGet(version); err == nil {
+		if line := startErrorLine(strings.Split(tail, "\n")); line != "" {
+			return head + "：" + line
+		}
+	}
+	return head + "，完整输出见日志"
+}
+
+// logPathProvider 是各适配器普遍实现、但没写进 LogProvider 契约的日志路径方法。
+//
+// LogProvider 只承诺「能读到尾部内容」，而自检要报告「文件在哪、多大」。
+// 用可选窄接口探测，而不是去扩大 LogProvider——那样三十多个实现都得跟着改。
+type logPathProvider interface {
+	LogPath(version string) string
+}
+
+// startErrorLine 从日志尾部挑一行最像「启动失败原因」的。
+//
+// 不解析各家格式（每个工具的错误写法都不一样），只按关键词从后往前找：尾部八成是
+// 失败前最后说的话，而关键词只是用来跳过前面的版本横幅与「正在监听」这类正常输出。
+func startErrorLine(lines []string) string {
+	keywords := []string{
+		"error", "failed", "failure", "fatal", "panic", "exception",
+		"denied", "refused", "not found", "no such", "unable", "invalid",
+		"already in use", "address in use", "unknown option", "unknown directive",
+	}
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			continue
+		}
+		low := strings.ToLower(line)
+		for _, kw := range keywords {
+			if strings.Contains(low, kw) {
+				return line
+			}
+		}
+	}
+	return ""
+}
+
+// waitPortOpen 在期限内等待端口开始监听（没有可等待的端口时视为成功）。
+func waitPortOpen(port int, timeout time.Duration) bool {
+	if port <= 0 {
+		return true
+	}
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); {
+		if isPortOpen(port) {
+			return true
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return false
 }
 
 // Stop 停止某运行时的服务。

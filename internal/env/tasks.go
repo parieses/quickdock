@@ -10,9 +10,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"quickdock/internal/aria2"
 	"quickdock/internal/ocr"
 	"quickdock/internal/platform"
 	"quickdock/internal/sysutil"
@@ -162,6 +164,19 @@ func taskDefsFor(rt Runtime) []taskDef {
 			{id: "git.sshKey", kind: TaskAction, run: taskGitSSHKey},
 			{id: "git.sshDir", kind: TaskAction, run: taskGitSSHDir},
 		}
+	case RuntimeAria2:
+		return []taskDef{
+			{id: "aria2.rpc", kind: TaskInfo, run: taskAria2RPC},
+			{id: "aria2.stat", kind: TaskInfo, run: taskAria2Stat},
+			{id: "aria2.downloadDir", kind: TaskAction, run: taskAria2DownloadDir},
+		}
+	case RuntimeRedis:
+		return []taskDef{
+			{id: "redis.info", kind: TaskInfo, run: taskRedisInfo},
+			{id: "redis.dbsize", kind: TaskInfo, run: taskRedisDBSize},
+			{id: "redis.url", kind: TaskInfo, run: taskRedisURL},
+			{id: "redis.flush", kind: TaskDanger, confirm: true, run: taskRedisFlush},
+		}
 	}
 	return nil
 }
@@ -181,6 +196,10 @@ func (m *Manager) taskDefs(rt Runtime) []taskDef {
 			defs = append(defs, taskDef{id: dataDirTaskID, kind: TaskAction, run: taskOpenDataDir})
 		}
 	}
+	// 环境自检对所有运行时都成立：它查的是「装完之后能不能用」这类通用事实
+	// （程序文件在不在、PATH 指向哪、端口通不通、配置能不能解析），
+	// 不依赖运行时实现任何可选接口，所以静态追加而不是按能力判断。
+	defs = append(defs, taskDef{id: checkupTaskID, kind: TaskInfo, run: taskCheckup})
 	return defs
 }
 
@@ -1435,4 +1454,443 @@ func nonEmpty(v, fallback string) string {
 		return fallback
 	}
 	return v
+}
+
+// ---- 通用：环境自检 ----
+
+// checkupTaskID 「环境自检」的通用任务 id（点换下划线后即 i18n 键 task_common_checkup）。
+const checkupTaskID = "common.checkup"
+
+// taskCheckup 把「装了但用不了」的几类常见原因一次性查清并摊开。
+//
+// 存在的理由是环境页最常被问的两句话：「我装好了，为什么终端里敲不出来」和
+// 「服务起不来，是配置还是端口」。这些答案散在四处——版本目录、系统 PATH、
+// 端口占用、配置校验——每一项都有现成的实现，只是从没被聚到一起过。
+//
+// 只报「事实 + 下一步」，不做自动修复：自检应该可反复点，改坏东西的代价远高于省一次点击。
+func taskCheckup(_ context.Context, e *taskExec) (string, error) {
+	a, err := e.mgr.adapter(e.rt)
+	if err != nil {
+		return "", err
+	}
+	ver := e.version
+
+	var b strings.Builder
+	b.WriteString(DisplayName(e.rt) + "  " + ver + "\n\n")
+
+	okCount, warnCount := 0, 0
+	put := func(status, label, detail string) {
+		icon := "—"
+		switch status {
+		case "ok":
+			icon, okCount = "✓", okCount+1
+		case "warn":
+			icon, warnCount = "!", warnCount+1
+		}
+		kv(&b, label, icon+" "+detail)
+	}
+
+	exe := a.ExeFor(ver)
+
+	// 1) 程序文件：所有问题的根。文件被拦（杀毒）、被手动删、目录搬走都表现为这一项。
+	exists := false
+	switch {
+	case exe == "":
+		put("skip", "程序文件", "该运行时没有独立可执行文件")
+	case fileExists(exe):
+		exists = true
+		put("ok", "程序文件", exe)
+	default:
+		put("warn", "程序文件", "缺失 "+exe+"（可能被杀毒拦下或手动删过，建议重装该版本）")
+	}
+
+	// 2) 系统 PATH：决定「终端里能不能直接敲命令」。指向别的版本时会静默用错版本，
+	//    这是最容易被误判成「装了没用」的一种。
+	if !exists {
+		put("skip", "系统 PATH", "程序文件不在，先解决上一项")
+	} else {
+		pathVal, _ := sysReadPath()
+		entries := splitSystemPath(pathVal)
+		// 候选目录取两个：可执行文件所在目录，以及适配器登记的 bin 目录。
+		// 两者不总是同一个——strata 这类控制端的 Install.Path 是安装根，
+		// 真正该进 PATH 的是 <root>/bin；只比一个会漏判或报错目录。
+		cands := []string{filepath.Dir(exe)}
+		if b := versionBinDir(a, ver); b != "" && b != cands[0] {
+			cands = append(cands, b)
+		}
+		hit := ""
+		for _, c := range cands {
+			if entries[strings.ToLower(filepath.Clean(c))] {
+				hit = c
+				break
+			}
+		}
+		if hit != "" {
+			put("ok", "系统 PATH", "已包含 "+hit)
+		} else {
+			put("warn", "系统 PATH", "不含 "+strings.Join(cands, " 或 ")+"——在终端里可能敲不到这个版本（点行上的终端图标可写入）")
+		}
+	}
+
+	// 3) 端口：服务类运行时才有。「进程在跑但端口不通」与「根本没启动」是两回事，
+	//    前者多半是在初始化或配置写错了端口，后者只是没启动，不该报成问题。
+	if sc, isSvc := a.(ServiceController); isSvc {
+		port := sc.DefaultPort()
+		switch {
+		case port <= 0:
+			put("skip", "监听端口", "该运行时没有监听端口")
+		case isPortOpen(port):
+			who := "占用进程未知"
+			if pid := findListenPID(port); pid != 0 {
+				who = fmt.Sprintf("PID %d", pid)
+				if img := processExePath(pid); img != "" {
+					who += " · " + filepath.Base(img)
+				}
+			}
+			put("ok", "监听端口", fmt.Sprintf("%d 已在监听（%s）", port, who))
+		case svcMgr.running(e.rt):
+			put("warn", "监听端口", fmt.Sprintf("%d 未监听，但进程还在——可能仍在初始化，等一会儿再刷新；一直这样就看日志", port))
+		default:
+			put("skip", "监听端口", fmt.Sprintf("%d 未监听（服务未运行）", port))
+		}
+	} else {
+		put("skip", "监听端口", "该运行时不管理服务")
+	}
+
+	// 4) 配置文件：存在性 + 能否解析。能校验的（nginx/apache/caddy）直接跑一次，
+	//    这是「改完配置起不来」最快的一道判断。
+	if cp, isCfg := a.(ConfigProvider); isCfg {
+		p := cp.ConfigPath(ver)
+		switch {
+		case p == "" || !fileExists(p):
+			put("warn", "配置文件", "缺失 "+nonEmpty(p, "（未提供路径）")+"，首次启动通常会自动生成")
+		default:
+			if v, isVal := a.(ConfigValidator); isVal {
+				if err := v.ValidateConfig(ver); err != nil {
+					put("warn", "配置文件", firstLine(err.Error())+"（"+p+"）")
+				} else {
+					put("ok", "配置文件", p+"（校验通过）")
+				}
+			} else {
+				put("ok", "配置文件", p)
+			}
+		}
+	} else {
+		put("skip", "配置文件", "该运行时没有可在此编辑的配置文件")
+	}
+
+	// 5) 日志：只回答「在哪」，并给出是否存在——腾出「日志文件是不是压根没生成」这件事。
+	if _, isLog := a.(LogProvider); isLog {
+		if lp, ok := a.(logPathProvider); ok {
+			p := lp.LogPath(ver)
+			if fi, statErr := os.Stat(p); statErr == nil {
+				size := fmt.Sprintf("%.1f KB", float64(fi.Size())/1024)
+				if fi.Size() >= 1<<20 {
+					size = fmt.Sprintf("%.1f MB", float64(fi.Size())/(1<<20))
+				}
+				put("ok", "运行日志", fmt.Sprintf("%s（%s，最后更新 %s）", p, size, fi.ModTime().Format("01-02 15:04")))
+			} else {
+				put("skip", "运行日志", "尚未生成（还没通过 QuickDock 启动过）")
+			}
+		} else {
+			put("ok", "运行日志", "可读取（该适配器不提供文件路径）")
+		}
+	} else {
+		put("skip", "运行日志", "该运行时没有落盘日志")
+	}
+
+	b.WriteString("\n")
+	summary := fmt.Sprintf("%d 项正常", okCount)
+	if warnCount > 0 {
+		summary += fmt.Sprintf("，%d 项需要处理", warnCount)
+	} else {
+		summary += "，没有发现问题"
+	}
+	kv(&b, "结论", summary)
+	return b.String(), nil
+}
+
+// ---- aria2 ----
+
+// taskAria2RPC 输出 RPC 地址与密钥。
+//
+// 这些值下载器页里也有，但用户来这儿问的多半是「我要把地址填进 AriaNg / 别的
+// aria2 前端，secret 在哪」。密钥就是本地配置里的明文（远程模式下是对端凭据），
+// 页面向本机使用者显示，照实给出即可。
+func taskAria2RPC(_ context.Context, _ *taskExec) (string, error) {
+	cfg, err := aria2.LoadConfig()
+	if err != nil {
+		return "", fmt.Errorf("读取 aria2 配置失败: %v", err)
+	}
+	var b strings.Builder
+	secret := cfg.Secret
+	if cfg.IsRemote() {
+		kv(&b, "模式", "远程（连另一台机器上的 aria2）")
+		secret = cfg.RemoteSecret
+	} else {
+		kv(&b, "模式", "本机托管（由 QuickDock 拉起）")
+	}
+	kv(&b, "RPC 地址", cfg.RPCBase())
+	kv(&b, "WebSocket", cfg.WSBase())
+	if strings.TrimSpace(secret) == "" {
+		kv(&b, "密钥", "未设置（只监听本机时可不设；一旦暴露到局域网必须设）")
+	} else {
+		kv(&b, "密钥", secret)
+	}
+	b.WriteString("\n把「RPC 地址 + 密钥」填进 AriaNg 或其它 aria2 前端即可连上。\n")
+	b.WriteString("改密钥请走下载器页的设置，两边会同步写回同一份配置。\n")
+	return b.String(), nil
+}
+
+// taskAria2Stat 通过 RPC 取一次全局状态：这是唯一能回答「现在到底有没有在下载、
+// 速度多少」的地方——日志里只有 WARN/ERROR，看不到进度。
+func taskAria2Stat(ctx context.Context, _ *taskExec) (string, error) {
+	cfg, err := aria2.LoadConfig()
+	if err != nil {
+		return "", fmt.Errorf("读取 aria2 配置失败: %v", err)
+	}
+	c := aria2.NewClient(cfg)
+	pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if err := c.Ping(pingCtx); err != nil {
+		if aria2.IsTransportError(err) {
+			return "", fmt.Errorf("连不上 aria2（端口 %d 没有应答），先在环境页或下载器页启动它", cfg.Port)
+		}
+		return "", fmt.Errorf("aria2 有应答但拒绝了请求（密钥不符？）：%v", err)
+	}
+	st, err := c.GetGlobalStat()
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	kv(&b, "下载速度", aria2Rate(st.DownloadSpeed))
+	kv(&b, "上传速度", aria2Rate(st.UploadSpeed))
+	kv(&b, "活动任务", nonEmpty(st.NumActive, "0"))
+	kv(&b, "等待中", nonEmpty(st.NumWaiting, "0"))
+	kv(&b, "本次已停止", nonEmpty(st.NumStopped, "0"))
+	kv(&b, "累计完成", nonEmpty(st.NumStoppedTotal, "0"))
+	return b.String(), nil
+}
+
+// aria2Rate 把 aria2 返回的「字节/秒」字符串转成可读速率。
+func aria2Rate(v string) string {
+	n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+	if err != nil || n <= 0 {
+		return "0 B/s"
+	}
+	units := []string{"B/s", "KB/s", "MB/s", "GB/s"}
+	f, i := float64(n), 0
+	for f >= 1024 && i < len(units)-1 {
+		f /= 1024
+		i++
+	}
+	if i == 0 {
+		return fmt.Sprintf("%d %s", n, units[i])
+	}
+	return fmt.Sprintf("%.1f %s", f, units[i])
+}
+
+// taskAria2DownloadDir 打开下载目录。
+func taskAria2DownloadDir(_ context.Context, _ *taskExec) (string, error) {
+	cfg, err := aria2.LoadConfig()
+	if err != nil {
+		return "", fmt.Errorf("读取 aria2 配置失败: %v", err)
+	}
+	dir := strings.TrimSpace(cfg.DownloadDir)
+	if dir == "" {
+		return "", fmt.Errorf("尚未设置下载目录，请在下载器页的设置里指定")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("创建目录失败: %v", err)
+	}
+	if err := platform.RevealInExplorer(dir); err != nil {
+		return dir, fmt.Errorf("打开失败: %v", err)
+	}
+	return "已打开：" + dir, nil
+}
+
+// ---- Redis ----
+
+// redisConn 是一次连接要用的参数。
+//
+// 端口与口令都取自该版本的 redis.conf：写死 6379/无密码的话，用户改过配置就会
+// 得到「服务明明在跑却连不上」——而这恰好是来自检的人最想弄明白的事。
+type redisConn struct {
+	host string
+	port int
+	pass string
+}
+
+func (e *taskExec) redisConn() (redisConn, error) {
+	a, err := e.mgr.adapter(RuntimeRedis)
+	if err != nil {
+		return redisConn{}, err
+	}
+	r, ok := a.(*RedisRuntime)
+	if !ok {
+		return redisConn{}, fmt.Errorf("Redis 运行时类型不匹配")
+	}
+	conn := redisConn{host: "127.0.0.1", port: r.configPort(e.version)}
+	if data, err := os.ReadFile(r.ConfigPath(e.version)); err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "#") {
+				continue
+			}
+			if v, ok := strings.CutPrefix(line, "requirepass "); ok {
+				conn.pass = strings.TrimSpace(v)
+			}
+		}
+	}
+	return conn, nil
+}
+
+// redisCLI 执行一条 redis-cli 命令（口令存在时才带 -a，避免空参数）。
+func (e *taskExec) redisCLI(ctx context.Context, conn redisConn, args ...string) (string, error) {
+	full := []string{"-h", conn.host, "-p", strconv.Itoa(conn.port), "--no-auth-warning"}
+	if conn.pass != "" {
+		full = append(full, "-a", conn.pass)
+	}
+	return e.run(ctx, "redis-cli", append(full, args...)...)
+}
+
+// taskRedisInfo 只挑 INFO 里真正有人看的字段。
+//
+// 全量 INFO 有上百行、十几 KB，塞进任务弹窗只会被截断；而排查内存、连接数、
+// 命中率这些问题只需要其中一小撮，所以按段筛而不是原样透出。
+func taskRedisInfo(ctx context.Context, e *taskExec) (string, error) {
+	conn, err := e.redisConn()
+	if err != nil {
+		return "", err
+	}
+	out, err := e.redisCLI(ctx, conn, "INFO")
+	if err != nil {
+		return out, err
+	}
+	var b strings.Builder
+	vals := map[string]string{}
+	var keyspace []string
+	section := ""
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "#") {
+			section = strings.TrimSpace(strings.TrimPrefix(line, "#"))
+			continue
+		}
+		if section == "Keyspace" {
+			keyspace = append(keyspace, line)
+			continue
+		}
+		if k, v, ok := strings.Cut(line, ":"); ok {
+			vals[k] = v
+		}
+	}
+	for _, it := range []struct{ key, label string }{
+		{"redis_version", "版本"},
+		{"redis_mode", "模式"},
+		{"tcp_port", "监听端口"},
+		{"os", "系统"},
+		{"uptime_in_days", "已运行(天)"},
+		{"connected_clients", "当前连接"},
+		{"blocked_clients", "阻塞连接"},
+		{"used_memory_human", "内存占用"},
+		{"used_memory_peak_human", "内存峰值"},
+		{"maxmemory_human", "内存上限"},
+		{"instantaneous_ops_per_sec", "瞬时OPS"},
+		{"total_commands_processed", "累计命令"},
+		{"keyspace_hits", "命中次数"},
+		{"keyspace_misses", "未命中次数"},
+		{"evicted_keys", "被逐出键"},
+		{"expired_keys", "已过期键"},
+	} {
+		if v, ok := vals[it.key]; ok && v != "" {
+			kv(&b, it.label, v)
+		}
+	}
+	if hits, e1 := strconv.ParseFloat(vals["keyspace_hits"], 64); e1 == nil {
+		if miss, e2 := strconv.ParseFloat(vals["keyspace_misses"], 64); e2 == nil && hits+miss > 0 {
+			kv(&b, "命中率", fmt.Sprintf("%.1f%%", hits/(hits+miss)*100))
+		}
+	}
+	if len(keyspace) > 0 {
+		kv(&b, "键空间", strings.Join(keyspace, "  "))
+	}
+	return b.String(), nil
+}
+
+// taskRedisDBSize 报告当前库的键数。
+func taskRedisDBSize(ctx context.Context, e *taskExec) (string, error) {
+	conn, err := e.redisConn()
+	if err != nil {
+		return "", err
+	}
+	out, err := e.redisCLI(ctx, conn, "DBSIZE")
+	if err != nil {
+		return out, err
+	}
+	var b strings.Builder
+	kv(&b, "当前库键数", nonEmpty(strings.TrimSpace(out), "0"))
+	kv(&b, "连接", fmt.Sprintf("redis://%s:%d/0", conn.host, conn.port))
+	return b.String(), nil
+}
+
+// taskRedisURL 给出可直接粘进客户端/代码的连接串。
+func taskRedisURL(_ context.Context, e *taskExec) (string, error) {
+	conn, err := e.redisConn()
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	if conn.pass == "" {
+		kv(&b, "连接串", fmt.Sprintf("redis://%s:%d/0", conn.host, conn.port))
+		kv(&b, "口令", "未设置 requirepass（本机默认）")
+	} else {
+		kv(&b, "连接串", fmt.Sprintf("redis://:%s@%s:%d/0", conn.pass, conn.host, conn.port))
+		kv(&b, "口令", conn.pass)
+	}
+	kv(&b, "命令行", fmt.Sprintf("redis-cli -p %d", conn.port))
+	b.WriteString("\n注意：Redis 默认只监听 127.0.0.1；要让局域网其它机器连，\n")
+	b.WriteString("得在 redis.conf 里改 bind 与 protected-mode，并务必设置 requirepass。\n")
+	return b.String(), nil
+}
+
+// taskRedisFlush 清空当前库（DB 0）。
+//
+// 只 FLUSHDB 不 FLUSHALL：多库场景下把别的库一起清掉是不可逆的误伤，
+// 而这条任务的名字已经写明「清空当前库」。
+func taskRedisFlush(ctx context.Context, e *taskExec) (string, error) {
+	conn, err := e.redisConn()
+	if err != nil {
+		return "", err
+	}
+	before, _ := e.redisCLI(ctx, conn, "DBSIZE")
+	out, err := e.redisCLI(ctx, conn, "FLUSHDB")
+	if err != nil {
+		return out, err
+	}
+	var b strings.Builder
+	kv(&b, "结果", nonEmpty(strings.TrimSpace(out), "OK"))
+	if n := strings.TrimSpace(before); n != "" {
+		kv(&b, "清空前的键数", n)
+	}
+	kv(&b, "范围", "仅当前库（DB 0），其它库不受影响")
+	b.WriteString("\n持久化快照（RDB/AOF）里可能仍留有旧数据，需要连文件一起清的话\n")
+	b.WriteString("去数据目录删除 dump.rdb / appendonly.aof 后重启服务。\n")
+	return b.String(), nil
+}
+
+// versionBinDir 返回某版本「应该写进系统 PATH 的目录」。
+//
+// 用适配器自己登记的 Install.Path（portable 的 Path 本身就是 bin 目录，
+// system 的 Path 是可执行文件），找不到该版本时返回空串由调用方回退。
+func versionBinDir(a RuntimeAdapter, version string) string {
+	for _, ins := range a.InstalledVersions() {
+		if ins.Version == version {
+			return binDirOf(ins)
+		}
+	}
+	return ""
 }

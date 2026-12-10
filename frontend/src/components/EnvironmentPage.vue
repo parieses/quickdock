@@ -176,6 +176,18 @@ function locateSection(id: string) {
   }
 }
 
+/**
+ * 跳到「端口占用」并按该端口过滤。
+ *
+ * focusPort 只在这一次跳转里有效：离开端口页就清掉，否则用户下次自己点进
+ * 端口页会莫名看到一个填好的搜索框。
+ */
+const focusPort = ref('')
+function locatePort(port: number) {
+  focusPort.value = String(port)
+  onPickCategory(PORTS_KEY)
+}
+
 interface SidebarItem {
   kind: 'runtime' | 'special'
   id: string
@@ -606,9 +618,10 @@ onUnmounted(() => {
 
 // 切运行时立刻收起：留着上一个运行时的介绍就是错误信息。
 // 同时退出更新总览：走 locateSection / DSH @goto 这类直接改 selectedId 的路径也能回到详情。
-watch(selectedId, () => {
+watch(selectedId, (id) => {
   closeDoc()
   showUpdateOverview.value = false
+  if (id !== PORTS_KEY) focusPort.value = ''
 })
 
 // 每个运行时的交互态，按 id 索引
@@ -2755,7 +2768,7 @@ const dialogCtx = reactive({
         </template>
 
         <!-- 端口占用区块：复用 PortPage 组件（从独立导航页迁入环境管理） -->
-        <PortPage v-else-if="isPorts" />
+        <PortPage v-else-if="isPorts" :focus="focusPort" />
 
         <!-- 本地开发站点：域名 + 自动 HTTPS + hosts（实现在 SitesPanel） -->
         <SitesPanel v-else-if="isSites" />
@@ -3147,7 +3160,20 @@ const dialogCtx = reactive({
                 <span v-if="svcPorts(selected, ins.version).length" class="svc-port">
                   {{ t('svcPort') }}:
                   <template v-if="selected.id === 'rabbitmq' && rabbitMgmt[ins.version]">5672 / 15672</template>
-                  <template v-else>{{ svcPorts(selected, ins.version).join(' / ') }}</template>
+                  <template v-else>
+                    <!-- 端口可点：跳到「端口占用」并按该端口过滤。
+                         「服务起不来，是不是端口被别的程序占了」是环境页最常见的追问，
+                         原来只能自己去翻整张监听表。 -->
+                    <template v-for="(p, pi) in svcPorts(selected, ins.version)" :key="p">
+                      <span v-if="pi > 0"> / </span>
+                      <button
+                        type="button"
+                        class="svc-port-link"
+                        :title="t('svcPortLocate')"
+                        @click.stop="locatePort(p)"
+                      >{{ p }}</button>
+                    </template>
+                  </template>
                 </span>
                 <span
                   v-if="svcUsage(selected, ins.version)"
@@ -4339,6 +4365,8 @@ const dialogCtx = reactive({
   border: none;
   background: transparent;
   font-family: inherit;
+  font-size: inherit;
+  color: inherit;
   text-decoration: none;
   cursor: pointer;
   transition: color var(--transition-fast);

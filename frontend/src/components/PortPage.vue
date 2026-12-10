@@ -12,8 +12,13 @@ const { t } = useI18n()
 
 interface PortInfo { port: number; protocol: string; pid: number; process: string; path?: string; self?: boolean }
 
+const props = withDefaults(defineProps<{ focus?: string }>(), { focus: '' })
+
 const ports = ref<PortInfo[]>([])
-const kw = ref('')
+// focus 由环境页的「点端口跳到谁占着」传入：直接当搜索词，加载后只剩那一行。
+// 只做初值不回填 watcher——端口页是按 selectedId 条件渲染的，每次跳转都是新实例，
+// 初值已经够用；再监听 prop 反而会在同一页内切换时把用户手打的搜索词冲掉。
+const kw = ref(props.focus || '')
 const loading = ref(true)
 const error = ref('')
 const killPid = ref<number | null>(null)
