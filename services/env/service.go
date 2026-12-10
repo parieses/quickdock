@@ -27,6 +27,16 @@ type EnvironmentService struct {
 	// 互相覆盖前端状态，也白耗带宽）。
 	checkMu      sync.Mutex
 	checkRunning bool
+
+	// Strata 的 AI 接入注册闸门。环境页 3 秒轮一次 EnvStatus，注册必须可重入且不刷屏：
+	// busy 防止「上一轮还在等端口」时又拉起一个协程；port 记住已按真实模型名登记过的端口，
+	// 同一个端口后续轮询直接跳过（换端口、或启动/重启时 force，才会重写档案）；
+	// try 是上次尝试时间，用来在「试过但没成」之后歇一会，避免连续轰 /v1/status
+	// 和反复跑 `launch --show-key`。
+	strataAIMu   sync.Mutex
+	strataAIBusy bool
+	strataAIPort int
+	strataAITry  time.Time
 }
 
 // NewEnvironmentService 创建环境管理服务实例，App 为宿主服务引用。
@@ -204,23 +214,72 @@ func (s *EnvironmentService) EnvStart(runtime, version string) *services.ApiResu
 	// Strata 起的是「OpenAI 兼容服务」，顺手把它注册成一条 AI 接入：
 	// 端口/模型名/Key 都只有运行时知道，让用户去设置页手抄三个值等于给每个新手挖坑。
 	if rt == envengine.RuntimeStrata {
-		s.registerStrataAI()
+		s.registerStrataAIAfterStart()
 	}
 	return services.Ok(nil)
 }
 
+// registerStrataAIAfterStart 是 EnvStart / EnvRestart 的共用尾巴。
+//
+// force 的理由：用户自己点了启动，就算这个端口已经登记过也要按当前 strata.conf 重写一遍
+// ——他很可能刚改了 STRATA_MODEL 再重启，档案里留着旧模型名会直接连不上。
+// 端口多半还没监听，但 Status 的 pending 分支也会带上配置端口（本地连接被拒是立即返回的，
+// 不占轮询预算），先占住去重键，免得环境页的轮询把同一次注册又排队一遍。
+func (s *EnvironmentService) registerStrataAIAfterStart() {
+	port := 0
+	if st, err := s.App.Env.Status(envengine.RuntimeStrata, ""); err == nil {
+		port = st.Port
+	}
+	s.registerStrataAI(port, 12, true)
+}
+
+// strataAIRetryGap：同一个端口「试过但没成」之后先歇这么久再试。
+// 环境页是 3 秒一轮，没有这道闸门会变成对 /v1/status 的连续轰炸（鉴权实例还会连带
+// 反复跑 `launch --show-key`）；30 秒足够覆盖「用户刚关掉鉴权 / 刚加载完模型」这种自愈。
+const strataAIRetryGap = 30 * time.Second
+
 // registerStrataAI 把本机 Strata 的入口写进 AI 档案（幂等：同名档案就地更新）。
 //
-// 为什么带几轮重试：`strata launch` 起完引擎还要加载模型，端口出现到能应答有若干秒空窗；
+// 两个入口共用它：EnvStart / EnvRestart 之后（force、多轮重试），以及 EnvStatus 发现
+// 「已经有实例在跑」时（不 force、单轮）。后者的典型场景是用户在终端里自己
+// `strata launch` 或装了桌面版——那些实例不归 QuickDock 管，但它的 OpenAI 接口照样
+// 能填进 AI 页，没有理由让用户为了用上 AI 而先在 QuickDock 里再启一遍。
+//
+// 为什么带重试：`strata launch` 起完引擎还要加载模型，端口出现到能应答有若干秒空窗；
 // 首次使用更要先下载数 GB 引擎与模型。这里只做「短窗口内补一次真实模型名」的收尾——
 // 拿不到真实模型名时先按 Strata 自己的兜底名 strata 注册，档案照样可用，
 // 不能为了一个显示名把启动流程挂住。
-func (s *EnvironmentService) registerStrataAI() {
+func (s *EnvironmentService) registerStrataAI(port, attempts int, force bool) {
 	if s.App.EnsureLocalAIProviderFn == nil {
 		return
 	}
+	s.strataAIMu.Lock()
+	if s.strataAIBusy {
+		s.strataAIMu.Unlock()
+		return
+	}
+	if !force && port > 0 {
+		// 这个端口已经按真实模型名登记过了：轮询不必再来一遍（改了配置重启会 force）。
+		if s.strataAIPort == port {
+			s.strataAIMu.Unlock()
+			return
+		}
+		if !s.strataAITry.IsZero() && time.Since(s.strataAITry) < strataAIRetryGap {
+			s.strataAIMu.Unlock()
+			return
+		}
+	}
+	s.strataAIBusy = true
+	s.strataAITry = time.Now()
+	s.strataAIMu.Unlock()
+
 	go func() {
-		for attempt := 0; attempt < 12; attempt++ {
+		defer func() {
+			s.strataAIMu.Lock()
+			s.strataAIBusy = false
+			s.strataAIMu.Unlock()
+		}()
+		for attempt := 0; attempt < attempts; attempt++ {
 			baseURL, model, key, ok := s.App.Env.StrataEndpoint()
 			if !ok {
 				// 端口还没监听（引擎/模型下载中）：等下一轮。
@@ -230,13 +289,19 @@ func (s *EnvironmentService) registerStrataAI() {
 			created, err := s.App.EnsureLocalAIProviderFn("", baseURL, model, key)
 			if err != nil {
 				logger.W("[env][strata] 注册 AI 接入失败: %v", err)
-				return
+				return // 端口没记成功，下轮轮询隔 30 秒会再试
 			}
 			if created {
 				logger.I("[env][strata] 已注册 AI 接入 %s（model=%s）", baseURL, model)
 			}
 			// 模型名还是兜底值，说明服务尚未 ready：下一轮再补一次，拿到真名就停。
+			// 只有拿到真名才认「这个端口登记完了」，否则轮询还要接着把它改回来。
 			if model != "strata" {
+				if port > 0 {
+					s.strataAIMu.Lock()
+					s.strataAIPort = port
+					s.strataAIMu.Unlock()
+				}
 				return
 			}
 			time.Sleep(5 * time.Second)
@@ -252,6 +317,14 @@ func (s *EnvironmentService) EnvStop(runtime string) *services.ApiResult {
 	if err := s.App.Env.Stop(envengine.Runtime(runtime), ""); err != nil {
 		return services.Fail(err)
 	}
+	// 停掉之后忘掉「这个端口登记过了」：用户接下来若在终端里换了模型再起同一个端口，
+	// 轮询要能重新把新模型名写回档案（不清的话会被去重键当成已完成而跳过）。
+	if envengine.Runtime(runtime) == envengine.RuntimeStrata {
+		s.strataAIMu.Lock()
+		s.strataAIPort = 0
+		s.strataAITry = time.Time{}
+		s.strataAIMu.Unlock()
+	}
 	return services.Ok(nil)
 }
 
@@ -260,8 +333,13 @@ func (s *EnvironmentService) EnvRestart(runtime, version string) *services.ApiRe
 	if r := s.checkEnv(); r != nil {
 		return r
 	}
-	if err := s.App.Env.Restart(envengine.Runtime(runtime), version, nil); err != nil {
+	rt := envengine.Runtime(runtime)
+	if err := s.App.Env.Restart(rt, version, nil); err != nil {
 		return services.Fail(err)
+	}
+	// 重启同样是「按当前配置重新拉起」，档案里的模型名/端口要跟着更新（同 EnvStart）。
+	if rt == envengine.RuntimeStrata {
+		s.registerStrataAIAfterStart()
 	}
 	return services.Ok(nil)
 }
@@ -274,6 +352,13 @@ func (s *EnvironmentService) EnvStatus(runtime, version string) *services.ApiRes
 	st, err := s.App.Env.Status(envengine.Runtime(runtime), version)
 	if err != nil {
 		return services.Fail(err)
+	}
+	// Strata 的实例可能是用户自己在终端起的、或桌面版留下的（都不归 QuickDock 管）：
+	// 探到端口已经在应答就把它的 OpenAI 接口也登记到 AI 页，免得用户为了用上 AI
+	// 再在 QuickDock 里启一遍。只在 health=ok（端口确实应答）时做，pending 阶段
+	// 注册出来的是一个连不上的档案；端口已登记过则直接跳过，轮询不会刷屏。
+	if envengine.Runtime(runtime) == envengine.RuntimeStrata && st.Running && st.Health == "ok" {
+		s.registerStrataAI(st.Port, 3, false)
 	}
 	return services.Ok(st)
 }
