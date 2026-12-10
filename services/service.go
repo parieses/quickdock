@@ -117,6 +117,15 @@ type AppService struct {
 	// （no_profile / no_endpoint / unavailable），无具体原因时为空串。
 	AIAvailableFn func() (available bool, reason, profile, model string)
 
+	// EnsureLocalAIProviderFn 注入「维护一条本机推理服务的 AI 接入」（实现在 services/ai 包）。
+	//
+	// 用武之地：环境管理里启动 Strata 之后自动注册它的 OpenAI 兼容入口。
+	// 端口、模型名、Key 都只有运行时才知道，让用户手抄三个值等于给每个新手挖坑；
+	// 由后端按「同名档案就地更新」维护一条，装完即可在 AI 页选中。
+	//
+	// 与上面几个 Fn 同因：services/ai 反向 import services，不能直接持具体类型。
+	EnsureLocalAIProviderFn func(name, baseURL, model, apiKey string) (created bool, err error)
+
 	// EmbedConfigFn 注入「当前激活 AI 档案的接口地址与明文 API Key」（实现在 services/ai 包）。
 	//
 	// 知识库的 embedding 复用聊天那套供应商配置，只有模型名单独配（见 kb_settings）：

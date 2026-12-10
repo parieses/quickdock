@@ -95,6 +95,15 @@ const (
 	// 单版本语义（singleVersion=true）：一份网关足够，装新版本即原地覆盖 exe；
 	// 账号数据在 runtime/openlist/data/ 下，卸载时默认保留（卸载不删 data）。
 	RuntimeOpenList Runtime = "openlist"
+
+	// RuntimeStrata：本地大模型推理引擎（Niko1221/Strata，MIT）。
+	//
+	// 三件套形态：控制端（Python，官方 zip 自带私有解释器）+ 引擎（按显卡的
+	// cuda12 / cuda13 / sycl / metal 变体）+ 模型（数十 GB）。QuickDock 只托管控制端，
+	// 引擎与模型交给 `strata launch` 自己按显卡下载并做签名校验——重复实现一遍选型，
+	// 只会在驱动换代时多装一份 1 GB 的错误变体。
+	// 单版本语义：一份控制端跑所有模型，装新版即原地覆盖。
+	RuntimeStrata Runtime = "strata"
 )
 
 // 环境管理分组（侧边栏按职责归类：语言 / 网络服务 / 数据库 / 中间件 / AI / 开发工具）
@@ -313,6 +322,16 @@ var (
 		RuntimeOllama: {display: "Ollama", group: GroupAI, singleVersion: true, versions: []string{"0.40.7", "0.40.6", "0.40.5"}, versURL: "https://api.github.com/repos/ollama/ollama/releases?per_page=100", versParse: parseOllamaVersions, versHTMLFallbackParse: parseReleasesTagVersionsHTML, fallbackHTMLURL: "https://github.com/ollama/ollama/releases", sources: []Source{
 			{ID: "ghproxy", Name: "GitHub 加速 (gh-proxy.com)", Build: ollamaURL("https://gh-proxy.com/https://github.com/ollama/ollama/releases/download/v{version}/ollama-windows-amd64.zip")},
 			{ID: "official", Name: "Ollama 官方 (ollama.com)", Build: ollamaURL("https://ollama.com/download/ollama-windows-amd64.zip?version={version}")},
+		}},
+		// Strata：本地推理引擎的控制端（自带私有 Python 的 strata-control-* 包）。
+		//
+		// 版本号取 control 包版本（如 0.1.78），不取 release tag（v0.2.29）：一个 tag 会连发
+		// 多个 control 小版本，用户能装的单位是 control 包。Build 故意返回空串——下载地址
+		// 不能预先拼出来：tag 与 control 版本不是同一个号，必须先读发布清单/Releases API
+		// 才能确定「哪个版本、在哪个 tag、sha256 是多少」，这段解析在 strata.go 的 Install 里。
+		// 引擎（cuda12/cuda13/sycl/metal）与模型不在下载体系内，由 strata launch 自己选。
+		RuntimeStrata: {display: "Strata", group: GroupAI, singleVersion: true, versions: []string{"0.1.78"}, versURL: "https://api.github.com/repos/Niko1221/Strata/releases?per_page=100", versParse: parseStrataControlVersions, sources: []Source{
+			{ID: "github", Name: "Niko1221/Strata (GitHub Release)", Build: func(string, string, string) string { return "" }},
 		}},
 		// RabbitMQ：Erlang 消息代理（rabbitmq-server-windows 自带 Erlang 运行时，无需单独安装）。服务型（sbin/rabbitmq-server.bat）。
 		RuntimeRabbitMQ: {display: "RabbitMQ", group: GroupMiddleware, versions: []string{"4.4.0", "4.3.7", "4.3.6"}, versURL: "https://api.github.com/repos/rabbitmq/rabbitmq-server/releases?per_page=100", versParse: parseRabbitVersions, fallbackHTMLURL: "https://github.com/rabbitmq/rabbitmq-server/releases", sources: []Source{

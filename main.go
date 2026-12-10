@@ -643,6 +643,13 @@ func main() {
 		return res.Text, res.Model, nil
 	}
 
+	// 本机推理服务的 AI 接入维护：环境管理启动 Strata 后自动注册它的 OpenAI 兼容入口。
+	// 端口/模型/Key 都只有运行时知道，由 ai 包按「同名档案就地更新」维护一条，
+	// 装完即可在 AI 页直接选中，不必手抄 BaseURL。
+	appService.EnsureLocalAIProviderFn = func(name, baseURL, model, apiKey string) (bool, error) {
+		return aiSvc.EnsureLocalProvider(name, baseURL, model, apiKey)
+	}
+
 	// goja 插件跑在宿主的 goja VM 里：没有 stdin、也没有前端，拿不到 stdio 通知
 	// 与 Wails 事件，只能靠同步回调（api.aiStream）拿增量，故单独回注一份。
 	pluginMgr.SetAIStreamFn(appService.AskAIFnStream)

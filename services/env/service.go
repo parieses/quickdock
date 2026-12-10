@@ -197,10 +197,51 @@ func (s *EnvironmentService) EnvStart(runtime, version string) *services.ApiResu
 	if r := s.checkEnv(); r != nil {
 		return r
 	}
-	if err := s.App.Env.Start(envengine.Runtime(runtime), version, nil); err != nil {
+	rt := envengine.Runtime(runtime)
+	if err := s.App.Env.Start(rt, version, nil); err != nil {
 		return services.Fail(err)
 	}
+	// Strata 起的是「OpenAI 兼容服务」，顺手把它注册成一条 AI 接入：
+	// 端口/模型名/Key 都只有运行时知道，让用户去设置页手抄三个值等于给每个新手挖坑。
+	if rt == envengine.RuntimeStrata {
+		s.registerStrataAI()
+	}
 	return services.Ok(nil)
+}
+
+// registerStrataAI 把本机 Strata 的入口写进 AI 档案（幂等：同名档案就地更新）。
+//
+// 为什么带几轮重试：`strata launch` 起完引擎还要加载模型，端口出现到能应答有若干秒空窗；
+// 首次使用更要先下载数 GB 引擎与模型。这里只做「短窗口内补一次真实模型名」的收尾——
+// 拿不到真实模型名时先按 Strata 自己的兜底名 strata 注册，档案照样可用，
+// 不能为了一个显示名把启动流程挂住。
+func (s *EnvironmentService) registerStrataAI() {
+	if s.App.EnsureLocalAIProviderFn == nil {
+		return
+	}
+	go func() {
+		for attempt := 0; attempt < 12; attempt++ {
+			baseURL, model, key, ok := s.App.Env.StrataEndpoint()
+			if !ok {
+				// 端口还没监听（引擎/模型下载中）：等下一轮。
+				time.Sleep(5 * time.Second)
+				continue
+			}
+			created, err := s.App.EnsureLocalAIProviderFn("", baseURL, model, key)
+			if err != nil {
+				logger.W("[env][strata] 注册 AI 接入失败: %v", err)
+				return
+			}
+			if created {
+				logger.I("[env][strata] 已注册 AI 接入 %s（model=%s）", baseURL, model)
+			}
+			// 模型名还是兜底值，说明服务尚未 ready：下一轮再补一次，拿到真名就停。
+			if model != "strata" {
+				return
+			}
+			time.Sleep(5 * time.Second)
+		}
+	}()
 }
 
 // EnvStop 停止某运行时的服务。

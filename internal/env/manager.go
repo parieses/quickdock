@@ -169,7 +169,7 @@ type Manager struct {
 // runtimeOrder 运行时固定展示顺序
 var runtimeOrder = []Runtime{RuntimeNode, RuntimePHP, RuntimeGo, RuntimeBun, RuntimeErlang, RuntimeRedis, RuntimeNginx, RuntimeGit, RuntimeCaddy, RuntimeTraefik, RuntimeComposer,
 	RuntimeFFmpeg, RuntimePython, RuntimeApache, RuntimeMemcached, RuntimeMariaDB, RuntimeMySQL, RuntimePostgreSQL, RuntimeMongoDB,
-	RuntimeMailpit, RuntimeMinIO, RuntimeRabbitMQ, RuntimeFrpc, RuntimeFTP, RuntimeWebDAV, RuntimeGh, RuntimeMkcert, RuntimeOllama, RuntimeJDK, RuntimeMCP, RuntimeEverything, RuntimeAria2, RuntimeOpenList, RuntimeOCR}
+	RuntimeMailpit, RuntimeMinIO, RuntimeRabbitMQ, RuntimeFrpc, RuntimeFTP, RuntimeWebDAV, RuntimeGh, RuntimeMkcert, RuntimeOllama, RuntimeStrata, RuntimeJDK, RuntimeMCP, RuntimeEverything, RuntimeAria2, RuntimeOpenList, RuntimeOCR}
 
 // aria2 与其它工具一样在环境管理侧栏暴露（tool 分组、单版本）：安装、启停、
 // 常驻开关都走环境管理那套，下载器页只是它的任务门面，一键启用复用同一适配器。
@@ -209,6 +209,7 @@ func newAdapters() map[Runtime]RuntimeAdapter {
 		RuntimeMkcert:     NewMkcertRuntime(),
 		RuntimeRabbitMQ:   NewRabbitMQRuntime(),
 		RuntimeOllama:     NewOllamaRuntime(),
+		RuntimeStrata:     NewStrataRuntime(),
 		RuntimeMCP:        NewMCPRuntime(),
 		RuntimeWebDAV:     NewWebDAVRuntime(),
 		RuntimeEverything: NewEverythingRuntime(),

@@ -346,6 +346,29 @@ export const RUNTIME_DOCS: Record<string, RuntimeDoc> = {
     },
     tip: { zh: '装完根证书后重启浏览器，已打开的页面才会重新认证书。', en: 'Restart the browser after installing the root CA so open pages re-check certificates.' },
   },
+  strata: {
+    home: 'https://github.com/Niko1221/Strata',
+    docs: 'https://github.com/Niko1221/Strata/blob/main/docs/TERMINAL_LAUNCH.md',
+    repo: 'https://github.com/Niko1221/Strata',
+    zh: '本地大模型推理引擎（MIT），按显卡跑 MoE 模型，对外给 OpenAI 兼容接口，默认 8080。',
+    en: 'Open-source local inference engine that runs MoE models on your GPU and serves an OpenAI-compatible API on 8080.',
+    points: {
+      zh: [
+        '一键装控制端；引擎与模型由 strata launch 按显卡自动选择并校验（首次会下载数 GB）',
+        '启停服务、看启动日志、改端口/模型家族（strata.conf）',
+        '启动成功后自动注册一条「Strata（本地）」AI 接入，AI 页直接选中就能用',
+      ],
+      en: [
+        'Install the control package in one click; the engine and model are picked and verified for your GPU by strata launch (multi-GB on first run)',
+        'Start/stop the service, read the launch log, edit port and model family in strata.conf',
+        'After a successful start a "Strata (local)" AI profile is registered automatically, ready to pick on the AI page',
+      ],
+    },
+    tip: {
+      zh: '模型默认与桌面版/命令行共用同一份，不要为了换版本重复下载；端口 8080 被占时在配置里改 STRATA_PORT。',
+      en: 'Models are shared with the desktop app and CLI — do not download them twice. If 8080 is taken, change STRATA_PORT in the config.',
+    },
+  },
   ollama: {
     home: 'https://ollama.com/',
     docs: 'https://github.com/ollama/ollama/tree/main/docs',
