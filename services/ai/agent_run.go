@@ -770,9 +770,12 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	//
 	// 运行中插入（见 ai_inject.go）挂在同一处：子 agent 背后没有「用户」在看着它，
 	// 也就没人能往里插话。
+	// gate 在外层声明：工具轮里要拿它挂计划审批（plan_submit），
+	// 而子 agent（req.Fresh）没有闸门，那条路径上它就是 nil。
 	var injects *injectQueue
+	var gate *approvalGate
 	if !req.Fresh {
-		gate := newApprovalGate(sink, res.ConvID, a.App.DB, a.loadApprovalRules(), effPermission == aiPermissionFull, a.loadApprovalGrants(), cwd)
+		gate = newApprovalGate(sink, res.ConvID, a.App.DB, a.loadApprovalRules(), effPermission == aiPermissionFull, a.loadApprovalGrants(), cwd)
 		a.registerGate(res.ConvID, gate)
 		defer a.unregisterGate(res.ConvID, gate)
 		ctx = withApprovalGate(ctx, gate)
@@ -2031,7 +2034,14 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 		})
 		// 任务级计划审批（plan_submit 工具）：批准过的文件/命令在 await 前置快速通道
 		// 自动放行。gate 为 nil 的路径（子 agent）挂不进来，工具侧自己兜底（提示无需提交）。
-		toolCtx = aitools.WithPlanApproval(toolCtx, gate.requestPlan)
+		if gate != nil {
+			// requestPlan 是 (ctx, req) 形态，PlanApprovalFn 只收 req，这里把 run 级 ctx
+			// 绑进去：计划卡最长要等 180 秒，绑工具级 ctx 会被工具超时提前掐断；
+			// 而 run 级 ctx 正好对应用户按停止，取消语义与单条审批一致。
+			toolCtx = aitools.WithPlanApproval(toolCtx, func(req aitools.PlanRequest) aitools.PlanVerdict {
+				return gate.requestPlan(ctx, req)
+			})
+		}
 		toolMsgs, recs := a.runToolCalls(toolCtx, turn.ToolCalls, turnIdx, turn.Content, seenCalls, cwd)
 		records = append(records, recs...)
 		tailStart := len(messages)
