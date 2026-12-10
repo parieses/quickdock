@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"quickdock/internal/ocr"
 	"quickdock/internal/platform"
 	"quickdock/internal/sysutil"
 )
@@ -68,7 +70,14 @@ type taskDef struct {
 	id      string
 	kind    TaskKind
 	confirm bool
-	run     func(ctx context.Context, e *taskExec) (string, error)
+	// standalone 标记「不依赖已装版本与可执行目录」的任务。
+	//
+	// OCR 是随主程序分发的内建能力（ExeFor 返回空、InstalledVersions 只在模型落盘后
+	// 才有一条），而 MCP / WebDAV 这类内置服务同样没有 exe。若照旧先 ResolveVersion
+	// 再校验 bin 目录，这些运行时要么直接报「尚未安装」，要么更糟——拿到一条
+	// 空 ExeFor 推出的 `filepath.Dir("")` = "."，把一个相对当前目录当成了安装目录。
+	standalone bool
+	run        func(ctx context.Context, e *taskExec) (string, error)
 }
 
 // taskDefsFor 返回某运行时支持的任务，顺序即菜单顺序：只读 → 可逆 → 清理。
@@ -77,7 +86,9 @@ func taskDefsFor(rt Runtime) []taskDef {
 	case RuntimeNode:
 		return []taskDef{
 			{id: "node.info", kind: TaskInfo, run: taskNodeInfo},
+			{id: "node.registry", kind: TaskInfo, run: taskNodeRegistry},
 			{id: "node.globalList", kind: TaskInfo, run: taskNodeGlobalList},
+			{id: "node.globalDir", kind: TaskAction, run: taskNodeGlobalDir},
 			{id: "node.corepackEnable", kind: TaskAction, run: taskNodeCorepackEnable},
 			{id: "node.cacheClean", kind: TaskDanger, confirm: true, run: taskNodeCacheClean},
 		}
@@ -91,6 +102,8 @@ func taskDefsFor(rt Runtime) []taskDef {
 		return []taskDef{
 			{id: "python.info", kind: TaskInfo, run: taskPythonInfo},
 			{id: "python.pipList", kind: TaskInfo, run: taskPythonPipList},
+			{id: "python.sitePackages", kind: TaskAction, run: taskPythonSitePackages},
+			{id: "python.scripts", kind: TaskAction, run: taskPythonScripts},
 			{id: "python.ensurepip", kind: TaskAction, run: taskPythonEnsurepip},
 			{id: "python.pipUpgrade", kind: TaskAction, run: taskPythonPipUpgrade},
 			{id: "python.cachePurge", kind: TaskDanger, confirm: true, run: taskPythonCachePurge},
@@ -99,6 +112,7 @@ func taskDefsFor(rt Runtime) []taskDef {
 		return []taskDef{
 			{id: "go.info", kind: TaskInfo, run: taskGoInfo},
 			{id: "go.binList", kind: TaskInfo, run: taskGoBinList},
+			{id: "go.openBin", kind: TaskAction, run: taskGoOpenBin},
 			{id: "go.cleanBuildCache", kind: TaskDanger, confirm: true, run: taskGoCleanBuildCache},
 			{id: "go.cleanModCache", kind: TaskDanger, confirm: true, run: taskGoCleanModCache},
 		}
@@ -130,6 +144,13 @@ func taskDefsFor(rt Runtime) []taskDef {
 	case RuntimeStrata:
 		return []taskDef{
 			{id: "strata.plan", kind: TaskInfo, run: taskStrataPlan},
+			{id: "strata.apiKey", kind: TaskInfo, run: taskStrataAPIKey},
+			{id: "strata.doctor", kind: TaskInfo, run: taskStrataDoctor},
+			{id: "strata.modelDir", kind: TaskAction, run: taskStrataModelDir},
+		}
+	case RuntimeOCR:
+		return []taskDef{
+			{id: "ocr.models", kind: TaskInfo, standalone: true, run: taskOCRModels},
 		}
 	case RuntimeOpenList:
 		return []taskDef{
@@ -138,6 +159,8 @@ func taskDefsFor(rt Runtime) []taskDef {
 	case RuntimeGit:
 		return []taskDef{
 			{id: "git.identity", kind: TaskInfo, run: taskGitIdentity},
+			{id: "git.sshKey", kind: TaskAction, run: taskGitSSHKey},
+			{id: "git.sshDir", kind: TaskAction, run: taskGitSSHDir},
 		}
 	}
 	return nil
@@ -187,15 +210,19 @@ func (m *Manager) RunTask(rt Runtime, version, taskID string) *TaskResult {
 		res.Error = fmt.Sprintf("未知操作: %s", taskID)
 		return res
 	}
-	ver, err := m.ResolveVersion(rt, version)
-	if err != nil {
-		res.Error = err.Error()
-		return res
-	}
-	binDir := m.exeDirFor(rt, ver)
-	if binDir == "" || !dirExists(binDir) {
-		res.Error = fmt.Sprintf("未找到 %s %s 的可执行目录", DisplayName(rt), ver)
-		return res
+	ver, binDir := "", ""
+	if !def.standalone {
+		var err error
+		ver, err = m.ResolveVersion(rt, version)
+		if err != nil {
+			res.Error = err.Error()
+			return res
+		}
+		binDir = m.exeDirFor(rt, ver)
+		if binDir == "" || !dirExists(binDir) {
+			res.Error = fmt.Sprintf("未找到 %s %s 的可执行目录", DisplayName(rt), ver)
+			return res
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), taskTimeout)
@@ -423,6 +450,46 @@ func taskNodeGlobalList(ctx context.Context, e *taskExec) (string, error) {
 	return out, err
 }
 
+// taskNodeRegistry 汇总 npm 源相关配置（源、代理、证书校验、配置文件位置）。
+//
+// 与 node.info 里那一行「npm 源」的区别：这里的重点是「为什么装包慢/装不上」——
+// 公司代理、私有 scope 源、strict-ssl 关掉这些都会在这里显形，
+// 而 node.info 只给一行 registry 值，出问题时看不出其它三项。
+func taskNodeRegistry(ctx context.Context, e *taskExec) (string, error) {
+	cfg := e.try(ctx, "npm", "config", "list")
+	var b strings.Builder
+	kv(&b, "registry", npmField(cfg, "registry"))
+	kv(&b, "私有 scope 源", npmField(cfg, "@scope:registry"))
+	kv(&b, "http 代理", npmField(cfg, "proxy"))
+	kv(&b, "https 代理", npmField(cfg, "https-proxy"))
+	kv(&b, "校验 TLS 证书", npmField(cfg, "strict-ssl"))
+	kv(&b, "用户配置", e.try(ctx, "npm", "config", "get", "userconfig"))
+	return strings.TrimRight(b.String(), "\n") +
+		"\n\n换源（改完立即生效，无需重启）：\n" +
+		"  国内镜像   npm config set registry https://registry.npmmirror.com\n" +
+		"  恢复官方   npm config set registry https://registry.npmjs.org\n" +
+		"私有源请用 --scope 只对某个组织生效，不要整体替换 registry。", nil
+}
+
+// taskNodeGlobalDir 打开 npm 全局包目录（npm root -g）。
+//
+// 打开的是「包本体」而不是全局 bin 目录：后者只有一堆 .cmd 垫片，
+// 用户想看的是 `npm i -g` 装下来的东西到底放在哪、占多少空间。
+func taskNodeGlobalDir(ctx context.Context, e *taskExec) (string, error) {
+	dir := strings.TrimSpace(e.try(ctx, "npm", "root", "-g"))
+	if dir == "" || strings.HasPrefix(dir, "—") || !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("npm 未能给出全局包目录（原始输出：%s）", nonEmpty(dir, "空"))
+	}
+	if err := platform.RevealInExplorer(dir); err != nil {
+		return dir, fmt.Errorf("打开失败: %v", err)
+	}
+	state := "已打开"
+	if !dirExists(dir) {
+		state = "该目录尚未创建（还没装过全局包），已打开其上级目录"
+	}
+	return state + "：\n" + dir, nil
+}
+
 func taskNodeCorepackEnable(ctx context.Context, e *taskExec) (string, error) {
 	out, err := e.run(ctx, "corepack", "enable")
 	if err != nil {
@@ -528,6 +595,43 @@ func taskPythonPipList(ctx context.Context, e *taskExec) (string, error) {
 	return out, err
 }
 
+// taskPythonSitePackages 打开该解释器的 site-packages 目录。
+//
+// 路径一律向解释器自己问（sysconfig），不按布局拼：QuickDock 装的是 python.org
+// embeddable 便携包，它的 site-packages 在 <版本目录>/Lib/site-packages，
+// 与标准发行版（<prefix>/lib/pythonX.Y/site-packages）不一样，按固定规则拼打不开。
+func taskPythonSitePackages(ctx context.Context, e *taskExec) (string, error) {
+	return e.openPythonDir(ctx, "purelib")
+}
+
+// taskPythonScripts 打开该解释器的脚本目录（Windows 上是 Scripts，类 Unix 是 bin）。
+//
+// 那就是 `pip install` 装出来的命令行工具（pip / uvicorn / mkdocs…）落脚处：
+// 用户装完命令找不到时，这里能立刻看清「装进去了但目录不在 PATH 上」这件事。
+func taskPythonScripts(ctx context.Context, e *taskExec) (string, error) {
+	return e.openPythonDir(ctx, "scripts")
+}
+
+// openPythonDir 向解释器问一个 sysconfig 路径并在文件管理器中打开。
+func (e *taskExec) openPythonDir(ctx context.Context, key string) (string, error) {
+	out, err := e.run(ctx, "python", "-c", "import sysconfig;print(sysconfig.get_path('"+key+"'))")
+	dir := strings.TrimSpace(out)
+	if err != nil {
+		return out, fmt.Errorf("该 Python 无法给出 %s 路径: %v", key, err)
+	}
+	if dir == "" || !filepath.IsAbs(dir) {
+		return out, fmt.Errorf("该 Python 返回的 %s 路径不可用（原始输出：%s）", key, nonEmpty(dir, "空"))
+	}
+	if err := platform.RevealInExplorer(dir); err != nil {
+		return dir, fmt.Errorf("打开失败: %v", err)
+	}
+	state := "已打开"
+	if !dirExists(dir) {
+		state = "该目录尚未创建（还没装过包），已打开其上级目录"
+	}
+	return state + "：\n" + dir, nil
+}
+
 // taskPythonEnsurepip 为该解释器引导 pip。
 //
 // 完整版 Python 自带 pip（或可 ensurepip），一步即成；
@@ -618,20 +722,37 @@ func taskGoInfo(ctx context.Context, e *taskExec) (string, error) {
 	return b.String(), nil
 }
 
+// goBinDir 解析 `go install` 的落点：GOBIN 有值就用它，否则是 GOPATH/bin。
+//
+// 两条规则都得走，因为 GOBIN 默认是空的——直接读 GOBIN 会得到空串，
+// 让人以为「没有 bin 目录」。GOBIN 一旦设置，go 就不再往 GOPATH/bin 装了。
+func (e *taskExec) goBinDir(ctx context.Context, g *GoRuntime) (string, error) {
+	dir, err := e.goRun(ctx, g, "env", "GOBIN")
+	if err != nil {
+		return "", err
+	}
+	if d := strings.TrimSpace(dir); d != "" {
+		return d, nil
+	}
+	gopath, err := e.goRun(ctx, g, "env", "GOPATH")
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(gopath) == "" {
+		return "", fmt.Errorf("GOBIN 与 GOPATH 都没有值，无法定位 go install 的落点")
+	}
+	return filepath.Join(strings.TrimSpace(gopath), "bin"), nil
+}
+
 func taskGoBinList(ctx context.Context, e *taskExec) (string, error) {
 	g, err := e.goRuntime()
 	if err != nil {
 		return "", err
 	}
-	dir, _ := e.goRun(ctx, g, "env", "GOBIN")
-	if strings.TrimSpace(dir) == "" {
-		gopath, e2 := e.goRun(ctx, g, "env", "GOPATH")
-		if e2 != nil {
-			return "", e2
-		}
-		dir = filepath.Join(strings.TrimSpace(gopath), "bin")
+	dir, err := e.goBinDir(ctx, g)
+	if err != nil {
+		return "", err
 	}
-	dir = strings.TrimSpace(dir)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return "", fmt.Errorf("读取 %s 失败（该目录可能尚未创建，先 go install 一个工具即可）: %v", dir, err)
@@ -659,6 +780,29 @@ func taskGoBinList(ctx context.Context, e *taskExec) (string, error) {
 		return fmt.Sprintf("%s\n\n该目录下还没有 go install 安装的工具。", dir), nil
 	}
 	return dir + "\n\n" + strings.Join(rows, "\n"), nil
+}
+
+// taskGoOpenBin 打开 `go install` 的落点目录（GOBIN，或 GOPATH/bin）。
+//
+// 同一个目录「列出工具」那条任务已经会打印路径，但用户下一步往往是去删旧二进制、
+// 或把某个工具拷走——打开目录比复制路径少三步。
+func taskGoOpenBin(ctx context.Context, e *taskExec) (string, error) {
+	g, err := e.goRuntime()
+	if err != nil {
+		return "", err
+	}
+	dir, err := e.goBinDir(ctx, g)
+	if err != nil {
+		return "", err
+	}
+	if err := platform.RevealInExplorer(dir); err != nil {
+		return dir, fmt.Errorf("打开失败: %v", err)
+	}
+	state := "已打开"
+	if !dirExists(dir) {
+		state = "该目录尚未创建（还没 go install 过工具），已打开其上级目录"
+	}
+	return state + "：\n" + dir, nil
 }
 
 func taskGoCleanBuildCache(ctx context.Context, e *taskExec) (string, error) {
@@ -905,6 +1049,118 @@ func taskApacheReload(ctx context.Context, e *taskExec) (string, error) {
 
 // ---- Strata ----
 
+// --- Strata ---
+
+// strataAdapter 取 Strata 适配器（tasks.go 里几个任务都要它的 runCLI / 配置读取）。
+func (e *taskExec) strataAdapter() (*StrataRuntime, error) {
+	a, err := e.mgr.adapter(RuntimeStrata)
+	if err != nil {
+		return nil, err
+	}
+	sr, ok := a.(*StrataRuntime)
+	if !ok {
+		return nil, fmt.Errorf("Strata 运行时类型不匹配")
+	}
+	return sr, nil
+}
+
+// taskStrataAPIKey 打印当前实例的 API Key。
+//
+// 为什么要从控制端问而不是自己拼：Key 由 launch 生成并保存在运行实例的配置里
+// （`launch --show-key` 就是读它），也可能来自 setup.py 写的 strata-<model>.json。
+// 环境页的 AI 接入是直接把这个 Key 写进档案的，用户想手动配其它客户端时才需要看到它。
+//
+// 未启动过时 `--show-key` 会返回 `strata: There is no API key for that launch.`
+// （退出码 5），这句必须翻成「为什么没有」而不是把原文丢给用户。
+func taskStrataAPIKey(_ context.Context, e *taskExec) (string, error) {
+	sr, err := e.strataAdapter()
+	if err != nil {
+		return "", err
+	}
+	// 与 Start 传同一套参数：conf 里点名了 STRATA_MODEL 时，--show-key 才能匹配到
+	// setup.py 为该模型保存的 Key。多带的 --family 不影响 show-key 分支。
+	args := append(sr.launchArgs(sr.port(e.version), sr.strataConf(e.version)), "--show-key")
+	out, callErr := sr.runCLI(30*time.Second, args...)
+	text := strings.TrimSpace(string(out))
+	if strings.Contains(text, "There is no API key") {
+		return text, fmt.Errorf("当前没有可用的 API Key：Key 随运行实例保存，需要先启动过一次服务；" +
+			"若是 setup.py 配置的模型，还需在 strata.conf 里用 STRATA_MODEL 点名它")
+	}
+	if callErr != nil {
+		if hint := strataFailureText(text); hint != "" {
+			return text, fmt.Errorf("%s", hint)
+		}
+		return text, fmt.Errorf("读取 API Key 失败，详见上方输出")
+	}
+	if text == "" {
+		return "", fmt.Errorf("strata 没有返回任何 Key")
+	}
+	return text + "\n\n服务地址：http://127.0.0.1:" + fmt.Sprint(sr.port(e.version)) + "/v1\n" +
+		"OpenAI 兼容客户端填这一对（Base URL + Key）即可；本机调用可留空 Key（未开鉴权时）。", nil
+}
+
+// taskStrataDoctor 组件体检（`strata doctor`）：只读，检查已装引擎组件是否齐全。
+//
+// 与「演算当前配置」互补：演算回答「这机器能不能跑、要下多少」，
+// 体检回答「已经装下来的东西有没有坏/缺」——引擎被误删、杀软隔离、半截下载都在这里显形。
+func taskStrataDoctor(_ context.Context, e *taskExec) (string, error) {
+	sr, err := e.strataAdapter()
+	if err != nil {
+		return "", err
+	}
+	out, callErr := sr.runCLI(90*time.Second, "doctor")
+	text := strings.TrimSpace(string(out))
+	if text == "" {
+		text = "（strata doctor 没有输出任何内容）"
+	}
+	if callErr != nil {
+		if hint := strataFailureText(text); hint != "" {
+			return text, fmt.Errorf("%s", hint)
+		}
+		return text, fmt.Errorf("体检未通过，详见上方输出")
+	}
+	return text + "\n\n以上为只读检查，未改动任何文件。" +
+		"若出现 `info: PROFILE_NOT_SELECTED`，表示还没选定运行配置，模型相关项被跳过——先启动一次即可。", nil
+}
+
+// taskStrataModelDir 打开模型/引擎实际落盘的目录。
+//
+// 目录规则在控制端里（settings 里改过的位置 → 桌面版目录 → 含模型的 Documents/Strata
+// → 安装旁默认），Go 侧重算一份必然与它漂移，所以直接让控制端自己算：
+// `strata.conf` 里点名了 STRATA_DATA_DIR 就以它为准，否则问 discovery.data_dir。
+func taskStrataModelDir(_ context.Context, e *taskExec) (string, error) {
+	sr, err := e.strataAdapter()
+	if err != nil {
+		return "", err
+	}
+	dir := strings.TrimSpace(sr.strataConf(e.version)["STRATA_DATA_DIR"])
+	src := "strata.conf 里的 STRATA_DATA_DIR"
+	if dir == "" {
+		out, callErr := sr.runPython(45*time.Second,
+			"from pathlib import Path\n"+
+				"from strata_control import discovery\n"+
+				"print(discovery.data_dir(Path.home() / 'Strata')[0])")
+		if callErr != nil {
+			return strings.TrimSpace(string(out)), fmt.Errorf("无法推算模型目录：该安装没有自带 Python，" +
+				"可在 strata.conf 里显式设置 STRATA_DATA_DIR 后再打开")
+		}
+		dir = strings.TrimSpace(string(out))
+		src = "控制端按自身规则算出的位置"
+	}
+	if dir == "" {
+		return "", fmt.Errorf("控制端没有给出模型目录")
+	}
+	if err := platform.RevealInExplorer(dir); err != nil {
+		return dir, fmt.Errorf("打开失败: %v", err)
+	}
+	state := "已打开"
+	if !dirExists(dir) {
+		state = "该目录尚未创建（引擎与模型还没下载），已打开其上级目录"
+	}
+	return state + "（" + src + "）：\n" + dir +
+		"\n\n注意：模型常与 Strata 桌面版共用同一个目录，看到已有模型不必重复下载。", nil
+}
+
 // taskStrataPlan 用 `strata launch --plan` 演算当前配置能否在本机跑起来。
 //
 // 这是接入 Strata 后唯一「在下载之前」就能给出答案的操作：它按 strata.conf 里的
@@ -912,13 +1168,9 @@ func taskApacheReload(ctx context.Context, e *taskExec) (string, error) {
 // 不下载任何东西、也不占用端口。显卡太老导致自动挑不出模型时，也是靠它拿到
 // 「点名一个更小的组合能不能跑」的结论。
 func taskStrataPlan(_ context.Context, e *taskExec) (string, error) {
-	a, err := e.mgr.adapter(RuntimeStrata)
+	sr, err := e.strataAdapter()
 	if err != nil {
 		return "", err
-	}
-	sr, ok := a.(*StrataRuntime)
-	if !ok {
-		return "", fmt.Errorf("Strata 运行时类型不匹配")
 	}
 	// 与 Start 完全同一套参数（launchArgs），这样演算结论才对得上真实启动；
 	// 只多一个 --plan。它不会下载，但首次仍要读一遍清单，给 90 秒足够。
@@ -989,6 +1241,85 @@ func taskGitIdentity(ctx context.Context, e *taskExec) (string, error) {
 	return b.String(), nil
 }
 
+// gitSSHDir 返回 ~/.ssh 并按需创建（0700，与 OpenSSH 自己的要求一致）。
+func gitSSHDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("无法定位用户主目录: %v", err)
+	}
+	dir := filepath.Join(home, ".ssh")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("创建 %s 失败: %v", dir, err)
+	}
+	return dir, nil
+}
+
+// taskGitSSHKey 生成一把 ed25519 密钥并打印公钥。
+//
+// 只在 id_ed25519 不存在时动手：ssh-keygen 遇到同名文件会停下来问
+// 「Overwrite (y/n)?」，在无人值守的子进程里那等于挂到超时；
+// 而且覆盖私钥是不可逆的，已有密钥一律原样返回并说明怎么换。
+//
+// 注释用 git 全局邮箱（没配就写 quickdock）：GitHub 上多把 key 时，
+// 一眼能从注释认出这把是哪个身份生成的。
+func taskGitSSHKey(ctx context.Context, e *taskExec) (string, error) {
+	dir, err := gitSSHDir()
+	if err != nil {
+		return "", err
+	}
+	key := filepath.Join(dir, "id_ed25519")
+	if fileExists(key) {
+		pub := ""
+		if b, rerr := os.ReadFile(key + ".pub"); rerr == nil {
+			pub = strings.TrimSpace(string(b))
+		}
+		msg := "已存在私钥，未做任何改动：\n" + key
+		if pub != "" {
+			msg += "\n\n对应公钥：\n" + pub
+		}
+		return msg + "\n\n如需换一把新钥匙：先备份并删除上述 id_ed25519 / id_ed25519.pub，再执行本操作。", nil
+	}
+	comment := ""
+	if out, cerr := e.run(ctx, "git", "config", "--global", "user.email"); cerr == nil {
+		comment = strings.TrimSpace(out)
+	}
+	if comment == "" {
+		comment = "quickdock"
+	}
+	out, err := e.run(ctx, "ssh-keygen", "-t", "ed25519", "-C", comment, "-N", "", "-f", key)
+	if err != nil {
+		if strings.Contains(out, "command not found") || strings.Contains(out, "不是内部或外部命令") {
+			return out, fmt.Errorf("系统里没有 ssh-keygen。安装 Windows 可选功能「OpenSSH 客户端」，或补齐 Git 的完整版（便携 MinGit 不含 ssh）")
+		}
+		return out, err
+	}
+	pub := ""
+	if b, rerr := os.ReadFile(key + ".pub"); rerr == nil {
+		pub = strings.TrimSpace(string(b))
+	}
+	msg := strings.TrimSpace(out) + "\n\n已生成：" + key
+	if pub != "" {
+		msg += "\n\n公钥（整段复制到 GitHub → Settings → SSH and GPG keys → New SSH key）：\n" + pub
+	}
+	return msg + "\n\n验证连通：ssh -T git@github.com（首次会问是否信任主机，输 yes）", nil
+}
+
+// taskGitSSHDir 打开 ~/.ssh（不存在就创建）。
+//
+// 用户来这里一般是三件事：贴公钥、给私钥设权限、看 config 里配了哪些 Host。
+// 目录不存在时创建比「打开父目录」有用——下一步他就是要往里放东西。
+func taskGitSSHDir(_ context.Context, _ *taskExec) (string, error) {
+	dir, err := gitSSHDir()
+	if err != nil {
+		return "", err
+	}
+	if err := platform.RevealInExplorer(dir); err != nil {
+		return dir, fmt.Errorf("打开失败: %v", err)
+	}
+	return "已打开：\n" + dir + "\n\nWindows 上私钥权限过宽会被 ssh 拒绝（UNPROTECTED PRIVATE KEY）：" +
+		"右键私钥 → 属性 → 安全 → 高级 → 停用继承，只保留当前用户。", nil
+}
+
 // gitGlobalConfigPath 取全局配置文件位置（~/.gitconfig 或 XDG 路径）。
 // `--show-origin --list` 的第一行形如 `file:C:/Users/x/.gitconfig\tuser.name=...`，
 // 只取冒号后的文件路径；拿不到就退回用户主目录下的 .gitconfig。
@@ -1009,6 +1340,63 @@ func gitGlobalConfigPath(ctx context.Context, e *taskExec) string {
 		return filepath.Join(home, ".gitconfig")
 	}
 	return "—"
+}
+
+// ---- OCR ----
+
+// taskOCRModels 列 OCR 的引擎可用性与模型资产落地情况（含占用）。
+//
+// 为什么值得单独一条：OCR 面板只说「已就绪 / 未就绪」，不告诉用户装了什么、
+// 缺哪几个文件、占了多少盘。Paddle 那条链路是「检测 + 识别 + 词表 + onnxruntime 库」
+// 四件套，合计数百 MB，清盘和排查「为什么识别报错」时都得看这个清单。
+//
+// 它是 standalone 任务：OCR 是随主程序分发的内建能力，没有 exe 目录，
+// 也不能要求「已装版本」——模型还没下载时恰恰最需要看这份清单。
+func taskOCRModels(_ context.Context, _ *taskExec) (string, error) {
+	st := ocr.Default.Status()
+	dir := nonEmpty(st.ModelDir, ocr.ModelDir())
+	var b strings.Builder
+	kv(&b, "当前引擎", string(st.Current))
+	kv(&b, "模型目录", dir)
+	kv(&b, "模型状态", map[bool]string{true: "已就绪", false: "未下载完整（在 OCR 面板点「下载模型」）"}[st.ModelsReady])
+	for _, eng := range st.Engines {
+		state := "不可用"
+		if eng.Available {
+			state = "可用"
+		}
+		kv(&b, "引擎 "+string(eng.ID), state+"　"+eng.Detail)
+	}
+
+	type row struct {
+		rel  string
+		size int64
+	}
+	var rows []row
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		info, ierr := d.Info()
+		if ierr != nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(dir, p)
+		rows = append(rows, row{filepath.ToSlash(rel), info.Size()})
+		return nil
+	})
+	if len(rows) == 0 {
+		kv(&b, "占用", "0 MB（还没有下载任何模型）")
+		return b.String(), nil
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].rel < rows[j].rel })
+	kv(&b, "占用", fmt.Sprintf("%.1f MB", float64(dirSize(dir))/(1<<20)))
+	b.WriteString("\n文件：\n")
+	for _, r := range rows {
+		b.WriteString(fmt.Sprintf("  %-42s %8.1f MB\n", r.rel, float64(r.size)/(1<<20)))
+	}
+	return strings.TrimRight(b.String(), "\n") +
+		"\n\nPaddle 模型固定为中文检测 + 识别；原生引擎的语言取决于系统已装的 OCR 语言包" +
+		"（Windows：设置 → 时间和语言 → 语言 → 语言选项 → 光学字符识别）。", nil
 }
 
 // ---- 通用：打开数据目录 ----

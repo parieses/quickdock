@@ -709,6 +709,29 @@ func (s *StrataRuntime) runCLI(timeout time.Duration, args ...string) ([]byte, e
 	return platform.DecodeConsoleBytes(out), err
 }
 
+// runPython 用控制端自带的私有 Python 跑一段脚本。
+//
+// 只用于向控制端问它自己的规则（典型是「数据目录在哪」）：那套判定写在 Python 里
+// （settings 里改过的位置 → 桌面版目录 → 含模型的 Documents/Strata → 安装旁默认），
+// 在 Go 侧重算一份必然与它漂移。没有自带 Python 的裸安装（PATH 上的 strata.cmd）
+// 返回错误，由调用方给出「显式设置 STRATA_DATA_DIR」的替代方案。
+func (s *StrataRuntime) runPython(timeout time.Duration, code string) ([]byte, error) {
+	name, _, wd, ok := s.cliCommand("")
+	if !ok {
+		return nil, fmt.Errorf("未找到 strata 控制端，请先安装")
+	}
+	if !strings.Contains(strings.ToLower(filepath.Base(name)), "python") {
+		return nil, fmt.Errorf("该 Strata 安装没有自带 Python")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := sysutil.CommandContext(ctx, name, "-c", code)
+	cmd.Dir = wd
+	cmd.Env = mergeEnv(os.Environ(), []string{"PYTHONUTF8=1"})
+	out, err := cmd.CombinedOutput()
+	return platform.DecodeConsoleBytes(out), err
+}
+
 // ---- ServiceController ----
 
 // Start 拉起 Strata 服务。
