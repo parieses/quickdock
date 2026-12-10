@@ -598,22 +598,33 @@ function onDocKey(e: KeyboardEvent) {
 // 例外是浮层自己内部滚动（内容变长后 max-height 会让它滚），那是用户在读资料，
 // 不能一滚就把卡片关掉。
 function onDocScroll(e: Event) {
-  if (!docOpen.value) return
   const el = e.target as HTMLElement | null
+  // 菜单也是 fixed 的，页面一滚就悬在无关内容上了；它自己内部滚动（条目多到限高）要放行。
+  if (openMenu.value && !el?.closest?.('.op-menu')) openMenu.value = null
+  if (!docOpen.value) return
   if (el?.closest?.('.doc-pop')) return
   closeDoc()
+}
+
+// 视口尺寸变了，按旧 rect 摆的菜单就错位了；改完布局重新点开比勉强贴回去更可预期。
+function onEnvResize() {
+  if (openMenu.value) openMenu.value = null
+  if (docOpen.value) closeDoc()
 }
 
 onMounted(() => {
   document.addEventListener('mousedown', onDocDown, true)
   document.addEventListener('keydown', onDocKey, true)
   window.addEventListener('scroll', onDocScroll, true)
+  window.addEventListener('resize', onEnvResize)
 })
 
 onUnmounted(() => {
   document.removeEventListener('mousedown', onDocDown, true)
   document.removeEventListener('keydown', onDocKey, true)
   window.removeEventListener('scroll', onDocScroll, true)
+  window.removeEventListener('resize', onEnvResize)
+  stopMenuObserver()
 })
 
 // 切运行时立刻收起：留着上一个运行时的介绍就是错误信息。
@@ -1052,6 +1063,60 @@ async function togglePathEntry(id: string, version: string, inPath: boolean) {
 
 // 操作列下拉菜单（设置别名 / 删除 收纳于此）
 const openMenu = ref<string | null>(null)
+// 菜单用 fixed + 按钮 rect 定位，与资料卡同一套做法：
+// 版本列表上面还有「已安装版本」卡片、下面紧跟「安装新版本」卡片，
+// absolute 菜单一旦长过行高就会伸进下一张卡片、被它盖住（尤其特色操作接进来后
+// 一条版本行能有十几项）。fixed 脱离父级叠层与裁剪，也不会被卡片背景吃掉。
+const menuPos = ref({ x: 0, y: 0 })
+const menuMaxHeight = ref(0)
+const menuRef = ref<HTMLElement | null>(null)
+let menuAnchor: DOMRect | null = null
+let menuObserver: ResizeObserver | null = null
+
+/**
+ * 按按钮 rect 摆菜单。
+ *
+ * 菜单宽度由内容（white-space: nowrap）决定，各运行时条目长短不一，
+ * 所以右对齐按钮后按实测宽度夹回视口内；高度同理，先看按钮下方空间够不够，
+ * 不够就翻到上方，两侧都装不下才让菜单自己滚（max-height）。
+ * 条目是异步补的（任务清单、镜像状态），高度会变，靠 ResizeObserver 再摆一次。
+ */
+function placeMenu() {
+  const el = menuRef.value
+  const rect = menuAnchor
+  if (!el || !rect || !openMenu.value) return
+  const gap = 6
+  const below = rect.bottom + gap
+  const spaceBelow = window.innerHeight - 8 - below
+  const spaceAbove = rect.top - gap - 8
+  const w = el.offsetWidth || 180
+  // 限高跟着「上下两侧较大的一侧」走：放得下就整条显示，放不下才内部滚动。
+  const maxH = Math.max(140, Math.min(window.innerHeight - 16, Math.max(spaceBelow, spaceAbove)))
+  menuMaxHeight.value = maxH
+  // 用 scrollHeight 取「没有被 max-height 压过的自然高度」，
+  // 否则上一轮的限高会让这一轮误判「放得下」。
+  const h = Math.min(el.scrollHeight || el.offsetHeight, maxH)
+  const x = Math.min(Math.max(8, rect.right - w), Math.max(8, window.innerWidth - w - 8))
+  const y = h <= spaceBelow ? below
+    : h <= spaceAbove ? Math.max(8, rect.top - gap - h)
+    : spaceBelow >= spaceAbove ? below : Math.max(8, window.innerHeight - 8 - h)
+  menuPos.value = { x, y }
+}
+
+/**
+ * 菜单壳的 ref 回调。
+ *
+ * 菜单挂在 v-for 的版本行里，字符串 ref 会被收集成数组，拿不到「当前这一张」，
+ * 所以用函数 ref 只留最后一个挂上来的（同一时刻只有一张菜单存在）。
+ */
+function setMenuRef(el: unknown) {
+  if (el) menuRef.value = el as HTMLElement
+}
+
+function stopMenuObserver() {
+  menuObserver?.disconnect()
+  menuObserver = null
+}
 /**
  * 安装行的唯一键。
  *
@@ -1061,10 +1126,33 @@ const openMenu = ref<string | null>(null)
 function insKey(ins: { scope: string; path: string; version: string }): string {
   return ins.scope + '|' + ins.path + '|' + ins.version
 }
-function toggleMenu(v: string) {
+function toggleMenu(v: string, e?: MouseEvent) {
   const willOpen = openMenu.value !== v
-  openMenu.value = willOpen ? v : null
-  if (!willOpen) return
+  if (!willOpen) {
+    openMenu.value = null
+    stopMenuObserver()
+    return
+  }
+  const btn = (e?.currentTarget as HTMLElement | null) || null
+  if (btn) {
+    const rect = btn.getBoundingClientRect()
+    menuAnchor = rect
+    // 先按 0 高挂上去（只占位不显形），nextTick 里量出真实宽高再摆；
+    // 否则第一帧按自然高度铺开，靠近底部的按钮会闪一下「被裁半截」的菜单。
+    menuMaxHeight.value = 0
+    menuPos.value = { x: Math.max(8, rect.right - 200), y: rect.bottom + 6 }
+  }
+  openMenu.value = v
+  if (btn) {
+    void nextTick(() => {
+      placeMenu()
+      stopMenuObserver()
+      const el = menuRef.value
+      if (!el || !openMenu.value) return
+      menuObserver = new ResizeObserver(() => placeMenu())
+      menuObserver.observe(el)
+    })
+  }
   const cur = selected.value
   if (!cur) return
   // 展开 RabbitMQ 操作菜单时，拉取管理后台启用状态以决定显示「启用/关闭」
@@ -1077,6 +1165,9 @@ function toggleMenu(v: string) {
   // 特色操作清单（后端静态声明）同样在展开时补拉，未安装版本也能看到有哪些能力
   fetchRuntimeTasks(cur.id)
 }
+
+// 菜单关掉就断开观察者；否则它会在下一次打开前继续监听已卸载的节点。
+watch(openMenu, (v) => { if (!v) stopMenuObserver() })
 
 // ---- 特色操作：各语言/软件生态自己的高频动作 ----
 //
@@ -3200,11 +3291,16 @@ const dialogCtx = reactive({
                   class="row-ico menu-trigger"
                   :class="{ on: openMenu === insKey(ins) }"
                   :title="t('operations')"
-                  @click.stop="toggleMenu(insKey(ins))"
+                  @click.stop="toggleMenu(insKey(ins), $event)"
                 >
                   <MoreHorizontal :size="14" />
                 </button>
-                <div v-if="openMenu === insKey(ins)" class="op-menu">
+                <div
+                  v-if="openMenu === insKey(ins)"
+                  :ref="setMenuRef"
+                  class="op-menu"
+                  :style="{ left: menuPos.x + 'px', top: menuPos.y + 'px', maxHeight: menuMaxHeight + 'px' }"
+                >
                   <button class="op-item" :class="{ on: ins.inSystemPath }" :title="t('setEnvVarHint')" @click="toggleEnvVar(selected, ins); openMenu = null">
                     {{ ins.inSystemPath ? t('unsetEnvVar') : t('setEnvVar') }}
                   </button>
@@ -4463,13 +4559,17 @@ const dialogCtx = reactive({
 .menu-trigger { display: inline-flex; align-items: center; gap: var(--space-2); }
 .caret { font-size: var(--text-2xs); opacity: 0.7; }
 .op-menu {
-  position: absolute; z-index: calc(var(--z-ctx-backdrop) + 1); min-width: 160px;
+  /* fixed 而不是 absolute：版本行下方紧跟着「安装新版本」卡片，
+     absolute 菜单超出行高就会被那张卡片盖住（条目越多越明显）。
+     位置由 script 按按钮 rect 算好，这里只管外观与限高兜底。 */
+  position: fixed; z-index: calc(var(--z-ctx-backdrop) + 1); min-width: 160px;
   background: var(--color-popover-bg); border: 1px solid var(--popover-border-color);
-  border-radius: var(--radius-sm); padding: var(--space-2); margin-top: var(--space-2);
+  border-radius: var(--radius-sm); padding: var(--space-2);
   box-shadow: 0 8px 28px var(--color-bg-overlay);
   display: flex; flex-direction: column; gap: var(--space-1);
-  /* 特色操作接入后条目变多（Node 一条版本行可到 8 项），限高滚动避免菜单长到屏幕外 */
-  max-height: 70vh; overflow-y: auto;
+  /* 内联 max-height 由 placeMenu 按上下空间算；这条只是没有脚本时的兜底，
+     别让菜单长到屏幕外。 */
+  max-height: calc(100vh - 16px); overflow-y: auto;
 }
 .op-item {
   text-align: left; font-size: var(--text-sm); padding: var(--space-3) 10px; border-radius: var(--radius-sm);
