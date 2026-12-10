@@ -252,6 +252,15 @@ func (c *CaddyRuntime) LogPath(version string) string {
 	return filepath.Join(c.versionDir(version), "caddy.log")
 }
 
+// LogGet 读取某版本运行日志尾部（实现 LogProvider），供前端日志弹窗查询。
+//
+// caddy 以 `caddy run` 前台运行，stdout/stderr 由 svcMgr 追写进 caddy.log：
+// 证书申请失败的 ACME 报错、端口占用、Caddyfile 解析错误都只出现在这里。
+// 此前它有 LogPath 却没接 LogProvider，用户只能在版本目录里翻文件。
+func (c *CaddyRuntime) LogGet(version string) (string, error) {
+	return readLogTail(c.LogPath(version))
+}
+
 // ensureConfig 保证 Caddyfile 存在，并把 QuickDock 的默认模板升级到最新版。
 //
 // 只改写两种文件：不存在的（新建）、内容仍逐字节等于某个历史默认模板的（用户从未编辑过）。
@@ -437,6 +446,7 @@ func caddyHealthy() bool {
 // 可选能力接口靠隐式 method set 满足，某天改掉一个方法签名不会报错、只会在运行时
 // 静默失去该能力（按钮消失/日志空白）。这里逐一固定下来，让编译器替我们守着。
 var _ ServiceController = (*CaddyRuntime)(nil)   // 服务启停与状态
+var _ LogProvider = (*CaddyRuntime)(nil)         // 运行日志查询
 var _ WebConsoleProvider = (*CaddyRuntime)(nil)  // Web 管理后台入口
 var _ ConfigValidator = (*CaddyRuntime)(nil)     // 配置校验
 var _ SitesConfigHost = (*CaddyRuntime)(nil)     // 站点片段重载

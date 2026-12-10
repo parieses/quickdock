@@ -328,6 +328,44 @@ async function confirmDeleteVar(name: string) {
   </template>
 </QdModal>
 
+<!-- Git 全局身份：user.name / user.email 写进 ~/.gitconfig -->
+<QdModal
+  v-if="ctx.gitIdentityModal.open"
+  :model-value="true"
+  :title="t('gitIdentityTitle')"
+  width="460px"
+  @update:model-value="ctx.gitIdentityModal.open = false"
+>
+  <div class="ftp-form">
+    <label class="modal-label">{{ t('gitIdentityName') }}</label>
+    <input
+      v-model="ctx.gitIdentityModal.name"
+      class="env-input"
+      :placeholder="t('gitIdentityNamePh')"
+      @keyup.enter="ctx.saveGitIdentity"
+    />
+    <label class="modal-label">{{ t('gitIdentityEmail') }}</label>
+    <input
+      v-model="ctx.gitIdentityModal.email"
+      class="env-input"
+      :placeholder="t('gitIdentityEmailPh')"
+      @keyup.enter="ctx.saveGitIdentity"
+    />
+    <p class="env-msg">{{ t('gitIdentityHint') }}</p>
+    <p v-if="ctx.gitIdentityModal.error" class="env-msg error">{{ ctx.gitIdentityModal.error }}</p>
+  </div>
+  <template #footer>
+    <div class="modal-actions">
+      <button class="op-btn" @click="ctx.gitIdentityModal.open = false">{{ t('cancel') }}</button>
+      <button
+        class="env-install-btn"
+        :disabled="ctx.gitIdentityModal.busy"
+        @click="ctx.saveGitIdentity"
+      >{{ t('save') }}</button>
+    </div>
+  </template>
+</QdModal>
+
 <!-- 操作下拉点击外部关闭 -->
 <!-- 维护面板：源体检 / 磁盘占用 / 镜像加速 / 环境清单 -->
 <QdModal

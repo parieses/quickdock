@@ -247,14 +247,17 @@ func parseGitVersion(out string) string {
 	return ""
 }
 
-// GitStatusInfo 描述当前 Git 环境的综合状态（版本/路径/SSH/Git LFS），供前端状态表展示。
+// GitStatusInfo 描述当前 Git 环境的综合状态（版本/路径/SSH/Git LFS/全局身份），供前端状态表展示。
 type GitStatusInfo struct {
 	Installed bool       `json:"installed"`
 	Version   string     `json:"version"`
 	Path      string     `json:"path"`
 	SSH       GitSSHInfo `json:"ssh"`
 	LFS       GitLFSInfo `json:"lfs"`
-	UpdatedAt int64      `json:"updatedAt"`
+	// 全局身份：前端「修改身份」弹窗用它预填，省得用户去终端 git config --list 里抄。
+	UserName  string `json:"userName"`
+	UserEmail string `json:"userEmail"`
+	UpdatedAt int64  `json:"updatedAt"`
 }
 
 // GitSSHInfo SSH 连通性探测结果。
@@ -290,7 +293,20 @@ func (g *GitRuntime) Status() GitStatusInfo {
 	}
 	info.SSH = g.detectSSH()
 	info.LFS = g.detectLFS()
+	// 身份读两次 git config：都很轻（进程启动几十毫秒），而打开 Git 页时会顺带 spawn
+	// ssh/lfs 探测，多这两次不影响体感；换来的是「修改身份」弹窗能预填当前值。
+	info.UserName = g.globalConfig("user.name")
+	info.UserEmail = g.globalConfig("user.email")
 	return info
+}
+
+// globalConfig 读一条 git 全局配置（未设置返回空串），托管 git 优先、否则回退 PATH。
+func (g *GitRuntime) globalConfig(key string) string {
+	exe := g.ExeFor("")
+	if !fileExists(exe) {
+		exe = "git"
+	}
+	return strings.TrimSpace(RunVersion(exe, "config", "--global", key))
 }
 
 // detectSSH 探测 SSH 私钥与到 GitHub 的连通性（短超时，避免阻塞状态查询）。
@@ -360,4 +376,48 @@ func (g *GitRuntime) detectLFS() GitLFSInfo {
 	}
 	lfs.Output = text
 	return lfs
+}
+
+// SetIdentity 改写 Git 全局身份（user.name / user.email）。
+//
+// 只用 `git config --global`：这是「我提交时装的是谁」的默认来源，仓库层若自己
+// 配了 --local 覆盖，那属于项目配置，环境页不该越界去改。
+// 空串表示该字段不写——前端两个输入框允许只填一个，避免把邮箱清空成空值。
+func (g *GitRuntime) SetIdentity(name, email string) error {
+	name, email = strings.TrimSpace(name), strings.TrimSpace(email)
+	if name == "" && email == "" {
+		return fmt.Errorf("user.name 与 user.email 至少填一项")
+	}
+	// 优先用 QuickDock 托管的便携 git；没有托管才回退系统 PATH 上那份。
+	exe := g.ExeFor("")
+	if !fileExists(exe) {
+		p, err := exec.LookPath("git")
+		if err != nil {
+			return fmt.Errorf("未找到 git，请先在「环境管理」安装 Git")
+		}
+		exe = p
+	}
+	for _, kvp := range [][2]string{{"user.name", name}, {"user.email", email}} {
+		if kvp[1] == "" {
+			continue
+		}
+		out, err := sysutil.Command(exe, "config", "--global", kvp[0], kvp[1]).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("写入 %s 失败: %v（%s）", kvp[0], err, strings.TrimSpace(string(out)))
+		}
+	}
+	return nil
+}
+
+// SetGitIdentity 是 Manager 门面：把全局身份改写转发给 Git 适配器。
+func (m *Manager) SetGitIdentity(name, email string) error {
+	a, err := m.adapter(RuntimeGit)
+	if err != nil {
+		return err
+	}
+	g, ok := a.(*GitRuntime)
+	if !ok {
+		return fmt.Errorf("Git 运行时类型不匹配")
+	}
+	return g.SetIdentity(name, email)
 }

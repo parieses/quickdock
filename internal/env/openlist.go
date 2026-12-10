@@ -427,6 +427,94 @@ func randomPassword() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
+// resetAdminPassword 把管理员密码换成一个新的随机值，写回密码库，并保持服务原状态。
+//
+// 用户忘了后台密码时，网页上没有任何入口能改回来（唯一的办法是清 data/ 重装，
+// 那会连存储配置一起丢），所以「环境管理里一键重置」是这条链路上最该有的一颗按钮。
+//
+// 顺序必须先在跑就停：`admin set` 要独占写 sqlite，服务还在跑时会 SQLITE_BUSY，
+// 更糟的是 OpenList 会把这次失败变成永久写锁（之后所有 PROPFIND 都 500）。
+// 停完再改，改完按原本是否运行决定要不要重新拉起——用户点的是「改密码」，
+// 不是「顺便把服务关掉」。
+func (o *OpenListRuntime) resetAdminPassword(ctx context.Context) (string, error) {
+	exe := o.ExeFor("")
+	if !fileExists(exe) {
+		return "", fmt.Errorf("请先安装 OpenList")
+	}
+	wasRunning := o.Status("").Running
+	if wasRunning {
+		if err := o.Stop(""); err != nil {
+			return "", fmt.Errorf("重置前停止服务失败: %w", err)
+		}
+	}
+
+	pwd, err := randomPassword()
+	if err != nil {
+		return "", fmt.Errorf("生成新密码失败: %v", err)
+	}
+	cmd := sysutil.CommandContext(ctx, exe, "admin", "set", pwd, "--data", o.DataDir(""))
+	out, runErr := cmd.CombinedOutput()
+	text := strings.TrimSpace(string(out))
+	if runErr != nil {
+		// 改失败时把服务拉回去，别留下「点一下按钮服务就没了」的结果。
+		if wasRunning {
+			_ = o.Start(ctx, "", nil)
+		}
+		return text, fmt.Errorf("设置管理员密码失败: %v", runErr)
+	}
+
+	// 更新密码库里那一条（有则原地改，没有则新建）。不改的话下次 Start 的
+	// ensureAdminPassword 会拿着旧密码再 set 一遍，等于白改。
+	credID := ""
+	if list, lerr := credentials.List(); lerr == nil {
+		for _, c := range list {
+			if c.Source == openlistCredSource {
+				credID = c.ID
+				break
+			}
+		}
+	}
+	saved := true
+	if _, serr := credentials.Save(db.Credential{
+		ID:       credID,
+		Name:     "OpenList 管理员",
+		Kind:     db.CredKindWebDAV,
+		Username: o.AdminUser(),
+		Host:     o.BaseURL(),
+		Source:   openlistCredSource,
+		SourceID: o.DataDir(""),
+		Secret:   pwd,
+		Notes:    "网盘网关（OpenList）的管理员账号，网页后台与 WebDAV 共用（曾在此重置）",
+	}); serr != nil {
+		logger.W("[env][openlist] 重置后保存密码到凭据域失败: %v", serr)
+		saved = false
+	}
+
+	if wasRunning {
+		if err := o.Start(ctx, "", nil); err != nil {
+			return fmt.Sprintf("新密码：%s\n用户名：%s", pwd, o.AdminUser()),
+				fmt.Errorf("密码已重置，但服务重新启动失败: %v", err)
+		}
+	}
+
+	var b strings.Builder
+	b.WriteString("管理员密码已重置。\n\n")
+	kv(&b, "用户名", o.AdminUser())
+	kv(&b, "新密码", pwd)
+	if saved {
+		kv(&b, "密码库", "已同步（密码库 → OpenList 管理员）")
+	} else {
+		kv(&b, "密码库", "未能写入，请自行保存上面的密码")
+	}
+	svcState := "保持停止（原本未运行）"
+	if wasRunning {
+		svcState = "已重新启动"
+	}
+	kv(&b, "服务", svcState)
+	b.WriteString("\n网页后台与 WebDAV 共用这份密码，旧密码即刻失效。")
+	return b.String(), nil
+}
+
 // ---- ServiceController ----
 
 func (o *OpenListRuntime) DefaultPort() int { return o.configPort() }

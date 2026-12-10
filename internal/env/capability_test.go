@@ -19,7 +19,7 @@ import (
 var capabilityWant = map[Runtime][]string{
 	RuntimeApache:    {"ServiceController", "LogProvider", "ConfigValidator", "ConfigProvider", "ConfigPortsProvider"},
 	RuntimeBun:       nil,
-	RuntimeCaddy:     {"ServiceController", "WebConsoleProvider", "ConfigValidator", "SitesConfigHost", "ConfigProvider", "ConfigPortsProvider"},
+	RuntimeCaddy:     {"ServiceController", "LogProvider", "WebConsoleProvider", "ConfigValidator", "SitesConfigHost", "ConfigProvider", "ConfigPortsProvider"},
 	RuntimeComposer:  nil,
 	RuntimeErlang:    nil,
 	RuntimeFFmpeg:    nil,
@@ -51,10 +51,11 @@ var capabilityWant = map[Runtime][]string{
 	RuntimeTraefik:    {"ServiceController", "LogProvider", "WebConsoleProvider", "ConfigProvider", "ConfigPortsProvider"},
 	RuntimeWebDAV:     {"ServiceController", "ConfigProvider", "ConfigPortsProvider"},
 	RuntimeEverything: {"ServiceController"},
-	// aria2：下载器引擎由环境管理托管（安装 / 启停 / 状态）。它刻意不实现 LogProvider
-	// 与 ConfigProvider——日志走 aria2 自己的 --log 文件、配置走 internal/aria2.Config，
-	// 两边都不经过能力接口。
-	RuntimeAria2: {"ServiceController"},
+	// aria2：下载器引擎由环境管理托管（安装 / 启停 / 状态 / 日志）。
+	// 它刻意不实现 ConfigProvider——配置走 internal/aria2.Config，不经过能力接口。
+	// 日志则是 svcMgr 把 aria2c 的 stdout/stderr 追写进 runtime/aria2/aria2.log，
+	// 因此能实现 LogProvider 给前端日志弹窗用（此前只有 LogPath、没有入口）。
+	RuntimeAria2: {"ServiceController", "LogProvider"},
 	// OpenList：服务端 + Web 控制台，导出目录与配置路径都在它自己的 config 里。
 	RuntimeOpenList: {"ServiceController", "LogProvider", "WebConsoleProvider", "DataDirProvider", "ConfigProvider"},
 	// OCR：内建能力，无进程/配置，识别通过 ocr.Default 直接调用。

@@ -434,6 +434,20 @@ func (s *EnvironmentService) EnvGitStatus() *services.ApiResult {
 	return services.Ok(s.App.Env.GitStatus())
 }
 
+// EnvSetGitIdentity 改写 Git 全局身份（user.name / user.email）。
+//
+// 单独一个方法而不是塞进「特色操作」任务表：那套机制只回文本、不收参数，
+// 而身份是用户要填的两个字符串。空串表示该字段不改。
+func (s *EnvironmentService) EnvSetGitIdentity(name, email string) *services.ApiResult {
+	if r := s.checkEnv(); r != nil {
+		return r
+	}
+	if err := s.App.Env.SetGitIdentity(name, email); err != nil {
+		return services.Fail(err)
+	}
+	return services.Ok(nil)
+}
+
 // EnvSetActive 设置某运行时的激活版本。
 func (s *EnvironmentService) EnvSetActive(runtime, version string) *services.ApiResult {
 	if r := s.checkEnv(); r != nil {
@@ -596,7 +610,7 @@ func (s *EnvironmentService) EnvGoEnvSet(runtime, version string, patch map[stri
 // 之所以单独一个接口而不是塞进 EnvList：任务表是静态的、与已装版本无关，
 // 前端只在选中某个运行时的时候拉一次，避免每次刷新列表都多传一份。
 func (s *EnvironmentService) EnvRuntimeTasks(runtime string) *services.ApiResult {
-	return services.Ok(envengine.TasksFor(envengine.Runtime(runtime)))
+	return services.Ok(s.App.Env.TasksFor(envengine.Runtime(runtime)))
 }
 
 // EnvRunTask 执行一个特色操作并同步返回文本结果（如 npm 全局包清单、go clean -modcache）。

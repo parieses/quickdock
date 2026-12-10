@@ -918,6 +918,14 @@ export default {
   gitSshNoKey: 'No SSH private key',
   gitSshNA: 'ssh unavailable',
   gitSshFail: 'Connection failed',
+  gitIdentityEdit: 'Edit identity',
+  gitIdentityTitle: 'Git global identity',
+  gitIdentityName: 'user.name',
+  gitIdentityNamePh: 'Name used in commits; leave empty to keep',
+  gitIdentityEmail: 'user.email',
+  gitIdentityEmailPh: 'Email used in commits; leave empty to keep',
+  gitIdentityHint: 'Writes the global config (~/.gitconfig), which applies to every repository; a repo-local value still takes precedence.',
+  gitIdentityNeedOne: 'Fill at least one of user.name / user.email',
   item: 'Item',
   status: 'Status',
   command: 'Command',
@@ -1209,6 +1217,23 @@ export default {
   task_nginx_configTest_desc: 'Runs nginx -t to check the config syntax before restarting, so a typo cannot take the service down.',
   task_nginx_versionDetail: 'Build options',
   task_nginx_versionDetail_desc: 'Shows the nginx -V compile flags, useful to confirm whether a module (http_v2, ssl…) is built in.',
+  task_nginx_reload: 'Reload config',
+  task_nginx_reload_desc: 'Runs nginx -s reload so a running Nginx re-reads its config: existing connections stay open, smoother than a stop/start.',
+  // Apache
+  task_apache_reload: 'Reload config',
+  task_apache_reload_desc: 'Applies the new httpd.conf. Apache running in the foreground on Windows does not support graceful, so this performs a quick restart.',
+  // Strata
+  task_strata_plan: 'Dry-run current config',
+  task_strata_plan_desc: 'Runs launch --plan: checks from strata.conf whether this machine can run the model and how many GB it needs. Downloads nothing and binds no port.',
+  // OpenList
+  task_openlist_resetAdmin: 'Reset admin password',
+  task_openlist_resetAdmin_desc: 'Generates a new random password and writes it to both OpenList and the credential vault; the old one stops working immediately. A running service is restarted.',
+  // Git
+  task_git_identity: 'Global identity',
+  task_git_identity_desc: 'Shows user.name / user.email and other global settings, plus the config file they live in.',
+  // Common (available on every runtime implementing DataDirProvider)
+  task_common_dataDir: 'Open data directory',
+  task_common_dataDir_desc: 'Opens the runtime data directory in the file manager (database files, object storage buckets, and so on).',
   editAliasNote: 'Edit alias & note',
   aliasPlaceholder: 'Give this version an alias (optional)',
   systemCannotDelete: 'System runtime cannot be deleted here',

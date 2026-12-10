@@ -67,6 +67,17 @@ func (a *Aria2Runtime) LogPath(version string) string {
 	return filepath.Join(a.baseDir, "aria2.log")
 }
 
+// LogGet 读取运行日志尾部（实现 LogProvider），供前端日志弹窗查询。
+//
+// 这份日志是 svcMgr 把 aria2c 的 stdout/stderr 追写进来的（见 Start）。注意它只记
+// WARN/ERROR：DaemonArgs 里关掉了 console-log-level 与进度摘要（默认级别会把每个任务
+// 每秒的进度刷进管道，进而拖住 aria2 的单线程事件循环）。所以「一次下载成功」不在这里，
+// 但失败原因——DNS/证书/磁盘满/种子校验错——都在。
+// 此前适配器有 LogPath 却不实现 LogProvider，日志天天在写而界面里没有入口。
+func (a *Aria2Runtime) LogGet(version string) (string, error) {
+	return readLogTail(a.LogPath(version))
+}
+
 func (a *Aria2Runtime) InstalledVersions() []Install {
 	var out []Install
 	dirs := managedDirs{}
@@ -505,3 +516,4 @@ func (a *Aria2Runtime) Status(version string) ServiceStatus {
 // 编译期断言：环境管理的服务契约必须完整实现，漏一个方法会在编译期暴露。
 var _ RuntimeAdapter = (*Aria2Runtime)(nil)
 var _ ServiceController = (*Aria2Runtime)(nil)
+var _ LogProvider = (*Aria2Runtime)(nil)

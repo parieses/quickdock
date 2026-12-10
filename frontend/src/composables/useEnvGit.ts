@@ -15,6 +15,9 @@ export interface GitStatusInfo {
   path: string
   ssh: { available: boolean; keyExists: boolean; keyPath: string; result: string; command: string; output: string }
   lfs: { installed: boolean; version: string; command: string; output: string }
+  // 全局身份（user.name / user.email），「修改身份」弹窗用它预填
+  userName: string
+  userEmail: string
 }
 
 // 模块级变量只在模块首次加载时执行一次，因此跨组件重挂载仍保留

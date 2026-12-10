@@ -920,6 +920,14 @@ export default {
   gitSshNoKey: '未配置 SSH 私钥',
   gitSshNA: 'ssh 不可用',
   gitSshFail: '连接失败',
+  gitIdentityEdit: '修改身份',
+  gitIdentityTitle: 'Git 全局身份',
+  gitIdentityName: 'user.name',
+  gitIdentityNamePh: '提交署名的名字，留空表示不修改',
+  gitIdentityEmail: 'user.email',
+  gitIdentityEmailPh: '提交署名的邮箱，留空表示不修改',
+  gitIdentityHint: '写入全局配置（~/.gitconfig），对所有仓库生效；仓库自己配的 local 值优先级更高。',
+  gitIdentityNeedOne: 'user.name 与 user.email 至少填一项',
   item: '项目',
   status: '状态',
   command: '命令',
@@ -1211,6 +1219,23 @@ export default {
   task_nginx_configTest_desc: '执行 nginx -t 检查配置文件语法；改完配置先校验再重启，避免把服务改崩。',
   task_nginx_versionDetail: '编译参数',
   task_nginx_versionDetail_desc: '查看 nginx -V 的编译选项，确认某个模块（http_v2、ssl 等）是否编译进去。',
+  task_nginx_reload: '重载配置',
+  task_nginx_reload_desc: '执行 nginx -s reload，让运行中的 Nginx 重读配置：已有连接不中断，比停止再启动平滑。',
+  // Apache
+  task_apache_reload: '重载配置',
+  task_apache_reload_desc: '应用新的 httpd.conf。Windows 上前台运行的 Apache 不支持 graceful，这里用一次快速重启实现。',
+  // Strata
+  task_strata_plan: '演算当前配置',
+  task_strata_plan_desc: '用 launch --plan 预演一次：按 strata.conf 判断这台电脑能否运行、要下载多少 GB。不下载任何文件、不占用端口。',
+  // OpenList
+  task_openlist_resetAdmin: '重置管理员密码',
+  task_openlist_resetAdmin_desc: '生成新的随机密码并同时写入 OpenList 与密码库，旧密码立即失效。服务原本在运行会自动重启。',
+  // Git
+  task_git_identity: '全局身份表',
+  task_git_identity_desc: '查看 user.name / user.email 等全局配置及其所在配置文件路径。',
+  // 通用（实现 DataDirProvider 的运行时都有）
+  task_common_dataDir: '打开数据目录',
+  task_common_dataDir_desc: '在文件管理器中打开该运行时的数据目录（数据库文件、对象存储桶等都在这里）。',
   editAliasNote: '编辑别名与备注',
   aliasPlaceholder: '给该版本起个别名（可选）',
   systemCannotDelete: '系统环境无法在此删除',

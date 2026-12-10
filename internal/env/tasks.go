@@ -121,14 +121,49 @@ func taskDefsFor(rt Runtime) []taskDef {
 		return []taskDef{
 			{id: "nginx.configTest", kind: TaskInfo, run: taskNginxConfigTest},
 			{id: "nginx.versionDetail", kind: TaskInfo, run: taskNginxVersionDetail},
+			{id: "nginx.reload", kind: TaskAction, run: taskNginxReload},
+		}
+	case RuntimeApache:
+		return []taskDef{
+			{id: "apache.reload", kind: TaskAction, run: taskApacheReload},
+		}
+	case RuntimeStrata:
+		return []taskDef{
+			{id: "strata.plan", kind: TaskInfo, run: taskStrataPlan},
+		}
+	case RuntimeOpenList:
+		return []taskDef{
+			{id: "openlist.resetAdmin", kind: TaskAction, confirm: true, run: taskOpenListResetAdmin},
+		}
+	case RuntimeGit:
+		return []taskDef{
+			{id: "git.identity", kind: TaskInfo, run: taskGitIdentity},
 		}
 	}
 	return nil
 }
 
-// TasksFor 返回某运行时的任务声明；未支持时返回空切片（前端不渲染该分组）。
-func TasksFor(rt Runtime) []RuntimeTask {
+// dataDirTaskID 「打开数据目录」的通用任务 id（点换下划线后即 i18n 键 task_common_dataDir）。
+const dataDirTaskID = "common.dataDir"
+
+// taskDefs 组装某运行时的完整任务表 = 静态表 + 按真实能力追加的通用任务。
+//
+// 「打开数据目录」不写进各 case，是因为它跟 DataDirProvider 一一对应：
+// 那套能力早就在（卸载时勾选「同时删数据」走的就是它），只是界面里一直没入口。
+// 按接口判定而非硬编码运行时清单，新增实现者自动获得菜单项，也不会与能力清单漂移。
+func (m *Manager) taskDefs(rt Runtime) []taskDef {
 	defs := taskDefsFor(rt)
+	if a, err := m.adapter(rt); err == nil {
+		if _, ok := a.(DataDirProvider); ok {
+			defs = append(defs, taskDef{id: dataDirTaskID, kind: TaskAction, run: taskOpenDataDir})
+		}
+	}
+	return defs
+}
+
+// TasksFor 返回某运行时的任务声明；未支持时返回空切片（前端不渲染该分组）。
+func (m *Manager) TasksFor(rt Runtime) []RuntimeTask {
+	defs := m.taskDefs(rt)
 	out := make([]RuntimeTask, 0, len(defs))
 	for _, d := range defs {
 		out = append(out, RuntimeTask{ID: d.id, Kind: d.kind, Confirm: d.confirm})
@@ -140,7 +175,7 @@ func TasksFor(rt Runtime) []RuntimeTask {
 // 便于「系统 PATH 上的版本」也能用（bin 目录取 exe 所在目录）。
 func (m *Manager) RunTask(rt Runtime, version, taskID string) *TaskResult {
 	res := &TaskResult{ID: taskID}
-	defs := taskDefsFor(rt)
+	defs := m.taskDefs(rt)
 	var def *taskDef
 	for i := range defs {
 		if defs[i].id == taskID {
@@ -830,6 +865,181 @@ func taskNginxConfigTest(ctx context.Context, e *taskExec) (string, error) {
 // taskNginxVersionDetail 输出 nginx -V 的编译参数，排查模块是否编译进去时用。
 func taskNginxVersionDetail(ctx context.Context, e *taskExec) (string, error) {
 	return e.run(ctx, "nginx", "-V")
+}
+
+// taskNginxReload 让运行中的 nginx 重读配置（nginx -s reload）。
+//
+// 与「停止 + 启动」的区别：reload 只是给 master 发信号让它起新 worker、退旧 worker，
+// 已建立的连接不中断、不丢请求。改完 conf 后这是正确做法，停/启反而会打断在线用户。
+// 必须在版本目录（= binDir）里执行：nginx 靠 prefix 找 conf/nginx.pid，换个目录就找不到。
+func taskNginxReload(ctx context.Context, e *taskExec) (string, error) {
+	out, err := e.run(ctx, "nginx", "-s", "reload")
+	if err != nil {
+		// 最常见的两种失败：服务根本没跑（没有 pid 文件）、配置有语法错误。
+		// 后者可以先点「校验配置」看到具体行号，所以提示里点一句。
+		return out, fmt.Errorf("重载失败：Nginx 可能未在运行；若正在运行则多半是配置有语法错误（先执行「校验配置」）")
+	}
+	msg := "配置已重载，改动即刻生效（已有连接不中断）。"
+	if strings.TrimSpace(out) != "" {
+		msg = out + "\n\n" + msg
+	}
+	return strings.TrimSpace(msg), nil
+}
+
+// ---- Apache ----
+
+// taskApacheReload 让 Apache 应用新配置。
+//
+// 名义上是「重载」，实现是 Stop + Start：Windows 上 `httpd -k graceful` 走的是
+// Windows 服务控制管理器，而 QuickDock 是以前台进程方式拉起 httpd 的，-k 找不到
+// 服务会直接失败。干脆按最可靠的方式做，代价是连接会断一下。
+func taskApacheReload(ctx context.Context, e *taskExec) (string, error) {
+	var logs []string
+	onLog := func(s string) { logs = append(logs, s) }
+	_ = ctx // 停止/启动由 Manager 内部按各自超时处理，这里不额外压 ctx 截止时间
+	if err := e.mgr.Restart(RuntimeApache, e.version, onLog); err != nil {
+		return strings.Join(logs, "\n"), err
+	}
+	return strings.TrimSpace(strings.Join(logs, "\n") + "\n\nApache 已重启，配置已生效。"), nil
+}
+
+// ---- Strata ----
+
+// taskStrataPlan 用 `strata launch --plan` 演算当前配置能否在本机跑起来。
+//
+// 这是接入 Strata 后唯一「在下载之前」就能给出答案的操作：它按 strata.conf 里的
+// 家族/型号/端口做一次纯计算，报出「用哪个模型、要下多少 GB、磁盘够不够」，
+// 不下载任何东西、也不占用端口。显卡太老导致自动挑不出模型时，也是靠它拿到
+// 「点名一个更小的组合能不能跑」的结论。
+func taskStrataPlan(_ context.Context, e *taskExec) (string, error) {
+	a, err := e.mgr.adapter(RuntimeStrata)
+	if err != nil {
+		return "", err
+	}
+	sr, ok := a.(*StrataRuntime)
+	if !ok {
+		return "", fmt.Errorf("Strata 运行时类型不匹配")
+	}
+	// 与 Start 完全同一套参数（launchArgs），这样演算结论才对得上真实启动；
+	// 只多一个 --plan。它不会下载，但首次仍要读一遍清单，给 90 秒足够。
+	args := append(sr.launchArgs(sr.port(e.version), sr.strataConf(e.version)), "--plan")
+	out, callErr := sr.runCLI(90*time.Second, args...)
+	text := strings.TrimSpace(string(out))
+	if text == "" {
+		text = "（strata 没有输出任何内容）"
+	}
+	if callErr != nil {
+		// launch 把「跑不了」的原因放在 stderr 的一行 `strata: …` 里，
+		// 正是 strataFailureText 认的那一类；认不出来就退回首行。
+		if hint := strataFailureText(text); hint != "" {
+			return text, fmt.Errorf("%s", hint)
+		}
+		return text, fmt.Errorf("演算失败，详见上方输出")
+	}
+	return text + "\n\n以上为 launch --plan 的演算结果：只判断这台机器能不能跑、要下载多少，" +
+		"未下载任何文件、也未占用端口。确认没问题再点「启动」。", nil
+}
+
+// ---- OpenList ----
+
+// taskOpenListResetAdmin 重置管理员密码（忘密码时唯一的自救途径）。
+//
+// 细节全在 openlist.go 的 resetAdminPassword：它负责先停服务（admin set 要独占
+// sqlite）、生成新密码、写回密码库，最后把原本在跑的服务重新拉起来。
+func taskOpenListResetAdmin(ctx context.Context, e *taskExec) (string, error) {
+	a, err := e.mgr.adapter(RuntimeOpenList)
+	if err != nil {
+		return "", err
+	}
+	o, ok := a.(*OpenListRuntime)
+	if !ok {
+		return "", fmt.Errorf("OpenList 运行时类型不匹配")
+	}
+	return o.resetAdminPassword(ctx)
+}
+
+// ---- Git ----
+
+// taskGitIdentity 列出 git 全局身份与影响提交/拉取的常用全局配置。
+//
+// 全部读 `git config --global`（不是 --system、也不是某个仓库的 --local）：
+// 用户在这里要确认的是「我提交时装的是谁」，那是全局/仓库两层共同决定的，
+// 而仓库层由项目自己管，不该由环境页改。
+func taskGitIdentity(ctx context.Context, e *taskExec) (string, error) {
+	cfg := func(key, missing string) string {
+		// 用 e.run 而不是 e.try：git config 对「未设置」的键返回退出码 1 且没有输出，
+		// e.try 会把它包装成「执行失败」，看起来像 git 坏了，其实只是没配。
+		out, _ := e.run(ctx, "git", "config", "--global", key)
+		if v := strings.TrimSpace(out); v != "" {
+			return v
+		}
+		return missing
+	}
+	var b strings.Builder
+	kv(&b, "git", firstLine(e.try(ctx, "git", "--version")))
+	kv(&b, "user.name", cfg("user.name", "—（未设置，git commit 会被拒绝）"))
+	kv(&b, "user.email", cfg("user.email", "—（未设置，git commit 会被拒绝）"))
+	kv(&b, "credential.helper", cfg("credential.helper", "—（未配置，每次推送都会问密码）"))
+	kv(&b, "core.autocrlf", cfg("core.autocrlf", "—（默认 false）"))
+	kv(&b, "core.quotepath", cfg("core.quotepath", "—（默认 true，中文文件名显示为转义）"))
+	kv(&b, "http.proxy", cfg("http.proxy", "—（未设置，走系统代理/直连）"))
+	kv(&b, "pull.rebase", cfg("pull.rebase", "—（默认 merge）"))
+	kv(&b, "init.defaultBranch", cfg("init.defaultBranch", "—（取决于 git 版本，新版本为 master）"))
+	kv(&b, "全局配置文件", gitGlobalConfigPath(ctx, e))
+	return b.String(), nil
+}
+
+// gitGlobalConfigPath 取全局配置文件位置（~/.gitconfig 或 XDG 路径）。
+// `--show-origin --list` 的第一行形如 `file:C:/Users/x/.gitconfig\tuser.name=...`，
+// 只取冒号后的文件路径；拿不到就退回用户主目录下的 .gitconfig。
+func gitGlobalConfigPath(ctx context.Context, e *taskExec) string {
+	out, err := e.run(ctx, "git", "config", "--global", "--show-origin", "--list")
+	if err == nil {
+		for _, line := range strings.Split(out, "\n") {
+			if !strings.HasPrefix(line, "file:") {
+				continue
+			}
+			rest := strings.TrimPrefix(line, "file:")
+			if i := strings.IndexAny(rest, "\t"); i > 0 {
+				return strings.TrimSpace(rest[:i])
+			}
+		}
+	}
+	if home, herr := os.UserHomeDir(); herr == nil {
+		return filepath.Join(home, ".gitconfig")
+	}
+	return "—"
+}
+
+// ---- 通用：打开数据目录 ----
+
+// taskOpenDataDir 在系统文件管理器里打开该运行时的数据目录。
+//
+// 之所以值得单独做一条：数据库/对象存储的「数据到底放哪了」是环境页最常被问的问题，
+// 而 DataDirProvider 早就存在（卸载清理用它），却从未在前端暴露过。
+// 不预建目录：MySQL/PG 的空 data 目录会被自己的初始化逻辑误判成「已初始化」，
+// 打开一个不存在的路径时 RevealInExplorer 会退回父目录，信息量已经够。
+func taskOpenDataDir(_ context.Context, e *taskExec) (string, error) {
+	a, err := e.mgr.adapter(e.rt)
+	if err != nil {
+		return "", err
+	}
+	dd, ok := a.(DataDirProvider)
+	if !ok {
+		return "", fmt.Errorf("%s 没有可定位的数据目录", DisplayName(e.rt))
+	}
+	dir := strings.TrimSpace(dd.DataDir(e.version))
+	if dir == "" {
+		return "", fmt.Errorf("未能解析 %s %s 的数据目录", DisplayName(e.rt), e.version)
+	}
+	if err := platform.RevealInExplorer(dir); err != nil {
+		return dir, fmt.Errorf("打开失败: %v", err)
+	}
+	state := "已打开"
+	if !fileExists(dir) && !dirExists(dir) {
+		state = "该路径尚未创建，已打开其上级目录"
+	}
+	return state + "：\n" + dir, nil
 }
 
 func nonEmpty(v, fallback string) string {

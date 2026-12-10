@@ -56,6 +56,7 @@ import {
   EnvProjectVersions,
   EnvProjectDeps,
   EnvProjectVersionTarget,
+  EnvSetGitIdentity,
 } from '../../bindings/quickdock/services/env/environmentservice'
 import { PickFolderPath } from '../../bindings/quickdock/services/plugin/pluginservice'
 import {
@@ -1111,6 +1112,40 @@ const taskModal = reactive({
   durationMs: 0,
   truncated: false,
 })
+
+// Git 全局身份编辑：两个输入框 + 写回 user.name / user.email。
+// 值从 gitInfo 预填（后端 Status 已读回来），留空表示该字段不修改。
+const gitIdentityModal = reactive({ open: false, name: '', email: '', busy: false, error: '' })
+
+function openGitIdentity() {
+  gitIdentityModal.open = true
+  gitIdentityModal.name = gitInfo.value?.userName || ''
+  gitIdentityModal.email = gitInfo.value?.userEmail || ''
+  gitIdentityModal.busy = false
+  gitIdentityModal.error = ''
+}
+
+async function saveGitIdentity() {
+  if (gitIdentityModal.busy) return
+  const name = gitIdentityModal.name.trim()
+  const email = gitIdentityModal.email.trim()
+  if (!name && !email) {
+    gitIdentityModal.error = t('gitIdentityNeedOne')
+    return
+  }
+  gitIdentityModal.busy = true
+  gitIdentityModal.error = ''
+  try {
+    unwrap(await EnvSetGitIdentity(name, email))
+    toast.success(t('saved'))
+    gitIdentityModal.open = false
+    await loadGitInfo()
+  } catch (e: any) {
+    gitIdentityModal.error = getErrorMessage(e)
+  } finally {
+    gitIdentityModal.busy = false
+  }
+}
 
 function openTask(r: RuntimeInfo, ins: Install, tk: RuntimeTask) {
   taskModal.open = true
@@ -2430,6 +2465,7 @@ const dialogCtx = reactive({
   exportManifest,
   formatBytes,
   ftpModal,
+  gitIdentityModal,
   githubAccel,
   goEnvModal,
   goProxyPresets,
@@ -2469,6 +2505,7 @@ const dialogCtx = reactive({
   saveAlias,
   saveConfig,
   saveFTPConfig,
+  saveGitIdentity,
   saveGoEnv,
   savePHPConfig,
   saveRedisConfig,
@@ -2940,6 +2977,9 @@ const dialogCtx = reactive({
           <div class="block-head">
             <span class="block-title">{{ t('gitStatus') }}</span>
             <span v-if="gitInfo" class="block-count">{{ gitInfo.version || '—' }}</span>
+            <!-- 身份（user.name / user.email）是提交时最容易出问题的一项，直接给入口，
+                 不必翻 ⋯ 菜单；当前值会预填进弹窗。 -->
+            <button class="link-btn" @click="openGitIdentity()">{{ t('gitIdentityEdit') }}</button>
             <button
               v-if="selected.installed[0]?.scope === 'portable'"
               class="link-btn danger"
@@ -3183,6 +3223,10 @@ const dialogCtx = reactive({
                   <template v-if="selected.id === 'ftp' && ins.scope !== 'system'">
                     <div class="op-sep"></div>
                     <button class="op-item" @click="openFTPConfig(selected, ins); openMenu = null">{{ t('ftpConfig') }}</button>
+                  </template>
+                  <template v-if="selected.id === 'git'">
+                    <div class="op-sep"></div>
+                    <button class="op-item" @click="openGitIdentity(); openMenu = null">{{ t('gitIdentityEdit') }}</button>
                   </template>
                   <template v-if="configSupported && ins.scope !== 'system'">
                     <div class="op-sep"></div>
