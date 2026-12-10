@@ -14,7 +14,20 @@ import { useI18n } from 'vue-i18n'
 import RuntimeLogView from './RuntimeLogView.vue'
 import QdModal from './QdModal.vue'
 const props = defineProps<{ ctx: any }>()
-const { t } = useI18n()
+const { t, te } = useI18n()
+
+// 确认文案默认是「清理类操作」（删缓存/删文件，不可撤销），但有些 confirm 任务
+// 并不删除任何东西（例如 OpenList 重置管理员密码：只换密码 + 可能重启服务）。
+// 约定：任务若需要别的说法，在 i18n 里补 task_<id>_confirmTitle / _confirmText，
+// 存在就用自己那份，否则回落到通用的清理提示。
+function taskConfirmTitle(id: string): string {
+  const k = 'task_' + props.ctx.taskKey(id) + '_confirmTitle'
+  return te(k) ? t(k) : t('taskDangerTitle')
+}
+function taskConfirmText(id: string): string {
+  const k = 'task_' + props.ctx.taskKey(id) + '_confirmText'
+  return te(k) ? t(k) : t('taskDangerDesc')
+}
 
 // 只有一个已装版本且它就是当前激活时，下拉里没有任何可选项，别摆一个空控件占位。
 const canSwitchActive = (row: any) =>
@@ -143,8 +156,8 @@ function noMatchHint(row: any): string {
     <div v-if="ctx.taskModal.needsConfirm" class="task-confirm">
       <span class="task-confirm-icon">!</span>
       <div>
-        <div class="task-confirm-title">{{ t('taskDangerTitle') }}</div>
-        <p class="task-confirm-text">{{ t('taskDangerDesc') }}</p>
+        <div class="task-confirm-title">{{ taskConfirmTitle(ctx.taskModal.taskId) }}</div>
+        <p class="task-confirm-text">{{ taskConfirmText(ctx.taskModal.taskId) }}</p>
       </div>
     </div>
 

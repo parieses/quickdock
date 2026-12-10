@@ -1228,6 +1228,8 @@ export default {
   // OpenList
   task_openlist_resetAdmin: 'Reset admin password',
   task_openlist_resetAdmin_desc: 'Generates a new random password and writes it to both OpenList and the credential vault; the old one stops working immediately. A running service is restarted.',
+  task_openlist_resetAdmin_confirmTitle: 'The admin password will change',
+  task_openlist_resetAdmin_confirmText: 'The old password stops working at once (web console and WebDAV share it). The new one is written to the credential vault and shown in the result. A running service is stopped first and started again afterwards.',
   // Git
   task_git_identity: 'Global identity',
   task_git_identity_desc: 'Shows user.name / user.email and other global settings, plus the config file they live in.',

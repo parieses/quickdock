@@ -1230,6 +1230,8 @@ export default {
   // OpenList
   task_openlist_resetAdmin: '重置管理员密码',
   task_openlist_resetAdmin_desc: '生成新的随机密码并同时写入 OpenList 与密码库，旧密码立即失效。服务原本在运行会自动重启。',
+  task_openlist_resetAdmin_confirmTitle: '将更换管理员密码',
+  task_openlist_resetAdmin_confirmText: '旧密码立即失效（网页后台与 WebDAV 共用同一份密码），新密码会同时写进密码库并显示在结果里。若服务正在运行会先停止、改完再启动。',
   // Git
   task_git_identity: '全局身份表',
   task_git_identity_desc: '查看 user.name / user.email 等全局配置及其所在配置文件路径。',
