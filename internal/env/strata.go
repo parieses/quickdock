@@ -3,6 +3,7 @@ package env
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -61,18 +62,24 @@ const (
 // 端口必须真有值（注释掉就等于回到默认 8080，和「没配」一样），故默认写出来；
 // 模型家族不写死成注释：`strata launch --no-tui` 在没有任何选择时会直接报错退出
 // （源码里的 fail("`strata launch` with no choices opens screens…")），
-// 所以给一个默认家族让「启动」按钮第一次就能跑通，用户换成自己的模型即可。
+// 所以给一个默认家族让「启动」按钮第一次就能跑通。
+//
+// 但家族**不锁定具体模型**：launch 仍会按本机显卡/内存自己推荐一个，本机不满足它的
+// 规则（要求 RTX 20 系及以上）时会拒绝并退出，日志里是
+// 「No model fits this computer by Strata's rules」——这时才需要 STRATA_MODEL 点名。
 const strataConfTemplate = `# Strata 启动参数（每行 KEY=VALUE，井号开头为注释）。改完需重启服务生效。
 #
 # 监听端口。Strata 默认 8080；本行留空或删掉也回到 8080。
 STRATA_PORT=8080
 #
 # 模型家族。首次启动会按显卡下载对应引擎与模型（数 GB~数十 GB），只需一次。
-# 官方文档的默认推荐是 qwen（Qwen 系列）。
+# 注意它只限定「家族」，具体型号仍由 Strata 按本机显卡/内存挑；挑不出来（它要求
+# RTX 20 系及以上显卡、内存也够）时会直接退出，这时请填下面的 STRATA_MODEL。
 STRATA_FAMILY=qwen
 #
-# 指定具体模型（留空=按家族默认）。可用值见 strata models list，例如 q2_0 / q4_k_xl。
-# 启动失败且日志里提示「Name what to start」时，把这一行填上具体模型即可。
+# 指定具体型号（留空=按家族自动挑）。可用值看 strata launch --help（如 q2_0 / iq3_xxs），
+# 也可直接问控制端：python\python.exe strata.py launch --plan --yes --no-tui --family <家族> --model <型号>
+# 只做演算、不下载不下单。显卡较弱时官方最小的组合是 inkling-2-mini + SQ-10（约 11 GB）。
 # STRATA_MODEL=
 #
 # 用已存在的模型文件（文件夹或单个 .gguf）。填了就忽略上面两项。
@@ -738,8 +745,82 @@ func (s *StrataRuntime) Start(ctx context.Context, version string, onLog func(st
 		s.statusMu.Lock()
 		s.foreignAt = time.Time{}
 		s.statusMu.Unlock()
+		if msg := s.confirmStarted(version, port); msg != "" {
+			// 进程已经退出，留着的跟踪记录会让状态面一直显示「启动中」：清掉它，
+			// 让状态回到「已停止」，同时把原因抛给调用方（前端弹错误，而不是静默）。
+			svcMgr.forget(RuntimeStrata)
+			return errors.New(msg)
+		}
 	}
 	return err
+}
+
+// strataStartConfirm 是启动后的确认窗口。
+//
+// Strata 的硬失败是「打一行说明然后退出」（例如本机没有按它规则能跑的模型），端口
+// 永远不会起来。不确认就直接返回 nil，用户看到的是「启动中/未就绪」闪一下回到
+// 「已停止」，真正原因只躺在日志里。首次启动要下数 GB 引擎与模型，那段时间进程活着、
+// 端口不通，属于正常的「启动中」——窗口用完就交回状态面显示 pending，不判定失败。
+const strataStartConfirm = 6 * time.Second
+
+// confirmStarted 在启动后短暂确认服务是否真的起来了。
+// 返回空串表示「没问题，或还没到能下结论的时候」；非空串是要抛给用户的原因。
+func (s *StrataRuntime) confirmStarted(version string, port int) string {
+	deadline := time.Now().Add(strataStartConfirm)
+	for time.Now().Before(deadline) {
+		if strataProbeStatus(port).OK {
+			return ""
+		}
+		if !svcMgr.running(RuntimeStrata) {
+			// 父进程退出有两种可能：serve 已被拉起来接管（正常），或启动失败。
+			// 再给两秒把端口监听起来，仍不通才去日志里找原因。
+			if strataReady(port, 2*time.Second) {
+				return ""
+			}
+			lines := tailLogLines(s.LogPath(version), 8)
+			for i := len(lines) - 1; i >= 0; i-- {
+				if msg := strataFailureText(lines[i]); msg != "" {
+					return msg
+				}
+			}
+			return ""
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return ""
+}
+
+// strataReady 在期限内轮询 /v1/status，端口给出 Strata 的应答就返回 true。
+func strataReady(port int, d time.Duration) bool {
+	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		if strataProbeStatus(port).OK {
+			return true
+		}
+	}
+	return false
+}
+
+// strataFailureText 把 launch 自己打印的一行错误翻成「用户能照做」的说法。
+//
+// Strata 的提示统一以 `strata: ` 开头；成功那几行带地址（http），不能当成失败。
+// 最常见的一种是「本机没有符合规则的模型」——它要求 RTX 20 系及以上显卡、内存也够，
+// 否则拒绝自动挑模型直接退出。原文是英文且不带下一步，这里补一句怎么绕过去。
+func strataFailureText(line string) string {
+	line = strings.TrimSpace(line)
+	const prefix = "strata: "
+	if !strings.HasPrefix(line, prefix) || strings.Contains(line, "http") {
+		return ""
+	}
+	msg := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+	if msg == "" {
+		return ""
+	}
+	if strings.Contains(msg, "No model fits this computer") {
+		return "本机没有符合 Strata 规则的模型可自动挑选（它要求 RTX 20 系及以上显卡和足够内存）。" +
+			"想硬跑就在 strata.conf 里点名一套，例如 STRATA_FAMILY=inkling-2-mini + STRATA_MODEL=SQ-10，" +
+			"会明显变慢；详情看日志。"
+	}
+	return msg
 }
 
 // Stop 停服务：优先让 strata 自己收尾（它会停 serve、释放端口、留好状态），

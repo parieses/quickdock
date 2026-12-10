@@ -2,6 +2,7 @@ package env
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -71,6 +72,35 @@ func TestStrataRootOf(t *testing.T) {
 	for _, c := range cases {
 		if got := strataRootOf(c.in); got != c.want {
 			t.Errorf("strataRootOf(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// TestStrataFailureText 锁住「哪一行 launch 输出算启动失败」。
+// 真实输出（2026-12-10，本机 GTX 960M）走 stderr、单行、`strata: ` 开头、退出码 2。
+func TestStrataFailureText(t *testing.T) {
+	cases := []struct{ line, want string }{
+		// 本次实测的那一行：翻成能照做的中文（必须提到点名模型的绕法）。
+		{"strata: No model fits this computer by Strata's rules, and none was chosen. Name one with --model (strata launch --help lists them); a bigger one will run slowly.",
+			"本机没有符合 Strata 规则的模型可自动挑选"},
+		// 其它错误原样透出，加不加前缀由调用方决定（这里只去掉 `strata: `）。
+		{"strata: port 8080 is already in use", "port 8080 is already in use"},
+		// 成功那几行带地址，绝不能当成失败。
+		{"strata: serving at http://127.0.0.1:8080", ""},
+		// 不是 Strata 自己打的提示（例如 Python 告警、空行）。
+		{"Traceback (most recent call last):", ""},
+		{"", ""},
+	}
+	for _, c := range cases {
+		got := strataFailureText(c.line)
+		if c.want == "" {
+			if got != "" {
+				t.Errorf("strataFailureText(%q) = %q, want 空", c.line, got)
+			}
+			continue
+		}
+		if !strings.Contains(got, c.want) {
+			t.Errorf("strataFailureText(%q) = %q, want 含 %q", c.line, got, c.want)
 		}
 	}
 }
