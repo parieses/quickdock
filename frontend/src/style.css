@@ -947,6 +947,22 @@ html.qd-backdrop .app-content .qd-viewtabs {
   background: transparent;
 }
 
+/* 书签 / 订阅（ReadingPage 双 tab）：tab 壳 .reading-page / .reading-body 处在
+   L1/L2，已被上面的两级子代选择器让开；但两个 tab 的内容根再深一层——
+   书签用的是全局 .qd-page（L3，自铺 bg-primary）、订阅 .feed-page（L3，同样
+   自铺 bg-primary），各自把 .app-content 那层半透窗口底切断，整页成一块
+   死黑板（知识库页根节点本身就是 .qd-page、在 L1 已让开，所以它透材质，
+   本页是同一套 qd-page 排版却看着像换了皮肤）。书签 tab 内的 .qd-toolbar /
+   .qd-page-body 在 L4，同理是通栏实色条 + 巨型实色卡；知识库页的这两层在
+   L2 已透，这里对齐同待遇：全部让开，只留各自的边线，控件/卡片仍由实色
+   bg-* 与玻璃档自己兜底。 */
+html.qd-backdrop .app-content .reading-page .qd-page,
+html.qd-backdrop .app-content .reading-page .qd-toolbar,
+html.qd-backdrop .app-content .reading-page .qd-page-body,
+html.qd-backdrop .app-content .feed-page {
+  background: transparent;
+}
+
 /* 看板卡与知识库的 AI 回答气泡原来铺的是 bg-primary / bg-secondary ——
    两者都是「面板色」，不是「卡片色」。深色档 bg-primary(#0c0e13) 比卡片底
    (26,32,44,.46) 暗一大截，压在玻璃列里就是一块黑洞。它们是真正浮起的卡片，
