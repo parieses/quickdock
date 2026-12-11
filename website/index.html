@@ -464,7 +464,7 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
-          <span class="log-title">AI 一次批整份计划，Ctrl+K 搜遍剪贴板与知识库</span>
+          <span class="log-title">AI 一次批整份计划，Ctrl+K 统一搜索，环境管理补日志与自检</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
         <ul class="log-body">
@@ -472,6 +472,8 @@
           <li>Ctrl+K 成了真正的统一搜索：剪贴板历史、知识库和项目 / 笔记 / 待办 / 文件一起搜，各来源的条数上限去掉了，结果按相关度与使用热度统一排序，每组还能「查看全部」；剪贴板命中回车即复制回剪贴板，知识库命中直接跳过去接着搜</li>
           <li>AI 回答过程中插的话，在「等待插入」时可以直接撤回、退回输入框改完再发；选择技能时看到的清单也总是最新的</li>
           <li>AI 能直接管环境了：启停环境管理里的运行时、读写 frpc 配置；上下文窗口的滑块拖完真正生效，不再只是显示变了</li>
+          <li>环境管理接入 Strata（本地大模型的运行环境）：应用内托管它的控制端，启停、状态、日志、配置、API Key、doctor 体检与模型目录都在页面里；起起来自动把本地模型注册成 AI 接入，你自己在终端起的实例被探测到也会注册</li>
+          <li>每个运行时的「⋯」菜单补齐日志、数据目录与环境自检，外加各自专属入口（Python 库目录、Node 全局包与 npm 源、Git 的 SSH Key 与身份、aria2 RPC 与下载目录、Redis 清库、OpenList 重置管理员密码、Nginx / Apache 重载）；服务起不来会翻日志把原因说出来，版本行上的端口可点，直接定位占用者</li>
           <li>报错弹窗多了「一键诊断」，把版本和最近日志直接交给 AI 排查；设置 → 关于里能一键把问题提到 GitHub，诊断摘要自动带上</li>
           <li>首次启动有一个 30 秒上手引导，按开发者 / 办公 / 学生 / 全功能选一套侧栏，之后在设置 → 导航里随时改；今日视图收进总览卡片，书签与订阅页也和知识库一样透出窗口材质</li>
           <li>修掉几处静默故障：DSH 自启开关与同步配置保存报「不允许访问设置键」、重启后标签页恢复失效；联网搜索换 Bing 打头，国内网络也能用</li>

@@ -464,7 +464,7 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
-          <span class="log-title">Approve a whole AI plan at once; Ctrl+K now searches clipboard and knowledge base</span>
+          <span class="log-title">Approve a whole AI plan at once; Ctrl+K unifies search, and the environment manager gains logs and self-checks</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
         <ul class="log-body">
@@ -472,6 +472,8 @@
           <li>Ctrl+K is now a true unified search: clipboard history and the knowledge base join projects / notes / todos / files, per-source caps are gone, results are scored by relevance and usage, and every group can "show all". A clipboard hit copies back to the system clipboard; a knowledge-base hit jumps there with your query</li>
           <li>An interjection waiting to be sent can be withdrawn back into the composer for editing; the skill list shown when picking a skill is always fresh</li>
           <li>The AI can manage runtimes now: start/stop environment-manager runtimes, read and write the frpc config; the context-window slider actually takes effect after dragging</li>
+          <li>The environment manager hosts Strata, a local-LLM runtime: its control service gets start/stop, status, logs, config, API key, a doctor check and the model folder inside the page, and a successful start registers the local model as an AI provider — including an instance you launched yourself in a terminal</li>
+          <li>Every runtime's "⋯" menu now carries logs, the data folder and a self-check, plus per-runtime entries (Python's package folders, Node's global packages and npm registry, Git's SSH key and identity, aria2 RPC and download folder, Redis flush, OpenList admin reset, Nginx / Apache reload). A service that fails to start has the reason pulled from its log, and ports in the version row are clickable to find what holds them</li>
           <li>Error toasts offer "Diagnose" — version and recent logs go straight to the AI; Settings → About can file the problem on GitHub with a prefilled diagnostics summary</li>
           <li>A 30-second onboarding guide on first launch picks a sidebar preset (developer / office / student / everything), adjustable later in Settings → Navigation; the Today view moved into the Overview card, and the Bookmarks / Feeds page now lets window material through like the knowledge base</li>
           <li>Fixed silent failures: the DSH autostart switch and sync-config saves no longer error with "setting key not allowed", tab restore survives restarts, and web search now leads with Bing so it works on mainland networks</li>
