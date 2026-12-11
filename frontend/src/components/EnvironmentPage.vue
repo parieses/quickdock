@@ -1137,10 +1137,15 @@ function toggleMenu(v: string, e?: MouseEvent) {
   if (btn) {
     const rect = btn.getBoundingClientRect()
     menuAnchor = rect
-    // 先按 0 高挂上去（只占位不显形），nextTick 里量出真实宽高再摆；
-    // 否则第一帧按自然高度铺开，靠近底部的按钮会闪一下「被裁半截」的菜单。
-    menuMaxHeight.value = 0
-    menuPos.value = { x: Math.max(8, rect.right - 200), y: rect.bottom + 6 }
+    // 第一帧先按「上下较大的一侧」给一个能看见的高度：测量失败（比如元素还没挂上）
+    // 也只是位置偏一点，不会变成一张 0 高的空菜单——点 ⋯ 看不到任何反应的观感太差。
+    const gap = 6
+    const below = rect.bottom + gap
+    menuMaxHeight.value = Math.max(160, Math.min(
+      window.innerHeight - 16,
+      Math.max(window.innerHeight - 8 - below, rect.top - gap - 8),
+    ))
+    menuPos.value = { x: Math.max(8, rect.right - 200), y: below }
   }
   openMenu.value = v
   if (btn) {
@@ -3295,83 +3300,88 @@ const dialogCtx = reactive({
                 >
                   <MoreHorizontal :size="14" />
                 </button>
-                <div
-                  v-if="openMenu === insKey(ins)"
-                  :ref="setMenuRef"
-                  class="op-menu"
-                  :style="{ left: menuPos.x + 'px', top: menuPos.y + 'px', maxHeight: menuMaxHeight + 'px' }"
-                >
-                  <button class="op-item" :class="{ on: ins.inSystemPath }" :title="t('setEnvVarHint')" @click="toggleEnvVar(selected, ins); openMenu = null">
-                    {{ ins.inSystemPath ? t('unsetEnvVar') : t('setEnvVar') }}
-                  </button>
-                  <button class="op-item" @click="openAlias(selected, ins); openMenu = null">{{ t('setAlias') }}</button>
-                  <template v-if="(runtimeTasks[selected.id] || []).length">
-                    <div class="op-sep"></div>
-                    <div class="op-group">{{ t('taskGroup') }}</div>
-                    <button
-                      v-for="tk in runtimeTasks[selected.id]"
-                      :key="tk.id"
-                      class="op-item"
-                      :class="{ danger: tk.kind === 'danger' }"
-                      :title="t('task_' + taskKey(tk.id) + '_desc')"
-                      @click="openTask(selected, ins, tk); openMenu = null"
-                    >{{ t('task_' + taskKey(tk.id)) }}</button>
-                  </template>
-                  <template v-if="selected.id === 'go'">
-                    <div class="op-sep"></div>
-                    <button class="op-item" @click="openGoEnv(selected, ins); openMenu = null">{{ t('goEnvConfig') }}</button>
-                  </template>
-                  <template v-if="MIRROR_RUNTIMES.has(selected.id)">
-                    <div class="op-sep"></div>
-                    <button
-                      class="op-item"
-                      :class="{ on: runtimeMirror[selected.id]?.enabled }"
-                      :title="mirrorMenuTitle(selected.id)"
-                      :disabled="mirrorBusy === selected.id"
-                      @click="toggleRuntimeMirror(selected)"
-                    >{{ mirrorMenuLabel(selected.id) }}</button>
-                  </template>
-                  <template v-if="selected.id === 'php' && ins.scope !== 'system'">
-                    <div class="op-sep"></div>
-                    <button class="op-item" @click="openPHPConfig(selected, ins, 'ini'); openMenu = null">{{ t('phpIni') }}</button>
-                    <button class="op-item" @click="openPHPConfig(selected, ins, 'disable'); openMenu = null">{{ t('phpDisableFunctions') }}</button>
-                    <button class="op-item" @click="openPHPConfig(selected, ins, 'errorlog'); openMenu = null">{{ t('phpErrorLog') }}</button>
-                    <button class="op-item" @click="openPHPConfig(selected, ins, 'ext'); openMenu = null">{{ t('phpExtensions') }}</button>
-                  </template>
-                  <template v-if="selected.id === 'redis' && ins.scope !== 'system'">
-                    <div class="op-sep"></div>
-                    <button class="op-item" @click="openRedisConfig(selected, ins, 'config'); openMenu = null">{{ t('redisConfig') }}</button>
-                  </template>
-                  <template v-if="selected.id === 'ftp' && ins.scope !== 'system'">
-                    <div class="op-sep"></div>
-                    <button class="op-item" @click="openFTPConfig(selected, ins); openMenu = null">{{ t('ftpConfig') }}</button>
-                  </template>
-                  <template v-if="selected.id === 'git'">
-                    <div class="op-sep"></div>
-                    <button class="op-item" @click="openGitIdentity(); openMenu = null">{{ t('gitIdentityEdit') }}</button>
-                  </template>
-                  <template v-if="configSupported && ins.scope !== 'system'">
-                    <div class="op-sep"></div>
-                    <button class="op-item" @click="openConfig(selected, ins); openMenu = null">{{ t('editConfig') }}</button>
-                  </template>
-                  <template v-if="selected.hasLog && ins.scope !== 'system'">
-                    <div class="op-sep"></div>
-                    <button class="op-item" @click="openLog(selected, ins); openMenu = null">{{ t('viewLog') }}</button>
-                  </template>
-                  <template v-if="selected.id === 'rabbitmq' && ins.scope !== 'system'">
-                    <div class="op-sep"></div>
-                    <button class="op-item" :disabled="mgmtEnabling" @click="toggleRabbitMgmt(ins); openMenu = null">
-                      {{ mgmtEnabling ? '…' : (rabbitMgmt[ins.version] ? t('rabbitmqDisableMgmt') : t('rabbitmqEnableMgmt')) }}
+                <!-- 菜单必须 Teleport 到 body：版本行所在的 .detail-block 带 backdrop-filter
+                     （style.css 的毛玻璃清单），它会成为 fixed 后代的包含块并建层叠上下文——
+                     留在原地的 fixed 菜单会被关在这张卡片里，连全屏遮罩都盖在它上面，表现为「点了没反应」。 -->
+                <Teleport to="body">
+                  <div
+                    v-if="openMenu === insKey(ins)"
+                    :ref="setMenuRef"
+                    class="op-menu"
+                    :style="{ left: menuPos.x + 'px', top: menuPos.y + 'px', maxHeight: menuMaxHeight + 'px' }"
+                  >
+                    <button class="op-item" :class="{ on: ins.inSystemPath }" :title="t('setEnvVarHint')" @click="toggleEnvVar(selected, ins); openMenu = null">
+                      {{ ins.inSystemPath ? t('unsetEnvVar') : t('setEnvVar') }}
                     </button>
-                  </template>
-                  <div class="op-sep"></div>
-                  <!-- 禁用态没有说明等于没解释：用户只看到按钮灰着，不知道为什么 -->
-                  <button class="op-item danger" :disabled="ins.scope === 'system'"
-                          :title="ins.scope === 'system' ? t('deleteSystemVersionHint') : t('deleteVersion')"
-                          @click="askDelete(selected, ins)">
-                    {{ t('deleteVersion') }}
-                  </button>
-                </div>
+                    <button class="op-item" @click="openAlias(selected, ins); openMenu = null">{{ t('setAlias') }}</button>
+                    <template v-if="(runtimeTasks[selected.id] || []).length">
+                      <div class="op-sep"></div>
+                      <div class="op-group">{{ t('taskGroup') }}</div>
+                      <button
+                        v-for="tk in runtimeTasks[selected.id]"
+                        :key="tk.id"
+                        class="op-item"
+                        :class="{ danger: tk.kind === 'danger' }"
+                        :title="t('task_' + taskKey(tk.id) + '_desc')"
+                        @click="openTask(selected, ins, tk); openMenu = null"
+                      >{{ t('task_' + taskKey(tk.id)) }}</button>
+                    </template>
+                    <template v-if="selected.id === 'go'">
+                      <div class="op-sep"></div>
+                      <button class="op-item" @click="openGoEnv(selected, ins); openMenu = null">{{ t('goEnvConfig') }}</button>
+                    </template>
+                    <template v-if="MIRROR_RUNTIMES.has(selected.id)">
+                      <div class="op-sep"></div>
+                      <button
+                        class="op-item"
+                        :class="{ on: runtimeMirror[selected.id]?.enabled }"
+                        :title="mirrorMenuTitle(selected.id)"
+                        :disabled="mirrorBusy === selected.id"
+                        @click="toggleRuntimeMirror(selected)"
+                      >{{ mirrorMenuLabel(selected.id) }}</button>
+                    </template>
+                    <template v-if="selected.id === 'php' && ins.scope !== 'system'">
+                      <div class="op-sep"></div>
+                      <button class="op-item" @click="openPHPConfig(selected, ins, 'ini'); openMenu = null">{{ t('phpIni') }}</button>
+                      <button class="op-item" @click="openPHPConfig(selected, ins, 'disable'); openMenu = null">{{ t('phpDisableFunctions') }}</button>
+                      <button class="op-item" @click="openPHPConfig(selected, ins, 'errorlog'); openMenu = null">{{ t('phpErrorLog') }}</button>
+                      <button class="op-item" @click="openPHPConfig(selected, ins, 'ext'); openMenu = null">{{ t('phpExtensions') }}</button>
+                    </template>
+                    <template v-if="selected.id === 'redis' && ins.scope !== 'system'">
+                      <div class="op-sep"></div>
+                      <button class="op-item" @click="openRedisConfig(selected, ins, 'config'); openMenu = null">{{ t('redisConfig') }}</button>
+                    </template>
+                    <template v-if="selected.id === 'ftp' && ins.scope !== 'system'">
+                      <div class="op-sep"></div>
+                      <button class="op-item" @click="openFTPConfig(selected, ins); openMenu = null">{{ t('ftpConfig') }}</button>
+                    </template>
+                    <template v-if="selected.id === 'git'">
+                      <div class="op-sep"></div>
+                      <button class="op-item" @click="openGitIdentity(); openMenu = null">{{ t('gitIdentityEdit') }}</button>
+                    </template>
+                    <template v-if="configSupported && ins.scope !== 'system'">
+                      <div class="op-sep"></div>
+                      <button class="op-item" @click="openConfig(selected, ins); openMenu = null">{{ t('editConfig') }}</button>
+                    </template>
+                    <template v-if="selected.hasLog && ins.scope !== 'system'">
+                      <div class="op-sep"></div>
+                      <button class="op-item" @click="openLog(selected, ins); openMenu = null">{{ t('viewLog') }}</button>
+                    </template>
+                    <template v-if="selected.id === 'rabbitmq' && ins.scope !== 'system'">
+                      <div class="op-sep"></div>
+                      <button class="op-item" :disabled="mgmtEnabling" @click="toggleRabbitMgmt(ins); openMenu = null">
+                        {{ mgmtEnabling ? '…' : (rabbitMgmt[ins.version] ? t('rabbitmqDisableMgmt') : t('rabbitmqEnableMgmt')) }}
+                      </button>
+                    </template>
+                    <div class="op-sep"></div>
+                    <!-- 禁用态没有说明等于没解释：用户只看到按钮灰着，不知道为什么 -->
+                    <button class="op-item danger" :disabled="ins.scope === 'system'"
+                            :title="ins.scope === 'system' ? t('deleteSystemVersionHint') : t('deleteVersion')"
+                            @click="askDelete(selected, ins)">
+                      {{ t('deleteVersion') }}
+                    </button>
+                  </div>
+                </Teleport>
               </div>
             </div>
           </div>
