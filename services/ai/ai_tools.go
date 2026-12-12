@@ -1277,11 +1277,13 @@ func takeToolDiff(val any) string {
 
 // toolResultPath 从工具结果里取「这次触及的文件路径」。
 //
-// 只有 file_write / file_edit 算「产物」：dir_list / check_workdir 的结果里
+// 只有真正产出文件的工具算「产物」：dir_list / check_workdir 的结果里
 // 同样有 path 键，但那只是「看了哪里」，列进产物条是误导。其余工具一律空串——
 // 与 toolDiffLines 同一原则：宁可少给，不从任意 JSON 里猜。
 func toolResultPath(tool string, val any) string {
-	if tool != "file_write" && tool != "file_edit" && tool != "doc_write" {
+	switch tool {
+	case "file_write", "file_edit", "doc_write", "zip_pack":
+	default:
 		return ""
 	}
 	m, ok := val.(map[string]any)

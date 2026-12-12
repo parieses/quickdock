@@ -129,7 +129,7 @@ export function artifactsFromCalls(list: AIToolCall[]): AIArtifact[] {
   const map = new Map<string, AIArtifact>()
   for (const tc of list) {
     if (tc.dedup || tc.denied || tc.error) continue
-    if ((tc.name === 'file_write' || tc.name === 'file_edit' || tc.name === 'doc_write') && tc.path && !isMemoryPath(tc.path)) {
+    if ((tc.name === 'file_write' || tc.name === 'file_edit' || tc.name === 'doc_write' || tc.name === 'zip_pack') && tc.path && !isMemoryPath(tc.path)) {
       map.set(tc.path, {
         path: tc.path,
         name: tc.path.replace(/\\/g, '/').split('/').pop() || tc.path,
@@ -223,7 +223,7 @@ export function hostOf(url: string): string {
 }
 
 const TOOL_ICON: Record<string, Component> = {
-  file_edit: PenLine, file_write: FilePlus, doc_write: FilePlus, file_read: FileText, file_search: FileSearch, file_find: FileSearch, file_grep: FileSearch, code_symbols: Braces,
+  file_edit: PenLine, file_write: FilePlus, doc_write: FilePlus, zip_pack: PackagePlus, file_read: FileText, file_search: FileSearch, file_find: FileSearch, file_grep: FileSearch, code_symbols: Braces,
   dir_list: FolderTree, git_status: GitBranch, git_diff: GitBranch,
   web_fetch: Globe, web_links: LinkIcon, web_head: Globe, web_search: Search,
   run_command: Terminal, check_workdir: FolderTree,
@@ -280,7 +280,7 @@ export function toolIcon(name: string): Component {
 }
 
 const TOOL_VERB: Record<string, string> = {
-  file_edit: 'aiToolVerbEdit', file_write: 'aiToolVerbWrite', doc_write: 'aiToolVerbWrite', file_read: 'aiToolVerbRead', file_search: 'aiToolVerbSearch',
+  file_edit: 'aiToolVerbEdit', file_write: 'aiToolVerbWrite', doc_write: 'aiToolVerbWrite', zip_pack: 'aiToolVerbWrite', file_read: 'aiToolVerbRead', file_search: 'aiToolVerbSearch',
   file_grep: 'aiToolVerbSearch', file_find: 'aiToolVerbSearch', dir_list: 'aiToolVerbList', code_symbols: 'aiToolVerbSymbols',
   git_status: 'aiToolVerbGitStatus', git_diff: 'aiToolVerbGitDiff',
   web_fetch: 'aiToolVerbFetch', web_links: 'aiToolVerbLinks', web_head: 'aiToolVerbHead', web_search: 'aiToolVerbSearch',
