@@ -169,6 +169,10 @@ export interface AIConversation {
   // 这条任务选中的模型档案 id（ai_profiles.id）。空 = 从未单独选过 →
   // 显示全局「最后选择」；老数据升级后也是空，不能当成「没配模型」。
   profile_id?: string
+  // 最近一次问答实际使用的模型名（后端每次调用都会回写）。
+  // 切会话时用它还原「档案内选中的型号」——档案只决定走哪家网关，
+  // 同一条档案下不同任务可以用不同型号（见后端 qd_ai_model_<convId>）。
+  model?: string
   // 隔离工作区（git worktree）：非空 = 这条任务已经在独立工作区里跑。
   // worktree_branch 是它**基于**的分支（不是工作区自己的 quickdock/xxxx 分支）。
   worktree_path?: string

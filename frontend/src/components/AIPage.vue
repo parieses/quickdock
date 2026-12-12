@@ -114,6 +114,7 @@ import {
   AISetConversationMode,
   AISetConversationPermission,
   AISetConversationProfile,
+  AISetConversationModel,
   AISetProfileModel,
   AIGetHooks,
   AISetHooksApproved,
@@ -907,7 +908,27 @@ function followBottom() {
 }
 
 const aiProfiles = ref<AIProfile[]>([])
+// 用哪个档案（网关 / Key / 系统提示）：跟着会话走，存的是 ai_conversations.profile_id。
 const aiActive = ref('')
+// 这条会话在档案内选中的具体模型：与 aiActive 是两个维度。
+//
+// 档案决定「走哪家网关」，模型决定「这家网关下用哪个型号」。以前二级选择直接改
+// 档案的全局 ModelID，同一条档案下的 A、B 两个会话会互相串——A 切成推理模型，
+// B 跟着变。现在按会话落覆盖（后端 qd_ai_model_<convId>），这里只镜像它。
+//
+// 空 = 这条会话没单独选过，跟随档案自己的 ModelID；落地页（无会话）也是空。
+const convModel = ref('')
+
+// 会话级模型覆盖的还原值：取这条会话上次实际用过的模型名（conv.model，后端
+// 每次问答都会写），并校验它仍在当前档案的启用列表里——档案改过、模型下线、
+// 或残留了旧档案的 id 时一律清空，回落到档案默认值，免得下拉框显示空白。
+function restoreConvModel(conv: AIConversation | undefined, profileId: string): string {
+  const own = (conv?.model || '').trim()
+  if (!own) return ''
+  const p = aiProfiles.value.find((x) => x.id === profileId)
+  if (p?.models?.length && !p.models.some((m) => m.id === own)) return ''
+  return own
+}
 const hasKey = computed(() => {
   const p = aiProfiles.value.find((x) => x.id === aiActive.value)
   if (!p) return false
@@ -1283,6 +1304,12 @@ async function loadProfiles() {
     if (activeId.value) {
       const own = (conversations.value.find((c) => c.id === activeId.value)?.profile_id || '').trim()
       if (own && aiProfiles.value.some((p) => p.id === own)) aiActive.value = own
+      // 档案列表刷新后，会话级模型覆盖也要按新列表重新校验一遍：
+      // 用户在设置页删掉了某个模型，这里就该立刻回落到档案默认值。
+      convModel.value = restoreConvModel(
+        conversations.value.find((c) => c.id === activeId.value),
+        aiActive.value,
+      )
     }
   } catch (e) {
     aiProfiles.value = []
@@ -1634,6 +1661,9 @@ async function selectConv(id: string, msgId?: string) {
     aiActive.value = ownProfile && aiProfiles.value.some((p) => p.id === ownProfile)
       ? ownProfile
       : lastActiveProfile
+    // 档案内选中的模型同样按会话还原：同一条档案下 A 任务可能用快模型、
+    // B 任务用推理模型，切回来必须显示各自的，不能跟着上一页走。
+    convModel.value = restoreConvModel(conv, aiActive.value)
     // 工作区同样跟着任务走：已开的不再显示开关，只显示「基于哪条分支 + 移除」；
     // 没开的把草稿状态清干净，免得上一条任务的勾选黏到这一条上。
     worktreeBranchOpen.value = false
@@ -2774,6 +2804,9 @@ function beginBlankTask() {
   // 权限同理：上一条对话开了完全访问（或设了只读），新建任务不该继承——
   // 「刚开始是默认权限」是这条功能的默认承诺，忘了切回来正是它最危险的失效方式。
   permLevel.value = ''
+  // 模型同理：convModel 是「开着的那条会话选的型号」，落地页没有会话可挂，
+  // 不清就会让上一条任务的型号挂着，而落地页的下拉其实该显示档案自己的默认。
+  convModel.value = ''
 }
 
 // ---- 空间行上的「立即运行一次」----
@@ -3031,9 +3064,27 @@ async function onModelChange() {
       unwrap(await AISetConversationProfile(convId, want))
       const c = conversations.value.find((x) => x.id === convId)
       if (c) c.profile_id = want
+      // 换了档案：会话级型号只在仍属于新档案时保留，否则清掉、回落档案默认。
+      //
+      // 不清的后果：库里留着一个别的档案的型号名。后端会忽略它（withConvModelOverride
+      // 校验列表），但界面切回来时下拉框会对不上任何选项——显示成空白，看起来像
+      // 「模型没了」。清空是显式的，不靠后端兜底。
+      //
+      // 注意执行顺序：select 是「先 update:active → 再 pick-model → 再 model-change」。
+      // 切到多模型档案并选中某个型号时，onModelPick 已把 convModel 改成新档案的型号，
+      // 这里 keep 判定会通过、不会清；切到单模型档案时 pick-model 带空串早退，
+      // 这里才清。两条路都没有并发写同一个键的问题。
+      const next = aiProfiles.value.find((x) => x.id === want)
+      const keep = !!convModel.value && (next?.models?.some((m) => m.id === convModel.value) ?? false)
+      if (convModel.value && !keep) {
+        convModel.value = ''
+        if (c) c.model = ''
+        void AISetConversationModel(convId, '').catch((e) => logErr('ai:clearConvModel', e))
+      }
     } else {
       // 落地页还没建会话，只更新全局；发第一句时后端建会话会把这个值落库。
       unwrap(await AISetActiveProfile(want))
+      convModel.value = ''
     }
     lastActiveProfile = want
   } catch (e: any) {
@@ -3042,15 +3093,34 @@ async function onModelChange() {
   }
 }
 
-// 档案内二级切模型：设置页勾选的多个模型在胶囊里展开成 optgroup，
-// 选中某项落库为该档案的当前模型（AISetProfileModel，全局口径同切档案）。
-// 本地同步改 modelId/model，胶囊选中态与 streamModelOf 显示立刻跟上；
-// 失败时后端没落库，本地不动即可（select 的 value 由 props 派生，自动弹回）。
+// 档案内二级切模型：设置页勾选的多个模型在胶囊里展开成 optgroup。
+//
+// 有会话时落「会话级覆盖」（AISetConversationModel，后端键 qd_ai_model_<convId>），
+// 不再改档案的全局 ModelID——否则共用同一档案的别的会话会跟着换模型。
+// 落地页没有会话可挂，仍然写档案全局，作为下一句建会话时的默认（与升级前一致）。
 async function onModelPick(modelId: string) {
   const pid = aiActive.value
   if (!pid || !modelId) return
   const p = aiProfiles.value.find((x) => x.id === pid)
   if (!p || (p.models?.length ?? 0) < 2) return
+  const convId = activeId.value
+  if (convId) {
+    if ((convModel.value || '') === modelId) return
+    if (!(p.models ?? []).some((m) => m.id === modelId)) return
+    try {
+      unwrap(await AISetConversationModel(convId, modelId))
+      convModel.value = modelId
+      // conv.model 同步改一份：切走再切回来时 restoreConvModel 读的就是它，
+      // 不必等下一轮问答由后端回写（否则「选了没发就切走」会显示回旧值）。
+      const c = conversations.value.find((x) => x.id === convId)
+      if (c) c.model = modelId
+      lastActiveProfile = pid
+    } catch (e) {
+      reportError(e, 'AIPage.onModelPick')
+    }
+    return
+  }
+  // 落地页：写档案全局（这条选择是「下一次新建任务的默认」）。
   if ((p.modelId || '') === modelId) return
   try {
     unwrap(await AISetProfileModel(pid, modelId))
@@ -3622,7 +3692,9 @@ const {
   input, attachments, attachedFiles, mentions, lastMentions, pickedSkills, lastSkills, stripSkillTokens,
   hasKey, mode, permissionLevel: permLevel, worktreeEnabled, worktreeActive, worktreeBranch,
   pendingSpaceId, convCwd,
-  streamModelOf: () => aiProfiles.value.find((x) => x.id === aiActive.value)?.model || '',
+  // 消息条上「用哪个模型」显示：会话级选中型号优先（同一条档案下不同任务可以
+  // 用不同型号），空则回落到档案自身的模型名。
+  streamModelOf: () => convModel.value || aiProfiles.value.find((x) => x.id === aiActive.value)?.model || '',
   // 发给后端的是档案 id 而不是模型名：两个档案可以指向同一个 model 却配不同
   // 的网关 / Key / 系统提示，只传名字会丢掉「用的哪家」。
   profileIdOf: () => aiActive.value,
@@ -4915,6 +4987,7 @@ onUnmounted(() => {
         v-model:input="input"
         v-model:url-draft="urlDraft"
         v-model:ai-active="aiActive"
+        :active-model="convModel"
         :ai-profiles="aiProfiles"
         :hooks="aiHooks"
         :ctx-percent="ctxPercent"

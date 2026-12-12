@@ -45,6 +45,9 @@ const props = defineProps<{
   // 与技能、权限、工作区同属一排，而不是右上角的全局开关。
   aiProfiles: AIProfile[]
   aiActive: string
+  // 这条会话在档案内选中的具体型号（空 = 跟随档案自己的 ModelID）。
+  // 与 aiActive 是两个维度：档案决定走哪家网关，型号决定用哪个具体模型。
+  activeModel?: string
   streaming: boolean
   allowFileImage: boolean
   allowUrlImage: boolean
@@ -267,6 +270,7 @@ defineExpose({
           variant="solid"
           :profiles="props.aiProfiles"
           :active="props.aiActive"
+          :active-model="props.activeModel"
           :title="t('aiSwitchModel')"
           @update:active="emit('update:aiActive', $event)"
           @pick-model="emit('pick-model', $event)"

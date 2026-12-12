@@ -490,7 +490,10 @@ func (a *AIService) aiProfileForRun(profileID, convID string) (AIProfile, bool) 
 	if !ok {
 		return cfg, ok
 	}
-	return a.withConvWindowOverride(cfg, convID), true
+	// 顺序有意义：模型覆盖先于窗口覆盖。窗口覆盖只按 active 模型条目生效
+	// （见 withConvWindowOverride），必须先换成会话选的模型，用户在弹框里
+	// 拖的窗口才会落到正确的那一条上。
+	return a.withConvWindowOverride(a.withConvModelOverride(cfg, convID), convID), true
 }
 
 // aiConvWindowKeyPrefix 会话级上下文窗口覆盖的设置键前缀（值 = 千 token 单位的 KB 数，
@@ -537,6 +540,98 @@ func (a *AIService) withConvWindowOverride(cfg AIProfile, convID string) AIProfi
 		cfg.Models = models
 	}
 	return cfg
+}
+
+// aiConvModelKeyPrefix 会话级「档案内选中的模型」覆盖的设置键前缀。
+//
+// 与 qd_ai_ctxwin_ 同一套办法：会话是对话的属性仓库，模型选择也是会话属性，
+// 但它只改「用这个档案下的哪个型号」，不改用哪个档案（那是 profile_id 的事）。
+// 前缀必须带 qd_：IsPublicSettingKey 只放行这个前缀，前端 SetValue 才写得进去。
+const aiConvModelKeyPrefix = "qd_ai_model_"
+
+func aiConvModelKey(convID string) string { return aiConvModelKeyPrefix + strings.TrimSpace(convID) }
+
+// withConvModelOverride 应用会话级模型覆盖（档案内二级选择的落点）。
+//
+// 为什么必须有这一层：档案的 ModelID 是全局的，多模型档案下在 A 会话里切成
+// 推理模型，共用同一档案的 B 会话会跟着变——「这条排查任务用慢而准的模型、
+// 那条随手问答用快的」这个用法根本不成立。模型选择是这条任务的判断，存会话。
+//
+// 只接受这条档案启用列表里的模型：档案改过、模型被下线、或残留了旧档案的 id
+// 一律忽略并回落到档案自己的 ModelID。宁可显示档案默认值，也不拿一个上游不认
+// 的模型名去发请求。
+func (a *AIService) withConvModelOverride(cfg AIProfile, convID string) AIProfile {
+	if a == nil || a.App == nil || a.App.DB == nil || strings.TrimSpace(convID) == "" {
+		return cfg
+	}
+	raw, err := a.App.DB.GetSetting(aiConvModelKey(convID))
+	if err != nil {
+		return cfg
+	}
+	id := strings.TrimSpace(raw)
+	if id == "" || id == cfg.ModelID {
+		return cfg
+	}
+	for _, m := range cfg.Models {
+		if strings.TrimSpace(m.ID) != id {
+			continue
+		}
+		cfg.ModelID = id
+		cfg.Model = id
+		// MaxTokens 是 buildAIProfile 按「当时的模型」推出来的，换模型必须重推：
+		// 不重推就会拿旧模型的上限发请求，大改小可能被上游 400，小改大是白占预算。
+		// 只改这三个标量，不碰 cfg.Models——那份 slice 与全局档案缓存共享底层数组。
+		cfg.MaxTokens = autoMaxTokensOf(modelNameOf(cfg), modelContextWindowOf(cfg))
+		return cfg
+	}
+	return cfg
+}
+
+// AISetConversationModel 设置/清除一条会话在档案内选中的模型（空串 = 回落到档案）。
+//
+// 不做成「改档案的全局 ModelID」的原因见 withConvModelOverride：那样 A 会话换
+// 模型会把 B 会话一起换掉。这里按会话 id 落键，与 AISetContextWindow 同构。
+//
+// 校验模型必须在该会话当前档案的启用列表里：前端传来的可能是切档案前的旧值，
+// 存进去只会变成一个永远被忽略的孤键。
+func (a *AIService) AISetConversationModel(convID, modelID string) *services.ApiResult {
+	if r := a.dbOK(); r != nil {
+		return r
+	}
+	convID = strings.TrimSpace(convID)
+	modelID = strings.TrimSpace(modelID)
+	if convID == "" {
+		return services.FailMsg("缺少会话 id")
+	}
+	conv, err := a.App.DB.GetAIConversation(convID)
+	if err != nil {
+		return services.Fail(err)
+	}
+	if conv == nil {
+		return services.FailMsg("会话不存在: " + convID)
+	}
+	if modelID != "" {
+		// 取档案自身的能力声明，刻意不传 convID：传了就会先把会话现有的覆盖
+		// 叠上来，用一个「已经被覆盖过的」模型列表去校验新值。
+		cfg, ok := a.aiProfileForRun(conv.ProfileID, "")
+		if !ok {
+			return services.FailMsg("没有可用的模型档案")
+		}
+		found := false
+		for _, m := range cfg.Models {
+			if strings.TrimSpace(m.ID) == modelID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return services.FailMsg("模型未在该接入中启用: " + modelID)
+		}
+	}
+	if err := a.App.DB.SetSetting(aiConvModelKey(convID), modelID); err != nil {
+		return services.Fail(err)
+	}
+	return services.Ok(modelID)
 }
 
 // AISetContextWindow 设置/清除一条会话的上下文窗口覆盖（kb<=0 = 恢复默认）。

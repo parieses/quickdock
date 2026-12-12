@@ -18,6 +18,10 @@ import type { AIProfile } from '../../bindings/quickdock/services/ai/models'
 const props = defineProps<{
   profiles: AIProfile[]
   active: string
+  // 当前会话在档案内选中的型号（空 = 跟随档案的 modelId）。
+  // 必须校验它仍在该档案的启用列表里：档案改过或模型被下线时，
+  // 拿一个不存在的型号去匹配 option 会让下拉框显示成空白。
+  activeModel?: string
   title?: string
   variant?: 'ghost' | 'solid'
 }>()
@@ -39,11 +43,18 @@ function optValue(p: AIProfile, modelId?: string): string {
   return p.id + '|' + (modelId || '')
 }
 
-/** 当前选中项：档案 id + 该档案当前模型（modelId 为空时按解析顺序回落 Models[0]，
- *  与后端 activeModelEntry 的口径一致，保证多模型接入的选中态能对上选项）。 */
+/** 当前选中项：档案 id + 该档案此刻生效的模型。
+ *
+ *  优先级：会话级选中型号 → 档案 modelId → Models[0]，与后端
+ *  withConvModelOverride / activeModelEntry 的口径一致。会话级那一段必须
+ *  校验仍在启用列表里——否则同一条档案下的两个会话会互相显示对方的型号。 */
 const selectValue = computed(() => {
   const p = props.profiles.find((x) => x.id === props.active)
-  return props.active + '|' + (p?.modelId || p?.models?.[0]?.id || '')
+  const own = (props.activeModel || '').trim()
+  const pick = own && p?.models?.some((m) => m.id === own)
+    ? own
+    : (p?.modelId || p?.models?.[0]?.id || '')
+  return props.active + '|' + pick
 })
 
 function onChange(e: Event) {
