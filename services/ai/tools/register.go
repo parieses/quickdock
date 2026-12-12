@@ -14,7 +14,7 @@
 // 只影响 AI；想影响外部客户端得去 MCP 面板关另一份（见 internal/mcp/policy.go）。
 //
 // 目录里的文件分工：register.go 装配、web.go 抓网页、dir.go 列目录、
-// git.go 看仓库状态、code.go 改文件与跑命令、ocr.go 识别图片里的文字。
+// git.go 看仓库状态、code.go 改文件与跑命令、zip.go 打包、ocr.go 识别图片里的文字。
 package aitools
 
 import (
@@ -44,13 +44,17 @@ type Deps struct {
 	// Env 同上：托管运行时管理器也是启动期才挂上来的。
 	Env   *envengine.Manager
 	EnvFn func() *envengine.Manager
-	// Notify 推一条桌面通知（宿主实现，未注入时静默跳过）。
+	// Notify 推一条应用内通知（宿主实现，未注入时静默跳过）。
 	//
 	// 后台任务结束时要靠它来叫人：这个任务的全部意义就是「用户去干别的了」，
-	// 结果回来不提醒，模型下次被问起才说「早就跑完了」。
+	// 结果回来不提醒，模型下次被问起才说「早就跑完了」。convID 一并传出，
+	// 通知中心点这条记录时才能跳回发起任务的那条会话。
 	// 用函数而不是直接持 *services.AppService：services/ai/tools 反向 import
 	// services 会成环（services 已经 import 了这个包）。
-	Notify func(title, body string)
+	Notify func(title, body, convID string)
+	// Emit 向前端推一条 Wails 事件（宿主实现，未注入时静默跳过）。
+	// 后台任务的结束与对话轮次无关：没有它，前端只能等用户重新开口才知道结果。
+	Emit func(name string, data any)
 	// MemoryRoot 把「工作目录」映射成「记忆目录」（MEMORY.md 所在目录）。
 	//
 	// 由 services/ai 注入，工具自己判不了：它只拿到 cwd，而这个 cwd 可能是系统给
@@ -103,6 +107,7 @@ func Register(d Deps) {
 	registerCode(d)
 	registerDoc(d)
 	registerDocRead(d)
+	registerZip(d)
 	registerJob(d)
 	registerEnv(d)
 	registerMemory(d)

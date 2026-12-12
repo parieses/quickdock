@@ -969,7 +969,10 @@ func runCommand(ctx context.Context, d Deps, args map[string]any) (any, error) {
 	}
 	if !finished {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) && !isWaitOnlyCommand(command) {
-			p := &jobProc{cmd: cmd, dir: dir, command: command, startedAt: started, col: jobCollectorFrom(ctx)}
+			p := &jobProc{
+				cmd: cmd, dir: dir, command: command, startedAt: started,
+				convID: ConvIDFrom(ctx), col: jobCollectorFrom(ctx),
+			}
 			if res, ok := handoffToBackground(ctx, d, p, outW, errW, waitCh, time.Since(started)); ok {
 				return res, nil
 			}

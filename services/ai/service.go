@@ -115,8 +115,13 @@ func NewAIService(app *services.AppService) *AIService {
 			// 跑，早于 ServiceStartup 打开数据库，取到的会是 nil 快照。
 			DBFn:  func() *db.Database { return app.DB },
 			EnvFn: func() *envengine.Manager { return app.Env },
-			Notify: func(title, body string) {
-				app.PushNotification("ai", "success", title, body, "ai", "")
+			Notify: func(title, body, convID string) {
+				app.PushNotification("ai", "success", title, body, "ai", convID)
+			},
+			Emit: func(name string, data any) {
+				if runtimeApp := app.App(); runtimeApp != nil {
+					runtimeApp.Event.Emit(name, data)
+				}
 			},
 			// 记忆目录的判定留在本包：它要知道「哪些 cwd 是系统给无空间任务建的空目录」，
 			// 而那个规则跟 ai/tasks 的布局绑在一起（见 ai_workdir.go）。

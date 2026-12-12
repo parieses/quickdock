@@ -473,6 +473,19 @@ export interface AIJobRow {
   durationMs: number
 }
 
+/** 后端 ai:job-done 事件的载荷（services/ai/tools/job.go 的 notifyJobDone）。 */
+export interface AIJobDoneEvent {
+  convId: string
+  id: string
+  command: string
+  status: string
+  exitCode: number
+  durationMs: number
+  errMsg?: string
+  /** 前端异步补上的日志摘要，不来自事件本身。 */
+  logTail?: string
+}
+
 // 一条回复的用量统计（流式结束后由后端 AIStreamStat 事件逐条补齐）。
 export interface AIStreamStat {
   elapsedMs: number

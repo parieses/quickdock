@@ -51,6 +51,9 @@ type jobProc struct {
 	command string
 	// startedAt 启动时刻，用来算时长。
 	startedAt time.Time
+	// convID 发起这条任务的会话。任务结束时前端要据此把完成卡投回原会话；
+	// 不在这里抓住，结束时 ctx 早已 cancel，只剩一个没有归属的 job id。
+	convID string
 	// col 起任务时就抓住的收集器（见 jobCollectorFrom）：任务结束时它早已被
 	// cancel 过，只有提前抓住才能在结束时把通知递回本轮。
 	col *JobCollector
@@ -152,7 +155,10 @@ func startBackgroundCommand(ctx context.Context, d Deps, command, dir string) (m
 	}
 	_ = database.SetAIJobPID(id, cmd.Process.Pid)
 
-	p := &jobProc{cmd: cmd, dir: dir, command: command, startedAt: time.Now(), col: jobCollectorFrom(ctx)}
+	p := &jobProc{
+		cmd: cmd, dir: dir, command: command, startedAt: time.Now(),
+		convID: ConvIDFrom(ctx), col: jobCollectorFrom(ctx),
+	}
 	jobsMu.Lock()
 	jobsProcs[id] = p
 	jobsMu.Unlock()
@@ -173,9 +179,8 @@ func startBackgroundCommand(ctx context.Context, d Deps, command, dir string) (m
 		"background": true,
 		"note": "任务已在后台启动并立刻返回。不要 sleep 或反复 job_status 轮询（每查一次都是一次完整的模型往返）；" +
 			"用户问起进度时用 job_output 看最新输出。" +
-			"结束通知只在**本轮对话还在跑**时递进来：本轮一旦收尾，不会有自动续跑——" +
-			"结果要等用户下一次发言才随消息递给你。若你的后续工作押在任务结果上，" +
-			"必须在本轮回复里明确告诉用户「任务结束后发一句『继续』」，不要承诺『跑完我会汇报』——你做不到。" +
+			"任务结束时会话里会出现一张完成卡，用户可以点「让 AI 接着分析」把结果递给你；" +
+			"本轮一旦收尾就没有自动续跑，不要承诺『跑完我会汇报』——你做不到。" +
 			"**关闭 QuickDock 会终止这个任务**——它不是守护进程，随宿主一起结束。" +
 			"需要一条不会随应用退出的长期服务时，请让用户用系统服务 / 计划任务自己配。",
 	}
@@ -349,7 +354,7 @@ func finishJob(d Deps, id string, p *jobProc, logFile *os.File, err error) {
 			// 不是退出码问题（比如 IO 错）：按失败记，原因写进 error 列。
 			_ = d.db().FinishAIJob(id, db.AIJobFailed, 0, err.Error())
 			closeJobLog(logFile, -1, err.Error())
-			notifyJobDone(d, id, p.cmd.Args, exitCode, err.Error())
+			notifyJobDone(d, p, id, db.AIJobFailed, exitCode, err.Error())
 			p.col.addDone(JobDone{
 				ID: id, Command: p.command, Status: db.AIJobFailed,
 				ExitCode: 0, DurationMs: time.Since(p.startedAt).Milliseconds(), ErrMsg: err.Error(),
@@ -367,7 +372,7 @@ func finishJob(d Deps, id string, p *jobProc, logFile *os.File, err error) {
 	_ = d.db().FinishAIJob(id, status, exitCode, "")
 	closeJobLog(logFile, exitCode, "")
 	logger.I("[ai-job] 后台任务 %s 结束 status=%s exit=%d", id, status, exitCode)
-	notifyJobDone(d, id, p.cmd.Args, exitCode, "")
+	notifyJobDone(d, p, id, status, exitCode, "")
 	p.col.addDone(JobDone{
 		ID: id, Command: p.command, Status: status,
 		ExitCode: exitCode, DurationMs: time.Since(p.startedAt).Milliseconds(),
@@ -390,18 +395,30 @@ func closeJobLog(f *os.File, exitCode int, errMsg string) {
 	_ = f.Close()
 }
 
-// notifyJobDone 后台任务结束时推一条通知。
+// notifyJobDone 后台任务结束时推通知，并给前端发一条完成事件。
 //
 // 不判窗口焦点：这个任务的全部意义就是「用户去干别的了」，
 // 结果回来时不提醒，模型下次被问起才说「早就跑完了」。
-func notifyJobDone(d Deps, id string, argv []string, exitCode int, errMsg string) {
+//
+// 事件与通知分工：事件负责把结果投回原会话（完成卡 + 一键续跑），
+// 通知负责用户已经在别处时把他叫回来（refID = convID，点开就落到那条会话）。
+func notifyJobDone(d Deps, p *jobProc, id, status string, exitCode int, errMsg string) {
+	durationMs := time.Since(p.startedAt).Milliseconds()
+	if d.Emit != nil {
+		d.Emit("ai:job-done", map[string]any{
+			"convId":     p.convID,
+			"id":         id,
+			"command":    p.command,
+			"status":     status,
+			"exitCode":   exitCode,
+			"durationMs": durationMs,
+			"errMsg":     errMsg,
+		})
+	}
 	if d.Notify == nil {
 		return
 	}
-	cmd := ""
-	if len(argv) > 0 {
-		cmd = logger.Trunc(argv[len(argv)-1], 60)
-	}
+	cmd := logger.Trunc(p.command, 60)
 	title := "后台任务已结束"
 	body := fmt.Sprintf("%s（exit=%d）", cmd, exitCode)
 	if errMsg != "" {
@@ -410,7 +427,7 @@ func notifyJobDone(d Deps, id string, argv []string, exitCode int, errMsg string
 	} else if exitCode != 0 {
 		title = "后台任务已退出（非零）"
 	}
-	d.Notify(title, body+"\n任务 id："+id)
+	d.Notify(title, body, p.convID)
 }
 
 // jobStatus 查一个后台任务的状态。
