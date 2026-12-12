@@ -159,6 +159,13 @@ async function languageForOnce(filename: string): Promise<Extension | null> {
       return (await import('@codemirror/lang-vue')).vue()
     case 'html': case 'htm': case 'xhtml':
       return (await import('@codemirror/lang-html')).html()
+    // XML 家族：pom.xml、Android 布局、C# 的 csproj/xaml/resx、plist、SVG 源码。
+    // 用官方 lang-xml（Lezer 解析器），带自动闭合标签与缩进；legacy 的 xml 模式
+    // 只分色、没有这些语言服务。
+    case 'xml': case 'xsl': case 'xslt': case 'xsd': case 'svg':
+    case 'plist': case 'xaml': case 'csproj': case 'resx': case 'nuspec':
+    case 'rss': case 'atom':
+      return (await import('@codemirror/lang-xml')).xml()
     case 'css': case 'scss': case 'less':
       return (await import('@codemirror/lang-css')).css()
     case 'json': case 'jsonc':
@@ -173,6 +180,25 @@ async function languageForOnce(filename: string): Promise<Extension | null> {
       return (await import('@codemirror/lang-rust')).rust()
     case 'java':
       return (await import('@codemirror/lang-java')).java()
+    // Kotlin / C# / Scala / Dart 没有官方 lang-* 包，只有 legacy clike 的方言实现。
+    // 这几种是 AI 产物里除主流语言以外最常见的一批，缺一个就是整篇白板。
+    case 'kt': case 'kts': case 'cs': case 'scala': case 'dart': {
+      const m = await import('@codemirror/legacy-modes/mode/clike')
+      const mode = ext === 'cs' ? m.csharp : ext === 'scala' ? m.scala : ext === 'dart' ? m.dart : m.kotlin
+      return StreamLanguage.define(mode)
+    }
+    case 'swift': {
+      const m = await import('@codemirror/legacy-modes/mode/swift')
+      return StreamLanguage.define(m.swift)
+    }
+    case 'rb': {
+      const m = await import('@codemirror/legacy-modes/mode/ruby')
+      return StreamLanguage.define(m.ruby)
+    }
+    case 'lua': {
+      const m = await import('@codemirror/legacy-modes/mode/lua')
+      return StreamLanguage.define(m.lua)
+    }
     case 'c': case 'h': case 'cpp': case 'cc': case 'hpp': case 'hh':
       return (await import('@codemirror/lang-cpp')).cpp()
     case 'php':

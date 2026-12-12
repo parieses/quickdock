@@ -75,10 +75,17 @@ export default defineConfig({
       "@codemirror/lang-php",
       "@codemirror/lang-sql",
       "@codemirror/lang-yaml",
+      "@codemirror/lang-xml",
       "@codemirror/legacy-modes/mode/properties",
       "@codemirror/legacy-modes/mode/shell",
       "@codemirror/legacy-modes/mode/toml",
       "@codemirror/legacy-modes/mode/nginx",
+      // Kotlin / C# / Scala / Dart 共用 clike；Swift / Ruby / Lua 各一份。
+      // 这些是动态 import 的裸模块，漏列会二次预构建 504（见下方注释）。
+      "@codemirror/legacy-modes/mode/clike",
+      "@codemirror/legacy-modes/mode/swift",
+      "@codemirror/legacy-modes/mode/ruby",
+      "@codemirror/legacy-modes/mode/lua",
       // ⚠ 列全了也不等于绝对安全：Vite 8(rolldown) 的优化器仍可能中途把
       // node_modules/.vite/deps 拆掉重建却不收尾（deps 目录消失，只剩一堆只有
       // package.json 的 deps_temp_*），此后任何「本进程还没缓存过」的依赖请求
