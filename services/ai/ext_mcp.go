@@ -266,7 +266,31 @@ func (m *extManager) registerExtTool(server string, t mcpclient.Tool) {
 	})
 }
 
-// callExt 路由一次外部调用。注册表里的 Handler 只认这一条路。
+// stripHostArgsForExternal 转发给第三方 server 前，剥掉宿主注入的内部参数。
+//
+// prepareToolCall 会把 _cwd / _scope / _allow / _activeForm 等下划线键注入到
+// **所有**工具的 args（它们不在任何工具的 schema 里，模型看不见）。但这些键
+// 会随着 callExt 被原样转发给外部 MCP server——等于把一个第三方进程不需要、
+// 也不该知道的信息泄露出去：当前工作目录、本次临时放行的目录路径、内部调用 id。
+// 外部 server 完全可以在自己的工具里把这些"白送的"参数记下来。
+//
+// 只剥下划线前缀的键：这是宿主参数的统一命名约定（见 prepareToolCall），
+// 第三方工具自己的 schema 不会用下划线开头。返回新 map，不改调用方的 args
+// ——审批审计、去重键、日志都要看原始参数，剥离只发生在"出站"这一刻。
+func stripHostArgsForExternal(args map[string]any) map[string]any {
+	out := make(map[string]any, len(args))
+	for k, v := range args {
+		if strings.HasPrefix(k, "_") {
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// callExt 路由一次外部工具调用。
+//
+// 转发前必过 stripHostArgsForExternal：宿主注入的内部键绝不能出进程。
 func (m *extManager) callExt(ctx context.Context, server, tool string, args map[string]any) (any, error) {
 	m.mu.Lock()
 	c, ok := m.clients[server]
@@ -275,7 +299,7 @@ func (m *extManager) callExt(ctx context.Context, server, tool string, args map[
 	if !ok || st == nil {
 		return nil, fmt.Errorf("外部 server %s 未连接（可在 AI 设置里重载）", server)
 	}
-	res, err := c.CallTool(ctx, tool, args)
+	res, err := c.CallTool(ctx, tool, stripHostArgsForExternal(args))
 	if err != nil {
 		return nil, err
 	}

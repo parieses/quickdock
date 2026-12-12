@@ -21,11 +21,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"quickdock/internal/db"
+	"quickdock/internal/fsguard"
 	"quickdock/internal/logger"
 	aitools "quickdock/services/ai/tools"
 )
@@ -429,6 +431,22 @@ func (a *AIService) flushPendingInjects(q *injectQueue, convID string, sink Even
 		sink.Event("inject_ack", map[string]any{"id": it.ID, "text": it.Text, "stored": true})
 	}
 }
+
+// normalizeRunCwd 把本轮最终生效的工作目录归一化到与 fsguard 白名单相同的口径。
+//
+// 只解引用已存在的段、只做 Clean，不要求目录必须存在（新建目录的尾段要保留）。
+// 空串、无法解析的串原样返回——调用方另有 os.Stat 存在性校验，这里不做也不该做判断。
+func normalizeRunCwd(cwd string) string {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" {
+		return cwd
+	}
+	if real := fsguard.ResolveExisting(cwd); real != "" {
+		return filepath.Clean(real)
+	}
+	return cwd
+}
+
 func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink EventSink) AgentRunResult {
 	res := AgentRunResult{ConvID: strings.TrimSpace(req.ConvID)}
 
@@ -642,6 +660,32 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 			if err := a.App.DB.SetAIConversationCwd(res.ConvID, cwd); err != nil {
 				logger.W("[ai] 保存工作区为会话目录失败 conv=%s: %v", res.ConvID, err)
 			}
+		}
+	}
+
+	// A1 工作目录收口（第一步）：解引用归一化。
+	//
+	// 前端用系统目录选择器选的目录可能含软链或 Windows 8.3 短名，而 fsguard 判
+	// 白名单时一律先解引用到真实路径（见 fsguard.clean / normalizeRoots）。若这里
+	// 把原始串当 scope 记下去，同一目录会出现「白名单里是真实路径、scope 是短名」
+	// 的口径漂移：轻则 within() 判越界、读写被拒，重则软链指向白名单外时绕过判定。
+	// 归一化后 scope / 写回会话的值与白名单口径一致。
+	//
+	// 只解引用已存在的段（ResolveExisting），新建目录的尾段会保留——这与 fsguard
+	// 对「还不存在的文件」的解析方式一致。只在目录存在时做，空串保持空串。
+	if !req.Fresh {
+		if normalized := normalizeRunCwd(cwd); normalized != cwd {
+			cwd = normalized
+			if err := a.App.DB.SetAIConversationCwd(res.ConvID, cwd); err != nil {
+				logger.W("[ai] 保存归一化后的工作目录失败 conv=%s: %v", res.ConvID, err)
+			}
+		}
+		// 本轮绑定过工作目录：丢掉授权目录缓存，让紧随其后的工具调用立刻看到新目录可写。
+		// 缓存 TTL 3 秒，不失效的话，「新建任务→马上让 AI 写文件」或刚把某目录设为工作目录
+		// 的头几次调用会拿到旧白名单而报越界。顶层每轮最多失效一次，代价只是一次库查询，
+		// 与它守护的「写操作被误拒/被绕过」相比可以忽略。
+		if strings.TrimSpace(cwd) != "" {
+			fsguard.InvalidateRoots()
 		}
 	}
 

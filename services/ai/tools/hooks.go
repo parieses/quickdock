@@ -19,6 +19,8 @@ package aitools
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -116,8 +118,32 @@ func HooksFor(database *db.Database, cwd string) HooksInfo {
 	info.BeforeTool = cfg.BeforeTool
 	info.AfterTool = cfg.AfterTool
 	info.Stop = cfg.Stop
-	info.Approved = hooksApproved(database, abs)
+	// A6：批准绑定「路径 + 当时批准的内容摘要」。git pull 带进来的 hooks.json
+	// 换了命令，摘要随之变化，这里判为未批准——用户必须重新看一眼命令再批准，
+	// 而不是旧批准后新脚本照常自动执行。
+	info.Approved = hooksApprovedDigest(database, abs, hooksDigest(cfg))
 	return info
+}
+
+// hooksDigest 对一份钩子配置做内容摘要。
+//
+// 摘要的是规范化后的六阶段命令列表，而不是原始文件字节：调整缩进/换行/键顺序
+// 不改变会执行的命令，不该让用户重新批准；任何一条命令变化都必然改变摘要。
+func hooksDigest(cfg HooksConfig) string {
+	canon := HooksConfig{
+		AfterEdit:     nonNilStrings(cfg.AfterEdit),
+		BeforeCommand: nonNilStrings(cfg.BeforeCommand),
+		SessionStart:  nonNilStrings(cfg.SessionStart),
+		BeforeTool:    nonNilStrings(cfg.BeforeTool),
+		AfterTool:     nonNilStrings(cfg.AfterTool),
+		Stop:          nonNilStrings(cfg.Stop),
+	}
+	b, err := json.Marshal(canon)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 // SaveHooks 写一个目录的 hooks.json（供设置界面编辑钩子用）。
@@ -157,6 +183,10 @@ func nonNilStrings(in []string) []string {
 }
 
 // SetHooksApproved 批准/取消批准一个目录的钩子。
+//
+// 批准时把当前 hooks.json 的内容摘要一起记下（A6）：批准的是「这一版命令」，
+// 不是「这个目录以后不管改成什么都继续执行」。文件不存在/写坏时摘要为空——
+// 空摘要的目录不会被 HooksFor 判为已批准，安全方向是「要批准得先有可看的内容」。
 func SetHooksApproved(database *db.Database, cwd string, on bool) error {
 	if database == nil {
 		return errors.New("数据库不可用")
@@ -167,7 +197,7 @@ func SetHooksApproved(database *db.Database, cwd string, on bool) error {
 	}
 	set := approvedHooksSet(database)
 	if on {
-		set[abs] = true
+		set[abs] = hooksFileDigest(abs)
 	} else {
 		delete(set, abs)
 	}
@@ -181,12 +211,29 @@ func SetHooksApproved(database *db.Database, cwd string, on bool) error {
 	return database.SetSetting(aiHooksApprovedKey, string(b))
 }
 
-// approvedHooksSet 读已批准目录集合。
+// hooksFileDigest 读一个目录的 hooks.json 并算摘要；读不出来返回空串。
+func hooksFileDigest(abs string) string {
+	data, err := os.ReadFile(hooksPath(abs))
+	if err != nil {
+		return ""
+	}
+	var cfg HooksConfig
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return ""
+	}
+	return hooksDigest(cfg)
+}
+
+// approvedHooksSet 读「已批准目录 → 批准时的内容摘要」。
+//
+// 兼容旧格式：旧版本存的是纯目录数组（[]string），没有摘要信息。这类条目读成
+// 空摘要，等价于「未批准」——用户升级后需要对每个目录重新批准一次，这是为了
+// 让「批准绑内容」这条约束对旧数据同样成立，多问一次比漏一次安全。
 //
 // 读坏了按「一个都没批」处理：这是唯一安全的失败方向——多批准一个目录等于
 // 让某个仓库的脚本能跑起来，少批准只是 hook 不生效（用户会来问）。
-func approvedHooksSet(database *db.Database) map[string]bool {
-	out := map[string]bool{}
+func approvedHooksSet(database *db.Database) map[string]string {
+	out := map[string]string{}
 	if database == nil {
 		return out
 	}
@@ -194,6 +241,17 @@ func approvedHooksSet(database *db.Database) map[string]bool {
 	if err != nil || strings.TrimSpace(raw) == "" {
 		return out
 	}
+	// 新格式：目录 → 摘要。
+	var byDigest map[string]string
+	if err := json.Unmarshal([]byte(raw), &byDigest); err == nil {
+		for d, digest := range byDigest {
+			if d = strings.TrimSpace(d); d != "" {
+				out[d] = digest
+			}
+		}
+		return out
+	}
+	// 旧格式：纯目录数组 → 空摘要（需重新批准）。
 	var dirs []string
 	if err := json.Unmarshal([]byte(raw), &dirs); err != nil {
 		logger.W("[ai-hook] 批准列表解析失败，按未批准处理: %v", err)
@@ -201,19 +259,22 @@ func approvedHooksSet(database *db.Database) map[string]bool {
 	}
 	for _, d := range dirs {
 		if d = strings.TrimSpace(d); d != "" {
-			out[d] = true
+			out[d] = ""
 		}
 	}
 	return out
 }
 
-// hooksApproved 这个目录的钩子是否获得批准。
-func hooksApproved(database *db.Database, cwd string) bool {
-	abs, err := filepath.Abs(cwd)
-	if err != nil {
+// hooksApprovedDigest 这个目录的钩子是否以「当前内容」获得批准。
+//
+// 摘要必须相等且非空：空摘要只可能来自旧数据读兼容或文件读不出来，
+// 两种情况都不该让脚本自动执行。
+func hooksApprovedDigest(database *db.Database, abs, digest string) bool {
+	if digest == "" {
 		return false
 	}
-	return approvedHooksSet(database)[abs]
+	approved, ok := approvedHooksSet(database)[abs]
+	return ok && approved != "" && approved == digest
 }
 
 // phaseCommands 按阶段名取该阶段配置的命令列表。

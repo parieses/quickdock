@@ -341,7 +341,14 @@ func approvalGateFrom(ctx context.Context) *approvalGate {
 // 覆盖卡片上的风险说明——通用文案（「高危操作」）在越界读取这件事上等于没说。
 func (g *approvalGate) await(ctx context.Context, callID, name string, level int, args map[string]any, forceAsk bool, noteOverride string) (bool, string) {
 	pol := aiApprovalPolicyFor(name, level, g.rules)
-	if pol.mode == approvalAuto && forceAsk {
+	// mustAsk 是独立于策略档位的「这次必须问到人」标记，用于越界读取。
+	//
+	// 它不能被下面任何一条「省一次弹窗」的快通道短路（完全访问 / 已批准计划 /
+	// 本会话记住 / 沉淀规则）——否则「强制确认」只是把档位从 auto 改成 ask，
+	// 一个此前点过「完全访问」或「记住某命令族」的会话就能静默读到目录之外。
+	// deny 比 ask 更严，不在这里放宽：用户显式禁用的工具照旧直接拒绝。
+	mustAsk := forceAsk && pol.mode != approvalDeny
+	if mustAsk {
 		// 刻意不给 rememberable：按目录记一份永久白名单，会把「只看这一次」
 		// 悄悄变成「这个项目以后都能读」。要长期读，用户该去把目录设为工作目录，
 		// 那是界面上一个看得见的动作，而不是一次误点的复选框。
@@ -364,7 +371,7 @@ func (g *approvalGate) await(ctx context.Context, callID, name string, level int
 	//     格式化磁盘之类）由工具层直接拒绝执行，不经过这道闸门；
 	//   - fsguard 写白名单：写操作只能在授权目录里，完全访问不是「整个磁盘都授权」。
 	// 这两层是能力边界，不是确认步骤，放开确认步骤不该连带放开它们。
-	if g.fullAccess {
+	if g.fullAccess && !mustAsk {
 		return true, ""
 	}
 
@@ -372,7 +379,10 @@ func (g *approvalGate) await(ctx context.Context, callID, name string, level int
 	//
 	// 放在 askMu 之前：计划命中是「用户已经批量批准过」的快速通道，不该排在
 	// 单条审批的锁后面干等。planAllows 自带 pMu，与 requestPlan 的写侧互斥。
-	if g.planAllows(name, args) {
+	//
+	// mustAsk（越界读取）不认计划：计划批准的是「这份计划里的文件/命令」，
+	// 不是「读计划之外任意目录的通行证」。
+	if !mustAsk && g.planAllows(name, args) {
 		return true, ""
 	}
 
@@ -388,7 +398,10 @@ func (g *approvalGate) await(ctx context.Context, callID, name string, level int
 	// 本会话已经放行过这一族调用（用户点过「本次会话都允许」）。
 	// 放在 askMu 之后再查：并发轮次里两个同样的调用会排在锁上，第一个点完之后
 	// 第二个走到这里就能直接放行，不会把同一张卡再弹一次。
-	if canRemember {
+	//
+	// 越界读取（mustAsk）不认会话放行：用户点「记住 file_read」时同意的是
+	// 当前目录内的读取，不是「以后读哪个目录都不用问」。
+	if canRemember && !mustAsk {
 		g.pMu.Lock()
 		allowed := g.granted[grantKey]
 		g.pMu.Unlock()
@@ -402,7 +415,10 @@ func (g *approvalGate) await(ctx context.Context, callID, name string, level int
 	// 放在会话放行之后、弹卡之前：它是同一件事的长效版本。
 	// 注意它**只**省掉这次确认——工具层的风险判定（高危命令 / 供应链禁令）
 	// 与 fsguard 的写白名单都还在，那两层是能力边界，不是确认步骤。
-	if matchApprovalGrant(g.grants, name, g.cwd, args) {
+	//
+	// 越界读取同样不认沉淀规则：目录级 grant 覆盖的是「改这个目录的文件」，
+	// 把它当成「读这个目录之外任意文件免确认」是范围放大，不是同一件事。
+	if !mustAsk && matchApprovalGrant(g.grants, name, g.cwd, args) {
 		return true, ""
 	}
 
