@@ -320,3 +320,56 @@ func TestPolicyScopesAreIndependent(t *testing.T) {
 		t.Fatal("外部路径执行 agent 工具应被拒绝")
 	}
 }
+
+// TestResolveDedupsSameNameAcrossRegistries 锁定两张表同名的收敛行为。
+//
+// 背景：env_status 在 Global（对外，只查状态）与 Agent（内置，list/status 二合一）
+// 各注册了一份。CallerAI 会把两张表合并，若不去重，tools[] 里会出现两条同名
+// function 定义——部分上游网关直接 400，宽松的则各挑一条，行为不可预测。
+// 约定：按名字收敛成一条，Agent 版胜出；外部 MCP 只装 Global，不受影响。
+func TestResolveDedupsSameNameAcrossRegistries(t *testing.T) {
+	const name = "dup_status_probe"
+	Register(Tool{
+		Name:        name,
+		Description: "global-version",
+		Level:       LevelRead,
+		Handler:     func(map[string]any) (any, error) { return "global", nil },
+	})
+	Agent.Add(Tool{
+		Name:        name,
+		Description: "agent-version",
+		Level:       LevelRead,
+		Handler:     func(map[string]any) (any, error) { return "agent", nil },
+	})
+
+	ai := Resolve(ToolScope{Caller: CallerAI, Policy: NewPolicy(LevelWrite, nil), Scene: SceneAssistant})
+	count := 0
+	for _, tool := range ai.Tools {
+		if tool.Name == name {
+			count++
+			if tool.Description != "agent-version" {
+				t.Errorf("同名工具应取 Agent 版，实际描述 %q", tool.Description)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("内置 AI 面里 %s 应只出现一次，实际 %d 次", name, count)
+	}
+	if got := ai.byName[name].Description; got != "agent-version" {
+		t.Errorf("byName 应与 Tools 一致地选中 Agent 版，实际 %q", got)
+	}
+	// 被覆盖的 Global 版不该以"被挡"身份混进 Dropped——它只是被同名取代。
+	for _, d := range ai.Dropped {
+		if d.Name == name {
+			t.Errorf("%s 被 Agent 版取代，不应出现在 Dropped（%s）", name, d.Reason)
+		}
+	}
+
+	mcpSf := Resolve(ToolScope{Caller: CallerMCP, Policy: MCPPolicy()})
+	if !mcpSf.Has(name) || mcpSf.byName[name].Description != "global-version" {
+		t.Fatal("外部 MCP 面应只看到 Global 版，不受 Agent 表影响")
+	}
+	if n, err := Invoke(context.Background(), mcpSf, name, nil, nil); err != nil || n != "global" {
+		t.Fatalf("外部 MCP 应执行到 Global 版，实际 v=%v err=%v", n, err)
+	}
+}

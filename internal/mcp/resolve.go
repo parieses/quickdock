@@ -86,6 +86,13 @@ func (s Surface) Names() []string {
 // 前两层的判定只读内存，留在注册表读锁里；后两层可能碰 IO（Ready 探测运行时），
 // 一律放到解锁之后：RLock 是全局的，在锁里枚举进程会把并发的 tools/list 与
 // 其它会话的装配一起堵住。
+//
+// CallerAI 会把 Global 与 Agent 两张表合并：两张表各自注册的工具名可能撞上
+// （env_status 两边都有——对外那份只查状态，内置那份是 list/status 二合一）。
+// 装配时必须按名字收敛成一条，否则 tools[] 里出现两条同名 function 定义，
+// 部分上游网关直接 400，宽松的则按各自规则挑一条，行为不可预测。
+// 重名时 Agent 版胜出：内置 AI 语境下那是为它设计的实现；对外 MCP 只装 Global，
+// 不受影响（见下面的 sets 构造）。
 func Resolve(sc ToolScope) Surface {
 	sf := Surface{Caller: sc.Caller, Scene: sc.Scene, byName: map[string]Tool{}}
 	var snapshot []Tool
@@ -97,11 +104,16 @@ func Resolve(sc ToolScope) Surface {
 	}{{tools, false}}
 	if sc.Caller == CallerAI {
 		// agent 工具（抓网页、改文件、跑命令）只给内置 AI：外部客户端自带这些。
+		// 放在 Global 之后：同名工具（env_status 两边都有）由后到的 Agent 版胜出。
 		sets = append(sets, struct {
 			m     map[string]Tool
 			agent bool
 		}{agents, true})
 	}
+	// snapshotByName 记录每个名字在 snapshot 里的位置，用于同名收敛。
+	// 两张表合并时按名去重，而不是放任 tools[] 出现两条同名 function 定义——
+	// 名字是调用与面板的唯一标识，一个名字只能对应一份实现（见 Resolve 注释）。
+	snapshotByName := map[string]int{}
 	for _, set := range sets {
 		for name, t := range set.m {
 			// AlwaysOn 内置工具（clarify）：跳过策略与场景门，恒进装配。
@@ -122,6 +134,15 @@ func Resolve(sc ToolScope) Surface {
 					continue
 				}
 			}
+			if idx, exists := snapshotByName[name]; exists {
+				// 同名：Agent 表在后，覆盖早先收录的 Global 版。
+				// 被覆盖的那条本来已通过门控、没记 Dropped，这里无需补记——
+				// 它不是「被关掉」，而是「被同名实现取代」，补一条 Dropped
+				// 反而会让 MCPDoctor 把一个能调的工具报成调不到。
+				snapshot[idx] = t
+				continue
+			}
+			snapshotByName[name] = len(snapshot)
 			snapshot = append(snapshot, t)
 		}
 	}
