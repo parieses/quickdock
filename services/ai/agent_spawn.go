@@ -280,6 +280,95 @@ func agentRoleBrief() string {
 	return b.String()
 }
 
+// readonlyRoleWriteCuesStrong 明确的执行请求：命中即打回，不看下文。
+//
+// 这些都是「让我去做」的说法本身（帮我跑、跑一下、新建文件），任务里再出现
+// 「看看结果」也只是让动作之后顺带看一眼，不改变它要动手的性质。
+// 刻意不收「打包成」「改成」这类描述性说法——「排查打包成 zip 为什么失败」
+// 是典型只读任务，它们归到 soft 里按上下文判断。
+var readonlyRoleWriteCuesStrong = []string{
+	"帮我跑", "帮我打包", "帮我压缩", "帮我改", "帮我写", "帮我生成",
+	"跑一下", "跑一遍", "请修改", "修改一下", "改一下", "修一下",
+	"修复这个", "修复它", "实现这个", "实现一下", "重构一下",
+	"新建文件", "创建文件", "创建一个文件", "写入文件", "写一个文件",
+	"删除文件", "删掉这个文件", "重命名",
+}
+
+// readonlyRoleWriteCuesSoft 描述性说法：只有任务里没有观察类词时才算写意图。
+//
+// 「把 A 改成 B」是动手，「看看能不能改成 X」「排查打包成 zip 为什么漏文件」
+// 是只读讨论——差别靠下文判断。
+var readonlyRoleWriteCuesSoft = []string{
+	"打包成", "打包为", "压缩成", "生成 zip", "生成zip", "做成 zip", "打成 zip",
+	"改成", "改为", "替换成",
+}
+
+// readonlyRoleObserveCues 观察类任务的常见说法。
+//
+// 命中弱写意动词的同时出现这些词，就按只读理解：「看看能不能改成 X」
+// 「指出需要修改的地方」都是典型的只读活儿。
+var readonlyRoleObserveCues = []string{
+	"分析", "检查", "看看", "看一下", "找出", "指出", "说明",
+	"总结", "建议", "评估", "审阅", "排查", "为什么", "原因", "是否", "有没有",
+	"哪些", "怎么", "如何", "了解", "梳理", "能不能", "可行",
+}
+
+// readonlyRoleNegations 明确只读的说法：同时出现写类短语也不该打回。
+var readonlyRoleNegations = []string{
+	"不要修改", "不要改", "别改", "不要写", "不要执行", "不要运行", "不要动",
+	"只读", "只看", "仅分析", "无需修改", "不要提交", "不要打包", "不要压缩",
+}
+
+// containsAnyOf 任一子串命中。
+func containsAnyOf(s string, subs []string) bool {
+	for _, sub := range subs {
+		if strings.Contains(s, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+// firstContained 返回第一个命中的子串（用于把「任务里到底要求了什么」写进错误）。
+func firstContained(s string, subs []string) string {
+	for _, sub := range subs {
+		if strings.Contains(s, sub) {
+			return sub
+		}
+	}
+	return ""
+}
+
+// readonlyRoleNeedsWrite 判断只读角色是不是接了一个明显要动手的任务。
+//
+// 为什么在派活前挡：explore / review / auditor 的工具面里根本没有写与执行类
+// 工具（maxLevel 是 LevelRead）。父 agent 选了只读角色却要求「打包 / 修一下」，
+// 子 agent 只能反复试只读途径，跑到轮次或额度用尽也写不出一句结论——父 agent
+// 最终只拿到「没有产出任何内容」，然后原样再派一遍，同一份活花两遍钱。
+// 这里直接回一句「换角色」，比让它跑 48 轮便宜得多。
+//
+// 语法上刻意粗糙：这是预检，不是语义理解。放过的误判由空产出诊断兜住。
+func readonlyRoleNeedsWrite(role, task string) (string, bool) {
+	spec, ok := agentRoleSpecs[role]
+	if !ok || spec.maxLevel >= mcpsrv.LevelWrite {
+		return "", false
+	}
+	t := strings.ToLower(task)
+	if containsAnyOf(t, readonlyRoleNegations) {
+		return "", false
+	}
+	if cue := firstContained(t, readonlyRoleWriteCuesStrong); cue != "" {
+		return cue, true
+	}
+	if cue := firstContained(t, readonlyRoleWriteCuesSoft); cue != "" {
+		if containsAnyOf(t, readonlyRoleObserveCues) {
+			return "", false
+		}
+		return cue, true
+	}
+	return "", false
+}
+
 // registerSpawnTool 注册 spawn_agent。由 NewAIService 调用。
 func (a *AIService) registerSpawnTool() {
 	mcpsrv.Agent.Add(mcpsrv.Tool{
@@ -355,6 +444,16 @@ func (a *AIService) handleSpawnAgent(ctx context.Context, args map[string]any) (
 	}
 	if n := utf8.RuneCountInString(task); n > agentTaskInputMaxRune {
 		return nil, fmt.Errorf("任务描述 %d 字，超过上限 %d：请只保留目标、范围与期望产出，不要复述上下文", n, agentTaskInputMaxRune)
+	}
+	// 只读角色接不动手的任务：当场打回并指明该换哪个角色。
+	//
+	// 不在这里挡的话，子 agent 会在一个写不了东西的工具面上空转到轮次用尽，
+	// 父 agent 拿到的只有「没有产出任何内容」——它既不知道原因，也不知道
+	// 该换角色，最可能的反应是原样再派一遍。
+	if cue, mismatch := readonlyRoleNeedsWrite(role, task); mismatch {
+		return nil, fmt.Errorf("角色 %s 只能读（不能写文件、跑命令），但任务里要求「%s」："+
+			"请改用 code（改代码 / 跑命令）、writer（写文件）或 ops（跑命令 / 查环境）重新派；"+
+			"如果确实只是分析，请在 task 里写明「只读 / 不要修改」", role, cue)
 	}
 	// 深度与预算的拒绝都给出「接下来该怎么办」，否则模型会换个说法重试，
 	// 把一个注定失败的调用重复到轮次用尽。
@@ -445,7 +544,9 @@ func (a *AIService) handleSpawnAgent(ctx context.Context, args map[string]any) (
 		return nil, fmt.Errorf("子 agent（%s）执行失败：%v", role, res.Err)
 	}
 	if text == "" {
-		return nil, fmt.Errorf("子 agent（%s）没有产出任何内容（可能它判断任务无法完成），请换一种说法或自己做这一步", role)
+		return nil, fmt.Errorf("子 agent（%s）没有产出任何内容：%s。"+
+			"请据此调整——角色工具面不够就换 code/writer/ops，范围太大就拆小或自己做这一步",
+			role, emptyAgentNote(res, tokens))
 	}
 	// 用结构体而不是 map 返回：JSON 的键序由字段顺序决定，run_id / node_id 必须排在
 	// 长文本之前——整条结果会被截到 2000 字再落库，放在 result 后面的字段会被切掉，
@@ -459,11 +560,45 @@ func (a *AIService) handleSpawnAgent(ctx context.Context, args map[string]any) (
 	}, nil
 }
 
-// spawnAgentResult 一次派活返回给父 agent 的结果。
+// emptyAgentNote 给「子 agent 零正文」补一段能指导下一步的诊断。
 //
+// 「没有产出任何内容」本身不告诉人该改什么：同一个现象可能是角色选窄了
+// （工具根本不在它的面上）、任务太大撞了预算、还是模型光调工具不落笔。
+// 把轮次 / 调用次数 / 用量 / 最后一次调用一起给出去，父 agent 才有依据
+// 换角色或拆任务，而不是原样重派一遍（同一份活花两遍钱就是这么来的）。
+func emptyAgentNote(res AgentRunResult, tokens int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "它跑了 %d 轮、调用 %d 次工具、用了约 %d token，但一次正文都没写",
+		res.Rounds, res.ToolCount, tokens)
+	switch {
+	case res.LastToolErr != "" && toolUnavailableNote(res.LastToolErr):
+		fmt.Fprintf(&b, "；最后一次是 %s，报的是「工具不可用 / 未开放」——角色选窄了，任务要的能力不在它面上",
+			res.LastTool)
+	case res.BudgetClosed:
+		b.WriteString("；结束原因是撞了轮次 / token 预算，收尾那一轮没能写出结论")
+	case res.LastTool != "" && res.LastToolErr == "":
+		fmt.Fprintf(&b, "；最后一次调用 %s 是成功的，之后就没再说话（多半是只思考、没落笔）", res.LastTool)
+	case res.LastTool != "":
+		fmt.Fprintf(&b, "；最后一次调用 %s 报了错：%s（可能是反复撞同一个错，最后没写结论）",
+			res.LastTool, clipRunes(res.LastToolErr, 80))
+	case res.ToolCount == 0:
+		b.WriteString("；一次工具都没调——模型只思考、或上游返回了空内容")
+	}
+	return b.String()
+}
+
+// toolUnavailableNote 判断工具错误是不是「这次装配里没有它」。
+//
+// 只认调用闸门给出的几种固定说法（见 internal/mcp/resolve.go 的几处报错）：
+// 这样「角色选窄了」和「工具执行失败」在诊断里不会混成一句。
+func toolUnavailableNote(errMsg string) bool {
+	return containsAnyOf(errMsg, []string{"未开放", "仅内置", "未知工具", "不可用", "未连接"})
+}
+
 // 字段顺序不是随意的：整条结果会被截到 2000 字再进上下文，所以短字段
 // （run_id / node_id / partial / note）必须排在 result 之前，否则长结论一铺，
 // 前端与父 agent 都看不到「这是不是一个残本」。
+// spawnAgentResult 一次派活返回给父 agent 的结果。
 type spawnAgentResult struct {
 	RunID  string `json:"run_id"`
 	NodeID string `json:"node_id"`

@@ -349,6 +349,15 @@ type AgentRunResult struct {
 	Usage     db.TokenUsage
 	Rounds    int
 	ToolCount int
+	// LastTool / LastToolErr 最后一次工具调用的名字与错误。
+	//
+	// 空产出诊断要用：同样是「一句话都没说」，成因可能完全不同——一直在撞
+	// 「工具未开放」（角色选窄了）、一直撞同一个错、还是被预算压着收尾。
+	// 只看一个 role 名，父 agent 和用户都分不清该换角色还是该缩小任务。
+	LastTool    string
+	LastToolErr string
+	// BudgetClosed 本次是否撞了轮次 / token 预算而进入收尾。
+	BudgetClosed bool
 	// RunID 本次执行对应的运行轨迹 id（未开启轨迹或未建记录时为空）。
 	// 前端靠它在 done 事件之后打开轨迹抽屉。
 	RunID string
@@ -1421,11 +1430,46 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	// 都会改写作答；第三次还调就直接结束，避免无限循环。
 	// 每次拒绝只多花一轮、且那一轮几乎全是缓存命中，代价很小。
 	toolsClosedHints := 0
-	// emptyNudgeOnClosed 收尾后「一句正文都没有」时的补救是否已经用过。
+	// emptyNudged 「整次 run 一句正文都没有」时的补救是否已经用过。
 	//
 	// 只补一次：模型连续几次都只发工具调用、正文全空，再逼也不会突然开口，
 	// 而每多逼一轮都是一份全额输入的费用。
-	emptyNudgeOnClosed := false
+	emptyNudged := false
+	// emptySoFar 到目前为止是否一句正文都没有。
+	//
+	// 只算正文：思考（reasoning）不算产出——父 agent 拿不到它，用户看到的
+	// 也是一条空回复。fullText 只在切段（用户插话）时才写入，普通情况下正文
+	// 都还在 assistantBuf 里，所以两个都要看。
+	emptySoFar := func() bool {
+		return strings.TrimSpace(fullText.String()+assistantBuf.String()) == ""
+	}
+	// nudgeEmptyAnswer 零正文时最后逼一次「直接用文字作答」。
+	//
+	// 三条可能空着结束的出口共用它（无工具调用 / 无工具却返回调用 / 收尾后
+	// 仍返回调用）：原来只有最后一条有补救，另外两条直接 break，子 agent 就
+	// 带着空正文回去，父 agent 只能拿到一句「没有产出任何内容」。
+	// 返回 true 表示已经追加提示、可以 continue 再跑一轮。
+	nudgeEmptyAnswer := func(reason string, turn int) bool {
+		if !emptySoFar() || emptyNudged {
+			return false
+		}
+		emptyNudged = true
+		logger.I("[ai] %s且仍无正文，追加一次「直接作答」提示 conv=%s", reason, res.ConvID)
+		messages = append(messages, map[string]interface{}{
+			"role": "user",
+			"content": "（系统提示）现在请直接用文字说明这次任务的结论：做了什么、发现了什么、" +
+				"结论是什么；如果确实什么都没做，也请说一句，不要留空。不要输出任何工具调用格式。",
+		})
+		// 补一轮预算：for 的上界是 limit+1，这里把 limit 顶到 turn+1 即多给一轮，
+		// 且只多给这一轮（硬顶与收尾补救原本的口径一致）。
+		if turn >= limit {
+			limit = turn + 1
+			if limit > maxRounds+1 {
+				limit = maxRounds + 1
+			}
+		}
+		return true
+	}
 
 	// loopCompactShown 本次 run 是否已经出过「循环内折叠」的卡片（见循环里）。
 	loopCompactShown := false
@@ -1952,6 +1996,12 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 				// 补不上轮次了：别让这句话静默消失（见 flushPendingInjects）。
 				a.flushPendingInjects(injects, res.ConvID, sink)
 			}
+			// 这一轮既没有工具调用、也没有正文（上游返回了完全空的 turn）：
+			// 直接 break 就是一条空回复，子 agent 会被父级判成「没有产出」。
+			// 补一次明确的作答要求，只补一次。
+			if nudgeEmptyAnswer("本轮没有工具调用", turnIdx) {
+				continue
+			}
 			break // 没有工具调用 = 这一轮就是最终回答
 		}
 		if len(tools) == 0 {
@@ -1982,6 +2032,10 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 				}
 			}
 			logger.W("[ai] 收尾轮仍返回 %d 个工具调用，已忽略 conv=%s", len(turn.ToolCalls), res.ConvID)
+			// 忽略调用之后如果一句正文都没有，这条回复就是空的：补一次作答要求。
+			if nudgeEmptyAnswer("本轮无工具可用", turnIdx) {
+				continue
+			}
 			break
 		}
 
@@ -2001,20 +2055,7 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 					stripInternalMessageKeys(closedToolMessages(turn.ToolCalls, turn.Content))...)
 				// 整段对话一句正文都没有：用户会拿到一条空回复。再逼一次（只一次），
 				// 否则「模型一直调工具」在界面上表现为「执行成功但什么都没有」。
-				if strings.TrimSpace(assistantBuf.String()) == "" && !emptyNudgeOnClosed {
-					emptyNudgeOnClosed = true
-					logger.I("[ai] 收尾后仍无正文，追加一次「直接作答」提示 conv=%s", res.ConvID)
-					messages = append(messages, map[string]interface{}{
-						"role": "user",
-						"content": "（系统提示）工具已收回，不要输出任何工具调用格式。请直接用文字说明这次任务的结论；" +
-							"如果确实什么都没做，也请说一句，不要留空。",
-					})
-					if turnIdx >= limit {
-						limit = turnIdx
-						if limit > maxRounds+1 {
-							limit = maxRounds + 1
-						}
-					}
+				if nudgeEmptyAnswer("工具已收回", turnIdx) {
 					continue
 				}
 				logger.W("[ai] 收尾轮仍在调用工具，忽略并结束 conv=%s", res.ConvID)
@@ -2189,6 +2230,18 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	res.Usage = totalUsage
 	res.Rounds = rounds
 	res.ToolCount = len(records)
+	// 空产出诊断：最后一次调用的名字与错误、是否撞了预算。
+	// 子 agent 没有任何正文时，这几项决定「该怎么改」：
+	// 一直在打「工具未开放」= 角色选窄了；撞预算 = 任务范围太大；
+	// 什么都没有 = 模型只思考 / 上游返回空。
+	if n := len(records); n > 0 {
+		res.LastTool = records[n-1].Name
+		res.LastToolErr = records[n-1].Error
+	}
+	// curTurn 是循环里最后跑到的轮次：它等于上限说明多半是被轮次预算收尾
+	// （而不是模型自己觉得答完了）。只在「一句正文都没有」时看这个字段，
+	// 所以误报的代价很小——诊断里会写成「可能撞了轮次 / token 预算」。
+	res.BudgetClosed = budgetClosed || toolsClosed || (limit > 0 && curTurn >= limit)
 	// 顶层 run 的 used_tokens 在这里累加。此前只有子 agent（handleSpawnAgent）
 	// 会写这一列，于是「整段会话」回放里 master run 恒显 0 tok——花掉的 token
 	// 全在事件里、却不在 run 头上，用户看到的轨迹第一行就是假的 0。
