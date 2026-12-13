@@ -45,6 +45,7 @@ import { usePollScheduler } from '../composables/usePollScheduler'
 import { useGitClone } from '../composables/useGitClone'
 import { navigateTo, pendingTarget } from '../composables/bridge'
 import ConfirmDialog from './ConfirmDialog.vue'
+import ConfigEditor from './ConfigEditor.vue'
 import {
   GitListRepos, GitAddRepo, GitRemoveRepo, GitPickRepo,
   GitRepoStatus, GitBranches, GitLog, GitCommitDetail,
@@ -3247,7 +3248,13 @@ const dialogCtx = reactive({
               <button class="qd-btn qd-btn-sm" :disabled="conflictBusy" @click="openConflictFile(f)">{{ t('gitConflictEdit') }}</button>
             </div>
             <div v-if="f.path in conflictEdit" class="cf-editor">
-              <textarea v-model="conflictEdit[f.path]" spellcheck="false" :aria-label="f.path"></textarea>
+              <!-- 冲突内容就是一份带 <<<<<<< 标记的文本，用同一个编辑器内核：
+                   裸 textarea 没有高亮、没有撤销栈，改冲突标记基本靠肉眼。 -->
+              <ConfigEditor
+                v-model="conflictEdit[f.path]"
+                :filename="f.path"
+                @save="resolveOne(f, 'edit')"
+              />
               <div class="cf-editor-actions">
                 <button class="qd-btn qd-btn-sm qd-btn-primary" :disabled="conflictBusy" @click="resolveOne(f, 'edit')">{{ t('gitConflictSaveResolved') }}</button>
                 <button class="qd-btn qd-btn-sm" @click="delete conflictEdit[f.path]">{{ t('cancel') }}</button>
@@ -4267,7 +4274,7 @@ const dialogCtx = reactive({
 .cf-file-path { font-family: var(--font-mono); color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cf-file-status { color: var(--color-danger-ink); font-family: var(--font-mono); }
 .cf-editor { padding: 0 var(--space-3) var(--space-3); }
-.cf-editor textarea { width: 100%; min-height: 160px; font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.5; background: var(--color-bg-primary); color: var(--color-text-primary); border: 1px solid var(--color-border); border-radius: var(--radius-xs); padding: var(--space-2); resize: vertical; }
+.cf-editor :deep(.ce) { height: 340px; border-radius: var(--radius-xs); }
 .cf-editor-actions { display: flex; gap: var(--space-2); margin-top: var(--space-2); }
 .cf-details { padding: 0 var(--space-3) var(--space-2); }
 .cf-details summary { cursor: pointer; font-size: var(--text-xs); color: var(--color-text-secondary); }

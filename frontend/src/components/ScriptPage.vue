@@ -29,7 +29,7 @@ import {
   Plus, Play, Square, Save, FolderOpen, Trash2, RefreshCw, Search, Pin, PinOff,
   FileCode2, FilePlus2, X, LoaderCircle, PackagePlus, History, Wand2, Copy,
   Webhook, Download, Import, Eye, EyeOff, Check, AlertTriangle, File as FileIcon,
-  Clock, BookOpen, ChevronDown, ChevronRight,
+  Clock, BookOpen, ChevronDown, ChevronRight, Pencil,
 } from '@lucide/vue'
 import {
   ListScripts, GetScript, CreateScript, CreateScriptWithFiles, UpdateScript, DeleteScript, SetScriptPin,
@@ -40,9 +40,10 @@ import {
   StartTrigger, StopTrigger, TriggerStatus, RotateTriggerToken, TestWatchPath,
   GetWatchStatus, SetWatchEnabled, SetScriptWatchEnabled,
   SetScriptHTTPAllowed, ScriptTriggerInfo, RotateScriptTriggerID,
-  CopyScript, TrustScript, GetScriptBindings, SearchScriptLogs,
+  CopyScript, TrustScript, GetScriptBindings, SearchScriptLogs, ScriptFilePath,
 } from '../../bindings/quickdock/services/script/scriptservice'
 import { SelectLocalFile, SelectSavePath } from '../../bindings/quickdock/services/appservice'
+import { EditorOpenWindow } from '../../bindings/quickdock/services/editor/editorservice'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
 import { logErr } from '../utils/logger'
@@ -318,6 +319,28 @@ async function createEntryFile() {
 function onFileInput(v: string) {
   fileText.value = v
   fileDirty.value = true
+}
+
+/**
+ * 用内置编辑器打开当前文件。
+ *
+ * 脚本页的编辑框只有「当前这一个文件」，要改同目录的 utils.py 得先切树、还得
+ * 担心这边未保存的改动；内置编辑器有标签和目录上下文，适合连着改几个文件。
+ * 路径拼接放后端（ScriptFilePath）：前端只知道相对路径，自己拼分隔符会拼出
+ * 两条不同的授权记录（Windows 下 \ 与 / 都合法但字符串不同）。
+ */
+async function openInEditor() {
+  if (!currentId.value || !activeFile.value) return
+  // 先落盘再交出去：编辑器读的是磁盘现状，这边留着未保存的改动就等于让它读旧内容
+  if (fileDirty.value && !(await saveFile())) return
+  try {
+    const abs = unwrap<string>(await ScriptFilePath(currentId.value, activeFile.value))
+    if (!abs) throw new Error('empty path')
+    unwrap(await EditorOpenWindow([abs]))
+  } catch (e) {
+    logErr('script.openInEditor', e)
+    toastErr(getErrorMessage(e))
+  }
 }
 
 async function saveFile(): Promise<boolean> {
@@ -1631,6 +1654,9 @@ onBeforeUnmount(() => {
                 :disabled="!fileDirty" :title="t('scr_saveHint')" @click="saveFile"
               >
                 <Save :size="13" /> {{ t('scr_save') }}<span v-if="fileDirty" class="scr-dirty-dot" />
+              </button>
+              <button v-if="activeFile" class="scr-btn" :title="t('openInEditor')" @click="openInEditor">
+                <Pencil :size="13" />
               </button>
               <button v-if="deps.fileName" class="scr-btn" :title="t('scr_installDeps')" @click="installDeps">
                 <PackagePlus :size="13" />

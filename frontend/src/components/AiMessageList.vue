@@ -19,7 +19,7 @@ import { useI18n } from 'vue-i18n'
 import { useAiCostPreference } from '../composables/useAiCostPreference'
 import { useSaveAs } from '../composables/useSaveAs'
 import {
-  ArrowDown, Bot, Check, ChevronDown, Copy, ExternalLink, FileText, GitFork, Globe, Loader2, Play, Sparkles, StickyNote, Wrench, Save,
+  ArrowDown, Bot, Check, ChevronDown, Copy, ExternalLink, FileText, GitFork, Globe, Loader2, Pencil, Play, Sparkles, StickyNote, Wrench, Save,
 } from '@lucide/vue'
 import AgentRunTree from './AgentRunTree.vue'
 import AgentTeamCard from './AgentTeamCard.vue'
@@ -401,6 +401,8 @@ const hasStreamText = computed(() => streamBlocks.value.length > 0)
 const emit = defineEmits<{
   (e: 'open-settings'): void
   (e: 'open-artifact', a: AIArtifact): void
+  /** 同一份产物换成在内置编辑器窗口里改（预览面板之外的一条路） */
+  (e: 'open-artifact-in-editor', a: AIArtifact): void
   (e: 'open-img', img: AIMsgImage): void
   /** 「图片不可用」重试：文件可能还在（LRU 淘汰 / 瞬时读失败） */
   (e: 'retry-img', img: AIMsgImage): void
@@ -1329,11 +1331,16 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
               <ChevronDown :size="12" class="ai-artifacts-chev" />
             </summary>
             <div class="ai-artifacts-list">
-              <button v-for="a in artsOf(m)" :key="a.path" class="ai-artifact" :title="a.path" @click="emit('open-artifact', a)">
-                <FileText :size="13" />
-                <span class="ai-artifact-name">{{ a.name }}</span>
-                <span class="ai-artifact-op">{{ t(a.op === 'edit' ? 'aiArtifactEdited' : 'aiArtifactWritten') }}</span>
-              </button>
+              <div v-for="a in artsOf(m)" :key="a.path" class="ai-artifact-row">
+                <button class="ai-artifact" :title="a.path" @click="emit('open-artifact', a)">
+                  <FileText :size="13" />
+                  <span class="ai-artifact-name">{{ a.name }}</span>
+                  <span class="ai-artifact-op">{{ t(a.op === 'edit' ? 'aiArtifactEdited' : 'aiArtifactWritten') }}</span>
+                </button>
+                <button class="ai-artifact-edit" :title="t('openInEditor')" :aria-label="t('openInEditor')" @click.stop="emit('open-artifact-in-editor', a)">
+                  <Pencil :size="12" />
+                </button>
+              </div>
             </div>
           </details>
           <!-- 联网来源：AI 调用 web_fetch / web_links / 外部搜索工具时结果里带 URL。
@@ -1590,11 +1597,16 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
               <ChevronDown :size="12" class="ai-artifacts-chev" />
             </summary>
             <div class="ai-artifacts-list">
-              <button v-for="a in streamArtifacts" :key="a.path" class="ai-artifact" :title="a.path" @click="emit('open-artifact', a)">
-                <FileText :size="13" />
-                <span class="ai-artifact-name">{{ a.name }}</span>
-                <span class="ai-artifact-op">{{ t(a.op === 'edit' ? 'aiArtifactEdited' : 'aiArtifactWritten') }}</span>
-              </button>
+              <div v-for="a in streamArtifacts" :key="a.path" class="ai-artifact-row">
+                <button class="ai-artifact" :title="a.path" @click="emit('open-artifact', a)">
+                  <FileText :size="13" />
+                  <span class="ai-artifact-name">{{ a.name }}</span>
+                  <span class="ai-artifact-op">{{ t(a.op === 'edit' ? 'aiArtifactEdited' : 'aiArtifactWritten') }}</span>
+                </button>
+                <button class="ai-artifact-edit" :title="t('openInEditor')" :aria-label="t('openInEditor')" @click.stop="emit('open-artifact-in-editor', a)">
+                  <Pencil :size="12" />
+                </button>
+              </div>
             </div>
           </details>
           <!-- 流式期来源：web 工具一返回就出现，不等回答收尾 -->

@@ -132,6 +132,7 @@ import {
 } from '../../bindings/quickdock/services/ai/aiservice'
 import { PickFolderPath } from '../../bindings/quickdock/services/plugin/pluginservice'
 import { RevealInExplorer } from '../../bindings/quickdock/services/system/systemservice'
+import { EditorOpenWindow } from '../../bindings/quickdock/services/editor/editorservice'
 
 import { reportError } from '../utils/reportError'
 import { makeThumb } from '../utils/aiImage'
@@ -4142,6 +4143,19 @@ function noteTitleOf(text: string, max = 30): string {
 
 // 委托共享沉淀层：标题仍用 noteTitleOf 提取，写入/toast/徽标刷新统一由 useSaveAs 负责。
 // 消息列表里的「另存为」按钮已经直接调 sa.open（含 convId/messageId），这里是兼容入口。
+/**
+ * 产物条上的「在编辑器中打开」：交给内置编辑器窗口（独立标签 + 目录上下文）。
+ * 与 openArtifactInPanel 并存而不是替换——看一眼用面板，要改一片用窗口。
+ */
+async function openArtifactInEditor(a: AIArtifact) {
+  try {
+    unwrap(await EditorOpenWindow([a.path]))
+  } catch (e) {
+    reportError(e, 'ai.openArtifactInEditor')
+    toast.error(t('openInEditorFail'))
+  }
+}
+
 function saveAsNote(content: string) {
   if (!content || !content.trim()) return
   void sa.saveToNote({ content: content.trim(), title: noteTitleOf(content) })
@@ -4791,6 +4805,7 @@ onUnmounted(() => {
         @continue="continueGeneration"
         @open-settings="emit('open-settings', 'ai:model')"
         @open-artifact="openArtifactInPanel"
+        @open-artifact-in-editor="openArtifactInEditor"
         @open-img="openImgViewer"
         @retry-img="retryImage"
         @img-url-failed="markUrlImageFailed"

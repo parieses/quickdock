@@ -37,6 +37,7 @@ import { EnvEverythingSearch } from '../../bindings/quickdock/services/env/envir
 import { RevealInExplorer } from '../../bindings/quickdock/services/system/systemservice'
 import { CopyText } from '../../bindings/quickdock/services/clipboard/clipboardservice'
 import { LaunchInstalledApp } from '../../bindings/quickdock/services/appservice'
+import { EditorOpenWindow } from '../../bindings/quickdock/services/editor/editorservice'
 import type { FileSearchResult } from '../types'
 
 import { reportError } from '../utils/reportError'
@@ -319,6 +320,62 @@ function rowAction(e: MouseEvent, r: FileSearchResult, kind: 'reveal' | 'open') 
   e.stopPropagation()
   void runOn([r], kind)
 }
+
+// 右键菜单：作用于「被点中的那一行」，同时把它变成当前行（与资源管理器一致）。
+// 从前右键直接弹「加入知识库」浮层，等于把一个低频动作占成了唯一的右键入口；
+// 换成标准菜单后，打开方式/定位/复制路径/内置编辑器都在同一处。
+const ctx = ref<{ x: number; y: number; r: FileSearchResult } | null>(null)
+
+function openRowCtx(e: MouseEvent, i: number, r: FileSearchResult) {
+  if (!r.path) return
+  activePath.value = r.path
+  if (!selected.value.has(r.path)) {
+    selected.value = new Set([r.path])
+    lastAnchor = i
+  }
+  // 菜单约 190×190：贴右侧/底部时往内收，不然会弹到窗口外（fixed 定位没有自动翻转）
+  ctx.value = {
+    x: Math.max(4, Math.min(e.clientX, window.innerWidth - 200)),
+    y: Math.max(4, Math.min(e.clientY, window.innerHeight - 190)),
+    r,
+  }
+}
+
+function closeRowCtx() {
+  ctx.value = null
+}
+
+async function openInEditor(path: string) {
+  try {
+    unwrap(await EditorOpenWindow([path]))
+  } catch (e) {
+    reportError(e, 'FileSearchPage.openInEditor')
+  }
+}
+
+const ctxActions = computed(() => {
+  const r = ctx.value?.r
+  const p = r?.path
+  if (!r || !p) return [] as { id: string; label: string; run: () => void }[]
+  return [
+    { id: 'edit', label: t('openInEditor'), run: () => void openInEditor(p) },
+    { id: 'open', label: t('fileSearchOpenDefault'), run: () => void runOn([r], 'open') },
+    { id: 'reveal', label: t('actReveal'), run: () => void runOn([r], 'reveal') },
+    { id: 'copy', label: t('actCopyPath'), run: () => void copyText(p) },
+    {
+      id: 'kb',
+      label: t('saveAsKB'),
+      run: () => {
+        const c = ctx.value
+        if (!c) return
+        sa.open(
+          { text: r.name || p, source: 'filesearch', sourceMeta: { paths: [p], label: r.name } },
+          { x: c.x, y: c.y },
+        )
+      },
+    },
+  ]
+})
 
 // 加入知识库：命中文件走磁盘路径管线（可溯源），用鼠标坐标弹出共享菜单。
 function addRowToKB(e: MouseEvent, r: FileSearchResult) {
@@ -610,7 +667,7 @@ function onKeydown(e: KeyboardEvent) {
                 }]"
                 @click="onRowClick($event, i, r.path || '')"
                 @dblclick="rowAction($event, r, 'reveal')"
-                @contextmenu.prevent="addRowToKB($event, r)"
+                @contextmenu.prevent="openRowCtx($event, i, r)"
               >
                 <span class="qd-row-icon"><FileIcon :size="15" /></span>
                 <span class="fs-row-main">
@@ -693,6 +750,18 @@ function onKeydown(e: KeyboardEvent) {
         </div>
       </template>
     </EverythingGate>
+
+    <!-- 行右键菜单：遮罩点哪都关，菜单自身 stop 掉（同集合列表/下载页的写法） -->
+    <div v-if="ctx" class="ctx-backdrop" @click="closeRowCtx" @contextmenu.prevent="closeRowCtx">
+      <div v-menu class="ctx-menu" :style="{ left: ctx.x + 'px', top: ctx.y + 'px' }" @click.stop>
+        <button
+          v-for="a in ctxActions"
+          :key="a.id"
+          class="ctx-item"
+          @click="a.run(); closeRowCtx()"
+        >{{ a.label }}</button>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -1104,4 +1173,20 @@ function onKeydown(e: KeyboardEvent) {
   .fs-preview { flex: 1 1 50%; }
   .fs-query { max-width: none; }
 }
+
+/* 右键菜单：与集合列表/下载页同一套外观（浮层档 popover-bg，不是卡片档） */
+.ctx-backdrop { position: fixed; inset: 0; z-index: var(--z-ctx-backdrop); }
+.ctx-menu {
+  position: fixed; min-width: 168px; padding: var(--space-2);
+  background: var(--color-popover-bg); border: 1px solid var(--popover-border-color);
+  border-radius: var(--radius-md); box-shadow: var(--shadow-lg);
+  display: flex; flex-direction: column; gap: 1px;
+}
+.ctx-item {
+  display: flex; align-items: center; height: 28px; padding: 0 10px;
+  border: none; border-radius: var(--radius-sm); background: none;
+  color: var(--color-text-secondary); font-size: var(--text-sm); font-family: inherit;
+  text-align: left; cursor: pointer;
+}
+.ctx-item:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 </style>

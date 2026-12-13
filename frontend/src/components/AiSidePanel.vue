@@ -10,7 +10,7 @@
 // 混在一起；对外只暴露 ensureTab / openArtifact 两个动作。
 import { computed, inject, nextTick, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { FileText, FolderOpen, Plus, Save, X } from '@lucide/vue'
+import { FileText, FolderOpen, Pencil, Plus, Save, X } from '@lucide/vue'
 import { Marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { artifactSigOf, changedArtifactPaths } from '../utils/aiArtifactSig'
@@ -22,6 +22,7 @@ import { importWithRetry } from '../utils/lazyImport'
 import { mathExtension } from '../utils/mathMarkdown'
 import { AIReadPreviewFile, AISavePreviewFile } from '../../bindings/quickdock/services/ai/aiservice'
 import { RevealInExplorer } from '../../bindings/quickdock/services/system/systemservice'
+import { EditorOpenWindow } from '../../bindings/quickdock/services/editor/editorservice'
 import type { AIArtifact } from '../types/ai'
 import type { ToastAPI } from '../types'
 
@@ -179,6 +180,22 @@ onUnmounted(() => {
 function resetSideWidth() {
   sideW.value = 0
   writeStorageDebounced(SIDE_W_KEY, '')
+}
+
+/**
+ * 在独立的编辑器窗口里打开这份产物。
+ *
+ * 面板里那套「打开即编辑」适合当场改两行；要对照着改一整个函数、要点开同目录的
+ * 别的文件，就得有标签栏和窗口——这也是内置编辑器存在的理由。
+ * 授权由后端 EditorOpenWindow 顺手做（同条目打开方式那条链路），前端只管转交路径。
+ */
+async function openInEditor(path: string) {
+  try {
+    unwrap(await EditorOpenWindow([path]))
+  } catch (e) {
+    reportError(e, 'AiSidePanel.openInEditor')
+    toast.error(t('openInEditorFail'))
+  }
 }
 
 function revealArtifact(p: AIFilePreview) {
@@ -568,11 +585,16 @@ defineExpose({ ensureTab, openArtifact })
         <template v-else>
           <div class="ai-side-home-title">{{ t('aiArtifactsCount', { n: artifacts.length }) }}</div>
           <div class="ai-artifacts-list">
-            <button v-for="a in artifacts" :key="a.path" class="ai-artifact" :title="a.path" @click="openArtifact(a)">
-              <FileText :size="13" />
-              <span class="ai-artifact-name">{{ a.name }}</span>
-              <span class="ai-artifact-op">{{ t(a.op === 'edit' ? 'aiArtifactEdited' : 'aiArtifactWritten') }}</span>
-            </button>
+            <div v-for="a in artifacts" :key="a.path" class="ai-artifact-row">
+              <button class="ai-artifact" :title="a.path" @click="openArtifact(a)">
+                <FileText :size="13" />
+                <span class="ai-artifact-name">{{ a.name }}</span>
+                <span class="ai-artifact-op">{{ t(a.op === 'edit' ? 'aiArtifactEdited' : 'aiArtifactWritten') }}</span>
+              </button>
+              <button class="ai-artifact-edit" :title="t('openInEditor')" :aria-label="t('openInEditor')" @click.stop="openInEditor(a.path)">
+                <Pencil :size="12" />
+              </button>
+            </div>
           </div>
         </template>
       </div>
@@ -595,6 +617,12 @@ defineExpose({ ensureTab, openArtifact })
             </button>
             <button v-if="canToggleSource(activeTab)" class="ai-file-act" @click="toggleSource">
               {{ t(activeTab.source ? 'aiPreviewRendered' : 'aiPreviewSource') }}
+            </button>
+            <button
+              v-if="activeTab.data.kind === 'text' || activeTab.data.kind === 'html'"
+              class="ai-file-act" :title="t('openInEditor')" @click="openInEditor(activeTab.data.path)"
+            >
+              <Pencil :size="12" /> {{ t('openInEditor') }}
             </button>
             <button class="ai-file-act" @click="revealArtifact(activeTab.data)">
               <FolderOpen :size="12" /> {{ t('aiPreviewReveal') }}
