@@ -776,6 +776,15 @@ func execOpen(item *CollectionItem, tool OpenTool) error {
 	if err := validateOpenTarget(itemType, value); err != nil {
 		return err
 	}
+	// 内置打开器（qd://editor）：不解析可执行文件，交回宿主开独立窗口。
+	// 放在校验之后：网页/命令类型的协议黑名单对内置打开器同样有效（不该因为
+	// 换了打开方式就绕过 javascript:/ms-msdt: 的拦截）。
+	if scheme, ok := builtinScheme(tool.Path); ok {
+		if builtinOpener == nil {
+			return fmt.Errorf("内置打开器未就绪：%s", tool.Path)
+		}
+		return builtinOpener(scheme, value, item.WorkingDirectory)
+	}
 	// 项目级版本切换：条目绑定过运行时版本时，把对应 bin 目录前置到子进程 PATH。
 	// 由宿主注入的解析器算出实际目录（db 不认识 env 包）；未注入/未绑定则为空。
 	pathDirs := itemPathDirs(item)

@@ -566,8 +566,17 @@ func rebuildTrayMenu() {
 	tray.SetMenu(menu)
 }
 
-// requestQuit 统一退出路径：置真退出标记 → 移除剪贴板监听 → app.Quit()。
+// requestQuit 统一退出路径：确认未保存内容 → 置真退出标记 → 移除剪贴板监听 → app.Quit()。
+//
+// 确认必须放在置标记之前：trayQuitRequested 一旦置位，各窗口的 WindowClosing 钩子
+// 就会放行销毁，而用户此时可能还没看到弹层、或正要点「取消」。
 func requestQuit() {
+	// Swap 而不是 Load+Store：重启路径已经问过一次并置位，这里必须跳过，
+	// 否则同一次退出会弹两个一模一样的确认框。
+	if !quitConfirmed.Swap(true) && !confirmQuitIfDirty() {
+		quitConfirmed.Store(false) // 用户取消：下次点退出还要再问
+		return
+	}
 	trayQuitRequested.Store(true)
 	saveAllFloatingPositions()
 	platform.StopClipboardListener()
@@ -615,14 +624,23 @@ func autoStartEnabled() bool {
 // 用 StartDetached 而非普通 Start：让它脱离本进程所属的作业/进程组，
 // 否则本进程退出时新进程会被一并带走。
 func restartApp() {
+	// 确认要在拉起新进程之前：否则用户点「取消」时新进程已经在等本进程退出，
+	// 它会在 15s 超时后被单实例互斥判成重复启动自行退出——一次白等的启动。
+	if !confirmQuitIfDirty() {
+		return
+	}
+	quitConfirmed.Store(true)
+
 	exe, err := os.Executable()
 	if err != nil {
 		logger.E("[tray] 重启失败：无法定位可执行文件: %v", err)
+		quitConfirmed.Store(false) // 没重启成，下次退出还得照常确认
 		return
 	}
 	cmd := sysutil.Command(exe, restartWaitFlag+strconv.Itoa(os.Getpid()))
 	if err := sysutil.StartDetached(cmd); err != nil {
 		logger.E("[tray] 重启失败：拉起新进程出错: %v", err)
+		quitConfirmed.Store(false)
 		return
 	}
 	logger.I("[tray] 重启：新进程已拉起 (pid=%d)，本进程开始退出", cmd.Process.Pid)

@@ -1,0 +1,123 @@
+package editor
+
+import (
+	"os"
+	"path/filepath"
+
+	"quickdock/services"
+)
+
+// EditorOpenWindow 打开（或聚焦）编辑器窗口，并把 paths 交给它。
+//
+// 授权顺手做在这里，而不是拆成「前端先调 EditorGrant 再调 Open」：两步调用少一次
+// 就是「窗口开了、文件却打不开」——用户看不出是授权没做，只会以为编辑器坏了。
+// paths 必须来自用户显式动作（打开方式 / 文件搜索 / AI 产物卡），所以这里授权
+// 不违反「授权只能来自用户点名」的前提。
+func (s *EditorService) EditorOpenWindow(paths []string) *services.ApiResult {
+	if s.App == nil || s.App.GetEditorWindow == nil {
+		return services.FailMsg("编辑器窗口未就绪")
+	}
+	opened := make([]string, 0, len(paths))
+	skipped := 0
+	for _, raw := range paths {
+		norm, err := normalizePath(raw)
+		if err != nil {
+			skipped++
+			continue
+		}
+		st, err := os.Stat(norm)
+		if err != nil {
+			skipped++
+			continue
+		}
+		// 目录不是可编辑对象：拖进来的文件夹、用打开方式点中的目录都按跳过处理，
+		// 否则会开出一个「读取失败」的错误标签，看着像编辑器坏了。
+		if st.IsDir() {
+			skipped++
+			continue
+		}
+		opened = append(opened, norm)
+	}
+	if len(opened) == 0 {
+		return fail(CodeInvalidInput, "没有可打开的路径（可能已被移动或删除）")
+	}
+	if err := s.grantForOpen(opened); err != nil {
+		return failErr(err)
+	}
+	s.pushPending(opened)
+
+	win := s.App.GetEditorWindow()
+	if win == nil {
+		return services.FailMsg("编辑器窗口创建失败")
+	}
+	// 与 SSH 窗口同一套唤回顺序：最小化时 SW_SHOW 不生效，必须先还原。
+	win.UnMinimise()
+	win.Show()
+	win.Focus()
+
+	// 窗口是懒创建 + Hide/Show 复用的，Vue 只在首次加载 mount。已加载时靠这条事件
+	// 追加标签；未加载时事件会丢，前端 mount 后还会调 EditorTakeOpenRequest 兜一次。
+	if app := s.App.App(); app != nil {
+		app.Event.Emit("editor:open", map[string]interface{}{"paths": opened})
+	}
+	return services.Ok(map[string]interface{}{"opened": opened, "skipped": skipped})
+}
+
+// EditorTakeOpenRequest 取走「窗口还没就绪时攒下的待打开路径」，取完即清空。
+//
+// 为什么需要它：WebView2 首次加载 SPA 期间发的事件没有接收方，只在内存里发一次
+// 就永远丢了。pending 队列是这批路径唯一的落点。
+func (s *EditorService) EditorTakeOpenRequest() *services.ApiResult {
+	s.pendingMu.Lock()
+	out := s.pending
+	s.pending = nil
+	s.pendingMu.Unlock()
+	if out == nil {
+		out = []string{}
+	}
+	return services.Ok(out)
+}
+
+func (s *EditorService) pushPending(paths []string) {
+	s.pendingMu.Lock()
+	s.pending = append(s.pending, paths...)
+	s.pendingMu.Unlock()
+}
+
+// grantForOpen 授权打开的文件，并且把它们所在的目录也授权一层。
+//
+// 为什么连目录一起授权：编辑器窗口左侧的文件树要能看见同目录的兄弟文件，否则
+// 「打开一个文件」之后整棵树只有一行，文件树就没有意义了。但只扩一层（文件
+// 所在目录），不向上找项目根——范围越小，越不会因为打开一个临时文件就把整个
+// 项目目录放行。授权仍然只发生在用户显式打开的动作里（这一层就是那个动作）。
+func (s *EditorService) grantForOpen(files []string) error {
+	grants, err := s.loadGrants()
+	if err != nil {
+		return err
+	}
+	changed := false
+	for _, p := range files {
+		var ch bool
+		grants, ch = pushGrant(grants, p)
+		changed = changed || ch
+	}
+	seen := make(map[string]bool, len(files))
+	for _, p := range files {
+		dir := filepath.Dir(p)
+		key := pathKey(dir)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		// 已经被某个授权目录覆盖（比如上一次打开过同目录的文件）就不再重复记一条
+		if coveredByGrant(grants, dir) {
+			continue
+		}
+		grants, _ = pushGrant(grants, dir)
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return s.saveGrants(grants)
+}

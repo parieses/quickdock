@@ -51,6 +51,18 @@ var winmgrWin *application.WebviewWindow
 var sshWinLock sync.Mutex
 var sshWin *application.WebviewWindow
 
+// editorWinLock 保护内置编辑器窗口的懒创建（与 sshWinLock 同模式）
+var editorWinLock sync.Mutex
+var editorWin *application.WebviewWindow
+
+// editorDropFn 把「拖进编辑器窗口的文件」转成「授权 + 打开标签」，
+// 由 main.go 在创建 EditorService 之后注入。
+//
+// 为什么用包级变量：编辑器窗口是懒创建的，注册 WindowFilesDropped 的位置
+// （initEditorWindow）拿不到 main() 里的 editorSvc，而窗口工厂签名又不该只为
+// 这一个用途加参数。同 winPosKV 的处理方式。
+var editorDropFn func(paths []string)
+
 // currentThemeDark 记录当前 App 主题（默认深色，与 style.css 默认档一致）。
 // ApplyTheme 由前端在挂载与切换主题时调用，经 ApplyFloatingThemeFn 更新这里；
 // 之后懒创建的浮窗直接读它取底色，避免浅色主题下首帧露出写死的深色块。
@@ -619,6 +631,87 @@ func initSshWindow(app *application.App) *application.WebviewWindow {
 	return win
 }
 
+// initEditorWindow 创建内置编辑器窗口（延迟初始化）。
+//
+// 形态与 SSH 窗口一致（有边框 / 可缩放 / 任务栏可见 / 关闭即隐藏复用），
+// 理由同 initSshWindow：编辑器是「主窗口旁边长期开着改文件」的工作台，
+// 失焦即隐或固定尺寸都会让「一边看文档一边改」变得不可能。
+func initEditorWindow(app *application.App) *application.WebviewWindow {
+	opts := application.WebviewWindowOptions{
+		Title:            uiText("快启坞 - 编辑器", "QuickDock - Editor"),
+		Width:            editorWinWidth,
+		Height:           editorWinHeight,
+		MinWidth:         int(720 * uiZoom),
+		MinHeight:        int(480 * uiZoom),
+		Frameless:        false,
+		AlwaysOnTop:      false,
+		BackgroundColour: floatingWindowBackground(),
+		Windows:          application.WindowsWindow{HiddenOnTaskbar: false},
+		URL:              lockAwareURL("/#/editor"),
+		Zoom:             uiZoom,
+		// 建窗即隐藏：与 SSH 同理，先可见创建会在屏幕内闪一帧再被 Hide。
+		Hidden: true,
+
+		// 拖文件进来直接开标签。WebView2 的 dataTransfer.files 只给文件名，
+		// 真实路径必须由宿主事件带回来（同主窗口置物架，见 main.go 的注释）。
+		EnableFileDrop: true,
+
+		DefaultContextMenuDisabled: true,
+	}
+	applyWindowBackdrop(&opts, false)
+	applySavedWinPos(app, &opts, "editor")
+	win := app.Window.NewWithOptions(opts)
+	logWindowCreated("floating", opts.Title)
+	win.Hide()
+	win.OnWindowEvent(events.Common.WindowLostFocus, func(event *application.WindowEvent) {
+		// 只记位置，不隐藏（与浮窗相反）。
+		x, y := win.Position()
+		saveWinPos("editor", x, y)
+	})
+	// 关闭 = 隐藏复用，理由与坑同 SSH 窗口（普通监听器 Cancel 常常晚一步）。
+	win.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
+		x, y := win.Position()
+		saveWinPos("editor", x, y)
+		if trayQuitRequested.Load() {
+			return // 真退出：放行销毁
+		}
+		event.Cancel()
+		win.Hide()
+	})
+	// 拖入文件 = 打开标签。投递目标由前端在编辑器根节点标 data-file-drop-target
+	// （只有标了的元素会被 Wails 认作落点），这里再按 id 确认一次，避免别处
+	// 误加标记时把路径塞给编辑器。
+	//
+	// 必须用 OnWindowEvent，不能用 RegisterHook：Wails v3.0.0 的拖放派发走
+	// WebviewWindow.handleDragAndDropMessage，那里只遍历 eventListeners
+	// （OnWindowEvent 写的那张表），完全绕开 eventHooks（RegisterHook 写的表），
+	// 所以 hook 注册在这个事件上收不到任何回调——注册成功、编译通过、就是不触发。
+	win.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {
+		files := event.Context().DroppedFiles()
+		if len(files) == 0 {
+			return
+		}
+		details := event.Context().DropTargetDetails()
+		if !elementIs(details, "ed-drop", "ed-root") {
+			// 落点判定失败时打一行，用来区分「事件根本没到」和「到了但没认成落点」：
+			// 前者是框架派发问题（见上面的注释），后者是前端标记/布局被改坏了。
+			id := ""
+			if details != nil {
+				id = details.ElementID
+			}
+			logger.I("[编辑器] 拖放忽略：落点不是编辑区（element=%q）", id)
+			return
+		}
+		if editorDropFn == nil {
+			logger.W("[WRN] 编辑器拖放：打开方式尚未注入")
+			return
+		}
+		logger.I("[编辑器] 拖入 %d 个文件，转为打开标签", len(files))
+		editorDropFn(files)
+	})
+	return win
+}
+
 // initWinmgrWindow 创建窗口管理浮窗（延迟初始化：9 种布局模板，点格子把当前窗口贴过去）
 func initWinmgrWindow(app *application.App) *application.WebviewWindow {
 	opts := application.WebviewWindowOptions{
@@ -740,6 +833,22 @@ func noteWindowGetter(app *application.App) func() *application.WebviewWindow {
 	}
 }
 
+// editorWindowGetter 返回 AppService 使用的编辑器窗口 getter
+// 由 main.go 注入到 appService.GetEditorWindow
+func editorWindowGetter(app *application.App) func() *application.WebviewWindow {
+	return func() *application.WebviewWindow {
+		editorWinLock.Lock()
+		defer editorWinLock.Unlock()
+		if editorWin == nil {
+			if app == nil {
+				return nil
+			}
+			editorWin = newFloatingWindowOnMainThread(initEditorWindow, app)
+		}
+		return editorWin
+	}
+}
+
 // newFloatingWindowOnMainThread 保证 WebView2 窗口一定在主线程创建。
 //
 // 热键回调跑在 Wails 的 goroutine 上，直接在那里 app.Window.NewWithOptions 会踩
@@ -775,6 +884,7 @@ func InjectWindowGetters(svc *services.AppService, app *application.App) {
 	svc.GetNoteWindow = noteWindowGetter(app)
 	svc.GetWinmgrWindow = winmgrWindowGetter(app)
 	svc.GetSshWindow = sshWindowGetter(app)
+	svc.GetEditorWindow = editorWindowGetter(app)
 }
 
 // ===== 热键回调用的窗口 getter =====

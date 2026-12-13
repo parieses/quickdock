@@ -785,6 +785,25 @@ func (s *ScriptService) ReadScriptFile(scriptID, rel string) *services.ApiResult
 	})
 }
 
+// ScriptFilePath 返回脚本目录内某个文件的绝对路径。
+//
+// 只给「用内置编辑器打开」这一个用途：编辑器窗口按绝对路径读写，而脚本页手上
+// 只有相对路径（脚本目录是运行时才知道的）。把拼接留在 Go 侧，前端不必猜
+// 分隔符（Windows 下 \ 与 / 混拼会得到两条不同的授权记录）。
+// 复用 resolveRel：越界、.qd- 内部标记文件的拦截口径与读写在同一条线上。
+func (s *ScriptService) ScriptFilePath(scriptID, rel string) *services.ApiResult {
+	abs, err := s.resolveRel(scriptID, rel)
+	if err != nil {
+		return services.Fail(err)
+	}
+	if info, err := os.Stat(abs); err != nil {
+		return services.Fail(err)
+	} else if info.IsDir() {
+		return services.FailMsg("目标是一个目录")
+	}
+	return services.Ok(abs)
+}
+
 // WriteScriptFile 保存文件内容。
 func (s *ScriptService) WriteScriptFile(scriptID, rel, content string) *services.ApiResult {
 	abs, err := s.resolveRel(scriptID, rel)

@@ -62,6 +62,8 @@ func (d *Database) EnsureDefaultTools() error {
 	// 按名称幂等补齐：已存在的默认工具不重复创建（兼容老库，新增的编辑器工具也能补上）
 	defaults := []OpenTool{
 		{Name: "系统默认", Type: "系统", Path: "", Args: "", IsDefault: 1},
+		// 内置编辑器：qd:// 由宿主注入的 BuiltinOpener 接管（见 builtin_open.go）。
+		{Name: "QuickDock 编辑器", Type: "编辑器", Path: "qd://editor", Args: "{{path}}", IsDefault: 0},
 		{Name: "VS Code", Type: "编辑器", Path: "code", Args: "{{path}}", IsDefault: 0},
 		{Name: "Trae", Type: "编辑器", Path: "trae", Args: "{{path}}", IsDefault: 0},
 		{Name: "Cursor", Type: "编辑器", Path: "cursor", Args: "{{path}}", IsDefault: 0},

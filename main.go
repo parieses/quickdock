@@ -35,6 +35,7 @@ import (
 	diagsvc "quickdock/services/diag"
 	downloadsvc "quickdock/services/download"
 	dshsvc "quickdock/services/dsh"
+	editorsvc "quickdock/services/editor"
 	envsvc "quickdock/services/env"
 	feedsvc "quickdock/services/feed"
 	frecencysvc "quickdock/services/frecency"
@@ -424,6 +425,11 @@ var (
 	// 且 80 列终端在 640px 以下会挤（见 windows.go 的 MinWidth，已按 uiZoom 放大）。
 	sshWinWidth  = int(1000 * uiZoom)
 	sshWinHeight = int(680 * uiZoom)
+
+	// 编辑器窗口：比终端宽（标签栏 + 文件树 + 编辑区三栏），高度略小，
+	// 好让它和主窗口并排时不至于必须最大化。
+	editorWinWidth  = int(1180 * uiZoom)
+	editorWinHeight = int(760 * uiZoom)
 )
 
 // 主窗口与各浮窗的可见/模式标志：与 services 共享同一实例（见 services.WindowFlags）。
@@ -826,6 +832,27 @@ func main() {
 	// 恢复 HTTP 触发监听、起事件监听循环。必须在 DB 就绪之后。
 	appService.StartScriptRuntimeFn = scriptSvc.Startup
 
+	// 内置编辑器的文件层：独立一套授权（用户显式打开才授权），
+	// 与 AI 的 fsguard 白名单互不放行。窗口与前端外壳另建。
+	editorSvc := editorsvc.NewService(appService)
+	// 条目「用 QuickDock 编辑器打开」走这条注入：db 不认识 services（会成环）。
+	db.SetBuiltinOpener(func(scheme, value, _ string) error {
+		if scheme != "qd" {
+			return fmt.Errorf("不支持的内置打开方式：%s", scheme)
+		}
+		if res := editorSvc.EditorOpenWindow([]string{value}); res != nil && res.Code != 0 {
+			return fmt.Errorf("%s", res.Msg)
+		}
+		return nil
+	})
+	// 拖进编辑器窗口的文件：同样走 EditorOpenWindow（顺手授权、追加标签、
+	// 窗口已在前台时只是加一个 tab）。
+	editorDropFn = func(paths []string) {
+		if res := editorSvc.EditorOpenWindow(paths); res != nil && res.Code != 0 {
+			logger.W("[WRN] editor drop: %s", res.Msg)
+		}
+	}
+
 	// 统一动作目录：深链与 MCP 的 dispatch 工具共用同一批动作（见 internal/action）。
 	// 装配在这里是因为它需要三个门面实例；执行器只在真正被调用时才读 DB，
 	// 因此此时 DB 尚未打开也不影响装配。
@@ -937,6 +964,7 @@ func main() {
 			application.NewService(sshSvc),
 			application.NewService(credentialsSvc),
 			application.NewService(scriptSvc),
+			application.NewService(editorSvc),
 			application.NewService(mcpSvc),
 			application.NewService(pluginSvc),
 			application.NewService(notifier),
@@ -1156,7 +1184,11 @@ func main() {
 	// 文件拖放：只认显式声明了 data-file-drop-target 的落点。
 	// 置物架收文件；下载页的种子 / Metalink 需要真实路径（WebView2 的 File 只给文件名），
 	// 这里只把路径转发给前端，加任务仍走页面自己的新建弹框，保存目录与高级选项照样可改。
-	mainWindow.RegisterHook(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {
+	//
+	// 用 OnWindowEvent 而不是 RegisterHook：Wails v3.0.0 的拖放派发
+	// （handleDragAndDropMessage）只遍历 eventListeners，不看 eventHooks，
+	// hook 在这类事件上静默收不到回调。详见 windows.go 的 initEditorWindow。
+	mainWindow.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {
 		details := event.Context().DropTargetDetails()
 		if details == nil {
 			return
