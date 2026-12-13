@@ -7,7 +7,8 @@
 // 主题跟随 <html data-theme>：色板复用 hljs-theme.css 的 Atom One 亮暗两套，
 // token 用 class 上色（HighlightStyle 的 class 规格），颜色写在 cm-theme.css。
 
-import type { Extension } from '@codemirror/state'
+import type { Extension, Text } from '@codemirror/state'
+import type { Tree } from '@lezer/common'
 // EditorView / keymap / placeholder / @codemirror/language 必须走静态 import：
 // @codemirror/language 自身就静态依赖 @codemirror/view，而本文件已被 NoteManagerPage /
 // NotePanel 静态引用，所以这两个模块本就在 eager chunk 里；从 aiCodeEditor 里再动态
@@ -15,16 +16,32 @@ import type { Extension } from '@codemirror/state'
 // 改成静态 import 只是如实反映这一事实，不改变任何加载时机，也消掉构建警告。
 // codemirror 核心、@codemirror/commands、@codemirror/state、@codemirror/search 以及
 // 各 lang-* 语言包仍走动态 import，保留「首次打开编辑器才下载」的懒加载效益。
-import { EditorView, keymap, placeholder as cmPlaceholder } from '@codemirror/view'
 import {
-  HighlightStyle, StreamLanguage, syntaxHighlighting,
-  // 块级折叠（仅 opts.fold=true 的笔记大纲用）。仍是同一个 @codemirror/language
-  // 模块，本就在 eager chunk 里，补具名 import 不改变加载时机，也不新增依赖。
-  // 不导入 foldGutter / codeFolding / foldKeymap：basicSetup 已自带这三项，
-  // 重复注册 foldGutter 会往 activeGutters facet 再塞一个输入，多出一列箭头。
+  EditorView, keymap, placeholder as cmPlaceholder,
+  // basicSetup 的其余成分（见下方 extensions 里拼的同款清单）：view 家的
+  // 行号/选区绘制/光标族 + language 家的缩进/括号匹配/默认高亮。
+  // 之所以不再用 codemirror 包的 basicSetup：它把裸的 foldGutter() 写死在里面，
+  // 没法给它传自定义 markerDOM——而默认的 ⌄/› 文本字形在深色 gutter 里看不见
+  //（用户原话「函数 类 不能折叠」，折叠机制一直在，是箭头看不见、点不中）。
+  // 拆开拼才能换成 SVG 标记（editorGuides.ts），其余成分原样保留。
+  lineNumbers, highlightActiveLineGutter, highlightSpecialChars,
+  drawSelection, dropCursor, rectangularSelection, crosshairCursor, highlightActiveLine,
+} from '@codemirror/view'
+import {
+  HighlightStyle, StreamLanguage, syntaxHighlighting, defaultHighlightStyle,
+  // 块级折叠（foldGutter 的 SVG 标记 + foldAll/foldAt 系列 + 缩进参考线，
+  // 见 editorGuides.ts）。仍是同一个 @codemirror/language 模块，本就在 eager
+  // chunk 里，补具名 import 不改变加载时机，也不新增依赖。
   foldAll, unfoldAll, foldable, foldEffect, unfoldEffect, foldedRanges,
+  foldGutter, foldKeymap, indentOnInput, bracketMatching,
+  // 缩略图取 token：要按语法树切出「这一行的哪几列是关键字/字符串」，
+  // 只靠自己按行长度画横条，画出来是一排右对齐的条形码（用户原话「小地图是假的」）。
+  highlightingFor, syntaxTree, language as cmLanguage,
 } from '@codemirror/language'
-import { tags as t } from '@lezer/highlight'
+// 折叠列 SVG 标记 + 缩进参考线（只依赖上面两个已静态加载的包）
+import { foldMarkerDOM, indentGuides } from './editorGuides'
+import { expandDollarReplacement } from './regexReplace'
+import { getStyleTags, tags as t } from '@lezer/highlight'
 import { i18n } from '../i18n'
 import { log } from './logger'
 // 动态 import 的重试 / dev 期 dep hash 过期自愈都在这里（内外两层共用）。
@@ -32,6 +49,41 @@ import { importWithRetry } from './lazyImport'
 
 /** 查找栏文案。DOM 是命令式创建的，拿不到 useI18n() 的组件上下文，直接问全局实例 */
 const tf = (k: string): string => (i18n.global.t as (key: string) => string)(k)
+
+/**
+ * 缩略图的一小段着色文本。列号是行内 0 基偏移，`cls` 是 token class
+ *（cm-tok-keyword 等），颜色由缩略图自己按当前主题探出来——
+ * 色板仍然是 cm-theme.css 那一份，不在两处各写一张表。
+ */
+export interface MinimapSpan {
+  /** 0 基行号 */
+  line: number
+  c0: number
+  c1: number
+  cls: string
+}
+
+export interface MinimapData {
+  /** 文档总行数（超过调用方上限时只有前 limit 行的 spans） */
+  lines: number
+  spans: MinimapSpan[]
+  /**
+   * 该窗口的语法是否已经解析完。长文件是增量解析的，刚打开的那一瞬间后半段还没
+   * 上色——调用方看到 false 就隔一帧再要一次，否则缩略图会只画上半截。
+   */
+  ready: boolean
+}
+
+/**
+ * 查找选项。大小写单独留一个参数是为了兼容已有调用方，整词/正则走这里。
+ * 三个开关互相独立：VS Code 允许「正则 + 整词」同时开（它内部会给正则套 \b）。
+ */
+export interface SearchFlags {
+  /** 整词匹配：`foo` 不命中 `foobar` */
+  wholeWord?: boolean
+  /** 按正则解释搜索词；替换文本支持 $1 / $& / $$ 捕获组 */
+  regexp?: boolean
+}
 
 export interface CodeEditorHandle {
   focus(): void
@@ -43,8 +95,11 @@ export interface CodeEditorHandle {
    * 设置搜索词并重算命中数。空串 = 清空高亮。
    * 查找/替换栏由调用方自己写 UI（配置文件编辑器就是这么用的），
    * 这里只提供「找、跳、换」的原子操作，免得每个调用方各写一套游标逻辑。
+   *
+   * flags 可选：老调用方只传大小写，内部栏会传整词/正则。**不合并成一个必填对象**，
+   * 因为已有三处调用方写的是两参形式，改签名会把它们一起拖进这次改动。
    */
-  setSearch(q: string, caseSensitive: boolean): number
+  setSearch(q: string, caseSensitive: boolean, flags?: SearchFlags): number
   /** 跳到第 idx 个命中（0 基，允许负数回绕），返回实际下标；没有命中返回 -1 */
   gotoMatch(idx: number): number
   /** 把第 idx 个命中替换成 text；返回替换后的命中总数 */
@@ -65,16 +120,44 @@ export interface CodeEditorHandle {
   onScroll(cb: () => void): () => void
   /** 主动打开查找栏（等同于在编辑器里按 Ctrl+F） */
   openFind(): void
-  /** 全部折叠。需 opts.fold=true；未开启时是安全的空操作 */
+  /** 打开查找栏并展开替换行（菜单里的「替换」） */
+  openReplace(): void
+  undo(): void
+  redo(): void
+  /** 运行时切换软换行。不重建编辑器，只重配置那条 compartment */
+  setLineWrapping(on: boolean): void
+  /**
+   * 强制重新测量布局。
+   *
+   * 编辑器所在的容器在「窗口刚显示」「从 display:none 切回来」「标签刚切过去」
+   * 这些时刻尺寸会变，CM 的自动 measure 偶尔晚一拍，表现是内容区/行号栏空白，
+   * 再切一次标签才正常。调用方在可见性变化后补一次即可。
+   */
+  requestMeasure(): void
+  /** 全部折叠。没有语法树/可折叠区段时是安全的空操作 */
   foldAll(): void
-  /** 全部展开。需 opts.fold=true；未开启时是安全的空操作 */
+  /** 全部展开。 */
   unfoldAll(): void
+  /** 折叠/展开光标所在块（Ctrl+Shift+[ / ]，菜单「折叠当前块」共用） */
+  foldAtCursor(): void
   /** 滚到 1-based 的第 line 行并把光标放过去；越界行号自动 clamp */
   revealLine(line: number): void
   /** 折叠/切换 1-based 第 line 行所在标题区段；越界 clamp，无可折叠区段时是空操作 */
   foldAt(line: number): void
   /** 只展开 1-based 第 line 行所在标题区段（已展开或越界时空操作）；供大纲 unfold 显式指令 */
   unfoldAt(line: number): void
+  /**
+   * 右侧缩略图的数据源：取 [fromLine, toLine] 这一段行（0 基，含两端）的 token，
+   * 同时返回文档总行数。
+   *
+   * 为什么不是把全文 text 传进去自己画：只有带 token 才画得出真实形状——缩进、
+   * 关键字/字符串/注释各自的位置与颜色。纯按行长画横条，看上去就是一张
+   * 与内容无关的条形码。
+   *
+   * 为什么按行范围取而不是一次全给：缩略图是「固定行高 + 滚动窗口」，
+   * 一帧只要一窗（两三百行），滚动时每帧重取一次也不疼。
+   */
+  minimapData(fromLine: number, toLine: number): MinimapData
 }
 
 export interface CodeEditorOpts {
@@ -115,9 +198,9 @@ export interface CodeEditorOpts {
    */
   tabIndent?: boolean
   /**
-   * 块级折叠（笔记大纲侧栏用）：启用折叠 gutter / state / 键位，并让
-   * foldAll / unfoldAll / foldAt 生效。默认 false —— NotePanel、文件编辑器
-   * 等其它使用者完全不受影响。
+   * 兼容位（历史遗留）：折叠能力已经对所有调用方默认开启（折叠 gutter +
+   * foldAll/foldAt 系列不再需要门禁），这个开关不再影响任何行为。
+   * 笔记大纲仍在传它，暂不删除以免惊动调用方。
    */
   fold?: boolean
 }
@@ -250,6 +333,13 @@ const cmTokens = HighlightStyle.define([
   { tag: t.invalid, class: 'cm-tok-invalid' },
 ])
 
+/** highlightingFor 返回的可能是空格分隔的多个 class；色板里只认 cm-tok-* 这一族 */
+function tokClass(classes: string | null): string {
+  if (!classes) return ''
+  for (const c of classes.split(' ')) if (c.startsWith('cm-tok-')) return c
+  return ''
+}
+
 /** 1-based 行号 → clamp 到 [1, lines]；NaN / 0 / 负数一律落到第 1 行 */
 function clampLine(lines: number, line: number): number {
   const n = Math.trunc(line) || 1
@@ -257,14 +347,30 @@ function clampLine(lines: number, line: number): number {
 }
 
 export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts): Promise<CodeEditorHandle> {
-  const [{ basicSetup }, { indentWithTab }, { EditorState, Transaction }, searchMod, lang] =
+  // codemirror 包的 basicSetup 不再用（见上方 view import 的注释）；这里动态拉
+  // 的是 basicSetup 各成分所在包 + 自动补全/诊断的键位表。全部同一个懒加载时点，
+  // 「首次打开编辑器才下载」的效益不变。
+  // moveLine/copyLine/deleteLine（行级操作）、toggleComment（注释开关）、
+  // selectNextOccurrence / selectSelectionMatches 来自 search 包（多光标选词），
+  // 都在同一个懒加载时点里顺手取出，不改变加载时机。
+  const [{ indentWithTab, undo, redo, history, defaultKeymap, historyKeymap, moveLineUp, moveLineDown, copyLineUp, copyLineDown, deleteLine, toggleComment }, { Compartment, EditorState, Transaction }, searchMod, acMod, lintMod] =
     await importWithRetry(() => Promise.all([
-      import('codemirror'),
       import('@codemirror/commands'),
       import('@codemirror/state'),
       import('@codemirror/search'),
-      languageFor(opts.filename),
+      import('@codemirror/autocomplete'),
+      import('@codemirror/lint'),
     ]))
+  // 语言包单独加载、单独失败：以前它和上面四个包一起进 Promise.all，
+  // 任何一个语言包拉不到（新装的 lang-* 在 dev 期还没预构建、legacy 模式
+  // chunk 404）就会把整个编辑器拖进降级——行号、缩略图、查找全都没了，
+  // 而用户只是想要那段代码有颜色。丢高亮可以，丢编辑器不行。
+  let lang: Awaited<ReturnType<typeof languageFor>> = null
+  try {
+    lang = await importWithRetry(() => languageFor(opts.filename))
+  } catch (e) {
+    log.warn('CodeEditor', 'language pack unavailable, falling back to plain text mode: ' + opts.filename, e)
+  }
   // 主题样式同样降级处理：拿不到只是没有配色，编辑器本体还能用
   try {
     await importWithRetry(() => import('../styles/cm-theme.css'))
@@ -272,26 +378,60 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
     log.warn('CodeEditor', 'cm-theme.css unavailable, editor will be unstyled', e)
   }
 
+  /** 缩略图的完整语法树缓存（见 minimapTree） */
+  let mmTree: { doc: Text; tree: Tree | null } | null = null
   // 搜索状态：命中列表 + 跳转 + 替换的原子操作，内置查找栏与调用方共用。
   let searchQ = ''
   let searchCS = false
-  let matches: { from: number; to: number }[] = []
+  /** 整词/正则。与 searchCS 分开存，因为 searchCS 是 setSearch 的老参数 */
+  let searchWhole = false
+  let searchRegexp = false
+  let matches: { from: number; to: number; groups?: string[] | null }[] = []
   // 查找栏的交互状态。声明在 view 之前：updateListener 里要用到它们，
   // 而 updateListener 是 view 构造时就绑上去的。
   let caseSensitive = false
+  let wholeWord = false
+  let regexp = false
   let curIdx = 0
   let syncTimer = 0
   // findBar 在 view 之后才创建（要先有 view 才能绑事件），updateListener 里用这个
   // 标志短路，避免构造期万一触发一次事务时踩到 TDZ。
   let barReady = false
-  function collectMatches(): { from: number; to: number }[] {
-    const out: { from: number; to: number }[] = []
+  // 正则在替换时要取捕获组，而 CM 的 getCursor 只回 {from,to}。全文快照只在
+  // 「正则 + 替换文本里带 $」时才读一次，文档一变就作废。
+  let docTextCache: string | null = null
+
+  /**
+   * 构造查询对象。收集命中与交给 CM 做高亮**必须是同一个 query**——
+   * 早先两套实现（自己 SearchCursor + 另一份 SearchQuery）在大小写归一上有一处分歧，
+   * 表现是命中数和高亮位置差一个。现在只有这一处构造。
+   */
+  function buildQuery(): InstanceType<typeof searchMod.SearchQuery> {
+    return new searchMod.SearchQuery({
+      search: searchQ,
+      caseSensitive: searchCS,
+      // literal 保持开启：否则 `\n` 会被翻译成真正的换行，用户想找字面反斜杠 n 就找不到了
+      literal: true,
+      regexp: searchRegexp,
+      wholeWord: searchWhole,
+    })
+  }
+
+  function collectMatches(): { from: number; to: number; groups?: string[] | null }[] {
+    const out: { from: number; to: number; groups?: string[] | null }[] = []
     if (!searchQ) return out
+    let q: InstanceType<typeof searchMod.SearchQuery>
+    try {
+      q = buildQuery()
+    } catch {
+      // 正则语法错误在这里抛（CM 有的版本构造就编译），一律当「没有命中」，
+      // 由查找栏去显示「表达式无效」，不要把异常甩到调用栈上。
+      return out
+    }
+    // valid=false 就是非法正则。这里不区分「空搜索词」和「非法」，前者已在上面返回
+    if (!q.valid) return out
     const doc = view.state.doc
-    const cur = new searchMod.SearchCursor(
-      doc, searchQ, 0, doc.length,
-      searchCS ? undefined : (s: string) => s.toLowerCase(),
-    )
+    const cur = q.getCursor(doc, 0, doc.length)
     for (let step = cur.next(); !step.done; step = cur.next()) {
       out.push({ from: step.value.from, to: step.value.to })
       if (out.length >= 5000) break
@@ -299,6 +439,35 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
     return out
   }
 
+  function fullText(): string {
+    return (docTextCache ??= view.state.doc.toString())
+  }
+
+  /**
+   * 把替换文本里的 $ 占位符展开成正则捕获组。
+   *
+   * 只支持 $1..$99 / $& / $$ 这三个（JS 与 VS Code 的公共子集）。不支持的写法
+   * 原样保留——正则模式下用户写 `$1` 就是想要捕获组，写 `$foo` 就是想写字面量，
+   * 猜错一次就毁掉整篇文档，宁可不动。
+   */
+  function expandReplacement(repl: string, m: { from: number; to: number }): string {
+    if (!searchRegexp || !repl.includes('$')) return repl
+    let groups: RegExpExecArray | null = null
+    try {
+      const re = new RegExp(searchQ, 'gm' + (searchCS ? '' : 'i'))
+      // 从命中起点开始 exec：这样 ^ 和 \b 看到的上下文还是原文位置，
+      // 而不是「拿命中片段当整篇文档」那样必然错位。
+      re.lastIndex = m.from
+      const hit = re.exec(fullText())
+      if (hit && hit.index === m.from) groups = hit
+    } catch {
+      return repl
+    }
+    if (!groups) return repl
+    return expandDollarReplacement(repl, groups)
+  }
+
+  const wrapComp = new Compartment()
   const view = new EditorView({
     doc: opts.value,
     extensions: [
@@ -307,22 +476,72 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
       keymap.of([
         { key: 'Mod-s', run: () => { opts.onSave(); return true } },
         { key: 'Mod-f', run: () => { if (opts.onSearch) opts.onSearch(); else openFind(); return true } },
-        { key: 'Mod-g', run: () => (findBar.hidden ? false : (stepMatch(1), true)) },
+        // Ctrl+G 双语义：查找栏开着时是「下一个匹配」（浏览器惯例），关着时是跳行（VS Code 惯例）。
+        { key: 'Mod-g', run: () => (findBar.hidden ? (openGoto(), true) : (stepMatch(1), true)) },
         { key: 'Mod-Shift-g', run: () => (findBar.hidden ? false : (stepMatch(-1), true)) },
-        { key: 'Escape', run: () => (findBar.hidden ? false : (closeFind(), true)) },
+        { key: 'Escape', run: () => (!findBar.hidden ? (closeFind(), true) : !gotoBar.hidden ? (closeGoto(), true) : false) },
+        // 行级操作（VS Code 同款）：Alt+↑/↓ 移行、Shift+Alt+↑/↓ 复制行、
+        // Ctrl+Shift+K 删行、Ctrl+/ 注释开关。toggleComment 依赖语言的
+        // commentTokens 数据（lang-* 包多数自带）；少数 StreamLanguage
+        // 语言（kotlin/csharp/toml）没有该数据时按返回 false 静默放行。
+        { key: 'Alt-ArrowUp', run: moveLineUp, shift: copyLineUp },
+        { key: 'Alt-ArrowDown', run: moveLineDown, shift: copyLineDown },
+        { key: 'Mod-Shift-k', run: deleteLine },
+        { key: 'Mod-/', run: toggleComment },
+        // 多光标：Ctrl+D 逐个选中相同词、Ctrl+Shift+L 全选匹配
+        // （allowMultipleSelections/drawSelection 已在扩展清单里开着）。
+        { key: 'Mod-d', run: searchMod.selectNextOccurrence },
+        { key: 'Mod-Shift-l', run: searchMod.selectSelectionMatches },
+        // 块折叠：光标所在函数/类的 toggle（VS Code 同款）。CM 按 e.key 匹配，
+        // 美式键盘上 Shift+[ 实际是 '{'，所以两个字形都注册，命中其一即可。
+        { key: 'Mod-Shift-[', run: () => foldToggleAtCursor(false) },
+        { key: 'Mod-Shift-{', run: () => foldToggleAtCursor(false) },
+        { key: 'Mod-Shift-]', run: () => foldToggleAtCursor(true) },
+        { key: 'Mod-Shift-}', run: () => foldToggleAtCursor(true) },
         // Tab 插入缩进只在代码场景要；正文写作里 Tab 应该能离开输入框
         ...(opts.tabIndent === false ? [] : [indentWithTab]),
       ]),
-      basicSetup,
-      // 块级折叠：basicSetup 已自带 foldGutter()（其内部注册 codeFolding）与
-      // foldKeymap，这里刻意**不再重复注册** —— 重复的 foldGutter 会往
-      // activeGutters facet 再塞一个输入，编辑器左侧会多出一列折叠箭头。
-      // opts.fold 只用于守卫 handle 里的 foldAll / foldAt 等方法，让笔记大纲
-      // 能明确控制折叠，其它调用方的行为完全不变。
+      // basicSetup 同款清单，唯一区别：foldGutter 传自定义 markerDOM（SVG 标记
+      // 见 editorGuides.ts），并追加了缩进参考线。成分顺序与 codemirror 包
+      // basicSetup 保持一致，避免行为漂移。
+      lineNumbers(),
+      highlightActiveLineGutter(),
+      highlightSpecialChars(),
+      history(),
+      foldGutter({ markerDOM: foldMarkerDOM }),
+      drawSelection(),
+      dropCursor(),
+      EditorState.allowMultipleSelections.of(true),
+      indentOnInput(),
+      syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+      bracketMatching(),
+      acMod.closeBrackets(),
+      acMod.autocompletion(),
+      rectangularSelection(),
+      crosshairCursor(),
+      // Alt+点击在此位置加一个光标（VS Code 惯例；Alt+Shift+拖拽的矩形选区
+      // 由上面的 rectangularSelection 负责，两者不冲突）
+      EditorView.clickAddsSelectionRange.of((e) => e.altKey),
+      highlightActiveLine(),
+      searchMod.highlightSelectionMatches(),
+      indentGuides(),
+      // basicSetup 的键位表原样保留（自定义键位在上面那条 keymap 里，优先命中）
+      keymap.of([
+        ...acMod.closeBracketsKeymap,
+        ...defaultKeymap,
+        ...searchMod.searchKeymap,
+        ...historyKeymap,
+        ...foldKeymap,
+        ...acMod.completionKeymap,
+        ...lintMod.lintKeymap,
+      ]),
+      // 折叠机制（codeFolding state + foldKeymap）已随上面的 foldGutter 注册；
       // 这个扩展的默认面板被上面的 Mod-f 拦掉了，但它同时提供命中高亮
       //（setSearchQuery effect 的消费者）——留着，只是永远不露出它自己的 UI
       searchMod.search({ top: true }),
-      opts.lineWrapping ? EditorView.lineWrapping : [],
+      // 软换行放 Compartment 里：菜单里能随时切（代码看结构时不折行、
+      // 看长注释时要折行），重建整个编辑器只为了换个折行开关太贵。
+      wrapComp.of(opts.lineWrapping ? EditorView.lineWrapping : []),
       opts.placeholder ? cmPlaceholder(opts.placeholder) : [],
       EditorView.theme({
         '&': { height: '100%', fontSize: opts.fontSize || '12px', backgroundColor: 'transparent' },
@@ -357,6 +576,48 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
           backgroundColor: 'var(--color-search-hit-bg-active)',
           outline: '1px solid var(--color-warning)',
         },
+        // ---- 补全 / 悬浮提示 ----
+        // basicSetup 自带 autocompletion，但它只认 CM 自带 baseTheme 的浅色面板：
+        // 白底 + 蓝选中行，压在深色编辑器上像一块没加载完的控件（用户截图报过）。
+        // 这里按面层约定对齐浮层（popover-bg 是 88% 半透明，得配 backdrop blur）。
+        '.cm-tooltip': {
+          backgroundColor: 'var(--color-popover-bg)',
+          backdropFilter: 'blur(12px)',
+          color: 'var(--color-text-primary)',
+          border: '1px solid var(--popover-border-color)',
+          borderRadius: 'var(--radius-sm)',
+          boxShadow: 'var(--shadow-md)',
+        },
+        '.cm-tooltip.cm-tooltip-autocomplete > ul': {
+          fontFamily: 'var(--font-mono)',
+          fontSize: 'var(--text-sm)',
+          maxHeight: '15em',
+        },
+        '.cm-tooltip.cm-tooltip-autocomplete > ul > li': {
+          padding: '2px 8px',
+          lineHeight: '1.7',
+          color: 'var(--color-text-secondary)',
+        },
+        // baseTheme 里 li[aria-selected] 是「蓝底白字」写死的，特异性也够高；
+        // 底色用 bg-active 而不是 accent-bg（后者只有 8% 透明度，选中行几乎看不出来）
+        '.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]': {
+          backgroundColor: 'var(--color-bg-active)',
+          boxShadow: 'inset 2px 0 0 var(--color-accent)',
+          color: 'var(--color-text-primary)',
+        },
+        '.cm-completionLabel': { color: 'inherit' },
+        // 匹配部分改成强调色 + 下划线：默认是「加粗 + 蓝底」，暗色下糊成一团
+        '.cm-completionMatchedText': {
+          textDecoration: 'none',
+          color: 'var(--color-accent-ink)',
+          fontWeight: '600',
+        },
+        '.cm-completionDetail': {
+          marginLeft: '0.6em',
+          color: 'var(--color-text-muted)',
+          fontStyle: 'normal',
+        },
+        '.cm-completionIcon': { opacity: '0.55' },
       }),
       syntaxHighlighting(cmTokens),
       lang ? [lang] : [],
@@ -364,6 +625,9 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
       opts.readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [],
       EditorView.updateListener.of((u) => {
         if (u.docChanged) {
+          // 全文快照（正则替换取捕获组用）在这一刻就过期了。不清的话，
+          // 「改一段 → 替换」会按旧文本算 $1，把上一轮的内容写进去。
+          docTextCache = null
           opts.onChange(view.state.doc.toString())
           // 栏开着时用户还能接着改文档，命中数得跟上（防抖：连打不停就别每键跑全文）
           if (barReady && !findBar.hidden) {
@@ -385,17 +649,33 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
   //
   // 刻意不在这里 view.focus()：查找栏打开时焦点应该留在输入框里，
   // 每输入一个字符就把焦点抢回编辑器，第二个字符就打不进去了。
-  function setSearch(q: string, cs: boolean): number {
+  function setSearch(q: string, cs: boolean, flags?: SearchFlags): number {
     searchQ = q
     searchCS = cs
+    searchWhole = !!flags?.wholeWord
+    searchRegexp = !!flags?.regexp
+    docTextCache = null
     matches = collectMatches()
-    // 命中底色交给 CM：setSearchQuery 会让它把全文匹配标成 .cm-searchMatch
-    view.dispatch({
-      effects: searchMod.setSearchQuery.of(
-        new searchMod.SearchQuery({ search: q, caseSensitive: cs, literal: true }),
-      ),
-    })
+    // 命中底色交给 CM：setSearchQuery 会让它把全文匹配标成 .cm-searchMatch。
+    // 传同一个 buildQuery 结果，保证「数的命中」和「标的位置」是同一套规则。
+    let query: InstanceType<typeof searchMod.SearchQuery>
+    try {
+      query = buildQuery()
+    } catch {
+      query = new searchMod.SearchQuery({ search: '' })
+    }
+    view.dispatch({ effects: searchMod.setSearchQuery.of(query) })
     return matches.length
+  }
+
+  /** 搜索词或选项变了之后，CM 的查询高亮要跟着更新（替换完全文后也走这里） */
+  function refreshHighlight() {
+    try {
+      view.dispatch({ effects: searchMod.setSearchQuery.of(buildQuery()) })
+    } catch {
+      // 非法正则时保持上一次的高亮不动：这时候清空会让用户以为「整个文件都不匹配」
+      // 而不是「表达式写错了」，两种状态必须区分得开
+    }
   }
 
   function gotoMatch(idx: number): number {
@@ -413,7 +693,9 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
   function replaceMatch(idx: number, text: string): number {
     const m = matches[idx]
     if (!m) return matches.length
-    view.dispatch({ changes: { from: m.from, to: m.to, insert: text } })
+    const ins = expandReplacement(text, m)
+    view.dispatch({ changes: { from: m.from, to: m.to, insert: ins } })
+    docTextCache = null
     matches = collectMatches()
     return matches.length
   }
@@ -421,8 +703,11 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
   function replaceAllMatches(text: string): number {
     if (!matches.length) return 0
     const n = matches.length
-    // 命中按文档升序且互不重叠，正好是 CM changes 数组要求的形状
-    view.dispatch({ changes: matches.map((m) => ({ from: m.from, to: m.to, insert: text })) })
+    // 命中按文档升序且互不重叠，正好是 CM changes 数组要求的形状。
+    // 逆序 dispatch 不需要：CM 接受同一次事务里的多处 change，会自己按偏移调整。
+    const changes = matches.map((m) => ({ from: m.from, to: m.to, insert: expandReplacement(text, m) }))
+    view.dispatch({ changes })
+    docTextCache = null
     matches = collectMatches()
     return n
   }
@@ -436,6 +721,44 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
   // 定位用 absolute 覆盖在编辑器右上角，不插进文档流：宿主高度由各调用方的 flex
   // 决定，插一条会占高度的栏等于把笔记分栏、右侧面板、配置弹窗三处布局都改一遍。
   host.classList.add('qd-cmhost')
+
+  // ---- 查找历史 ----
+  //
+  // 存 localStorage 而不是内存栈：窗口是 hide 复用、dev 下还会 Ctrl+R，内存栈一刷就没，
+  // 而「再搜一次刚才那个词」正是重新打开后最常做的第一件事。
+  const HISTORY_KEY = 'qd-ed-find-history'
+  const HISTORY_MAX = 20
+  let findHistory: string[] = []
+  let historyIdx = -1
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY)
+    const arr = raw ? (JSON.parse(raw) as unknown) : []
+    if (Array.isArray(arr)) findHistory = arr.filter((x): x is string => typeof x === 'string').slice(0, HISTORY_MAX)
+  } catch {
+    // 存了脏数据就当没有：历史丢了不影响任何正确性，不该让它挡住查找栏初始化
+  }
+
+  function pushHistory(q: string) {
+    const v = q.trim()
+    if (!v) return
+    findHistory = [v, ...findHistory.filter((x) => x !== v)].slice(0, HISTORY_MAX)
+    historyIdx = -1
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(findHistory))
+    } catch {
+      // 配额满了就算了，历史不是必须留的东西
+    }
+  }
+
+  function recallHistory(delta: number) {
+    if (!findHistory.length) return
+    historyIdx = Math.max(0, Math.min(findHistory.length - 1, historyIdx + delta))
+    const v = findHistory[historyIdx]
+    if (v === undefined) return
+    findInput.value = v
+    applySearch()
+  }
+
   const findBar = document.createElement('div')
   findBar.className = 'qd-cmfind'
   findBar.hidden = true
@@ -445,7 +768,10 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
     '<span class="qd-cmfind-count" data-count></span>',
     '<button type="button" class="qd-cmfind-btn" data-act="prev" tabindex="-1">↑</button>',
     '<button type="button" class="qd-cmfind-btn" data-act="next" tabindex="-1">↓</button>',
+    // 三个开关按 VS Code 的顺序排：Aa / ab / .*，位置固定才不会每次找
     '<button type="button" class="qd-cmfind-btn" data-act="case" tabindex="-1">Aa</button>',
+    '<button type="button" class="qd-cmfind-btn" data-act="word" tabindex="-1">ab</button>',
+    '<button type="button" class="qd-cmfind-btn" data-act="regex" tabindex="-1">.*</button>',
     '<button type="button" class="qd-cmfind-btn" data-act="repl" tabindex="-1">⇄</button>',
     '<button type="button" class="qd-cmfind-btn" data-act="close" tabindex="-1">×</button>',
     '</div>',
@@ -463,6 +789,8 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
   const replInput = findBar.querySelector<HTMLInputElement>('[data-repl-input]')!
   const countEl = findBar.querySelector<HTMLElement>('[data-count]')!
   const caseBtn = findBar.querySelector<HTMLButtonElement>('[data-act="case"]')!
+  const wordBtn = findBar.querySelector<HTMLButtonElement>('[data-act="word"]')!
+  const regexBtn = findBar.querySelector<HTMLButtonElement>('[data-act="regex"]')!
   const replBtn = findBar.querySelector<HTMLButtonElement>('[data-act="repl"]')!
 
   // 按 data-act 取按钮。这里踩过一次：早先写成 [data-replace] / [data-replace-all]，
@@ -476,8 +804,13 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
   function refreshFindLabels() {
     findInput.placeholder = tf('ceFind')
     replInput.placeholder = tf('ceReplaceWith')
-    caseBtn.title = tf('ceCase')
+    // 快捷键写进 title：这三键在 VS Code 里是肌肉记忆，写出来才有人试
+    caseBtn.title = tf('ceCase') + ' (Alt+C)'
     caseBtn.classList.toggle('on', caseSensitive)
+    wordBtn.title = tf('ceWholeWord') + ' (Alt+W)'
+    wordBtn.classList.toggle('on', wholeWord)
+    regexBtn.title = tf('ceRegex') + ' (Alt+R)'
+    regexBtn.classList.toggle('on', regexp)
     replBtn.title = tf('ceReplace')
     replBtn.classList.toggle('on', !replRow.hidden)
     const repl = findBtn('replace')
@@ -492,7 +825,26 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
     if (close) close.title = tf('close')
   }
 
+  /** 正则开着但表达式写错了。必须与「无匹配」分开显示：前者要改表达式，后者要改搜索词 */
+  function queryInvalid(): boolean {
+    if (!searchQ || !searchRegexp) return false
+    try {
+      return !buildQuery().valid
+    } catch {
+      return true
+    }
+  }
+
   function refreshCount() {
+    const bad = queryInvalid()
+    const miss = !bad && !!findInput.value && matches.length === 0
+    countEl.classList.toggle('is-error', bad)
+    // 输入框也标红：焦点在框里时用户看的是框，只把计数染红他常常连看都没看那一眼
+    findInput.classList.toggle('is-miss', bad || miss)
+    if (bad) {
+      countEl.textContent = tf('ceRegexInvalid')
+      return
+    }
     const n = matches.length
     countEl.textContent = n ? `${curIdx + 1} / ${n}` : (findInput.value ? tf('ceNoMatch') : '')
   }
@@ -504,7 +856,7 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
   }
 
   function applySearch() {
-    const n = setSearch(findInput.value, caseSensitive)
+    const n = setSearch(findInput.value, caseSensitive, { wholeWord, regexp })
     curIdx = n > 0 ? Math.max(gotoMatch(0), 0) : 0
     refreshCount()
   }
@@ -524,20 +876,23 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
     } catch (e) {
       console.error('[aiCodeEditor] find bar labels', e)
     }
+    // 每次打开都回到「最新一条」的位置：历史游标是栏内状态，跨次打开没有意义
+    historyIdx = -1
     // 有单行选中就带进来（多行选区是「找一段」，不是找一个词）
     const sel = view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to)
     if (sel && !sel.includes('\n') && sel.length <= 120) findInput.value = sel
     findInput.focus()
     findInput.select()
     if (findInput.value) applySearch()
-    else { matches = []; setSearch('', false); refreshCount() }
+    else { matches = []; setSearch('', false, { wholeWord, regexp }); refreshCount() }
   }
 
   function closeFind() {
     findBar.hidden = true
     replRow.hidden = true
+    pushHistory(findInput.value)
     matches = []
-    setSearch('', false)
+    setSearch('', false, { wholeWord, regexp })
     refreshCount()
     view.focus()
   }
@@ -553,20 +908,43 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
   function doReplaceAll() {
     if (!matches.length) return
     replaceAllMatches(replInput.value)
-    // 文本变了，CM 的查询高亮要重新发一次，否则命中底色停在旧位置
-    const n = setSearch(findInput.value, caseSensitive)
-    curIdx = n > 0 ? Math.max(gotoMatch(0), 0) : 0
+    // 命中列表已经重算过，这里只需要把 CM 的查询高亮挪到新位置
+    refreshHighlight()
+    curIdx = matches.length > 0 ? Math.max(gotoMatch(0), 0) : 0
     refreshCount()
   }
 
   findInput.addEventListener('input', applySearch)
   findInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); stepMatch(e.shiftKey ? -1 : 1) }
-    else if (e.key === 'Escape') { e.preventDefault(); closeFind() }
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      pushHistory(findInput.value)
+      stepMatch(e.shiftKey ? -1 : 1)
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      closeFind()
+    } else if (e.key === 'ArrowUp' && !e.shiftKey) {
+      // ↑ 往前翻（更早的搜索词）。单行 input 里上下键本来没有语义，不会抢走什么
+      e.preventDefault()
+      recallHistory(1)
+    } else if (e.key === 'ArrowDown' && !e.shiftKey) {
+      e.preventDefault()
+      recallHistory(-1)
+    } else if (e.altKey && !e.ctrlKey && !e.metaKey) {
+      // Alt+C / Alt+W / Alt+R：VS Code 的同一套键位。走按钮 click 而不是直接改状态，
+      // 是为了让「按钮高亮」「重算命中」只有一条路径（复制一份必然与它漂移）
+      const k = e.key.toLowerCase()
+      if (k === 'c') { e.preventDefault(); caseBtn.click() }
+      else if (k === 'w') { e.preventDefault(); wordBtn.click() }
+      else if (k === 'r') { e.preventDefault(); regexBtn.click() }
+    }
   })
   replInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); doReplace() }
-    else if (e.key === 'Escape') { e.preventDefault(); replRow.hidden = true; findInput.focus() }
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      if (e.ctrlKey || e.metaKey) doReplaceAll()
+      else doReplace()
+    } else if (e.key === 'Escape') { e.preventDefault(); replRow.hidden = true; findInput.focus() }
   })
   findBar.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-act]')
@@ -579,6 +957,16 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
         btn.classList.toggle('on', caseSensitive)
         applySearch()
         break
+      case 'word':
+        wholeWord = !wholeWord
+        btn.classList.toggle('on', wholeWord)
+        applySearch()
+        break
+      case 'regex':
+        regexp = !regexp
+        btn.classList.toggle('on', regexp)
+        applySearch()
+        break
       case 'repl':
         replRow.hidden = !replRow.hidden
         btn.classList.toggle('on', !replRow.hidden)
@@ -589,6 +977,84 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
       case 'close': closeFind(); break
     }
   })
+
+  // ---- 跳行（Ctrl+G）----
+  // 复用查找栏的样式类（qd-cmfind），只多一个行号徽标；「12」跳行首、「12:5」带列。
+  const gotoBar = document.createElement('div')
+  gotoBar.className = 'qd-cmfind qd-cmfind--goto'
+  gotoBar.hidden = true
+  gotoBar.innerHTML = [
+    '<div class="qd-cmfind-row">',
+    '<span class="qd-cmfind-tag" data-goto-tag></span>',
+    '<input class="qd-cmfind-input" data-goto spellcheck="false" />',
+    '<button type="button" class="qd-cmfind-btn" data-act="goto-close" tabindex="-1">×</button>',
+    '</div>',
+  ].join('')
+  host.appendChild(gotoBar)
+  const gotoInput = gotoBar.querySelector<HTMLInputElement>('[data-goto]')!
+  const gotoTag = gotoBar.querySelector<HTMLElement>('[data-goto-tag]')!
+
+  function openGoto() {
+    gotoBar.hidden = false
+    gotoTag.textContent = tf('ceGotoTag')
+    gotoInput.placeholder = tf('ceGotoPlaceholder')
+    gotoInput.value = ''
+    gotoInput.focus()
+  }
+  function closeGoto() {
+    gotoBar.hidden = true
+    view.focus()
+  }
+  function applyGoto() {
+    const m = /^(\d+)(?::(\d+))?$/.exec(gotoInput.value.trim())
+    if (m) {
+      const doc = view.state.doc
+      const line = Math.min(Math.max(Number(m[1]), 1), doc.lines)
+      const ln = doc.line(line)
+      const col = Math.min(Math.max(Number(m[2] || 1), 1), ln.length + 1)
+      view.dispatch({ selection: { anchor: ln.from + col - 1 }, scrollIntoView: true })
+      view.focus()
+    }
+    gotoBar.hidden = true
+  }
+  gotoInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); applyGoto() }
+    else if (e.key === 'Escape') { e.preventDefault(); closeGoto() }
+  })
+  gotoBar.addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).closest('[data-act="goto-close"]')) closeGoto()
+  })
+
+  // ---- Ctrl+滚轮调字号（VS Code 同款）----
+  // 存在 view.dom 的内联样式上（覆盖主题里 '&' 的 fontSize，优先级天然更高），
+  // 持久化到 localStorage（全局一个值，不分文件）。改字号必须 requestMeasure：
+  // 行号槽、参考线 ch 定位都按字宽重算，不重测会出现 gutter 与正文错位一帧。
+  const FONT_MIN = 10
+  const FONT_MAX = 26
+  const FONT_KEY = 'qd-ed-font-size'
+  let fontSize = 12
+  {
+    const base = Number.parseFloat(opts.fontSize || '12px')
+    if (Number.isFinite(base)) fontSize = base
+    try {
+      const saved = Number(localStorage.getItem(FONT_KEY))
+      if (saved >= FONT_MIN && saved <= FONT_MAX) fontSize = saved
+    } catch { /* localStorage 不可用时用传入值，不打断创建 */ }
+  }
+  const applyFontSize = () => {
+    view.dom.style.fontSize = fontSize + 'px'
+    view.requestMeasure()
+    try { localStorage.setItem(FONT_KEY, String(fontSize)) } catch { /* 同上，静默 */ }
+  }
+  applyFontSize()
+  const onEditorWheel = (e: WheelEvent) => {
+    if (!e.ctrlKey && !e.metaKey) return
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+    e.preventDefault()
+    fontSize = Math.min(FONT_MAX, Math.max(FONT_MIN, fontSize + (e.deltaY < 0 ? 1 : -1)))
+    applyFontSize()
+  }
+  view.dom.addEventListener('wheel', onEditorWheel, { passive: false })
 
   // 宿主级兜底：CM 的 keymap 只在 contentDOM 自己收到 keydown 时才触发（焦点在行号槽、
   // 滚动条、或 editable=false 的只读编辑器上时压根收不到）。这里在宿主上捕一层，
@@ -615,15 +1081,135 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
     return from >= 0 ? { from, to } : null
   }
 
+  /**
+   * 折叠/展开光标所在块（Ctrl+Shift+[ / ]）。 unfoldedOnly=true 时只展开不折叠。
+   * 与 foldAt 同一套口径：先看这行有没有已折叠区段（有就展开），否则按 foldable
+   * 找区段折起来——语法树没跟上时静默无事，不会误折。
+   */
+  function foldToggleAtCursor(unfoldOnly: boolean): boolean {
+    const doc = view.state.doc
+    const ln = doc.lineAt(view.state.selection.main.head)
+    const folded = findFoldedAt(ln.number)
+    if (folded) {
+      view.dispatch({ effects: unfoldEffect.of(folded) })
+      return true
+    }
+    if (unfoldOnly) return false
+    const range = foldable(view.state, ln.from, ln.to)
+    if (range) {
+      view.dispatch({ effects: foldEffect.of(range) })
+      return true
+    }
+    return false
+  }
+
+  /**
+   * 缩略图专用的完整语法树（按文档版本缓存）。
+   *
+   * 为什么不能直接用 syntaxTree(state)：CM 的增量解析只为视口服务，屏幕外的段落
+   * 根本没解析；而 StreamLanguage（kotlin/csharp/toml 这些 legacy 模式）的树长度
+   * 覆盖全文，`syntaxTreeAvailable` / `ensureSyntaxTree` / `forceParsing` 全都会
+   * 误判成「已经解析完」，于是缩略图只画出视口那几十行。这里干脆自己整篇 parse
+   * 一次，按 `doc` 身份缓存——文档没变就直接复用。
+   *
+   * 代价：每次改动后一次性全量解析（缩略图那边 200ms 防抖）。行数上限由调用方
+   * 控制（超过 MAX_SPAN_LINES 走横条），所以这里不再判断大小。
+   */
+  function minimapTree(): Tree | null {
+    const st = view.state
+    if (mmTree && mmTree.doc === st.doc) return mmTree.tree
+    let tree: Tree | null = null
+    // 超大文件不做整篇解析（8MB 的只读文件本来也不需要靠缩略图导航，那条路走横条）
+    if (st.doc.length > 800000) {
+      mmTree = { doc: st.doc, tree: null }
+      return null
+    }
+    const lang = st.facet(cmLanguage)
+    if (lang) {
+      try {
+        tree = lang.parser.parse(st.doc.toString())
+      } catch (e) {
+        log.warn('CodeEditor', 'minimap full parse failed', e)
+        tree = null
+      }
+    }
+    mmTree = { doc: st.doc, tree }
+    return tree
+  }
+
+  /**
+   * 缩略图数据：给定行范围，逐行走语法树切出「第几行、哪几列、什么 token」。
+   *
+   * syntaxTree(state) 拿的是 state 里已解析/缓存的树，不是重新 parse；每次只遍历
+   * 一窗的行（两百多行），缩略图滚动时每帧调用也够快。
+   * 没有语法的纯文本会返回空 spans —— 那边退回「按行长画横条」的兜底。
+   */
+  function minimapData(fromLine: number, toLine: number): MinimapData {
+    const st = view.state
+    const doc = st.doc
+    const total = doc.lines
+    const lo = Math.max(1, Math.min(total, Math.floor(fromLine) + 1 || 1))
+    const hi = Math.max(lo, Math.min(total, Math.floor(toLine) + 1 || lo))
+    const spans: MinimapSpan[] = []
+    // 注意：不在这里跳过已折叠行——缩略图的视口框是按「文档行号 → y」映射的，
+    // 抽掉行会让框和内容错位。折叠时缩略图留一条空带，比错位好懂。
+    if (doc.length) {
+      const tree = minimapTree() ?? syntaxTree(st)
+      for (let i = lo; i <= hi; i++) {
+        const ln = doc.line(i)
+        if (!ln.length) continue
+        tree.iterate({
+          from: ln.from,
+          to: ln.to,
+          enter: (node) => {
+            // SyntaxNodeRef 上没有 tags：语法里的 tag 挂在节点类型上，用 getStyleTags 取
+            const style = getStyleTags(node)
+            if (!style?.tags.length) return
+            const cls = tokClass(highlightingFor(st, style.tags))
+            if (!cls) return
+            // 父节点范围可能跨行，剪到本行内；父子重叠靠「后画的盖前画的」自然分层
+            const c0 = Math.max(node.from, ln.from) - ln.from
+            const c1 = Math.min(node.to, ln.to) - ln.from
+            if (c1 > c0) spans.push({ line: i - 1, c0, c1, cls })
+          },
+        })
+      }
+    }
+    // 就绪判定不能用 syntaxTreeAvailable：legacy 模式（StreamLanguage）的树
+    // 长度覆盖全文，但没解析到的段落里一个 token 都没有，那个 API 照样回 true。
+    // 这里改成看「窗口最后一行有没有拿到 token」——空白行本来就没有 token，算就绪。
+    const lastText = doc.line(hi).text
+    const ready = lastText.trim() === '' || spans.some((s) => s.line === hi - 1)
+    return { lines: total, spans, ready }
+  }
+
   return {
     focus: () => view.focus(),
     destroy: () => {
       window.clearTimeout(syncTimer)
       host.removeEventListener('keydown', onHostKeydown, true)
+      view.dom.removeEventListener('wheel', onEditorWheel)
       findBar.remove()
+      gotoBar.remove()
       view.destroy()
     },
     openFind,
+    openReplace: () => {
+      openFind()
+      // 走按钮的 click 而不是复制一遍展开逻辑：那条路径已经处理了
+      // 「展开时聚焦替换输入框」和按钮高亮，复制一遍必然与它漂移。
+      if (replRow.hidden) replBtn.click()
+    },
+    undo: () => { undo(view) },
+    redo: () => { redo(view) },
+    setLineWrapping: (on: boolean) => {
+      view.dispatch({
+        effects: wrapComp.reconfigure(on ? EditorView.lineWrapping : []),
+      })
+      view.requestMeasure()
+    },
+    requestMeasure: () => view.requestMeasure(),
+    minimapData,
     setValue: (v: string) => {
       const cur = view.state.doc
       // 先比长度：这里每次击键都会被 v-model 的 watch 调一次（内容和刚 emit 上去的
@@ -661,8 +1247,11 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
     gotoMatch,
     replaceMatch,
     replaceAllMatches,
-    foldAll: () => { if (opts.fold) foldAll(view) },
-    unfoldAll: () => { if (opts.fold) unfoldAll(view) },
+    // 折叠三件套不再要 opts.fold 门禁：菜单/快捷键对所有调用方都该生效，
+    // 没有语法树（纯文本）时 foldable 找不到区段，本来就是安全空操作。
+    foldAll: () => foldAll(view),
+    unfoldAll: () => unfoldAll(view),
+    foldAtCursor: () => { foldToggleAtCursor(false) },
     revealLine: (line: number) => {
       const doc = view.state.doc
       const n = clampLine(doc.lines, line)
@@ -670,7 +1259,6 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
       view.dispatch({ selection: { anchor: doc.line(n).from }, scrollIntoView: true })
     },
     foldAt: (line: number) => {
-      if (!opts.fold) return
       const doc = view.state.doc
       const n = clampLine(doc.lines, line)
       const ln = doc.line(n)
@@ -685,7 +1273,6 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
       if (range) view.dispatch({ effects: foldEffect.of(range) })
     },
     unfoldAt: (line: number) => {
-      if (!opts.fold) return
       // 只展开，不 toggle：大纲发来 unfold 指令时这节必然已折叠，
       // 用显式 API 而不是 foldAt，避免日后 foldAt 语义变动把方向带反。
       const folded = findFoldedAt(clampLine(view.state.doc.lines, line))

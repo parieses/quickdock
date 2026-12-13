@@ -1,0 +1,139 @@
+// 编辑器窗口用到的后端返回结构镜像。
+//
+// 单独一个文件而不是放在某个 .vue 的 <script setup> 里：script setup 不允许
+// export 语句，而文件树、搜索、QuickOpen 三个组件都要用同一份定义；
+// 各写一遍必然漂移。字段与 services/editor 的 json tag 一一对应。
+
+/** 一层目录里的一个条目（EditorListDir） */
+export interface TreeEntry {
+  name: string
+  path: string
+  isDir: boolean
+  size: number
+  modTime: string
+}
+
+/** 内容搜索的一条命中（EditorSearch） */
+export interface SearchHit {
+  line: number
+  col: number
+  text: string
+}
+
+export interface SearchFile {
+  path: string
+  rel: string
+  matches: SearchHit[]
+}
+
+export interface SearchResult {
+  root: string
+  query: string
+  files: SearchFile[]
+  total: number
+  scanned: number
+  truncated: boolean
+}
+
+/**
+ * 搜索/替换的开关。两边共用一份：面板上三个按钮改的是同一组值，
+ * 搜一次和替换一次必须按同一套规则算，否则预览与实改的命中数会对不上。
+ */
+export interface SearchOptions {
+  query: string
+  caseSensitive: boolean
+  wholeWord: boolean
+  regex: boolean
+  /** 逗号/空白分隔的 glob，`*` `?` 不跨目录，`**` 才跨 */
+  include: string
+  exclude: string
+  respectGitignore: boolean
+}
+
+export interface ReplaceFile {
+  path: string
+  rel: string
+  count: number
+  /** changed / would-change / skip-dirty / failed */
+  status: string
+  message: string
+}
+
+export interface ReplaceResult {
+  root: string
+  query: string
+  files: ReplaceFile[]
+  changed: number
+  hits: number
+  skipped: number
+  failed: number
+  dryRun: boolean
+  truncated: boolean
+}
+
+/** 文件名索引（EditorListFiles） */
+export interface FileIndex {
+  root: string
+  files: string[]
+  truncated: boolean
+}
+
+/** 会话（EditorSessionLoad / EditorSessionSave） */
+export interface SessionTab {
+  path: string
+  line: number
+  col: number
+}
+
+export interface SessionData {
+  tabs: SessionTab[]
+  active: number
+  roots: string[]
+}
+
+/** EditorMove 的结果（规范化之后的绝对路径） */
+export interface MoveResult {
+  from: string
+  to: string
+}
+
+/**
+ * 树内联编辑状态。
+ *
+ * create 时 path 是「在哪个目录下新建」，rename 时 path 是被改名的目标本身——
+ * 两者的共同点是「输入框显示在 path 这个节点里」，用同一个结构省掉两份状态机。
+ */
+export interface TreeEdit {
+  kind: 'create' | 'rename'
+  path: string
+  /** create 时表示要建的是目录；rename 时表示被改名的条目是目录 */
+  isDir: boolean
+  /** 输入框初值：rename 用原名，create 用空串 */
+  seed: string
+}
+
+/** 一次内联编辑的提交（name 已 trim，空串表示用户什么都没输） */
+export interface TreeEditSubmit {
+  kind: 'create' | 'rename'
+  path: string
+  isDir: boolean
+  name: string
+}
+
+/** 一次拖拽落点 */
+export interface TreeDrop {
+  from: string
+  toDir: string
+}
+
+/**
+ * 树里发生了一次文件系统变动。
+ *
+ * 页面据此同步标签：改名/移动要改 path，删除要关标签。只回「变动了什么」而
+ * 不是「结果是什么」，是因为页面自己读后端返回的规范化路径更可靠。
+ */
+export interface TreeMutation {
+  from?: string
+  to?: string
+  deleted?: string
+}

@@ -77,6 +77,13 @@ const SshPage = defineAsyncComponent({
 // ② 笔记窗口、命令面板窗口、窗口管理浮窗也各自白载一份剪贴板面板代码。
 // 两处用的是同一个 import specifier，Rollup 会把它们合并成同一个 chunk，不会重复打包。
 const ClipboardPanel = defineAsyncComponent(() => import('./components/ClipboardPanel.vue'))
+// 内置编辑器窗口专用页：只在 #/editor 独立窗口里加载。同 SshPage 一样配重试，
+// 因为它是「打开文件」的唯一落点，白屏时用户没有任何别的入口可以绕。
+const EditorPage = defineAsyncComponent({
+  loader: () => import('./components/editor/EditorPage.vue'),
+  errorComponent: PageLoadError,
+  onError: retryChunkLoad,
+})
 
 document.title = i18n.global.t('appName');
 watch(() => i18n.global.locale.value, () => {
@@ -308,6 +315,7 @@ const isPaletteWindow = computed(() => hashRef.value === '#/command-palette')
 // SSH 终端独立窗口（#/ssh）：与其它独立窗口不同，它有边框、可缩放、失焦不隐藏，
 // 见 windows.go 的 initSshWindow。
 const isSshWindow = computed(() => hashRef.value === '#/ssh')
+const isEditorWindow = computed(() => hashRef.value === '#/editor')
 const isPluginWindow = computed(() => {
   return hashRef.value.startsWith('#/plugin')
 })
@@ -690,6 +698,9 @@ const activeConfirm = computed(() =>
   <div v-else-if="isSshWindow" class="ssh-standalone">
     <SshPage />
   </div>
+
+  <!-- 内置编辑器窗口（标签 + 编辑区 + 状态栏，根节点自己撑满） -->
+  <EditorPage v-else-if="isEditorWindow" />
 
   <!-- 主窗口：完整 UI -->
   <div v-else class="app-container">

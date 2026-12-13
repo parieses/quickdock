@@ -632,10 +632,30 @@
   transition: background-color var(--transition-fast), color var(--transition-fast);
 }
 .ai-artifact:hover { background: var(--color-bg-hover); color: var(--color-accent-ink); }
+/* 产物行：chip 本体 + 行尾「在编辑器中打开」。
+   外层包裹是因为 button 不能嵌套 button；行本身是 flex 项，chip 仍按原样收缩。 */
+.ai-artifact-row { display: inline-flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; }
+.ai-artifact-edit {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; flex: none; padding: 0;
+  border: none; border-radius: var(--radius-sm); background: transparent;
+  color: var(--color-text-muted); cursor: pointer;
+  /* 默认不占视觉：产物行的主语是文件名，次要动作在 hover/键盘进入这一行时出现。
+     pointer-events 一并关掉——否则那 20px 是个看不见但能点的热区，误点会
+     「点文件名旁边一点就跳去另一个窗口」。键盘 Tab 进来靠 :focus-within 显形。 */
+  opacity: 0; pointer-events: none;
+  transition: opacity var(--transition-fast), background-color var(--transition-fast);
+}
+.ai-artifact-row:hover .ai-artifact-edit,
+.ai-artifact-row:focus-within .ai-artifact-edit { opacity: 1; pointer-events: auto; }
+.ai-artifact-edit:hover { background: var(--color-bg-hover); color: var(--color-accent-ink); }
 .ai-artifact-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-artifact-op { color: var(--color-text-secondary); flex-shrink: 0; }
 /* 右侧面板首页的产物合集：面板窄，仍是竖列、op 贴行右，chip 去掉描边融进列表 */
 .ai-side-home .ai-artifacts-list { flex-direction: column; align-items: stretch; gap: var(--space-1); }
+.ai-side-home .ai-artifact-row { display: flex; width: 100%; }
+/* 竖列里 chip 原来是 width:100%，套上包裹层后会把 20px 的铅笔按钮挤出面板 */
+.ai-side-home .ai-artifact-row .ai-artifact { width: auto; flex: 1; min-width: 0; }
 .ai-side-home .ai-artifact {
   width: 100%; max-width: none; gap: var(--space-4); padding: 5px var(--space-4);
   font-size: var(--text-sm); border-color: transparent; background: transparent;

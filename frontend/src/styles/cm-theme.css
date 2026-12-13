@@ -44,7 +44,8 @@
 .qd-cmfind {
   position: absolute; top: 6px; right: 10px; z-index: 40;
   display: flex; flex-direction: column; gap: var(--space-3);
-  min-width: 300px; padding: 7px var(--space-4);
+  /* 一行现在放 7 个控件（↑↓ Aa ab .* ⇄ ×）+ 输入框 + 计数，300px 会挤到换行 */
+  min-width: 404px; max-width: calc(100% - 20px); padding: 7px var(--space-4);
   background: var(--color-bg-tertiary);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
@@ -63,11 +64,15 @@
   font-family: inherit; font-size: var(--text-sm); outline: none;
 }
 .qd-cmfind-input:focus { border-color: var(--color-border-focus-soft); }
+/* 无命中 / 正则写错：焦点在输入框里时用户只看框，不标红他常常不知道「一个都没找到」 */
+.qd-cmfind-input.is-miss { border-color: var(--color-danger); }
 
 .qd-cmfind-count {
   flex: none; min-width: 46px; text-align: right;
   font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted);
 }
+/* 正则写错：和「无匹配」用不同颜色分开，否则用户只会一直按下一个而不知道要改表达式 */
+.qd-cmfind-count.is-error { color: var(--color-danger-ink); }
 
 .qd-cmfind-btn {
   flex: none; height: 26px; min-width: 26px; padding: 0 7px;
@@ -82,3 +87,15 @@
   color: var(--color-accent-ink);
   border-color: var(--color-accent);
 }
+
+/* 跳行栏（Ctrl+G）：复用查找栏骨架，多一个「行」徽标 */
+.qd-cmfind--goto .qd-cmfind-row { gap: var(--space-2); }
+.qd-cmfind-tag {
+  flex: none;
+  padding: 3px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+.qd-cmfind--goto .qd-cmfind-input { width: 120px; }

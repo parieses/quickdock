@@ -22,6 +22,7 @@ import { useI18n } from 'vue-i18n'
 import type { CodeEditorHandle } from '../utils/aiCodeEditor'
 import { importWithRetry } from '../utils/lazyImport'
 import { log } from '../utils/logger'
+import EditorMinimap from './editor/EditorMinimap.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -29,13 +30,41 @@ const props = withDefaults(
     readonly?: boolean
     /** 用来选语言的提示（nginx.conf / php.ini / app.yml…）；空 = 按键值对配置着色 */
     filename?: string
+    /**
+     * 自带状态栏。默认 true（配置文件/远端文件这种「一个组件就是一屏」的场景）；
+     * 内置编辑器窗口关掉它，由页面画一条统一的状态栏（语言/编码/EOL/行列），
+     * 否则同一条信息会在两行里各显示一遍。
+     */
+    statusBar?: boolean
+    /**
+     * 右侧缩略图（minimap）。默认关：只有内置编辑器窗口这种「整屏代码」的场景需要，
+     * 配置弹窗、笔记分栏里再加一条缩略图纯属占地方。
+     */
+    minimap?: boolean
+    /**
+     * 软换行。代码默认不折行（横向滚动保住缩进结构），用户在内置编辑器菜单里
+     * 可以随时打开；配置文件弹窗等其它调用方保持默认值即可。
+     */
+    lineWrapping?: boolean
+    /**
+     * 贴边模式：去掉外边距/圆角/描边，让编辑区直接铺满父容器。
+     *
+     * 内置编辑器窗口是「整屏代码」——外面再套一圈带边距的卡片框，视觉上像是
+     * 把编辑器塞进了弹窗里，而且那圈框还吃掉了两列宽的行（用户原话：
+     * 「这个边框不要」）。弹窗/分栏里的调用方保持默认的有框样式。
+     */
+    bare?: boolean
   }>(),
-  { readonly: false, filename: '' },
+  { readonly: false, filename: '', statusBar: true, minimap: false, lineWrapping: false, bare: false },
 )
 
 const emit = defineEmits<{
   (e: 'update:modelValue', v: string): void
   (e: 'save'): void
+  /** 光标行列变化。状态栏被关掉时由页面自己显示 */
+  (e: 'caret', line: number, col: number): void
+  /** 编辑器内核就绪（或降级）后触发。页面靠它补布局测量、跳到指定行 */
+  (e: 'ready'): void
 }>()
 
 const { t } = useI18n()
@@ -43,8 +72,13 @@ const { t } = useI18n()
 const host = ref<HTMLElement | null>(null)
 /** 降级态的 textarea（引擎拉不到时的兜底编辑区） */
 const plainRef = ref<HTMLTextAreaElement | null>(null)
+/** 缩略图实例：内核就绪后把滚动容器交给它 */
+const miniRef = ref<InstanceType<typeof EditorMinimap> | null>(null)
 let ed: CodeEditorHandle | null = null
 let disposed = false
+/** 页面要求跳到某行但内核还没就绪时先记下来，ready 后补 */
+let pendingReveal = 0
+let sizeObs: ResizeObserver | null = null
 
 const text = computed(() => props.modelValue ?? '')
 const lineCount = computed(() => (text.value ? text.value.split('\n').length : 1))
@@ -58,6 +92,7 @@ function markSaved() {
 
 // ---- 光标行列（CM 的 selection 回调推过来；纯文本兜底时按 textarea 选区算）----
 const caret = ref({ line: 1, col: 1 })
+watch(caret, (v) => emit('caret', v.line, v.col), { deep: true })
 
 /**
  * 编辑器内核状态。
@@ -118,6 +153,7 @@ async function mount() {
       value: text.value,
       filename: props.filename,
       readOnly: props.readonly,
+      lineWrapping: props.lineWrapping,
       fontSize: '13px',
       onChange: (v) => emit('update:modelValue', v),
       onSave: () => emit('save'),
@@ -125,15 +161,42 @@ async function mount() {
         caret.value = { line, col }
       },
     })
-    if (disposed || seq !== mountSeq) {
-      ed.destroy()
+    const cur = ed
+    if (disposed || seq !== mountSeq || !cur) {
+      ed?.destroy()
       ed = null
       return
     }
     stopLoading()
     engine.value = 'cm'
+    // await 期间父组件的 modelValue 可能已经换过（首次打开时「读文件」与
+    // 「加载编辑器内核」谁先完成并不固定）。engine 还是 'loading' 时上面那个
+    // watch 会跳过同步，内容就停在空文档上——这正是「第一次打开是空白、
+    // 再打开一次才显示内容」。以 props 为准补一次，代价是一次字符串比较。
+    if (cur.getValue() !== (props.modelValue ?? '')) cur.setValue(props.modelValue ?? '')
+    cur.requestMeasure()
+    // 等 minimap 的 DOM 出来再把滚动容器交给它（v-if 在 engine 就绪后才成立）
+    await nextTick()
+    if (disposed || seq !== mountSeq) {
+      cur.destroy()
+      ed = null
+      return
+    }
+    // 缩略图拿两样东西：滚动容器（视口框/点哪滚哪）和 token 数据源
+    //（按语法树切出的「第几行列几是什么」）。只给 text 的话它只能按行长画横条。
+    miniRef.value?.attach(cur.scrollEl(), cur.minimapData)
+    emit('ready')
+    if (pendingReveal > 0) {
+      cur.revealLine(pendingReveal)
+      pendingReveal = 0
+    }
     // 与原来「打开即可敲字」一致：CM 是异步加载的，加载完补一次聚焦
-    ed.focus()
+    cur.focus()
+    // 再补一帧测量：窗口刚 Show 出来时宿主的最终尺寸可能晚一帧才定下来，
+    // 那一帧里 CM 会把 viewport 算成 0 行（行号栏与内容一起空白）。
+    requestAnimationFrame(() => {
+      if (!disposed && seq === mountSeq) cur.requestMeasure()
+    })
   } catch (e) {
     if (disposed || seq !== mountSeq) return
     stopLoading()
@@ -146,14 +209,25 @@ async function mount() {
     engine.value = 'text'
     await nextTick()
     plainRef.value?.focus()
+    emit('ready')
   }
 }
 
-onMounted(mount)
+onMounted(() => {
+  // 宿主尺寸变化（窗口 Show 出来、侧栏折叠、标签切回来）后补一次测量。
+  // CM 自己也会监听，但 display:none → visible 这一下它不一定重排。
+  if (host.value && typeof ResizeObserver !== 'undefined') {
+    sizeObs = new ResizeObserver(() => ed?.requestMeasure())
+    sizeObs.observe(host.value)
+  }
+  void mount()
+})
 onBeforeUnmount(() => {
   disposed = true
   mountSeq++
   stopLoading()
+  sizeObs?.disconnect()
+  sizeObs = null
   ed?.destroy()
   ed = null
 })
@@ -172,6 +246,16 @@ watch(
   () => props.readonly,
   () => void mount(),
 )
+// 软换行走内核的 compartment，不用重建实例
+watch(
+  () => props.lineWrapping,
+  (v) => ed?.setLineWrapping(!!v),
+)
+// 菜单里开关缩略图：v-if 会重建成新实例，内核那边不会自己再推一次数据源，
+// 所以实例一出现就得把「滚动容器 + token 数据源」重新交过去，否则再打开时是空白。
+watch(miniRef, (m) => {
+  if (m && ed) m.attach(ed.scrollEl(), ed.minimapData)
+})
 
 // ---- 查找 / 替换在编辑器内部（Ctrl+F），这里不再维护第二套 UI ----
 
@@ -195,11 +279,56 @@ function focus() {
   else ed?.focus()
 }
 
-defineExpose({ markSaved, focus })
+/** 强制定位测量（页面在标签切换/窗口显示后调用，见 CodeEditorHandle.requestMeasure） */
+function requestMeasure() {
+  ed?.requestMeasure()
+  // 缩略图跟着补一次：面板刚显示出来时它的高度晚一帧才定，那一帧里画出来只有半截。
+  // attach 传同一个滚动容器是幂等的，只会触发一次重绘。
+  if (ed) miniRef.value?.attach(ed.scrollEl(), ed.minimapData)
+}
+
+/** 滚到 1-based 第 line 行并把光标放过去；内核没就绪就先记着 */
+function revealLine(line: number) {
+  if (engine.value === 'cm' && ed) {
+    ed.revealLine(line)
+    ed.focus()
+    return
+  }
+  pendingReveal = line
+}
+
+// ---- 菜单动作（EditorPage 的顶部菜单按当前标签转发过来）----
+function undo() {
+  ed?.undo()
+}
+function redo() {
+  ed?.redo()
+}
+function openFind() {
+  ed?.openFind()
+}
+function openReplace() {
+  ed?.openReplace()
+}
+// ---- 折叠（Ctrl+Shift+[ / ] 之外，给菜单留的显式入口）----
+function foldAll() {
+  ed?.foldAll()
+}
+function unfoldAll() {
+  ed?.unfoldAll()
+}
+function foldAtCursor() {
+  ed?.foldAtCursor()
+}
+
+defineExpose({
+  markSaved, focus, requestMeasure, revealLine, undo, redo, openFind, openReplace,
+  foldAll, unfoldAll, foldAtCursor,
+})
 </script>
 
 <template>
-  <div class="ce">
+  <div class="ce" :class="{ 'is-bare': props.bare }">
     <!-- 降级提示：只有在编辑器内核拉不到时才出现，说明原因并给一条恢复路径 -->
     <div v-if="engine === 'text'" class="ce-fallback-bar">
       <span class="ce-fb-text">{{ t('ceFallbackHint') }}</span>
@@ -217,10 +346,12 @@ defineExpose({ markSaved, focus })
         @keydown.ctrl.s.prevent="emit('save')" @keydown.meta.s.prevent="emit('save')"
       />
       <div v-if="showLoading" class="ce-loading">{{ t('ceLoading') }}</div>
+      <!-- 缩略图：只有显式开启才出现（内置编辑器窗口），文本变化由组件自己防抖重绘 -->
+      <EditorMinimap v-if="props.minimap && engine === 'cm'" ref="miniRef" :text="text" />
     </div>
 
     <!-- 状态栏 -->
-    <div class="ce-status">
+    <div v-if="props.statusBar" class="ce-status">
       <span class="ce-st-item">{{ t('ceLineCol', { line: caret.line, col: caret.col }) }}</span>
       <span class="ce-st-sep">·</span>
       <span class="ce-st-item">{{ t('ceLines', { n: lineCount }) }}</span>
@@ -249,6 +380,12 @@ defineExpose({ markSaved, focus })
 }
 .ce:focus-within {
   border-color: var(--color-border-focus-soft);
+}
+/* 贴边：整屏代码不需要外面那圈卡片框（见 bare prop 注释） */
+.ce.is-bare {
+  margin: 0;
+  border: none;
+  border-radius: 0;
 }
 
 /* ---- 编辑主体：CM 撑满剩余空间（CM 自己的主题在 utils/aiCodeEditor.ts）---- */
