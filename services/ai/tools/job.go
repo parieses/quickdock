@@ -599,6 +599,16 @@ func JobAlive(id string) bool {
 	return ok
 }
 
+// AnyJobAlive 报告是否还有任一后台任务的进程句柄挂在内存表里。
+//
+// 供「一键全部结束」的收尾等待用：等的是「全部杀干净」，逐个 JobAlive 轮询
+// 是等价的，但一把锁读一次比按 id 循环 N 次更省。
+func AnyJobAlive() bool {
+	jobsMu.Lock()
+	defer jobsMu.Unlock()
+	return len(jobsProcs) > 0
+}
+
 // StopAllJobs 终止所有还在跑的后台任务（应用退出时调用）。
 //
 // 必须主动杀：它们是独立进程组，宿主退出不会带走。留下的 node / dotnet

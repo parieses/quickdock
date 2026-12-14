@@ -11,7 +11,7 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { X } from '@lucide/vue'
-import { AIJobKill, AIJobLog, AIJobsList } from '../../bindings/quickdock/services/ai/aiservice'
+import { AIJobKill, AIJobLog, AIJobsKillAll, AIJobsList } from '../../bindings/quickdock/services/ai/aiservice'
 import { unwrap } from '../utils/api'
 import { useToast } from '../composables/useToast'
 import { reportError } from '../utils/reportError'
@@ -56,6 +56,8 @@ const loading = ref(false)
 const errMsg = ref('')
 /** 正在终止的任务 id（禁用按钮防连点） */
 const killingId = ref('')
+/** 「全部结束」进行中（禁用按钮防连点） */
+const killingAll = ref(false)
 /** 当前展开日志的任务 id，一次只看一个——同时展开几份日志会把列表挤没 */
 const openLog = ref('')
 const logText = ref('')
@@ -152,6 +154,27 @@ async function kill(j: AIJobView) {
     errMsg.value = e?.message || String(e)
   } finally {
     killingId.value = ''
+  }
+}
+
+/** 一键结束所有运行中的后台任务（含其他会话发起的，后端口径见 AIJobsKillAll）。 */
+async function killAll() {
+  if (killingAll.value || !runningCount.value) return
+  if (!(await toastConfirm(t('aiJobsKillAllConfirm')))) return
+  killingAll.value = true
+  try {
+    await AIJobsKillAll()
+    // 后端已经等到状态落库才返回，这里照单任务终止的套路：本地先清 running
+    // 再重查，让列表刷新不依赖下一次轮询。
+    jobs.value = jobs.value.map((j) =>
+      j.running ? { ...j, running: false, status: 'killed' } : j,
+    )
+    emit('changed')
+    await load()
+  } catch (e: any) {
+    errMsg.value = e?.message || String(e)
+  } finally {
+    killingAll.value = false
   }
 }
 
@@ -260,7 +283,17 @@ onUnmounted(stopPoll)
         {{ t('aiJobsTitle') }}
         <span v-if="runningCount" class="ai-jobs-count">{{ runningCount }}</span>
       </span>
-      <button class="ai-jobs-x" :title="t('close')" @click="emit('close')"><X :size="12" /></button>
+      <div class="ai-jobs-head-acts">
+        <button
+          v-if="runningCount"
+          class="ai-jobs-kill-all"
+          :disabled="killingAll"
+          @click="killAll"
+        >
+          {{ killingAll ? t('aiJobsKillingAll') : t('aiJobsKillAll') }}
+        </button>
+        <button class="ai-jobs-x" :title="t('close')" @click="emit('close')"><X :size="12" /></button>
+      </div>
     </div>
 
     <div class="ai-jobs-list">
@@ -363,6 +396,37 @@ onUnmounted(stopPoll)
   display: flex;
   padding: var(--space-1);
   border-radius: var(--radius-sm);
+}
+
+/* 头部右侧的动作组：全部结束 + 关闭。 */
+.ai-jobs-head-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* 全部结束：小号文字按钮，与单行终止同一套危险色语义，但更轻——
+   误触是全量动作，靠 confirm 拦，样式上不做实底按钮引人误点。 */
+.ai-jobs-kill-all {
+  padding: 1px var(--space-3);
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text-caption);
+  font-size: var(--text-caption);
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ai-jobs-kill-all:hover {
+  color: var(--color-danger-ink);
+  background: var(--color-danger-bg);
+}
+
+.ai-jobs-kill-all:disabled {
+  color: var(--color-text-disabled);
+  cursor: default;
 }
 
 .ai-jobs-x:hover {

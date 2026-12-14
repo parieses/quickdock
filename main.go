@@ -1241,6 +1241,9 @@ func main() {
 	// 渲染进程看门狗：先于 Run 启动，给前端提供自愈所需的心跳信号。
 	startRenderHeartbeat(app, appQuit)
 
+	// SSH / 编辑器窗口隐藏超时自动销毁的扫掠协程（省常驻内存，见 windows.go）。
+	startWindowAutoDestroySweeper(appQuit)
+
 	// 运行应用
 	// 注意：Wails 框架会为每个窗口各打印一行笼统的
 	// "[WebView2] Environment created successfully"（同一 UDF 下底层 environment

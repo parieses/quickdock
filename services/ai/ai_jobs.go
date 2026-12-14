@@ -135,6 +135,57 @@ func (a *AIService) AIJobKill(id string) *services.ApiResult {
 	return services.Ok(map[string]any{"killed": false, "status": db.AIJobKilled, "note": "进程已不在，状态已修正为已终止"})
 }
 
+// AIJobsKillAll 终止所有还在跑的后台任务（面板「全部结束」按钮）。
+//
+// 与退出路径 StopAllJobs 的分工：那个只杀进程不落库（进程马上随宿主一起消失，
+// 没人再看面板）；这里杀完要等状态收尾、把幽灵行修正成已终止，面板下一轮
+// 轮询拿到的就是干净状态。
+//
+// 范围是全部会话的任务而不是当前会话：会话过滤是给「浏览」用的（AIJobsList），
+// 「全部结束」是用户显式的全量动作——后台任务本来随宿主一起活，跨会话残留的
+// 进程同样占着内存，而且逐个点终止时用户也是照着列表点，并没有会话隔栏。
+func (a *AIService) AIJobsKillAll() *services.ApiResult {
+	if r := a.dbOK(); r != nil {
+		return r
+	}
+	jobs, err := a.App.DB.ListRunningAIJobs()
+	if err != nil {
+		return services.Fail(err)
+	}
+	killed := 0
+	for _, j := range jobs {
+		if aitools.KillJob(j.ID) {
+			killed++
+		}
+	}
+	// 统一等一轮收尾：finishJob 在进程退出后写库，轮询间隔与 waitAIJobSettled 同款。
+	deadline := time.Now().Add(aiJobKillWait)
+	for time.Now().Before(deadline) {
+		if !aitools.AnyJobAlive() {
+			break
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	// 幽灵行兜底：句柄已消失但行还挂着 running（收尾没走完，例如进程组里有
+	// 孙进程让 Wait 一直不返回）。FinishAIJob 带 status=running 条件，对已正常
+	// 收尾的行是无操作，不会覆盖「killed / done」。
+	fixed := 0
+	for _, j := range jobs {
+		if aitools.JobAlive(j.ID) {
+			continue
+		}
+		fresh, gerr := a.App.DB.GetAIJob(j.ID)
+		if gerr != nil || fresh == nil || fresh.Status != db.AIJobRunning {
+			continue
+		}
+		if err := a.App.DB.FinishAIJob(j.ID, db.AIJobKilled, 0, "进程已退出，状态由界面兜底修正"); err == nil {
+			fixed++
+		}
+	}
+	logger.I("[ai-jobs] 一键全部结束：运行中 %d，杀到 %d，兜底修正 %d", len(jobs), killed, fixed)
+	return services.Ok(map[string]any{"running": len(jobs), "killed": killed, "fixed": fixed})
+}
+
 // waitAIJobSettled 轮询到这一行不再是 running（或超时），返回最后一次读到的行。
 //
 // 轮询间隔取 40ms：finishJob 在进程退出后几乎立刻写库，正常情况一两轮就结束，

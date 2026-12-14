@@ -438,7 +438,10 @@ func cwdHint(cwd string) string {
 	}
 	if runtime.GOOS == "windows" {
 		hint += "run_command 由 **cmd.exe** 执行（不是 PowerShell）：命令按 cmd 语法写，" +
-			"不要为了确认 shell 或找 node / powershell 先跑探测命令——写文件用 file_write 就够了。\n"
+			"不要为了确认 shell 或找 node / powershell 先跑探测命令——写文件用 file_write 就够了。" +
+			"确需跑 PowerShell 时统一写成 `powershell -NoProfile -NoLogo -Command \"…\"`：" +
+			"-NoProfile 跳过用户配置加载（裸启动快十几秒冷启、少占几十 MB，且不会被用户 profile " +
+			"里的初始化脚本/输出干扰命令结果），不要裸调 powershell 或 pwsh。\n"
 	}
 	return hint
 }

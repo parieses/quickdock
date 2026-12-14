@@ -11,6 +11,7 @@ import (
 	"quickdock/internal/logger"
 	"quickdock/internal/platform"
 	"quickdock/services"
+	"quickdock/services/editor"
 	sshxsvc "quickdock/services/sshx"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -622,6 +623,19 @@ func initSshWindow(app *application.App) *application.WebviewWindow {
 	win.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
 		x, y := win.Position()
 		saveWinPos("ssh", x, y)
+		// 隐藏超时自动销毁（见 sweepHiddenWorkbenchWindows）：置位后放行销毁，
+		// 不 Cancel。必须在这里清全局指针——hook 同步先跑，框架那个销毁 listener
+		// 在其后异步执行；指针清早了的话（发起方清），热键在销毁完成前取到旧指针。
+		if sshAutoDestroying.Load() {
+			sshAutoDestroying.Store(false)
+			sshWinLock.Lock()
+			if sshWin == win {
+				sshWin = nil
+			}
+			sshWinLock.Unlock()
+			logger.I("[窗口] SSH 窗口已隐藏超时，自动销毁（会话仍在 Go 侧保持，重开自动接回终端）")
+			return
+		}
 		if trayQuitRequested.Load() {
 			return // 真退出：放行销毁，进程即将结束
 		}
@@ -679,9 +693,21 @@ func initEditorWindow(app *application.App) *application.WebviewWindow {
 		saveWinPos("editor", x, y)
 	})
 	// 关闭 = 隐藏复用，理由与坑同 SSH 窗口（普通监听器 Cancel 常常晚一步）。
+	// 隐藏超时自动销毁的分支也与 SSH 同构：置位后放行并在 hook 同步段内清指针，
+	// 编辑器有额外的脏标签闸（扫掠侧 editor.DirtyCount() == 0 才发起）。
 	win.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
 		x, y := win.Position()
 		saveWinPos("editor", x, y)
+		if editorAutoDestroying.Load() {
+			editorAutoDestroying.Store(false)
+			editorWinLock.Lock()
+			if editorWin == win {
+				editorWin = nil
+			}
+			editorWinLock.Unlock()
+			logger.I("[窗口] 编辑器窗口已隐藏超时且无未保存内容，自动销毁（标签列表由会话持久化恢复）")
+			return
+		}
 		if trayQuitRequested.Load() {
 			return // 真退出：放行销毁
 		}
@@ -1028,4 +1054,92 @@ func EnsureConfigDir() string {
 	dir := platform.DefaultConfigDir()
 	os.MkdirAll(dir, 0755)
 	return dir
+}
+
+// ===== 常驻窗口隐藏超时自动销毁（SSH / 编辑器）=====
+
+// winAutoDestroyAfter 窗口连续隐藏多久后销毁；winAutoDestroySweep 扫掠间隔。
+//
+// 为什么做这件事：SSH / 编辑器是「关闭即隐藏复用」的常驻工作台窗口（秒开靠它），
+// 代价是整条重页面（WebView + xterm / 整棵 Vue 子树）隐藏后照样常驻内存，
+// 用户忘在后台时白占一两百 MB。销毁后下次唤起走懒创建重建（一两秒），
+// SSH 会话在 Go 侧 Manager 保持连接、重开按 sessionId 接回终端；
+// 编辑器标签列表由会话持久化恢复。注意不能复用「关闭即销毁」的老教训：
+// 那是每次关窗都付重建延迟，这里只对「已经晾了半小时」的窗口付。
+const (
+	winAutoDestroyAfter = 30 * time.Minute
+	winAutoDestroySweep = 5 * time.Minute
+)
+
+// 两个放行标记：自动销毁走 win.Close()，而 SSH / 编辑器的 WindowClosing hook
+// 默认会 Cancel（见 initSshWindow / initEditorWindow）。置位后 hook 放行销毁，
+// 并在 hook 的同步段内清掉全局窗口指针——这比在发起方清更稳：hook 一定先于
+// 框架那个「无条件销毁」的 listener 跑（hook 同步、listener 异步），清完指针
+// 之后才可能有新窗口创建，不会出现两个窗口叠加。
+var (
+	sshAutoDestroying    atomic.Bool
+	editorAutoDestroying atomic.Bool
+)
+
+// sshHiddenSince / editorHiddenSince 各自窗口「从什么时候起一直不可见」。
+// 只被扫掠协程（startWindowAutoDestroySweeper）这一个 goroutine 读写，不加锁。
+// 零值 = 窗口可见或不存在。可见时窗口方法自身线程安全，指针读取按项目惯例持锁。
+var (
+	sshHiddenSince    time.Time
+	editorHiddenSince time.Time
+)
+
+// startWindowAutoDestroySweeper 启动隐藏超时扫掠协程，appQuit 关闭时退出。
+func startWindowAutoDestroySweeper(appQuit <-chan struct{}) {
+	go func() {
+		ticker := time.NewTicker(winAutoDestroySweep)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-appQuit:
+				return
+			case <-ticker.C:
+			}
+			sweepHiddenWorkbenchWindows()
+		}
+	}()
+}
+
+// sweepHiddenWorkbenchWindows 巡检 SSH / 编辑器窗口：隐藏满 30 分钟的销毁。
+//
+// 编辑器多一道安全闸：editor.DirtyCount() > 0 时跳过——未保存内容只活在前端
+// 内存里（会话持久化只存路径与光标，恢复快照只写当前活动标签），脏着销毁等于
+// 丢数据。跳过时保留 hiddenSince：用户保存后下一轮扫掠即可销毁，不重置计时。
+func sweepHiddenWorkbenchWindows() {
+	now := time.Now()
+
+	sshWinLock.Lock()
+	win := sshWin
+	sshWinLock.Unlock()
+	if win == nil || win.IsVisible() {
+		sshHiddenSince = time.Time{}
+	} else if sshHiddenSince.IsZero() {
+		sshHiddenSince = now
+	} else if now.Sub(sshHiddenSince) >= winAutoDestroyAfter {
+		sshHiddenSince = time.Time{}
+		sshAutoDestroying.Store(true)
+		win.Close()
+	}
+
+	editorWinLock.Lock()
+	win = editorWin
+	editorWinLock.Unlock()
+	if win == nil || win.IsVisible() {
+		editorHiddenSince = time.Time{}
+	} else if editor.DirtyCount() > 0 {
+		if editorHiddenSince.IsZero() {
+			editorHiddenSince = now
+		}
+	} else if editorHiddenSince.IsZero() {
+		editorHiddenSince = now
+	} else if now.Sub(editorHiddenSince) >= winAutoDestroyAfter {
+		editorHiddenSince = time.Time{}
+		editorAutoDestroying.Store(true)
+		win.Close()
+	}
 }
