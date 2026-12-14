@@ -56,8 +56,9 @@ export interface PaletteActionsDeps {
 // 命令面板「新建笔记 / 新建待办」的写侧：直接复用笔记 / 待办 service 已有的创建方法，
 // 不另起一套存储，也不新增 Go service 方法（签名不变、bindings 无需重生成）。
 // 只回传新条目 id —— 打开 / 定位仍走现成的 OpenNoteFromPalette / OpenTodoFromPalette 链路。
-export async function createNoteFromPalette(name: string): Promise<string> {
-  const node = unwrap<{ id: string }>(await CreateNoteDoc('', name, '', 'markdown'))
+// 例外：Ctrl+K 的「加入到笔记」兜底只落库不打开（见 usePaletteExecutor 的 note-save 分支）。
+export async function createNoteFromPalette(name: string, content = ''): Promise<string> {
+  const node = unwrap<{ id: string }>(await CreateNoteDoc('', name, content, 'markdown'))
   if (!node?.id) throw new Error('create note: empty id')
   return node.id
 }
@@ -158,6 +159,8 @@ export function usePaletteActions(deps: PaletteActionsDeps) {
       : r.type === 'kb' ? t('actOpenKb')
       : (r.type === 'system' || r.type === 'plugin') ? t('actRun')
       : r.type === 'calculator' ? t('actCopyResult')
+      // 笔记兜底那行本身就是动作（label 写着「加入到笔记」），主动作直说存
+      : r.type === 'note-save' ? t('cmdNoteSave')
       : t('actOpen')
     const primaryIcon = r.type === 'env' ? (r.envAction === 'stop' ? Power : r.envAction === 'mgmt' ? Gauge : Play)
       : r.type === 'note' ? FileText : r.type === 'todo' ? ListChecks : r.type === 'file' ? FolderSearch : r.type === 'calculator' ? Copy : Play

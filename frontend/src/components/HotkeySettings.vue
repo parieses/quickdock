@@ -2,8 +2,8 @@
 import { logErr } from '../utils/logger'
 import { ref, computed, onMounted, onUnmounted, inject } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Keyboard, RotateCcw, Monitor, Clipboard, Command, FileText, Camera, SquareTerminal, Lock } from '@lucide/vue'
-import { GetHotkeyConfig, SetHotkeyConfig, GetClipboardHotkeyConfig, SetClipboardHotkeyConfig, GetPaletteHotkeyConfig, SetPaletteHotkeyConfig, GetNoteHotkeyConfig, SetNoteHotkeyConfig, GetScreenshotHotkeyConfig, SetScreenshotHotkeyConfig, GetSshHotkeyConfig, SetSshHotkeyConfig, GetLockHotkeyConfig, SetLockHotkeyConfig } from '../../bindings/quickdock/services/appservice'
+import { Keyboard, RotateCcw, Monitor, Clipboard, Command, Camera, SquareTerminal, FileCode2, Lock } from '@lucide/vue'
+import { GetHotkeyConfig, SetHotkeyConfig, GetClipboardHotkeyConfig, SetClipboardHotkeyConfig, GetPaletteHotkeyConfig, SetPaletteHotkeyConfig, GetScreenshotHotkeyConfig, SetScreenshotHotkeyConfig, GetSshHotkeyConfig, SetSshHotkeyConfig, GetEditorHotkeyConfig, SetEditorHotkeyConfig, GetLockHotkeyConfig, SetLockHotkeyConfig } from '../../bindings/quickdock/services/appservice'
 import {
   SuspendHotkeys,
   ResumeHotkeys,
@@ -27,9 +27,6 @@ const clipVk = ref(0xC0)
 const paletteLabel = ref('Ctrl+K')
 const paletteModifiers = ref(2)
 const paletteVk = ref(0x4B)
-const noteLabel = ref('Ctrl+Alt+N')
-const noteModifiers = ref(3)
-const noteVk = ref(0x4E)
 // 截图默认 F1：无修饰键，故 modifiers 为 0（后端 parseHotkeySetting 已支持 mods=0）
 const shotLabel = ref('F1')
 const shotModifiers = ref(0)
@@ -38,11 +35,15 @@ const shotVk = ref(0x70)
 const sshLabel = ref('Ctrl+Alt+S')
 const sshModifiers = ref(3)
 const sshVk = ref(0x53)
+// 编辑器窗口默认 Ctrl+Alt+E：与 tray.go 的 EDITOR_ACCEL、hotkeySettings 表一致
+const editorLabel = ref('Ctrl+Alt+E')
+const editorModifiers = ref(3)
+const editorVk = ref(0x45)
 // 启动锁默认 Ctrl+Alt+L：与 tray.go 的默认值、hotkeySettings 表保持一致
 const lockLabel = ref('Ctrl+Alt+L')
 const lockModifiers = ref(3)
 const lockVk = ref(0x4C)
-const capturing = ref<'app' | 'clipboard' | 'palette' | 'note' | 'screenshot' | 'ssh' | 'lock' | null>(null)
+const capturing = ref<'app' | 'clipboard' | 'palette' | 'screenshot' | 'ssh' | 'editor' | 'lock' | null>(null)
 const showCheatSheet = ref(false)
 const message = ref('')
 // 提示色调：冲突/失败是 err（红），保存成功/恢复默认是 ok（绿）。
@@ -50,7 +51,7 @@ const message = ref('')
 const msgTone = ref<'ok' | 'err'>('ok')
 const msgTimer = ref<ReturnType<typeof setTimeout> | null>(null)
 
-type CaptureType = 'app' | 'clipboard' | 'palette' | 'note' | 'screenshot' | 'ssh' | 'lock'
+type CaptureType = 'app' | 'clipboard' | 'palette' | 'screenshot' | 'ssh' | 'editor' | 'lock'
 // 录制只改本地 ref，落库只在「保存全部」。按热键分别记脏：「恢复默认」是单项
 // 即时落库，只清那一项的脏标记，两种语义不能混；关窗时由父组件据此拦截。
 const dirtyTypes = ref<CaptureType[]>([])
@@ -169,12 +170,12 @@ function onGlobalKeyDown(e: KeyboardEvent) {
     clipVk.value = vk; clipModifiers.value = mods; clipLabel.value = toLabel(mods, vk)
   } else if (type === 'palette') {
     paletteVk.value = vk; paletteModifiers.value = mods; paletteLabel.value = toLabel(mods, vk)
-  } else if (type === 'note') {
-    noteVk.value = vk; noteModifiers.value = mods; noteLabel.value = toLabel(mods, vk)
   } else if (type === 'screenshot') {
     shotVk.value = vk; shotModifiers.value = mods; shotLabel.value = toLabel(mods, vk)
   } else if (type === 'ssh') {
     sshVk.value = vk; sshModifiers.value = mods; sshLabel.value = toLabel(mods, vk)
+  } else if (type === 'editor') {
+    editorVk.value = vk; editorModifiers.value = mods; editorLabel.value = toLabel(mods, vk)
   } else if (type === 'lock') {
     lockVk.value = vk; lockModifiers.value = mods; lockLabel.value = toLabel(mods, vk)
   }
@@ -198,16 +199,16 @@ onMounted(async () => {
     if (c) { paletteLabel.value = c.label; paletteModifiers.value = c.modifiers; paletteVk.value = c.vk }
   } catch (e) { logErr('HotkeySettings', e) }
   try {
-    const c = unwrap<HotkeyConfig>(await GetNoteHotkeyConfig())
-    if (c) { noteLabel.value = c.label; noteModifiers.value = c.modifiers; noteVk.value = c.vk }
-  } catch (e) { logErr('HotkeySettings', e) }
-  try {
     const c = unwrap<HotkeyConfig>(await GetScreenshotHotkeyConfig())
     if (c) { shotLabel.value = c.label; shotModifiers.value = c.modifiers; shotVk.value = c.vk }
   } catch (e) { logErr('HotkeySettings', e) }
   try {
     const c = unwrap<HotkeyConfig>(await GetSshHotkeyConfig())
     if (c) { sshLabel.value = c.label; sshModifiers.value = c.modifiers; sshVk.value = c.vk }
+  } catch (e) { logErr('HotkeySettings', e) }
+  try {
+    const c = unwrap<HotkeyConfig>(await GetEditorHotkeyConfig())
+    if (c) { editorLabel.value = c.label; editorModifiers.value = c.modifiers; editorVk.value = c.vk }
   } catch (e) { logErr('HotkeySettings', e) }
   try {
     const c = unwrap<HotkeyConfig>(await GetLockHotkeyConfig())
@@ -224,7 +225,7 @@ onUnmounted(() => {
   }
 })
 
-async function startCapture(type: 'app' | 'clipboard' | 'palette' | 'note' | 'screenshot' | 'ssh' | 'lock') {
+async function startCapture(type: 'app' | 'clipboard' | 'palette' | 'screenshot' | 'ssh' | 'editor' | 'lock') {
   if (capturing.value === type) {
     capturing.value = null
     await ResumeHotkeys()
@@ -243,9 +244,9 @@ async function saveAll() {
     [currentModifiers.value, currentVk.value],
     [clipModifiers.value, clipVk.value],
     [paletteModifiers.value, paletteVk.value],
-    [noteModifiers.value, noteVk.value],
     [shotModifiers.value, shotVk.value],
     [sshModifiers.value, sshVk.value],
+    [editorModifiers.value, editorVk.value],
     [lockModifiers.value, lockVk.value],
   ]
   for (let i = 0; i < pairs.length; i++) {
@@ -262,11 +263,11 @@ async function saveAll() {
     unwrap(await SetHotkeyConfig(currentModifiers.value, currentVk.value))
     unwrap(await SetClipboardHotkeyConfig(clipModifiers.value, clipVk.value))
     unwrap(await SetPaletteHotkeyConfig(paletteModifiers.value, paletteVk.value))
-    unwrap(await SetNoteHotkeyConfig(noteModifiers.value, noteVk.value))
     unwrap(await SetScreenshotHotkeyConfig(shotModifiers.value, shotVk.value))
     unwrap(await SetSshHotkeyConfig(sshModifiers.value, sshVk.value))
+    unwrap(await SetEditorHotkeyConfig(editorModifiers.value, editorVk.value))
     unwrap(await SetLockHotkeyConfig(lockModifiers.value, lockVk.value))
-    // 重新注册全局快捷键（含调色板/笔记/SSH 窗口），使新配置立即生效。
+    // 重新注册全局快捷键（含命令面板/SSH/编辑器窗口），使新配置立即生效。
     await ResumeHotkeys()
     dirtyTypes.value = []
     setMsgAndClear(t('hotkeySaved'), 2000)
@@ -292,14 +293,14 @@ async function resetPaletteDefault() {
   try { unwrap(await SetPaletteHotkeyConfig(2, 0x4B)); await ResumeHotkeys(); clearDirty('palette'); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
 }
 
-async function resetNoteDefault() {
-  noteModifiers.value = 3; noteVk.value = 0x4E; noteLabel.value = 'Ctrl+Alt+N'
-  try { unwrap(await SetNoteHotkeyConfig(3, 0x4E)); await ResumeHotkeys(); clearDirty('note'); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
-}
-
 async function resetSshDefault() {
   sshModifiers.value = 3; sshVk.value = 0x53; sshLabel.value = 'Ctrl+Alt+S'
   try { unwrap(await SetSshHotkeyConfig(3, 0x53)); await ResumeHotkeys(); clearDirty('ssh'); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
+}
+
+async function resetEditorDefault() {
+  editorModifiers.value = 3; editorVk.value = 0x45; editorLabel.value = 'Ctrl+Alt+E'
+  try { unwrap(await SetEditorHotkeyConfig(3, 0x45)); await ResumeHotkeys(); clearDirty('editor'); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
 }
 
 async function resetLockDefault() {
@@ -312,14 +313,14 @@ async function resetScreenshotDefault() {
   try { unwrap(await SetScreenshotHotkeyConfig(0, 0x70)); await ResumeHotkeys(); clearDirty('screenshot'); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
 }
 
-function isDefault(type: 'app' | 'clipboard' | 'palette' | 'note' | 'screenshot' | 'ssh' | 'lock'): boolean {
+function isDefault(type: 'app' | 'clipboard' | 'palette' | 'screenshot' | 'ssh' | 'editor' | 'lock'): boolean {
   switch (type) {
     case 'app': return currentModifiers.value === 2 && currentVk.value === 32
     case 'clipboard': return clipModifiers.value === 2 && clipVk.value === 0xC0
     case 'palette': return paletteModifiers.value === 2 && paletteVk.value === 0x4B
-    case 'note': return noteModifiers.value === 3 && noteVk.value === 0x4E
     case 'screenshot': return shotModifiers.value === 0 && shotVk.value === 0x70
     case 'ssh': return sshModifiers.value === 3 && sshVk.value === 0x53
+    case 'editor': return editorModifiers.value === 3 && editorVk.value === 0x45
     case 'lock': return lockModifiers.value === 3 && lockVk.value === 0x4C
   }
   return false
@@ -395,19 +396,6 @@ defineExpose({ capturing, confirmDiscard })
         </button>
       </div>
 
-      <div class="hk-row" :class="{ capturing: capturing === 'note' }">
-        <span class="hk-icon"><FileText :size="14" /></span>
-        <span class="hk-name">{{ t('noteHotkey') }}</span>
-        <span class="hk-desc" :title="t('noteHotkeyDesc')">{{ t('noteHotkeyDesc') }}</span>
-        <button class="hk-kbd" :class="{ capturing: capturing === 'note' }" :title="t('clickToModify')" @click="startCapture('note')">
-          <span v-if="capturing === 'note'" class="hk-capturing">{{ t('pressKeys') }}</span>
-          <span v-else class="hk-keys">{{ noteLabel }}</span>
-        </button>
-        <button class="hk-reset" :class="{ 'is-idle': isDefault('note') }" :title="t('restoreDefault')" @click="resetNoteDefault">
-          <RotateCcw :size="13" />
-        </button>
-      </div>
-
       <div class="hk-row" :class="{ capturing: capturing === 'screenshot' }">
         <span class="hk-icon"><Camera :size="14" /></span>
         <span class="hk-name">{{ t('screenshotHotkey') }}</span>
@@ -430,6 +418,19 @@ defineExpose({ capturing, confirmDiscard })
           <span v-else class="hk-keys">{{ sshLabel }}</span>
         </button>
         <button class="hk-reset" :class="{ 'is-idle': isDefault('ssh') }" :title="t('restoreDefault')" @click="resetSshDefault">
+          <RotateCcw :size="13" />
+        </button>
+      </div>
+
+      <div class="hk-row" :class="{ capturing: capturing === 'editor' }">
+        <span class="hk-icon"><FileCode2 :size="14" /></span>
+        <span class="hk-name">{{ t('editorHotkey') }}</span>
+        <span class="hk-desc" :title="t('editorHotkeyDesc')">{{ t('editorHotkeyDesc') }}</span>
+        <button class="hk-kbd" :class="{ capturing: capturing === 'editor' }" :title="t('clickToModify')" @click="startCapture('editor')">
+          <span v-if="capturing === 'editor'" class="hk-capturing">{{ t('pressKeys') }}</span>
+          <span v-else class="hk-keys">{{ editorLabel }}</span>
+        </button>
+        <button class="hk-reset" :class="{ 'is-idle': isDefault('editor') }" :title="t('restoreDefault')" @click="resetEditorDefault">
           <RotateCcw :size="13" />
         </button>
       </div>

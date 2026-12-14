@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { Keyboard, X, Copy, Check } from '@lucide/vue'
 import {
   GetHotkeyConfig, GetClipboardHotkeyConfig, GetPaletteHotkeyConfig,
-  GetNoteHotkeyConfig, GetScreenshotHotkeyConfig, GetSshHotkeyConfig,
+  GetScreenshotHotkeyConfig, GetSshHotkeyConfig, GetEditorHotkeyConfig,
 } from '../../bindings/quickdock/services/appservice'
 import { unwrap } from '../utils/api'
 import { useToast } from '../composables/useToast'
@@ -47,9 +47,9 @@ async function loadHotkeys() {
     { labelKey: 'globalActivate', get: GetHotkeyConfig },
     { labelKey: 'clipboardHotkey', get: GetClipboardHotkeyConfig },
     { labelKey: 'paletteHotkey', get: GetPaletteHotkeyConfig },
-    { labelKey: 'noteHotkey', get: GetNoteHotkeyConfig },
     { labelKey: 'screenshotHotkey', get: GetScreenshotHotkeyConfig },
     { labelKey: 'sshHotkey', get: GetSshHotkeyConfig },
+    { labelKey: 'editorHotkey', get: GetEditorHotkeyConfig },
   ]
   const rows: Row[] = []
   for (const d of defs) {

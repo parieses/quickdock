@@ -125,6 +125,11 @@ const GROUP_PRIORITY: Record<string, number> = {
   create: 8.7,
   plugin: 9,
   file: 9.5,
+  // 两条兜底动作恒在最后：先「存成笔记」，再「问问 AI」。
+  // 两者得分都是 1（不抢任何类别的位次），同分时靠这张表定先后——顺序改了
+  // 「没搜到」时的默认落点就变了（默认选中项在第一条兜底上）。
+  'note-save': 9.7,
+  'ai-ask': 9.9,
 }
 
 /** 组权重 = 组内最高统一分。空组不会被排到（dropEmptyGroups 在前），

@@ -17,6 +17,8 @@ export type ResultType =
   | 'ssh'
   // AI 兜底：任何输入都能交给 AI 处理（面板检索的保底项，恒在列表最后）
   | 'ai-ask'
+  // 笔记兜底：没搜到任何东西时，把这段输入存成一篇笔记（排在 ai-ask 之前）
+  | 'note-save'
   // 统一检索层新增（2026-12-09）：剪贴板历史文本命中（回车复制回剪贴板）
   | 'clipboard-entry'
   // 知识库命中块（回车跳知识库页并带原查询词检索）
@@ -82,6 +84,8 @@ export interface SearchResult {
   // AI 兜底命中：真正要交给 AI 的原文（与 label 一致，单独存是为了 label
   // 被「命令标题: 输入」这类截断逻辑改写时原文不受影响）
   aiAskText?: string
+  // 笔记兜底：真正要写进新笔记的原文（label 是动作名，正文只能单独存）
+  noteSaveText?: string
   // 剪贴板历史命中：条目 id 交给 CopyClipboardEntry 回填；text 是完整正文
   // （desc 只截了 80 字，复制要原文）
   clipboardId?: string

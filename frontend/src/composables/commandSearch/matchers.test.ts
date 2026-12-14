@@ -524,6 +524,38 @@ describe('AI 兜底', () => {
   })
 })
 
+// 笔记兜底：只在「一点都没搜到」时出现，且排在 ai-ask 之前（先存再问）。
+describe('笔记兜底', () => {
+  it('没有任何命中时产出一条「加入到笔记」，带原文与低分', () => {
+    const ctx = makeCtx({ q: '一段刚复制的话', qLC: '一段刚复制的话' })
+    const g = groupOf(runMatchOnly(ctx), 'note-save')
+    expect(g?.results.length).toBe(1)
+    expect(g?.results[0].noteSaveText).toBe('一段刚复制的话')
+    expect(g?.results[0].score).toBeLessThan(70) // 进不了「最佳匹配」
+  })
+
+  it('排序后排在 ai-ask 之前（默认落点先存笔记）', () => {
+    const ctx = makeCtx({ q: '一段刚复制的话', qLC: '一段刚复制的话' })
+    const groups = runMatchOnly(ctx)
+    const order = groups.map((g) => g.type)
+    expect(order).toContain('note-save')
+    expect(order.indexOf('note-save')).toBeLessThan(order.indexOf('ai-ask'))
+  })
+
+  it('有命中就不打扰：条目命中时没有 note-save 分组', () => {
+    const ctx = makeCtx({
+      q: 'note', qLC: 'note',
+      lc: { items: [{ item: { id: 'i1', name: 'Notepad', value: 'C:////a.txt', type: '文件' } as any, nameLC: 'notepad', valueLC: 'c:////a.txt' }], notes: [], apps: [], sys: [] },
+    })
+    expect(groupOf(runMatchOnly(ctx), 'note-save')).toBeUndefined()
+  })
+
+  it('空输入不产出兜底组（空白查询没有可存的正文）', () => {
+    const ctx = makeCtx({ q: '   ', qLC: '   ' })
+    expect(groupOf(runMatchOnly(ctx), 'note-save')).toBeUndefined()
+  })
+})
+
 // 统一检索层新增两路（2026-12-09）：剪贴板历史 / 知识库块，以及动态组序。
 describe('统一检索层', () => {
   it('剪贴板历史：后端行直通 clipboard-entry 分组，带 id 与完整正文', () => {

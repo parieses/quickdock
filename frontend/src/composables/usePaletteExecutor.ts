@@ -19,6 +19,8 @@ import { getErrorMessage } from '../utils/error'
 import { commandTitle } from '../utils/localize'
 import { getPluginLastResult, savePluginLastResult, pluginCmdKey } from '../utils/pluginLastResult'
 import { resolvePluginInput } from './palettePluginInput'
+import { useSaveAs } from './useSaveAs'
+import { createNoteFromPalette } from './usePaletteActions'
 import {
   LaunchInstalledApp,
   NavigateMainWindow,
@@ -76,6 +78,8 @@ export interface PaletteExecutorDeps {
 export function usePaletteExecutor(deps: PaletteExecutorDeps) {
   const { t, locale } = useI18n()
   const toast = inject<ToastAPI>('toast')
+  // 标题截断与「另存为笔记」同一条口径（首行、30 字），别在面板里再写一份
+  const sa = useSaveAs()
 
   /** 上一次执行该命令时的输入：持久化 store 优先（跨应用重启），其次 usage 表 */
   function lastInputOf(pluginId?: string, commandId?: string): string | undefined {
@@ -330,6 +334,22 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
     } else if (result.type === 'create' && result.createKind) {
       // 新建动作不关面板：进内联标题输入态，提交后才落库并跳到新条目
       deps.beginCreate(result.createKind)
+    } else if (result.type === 'note-save') {
+      // 笔记兜底（见 matchers.matchNoteSave）：没搜到任何东西时把这段输入存成一篇。
+      // 复用「新建笔记」的建文档链路（CreateNoteDoc），正文一并带上、标题取首行。
+      // 与新建笔记的区别：存完只关面板，**不唤起主窗口**——用户要的是「顺手记一下」
+      // 不打断当前工作流；笔记下次打开主窗口时自然能看到。
+      const text = (result.noteSaveText || '').trim()
+      if (text) {
+        try {
+          const title = sa.firstLineAsTitle(text, 30) || t('saveAsDefaultNoteTitle')
+          await createNoteFromPalette(title, text)
+        } catch (e) {
+          toast?.error?.(getErrorMessage(e))
+          return
+        }
+      }
+      void deps.closePalette()
     } else if (result.type === 'ai-ask') {
       // AI 兜底：把当前输入交给主窗口 AI 页并自动发送。与场景/集合同一条
       // 「先发事件、再交后端切页」的顺序——隐藏面板后 WebView 可能被节流，

@@ -12,7 +12,7 @@
 // 先被哪个 matcher 认领，就只出现在那个分组里。MATCHERS 的数组顺序即执行顺序，
 // 与原先的内联顺序逐条对齐，不要随意重排。
 
-import { Puzzle, Play, Power, Gauge, ListChecks, FolderKanban, FolderOpen, FileText, GitBranch, SquareTerminal, Sparkles, ClipboardList, BookOpen } from '@lucide/vue'
+import { Puzzle, Play, Power, Gauge, ListChecks, FolderKanban, FolderOpen, FileText, GitBranch, SquareTerminal, Sparkles, ClipboardList, BookOpen, NotebookPen } from '@lucide/vue'
 import { commandTitle, pluginName } from '../../utils/localize'
 import { evaluate, format, convertExpression } from '../../utils/calc'
 import type { CollectionItem, EnvRuntimeInfo, EnvServiceStatus } from '../../types'
@@ -899,6 +899,32 @@ export function matchKb(ctx: MatchCtx): MatchOutcome | null {
   return { groups: [{ type: 'kb', label: ctx.t('cmdGroupKb'), results: rows }] }
 }
 
+// 笔记兜底：**一点都没搜到**时，给一条「把这段输入存成一篇笔记」。
+//
+// 只在 seen 为空（前面所有 matcher 都没认领任何东西）时出现：有命中时用户的
+// 注意力在那些结果上，多一行「加入笔记」纯属噪音；而「复制一段话 → Ctrl+K →
+// 什么都没有」正是需要落点的时候（原来只剩「问问 AI」一条出路）。
+// 居 ai-ask 之前（MATCHERS 顺序 + ranking 的组优先级），先存再问。
+// 不写 seen：同 ai-ask，它是动作不是实体。
+export function matchNoteSave(ctx: MatchCtx): MatchOutcome | null {
+  const text = (ctx.q || '').trim()
+  if (!text || ctx.seen.size > 0) return null
+  return {
+    groups: [{
+      type: 'note-save',
+      label: ctx.t('cmdGroupNoteSave'),
+      results: [{
+        type: 'note-save',
+        label: ctx.t('cmdNoteSave'),
+        desc: ctx.t('cmdNoteSaveDesc'),
+        icon: NotebookPen,
+        noteSaveText: text,
+        score: 1,
+      }],
+    }],
+  }
+}
+
 // AI 兜底：任何非空输入都给一条「交给 AI 处理」的保底项。
 //
 // 恒在 MATCHERS 末尾、分数压到 1（进不了「最佳匹配」）：它是「搜不到想要的
@@ -943,5 +969,6 @@ export const MATCHERS: Matcher[] = [
   matchFiles,
   matchClipboardEntries,
   matchKb,
+  matchNoteSave,
   matchAiFallback,
 ]
