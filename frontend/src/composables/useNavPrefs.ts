@@ -116,6 +116,30 @@ function readPreset(): string {
 }
 const presetId = ref(readPreset())
 
+// 一次性迁移（2026-12-14 补 12-08 的账）：「网络活动」迁到设置时只标了
+// defaultHidden，而它只对「从没动过显隐」的首启用户生效——12-08 之前动过
+// 显隐的老用户，本地 hidden 列表是唯一真相，network 当时还是普通项、不在
+// 列表里，于是迁移后一直挂在侧栏（用户反馈「导航咋还有」）。
+// 这里补一次：老偏好里没有 network 的补进隐藏集合；想要的人从侧栏底部
+// 「已隐藏」组一键恢复。marker 防止重复跑，也防止把用户迁移后刻意恢复的
+// 选择又按回去。
+const NAV_MIGRATE_NETWORK = 'qd_nav_mig_network_1208'
+
+function migrateNetworkDefaultHidden(): void {
+  try {
+    if (localStorage.getItem(NAV_MIGRATE_NETWORK) !== null) return
+    localStorage.setItem(NAV_MIGRATE_NETWORK, '1')
+  } catch {
+    return // storage 不可用：跳过迁移，保持现状
+  }
+  if (localStorage.getItem(HIDDEN_KEY) === null) return // 从没动过显隐：defaultHidden 已生效
+  if (hiddenIds.value.includes('network')) return // 已经藏了
+  hiddenIds.value = [...hiddenIds.value, 'network']
+  persist()
+}
+
+migrateNetworkDefaultHidden()
+
 /**
  * registry 为准的全量有序列表：
  * 1) 先按本地 order 排（registry 已删的 id 自然丢弃，顺带去掉本地脏重复）；
