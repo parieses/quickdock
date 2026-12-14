@@ -403,6 +403,8 @@ const emit = defineEmits<{
   (e: 'open-artifact', a: AIArtifact): void
   /** 同一份产物换成在内置编辑器窗口里改（预览面板之外的一条路） */
   (e: 'open-artifact-in-editor', a: AIArtifact): void
+  /** AI 写文件的 diff → 编辑器逐 hunk 处理 */
+  (e: 'open-in-editor', payload: { path: string; diff: string }): void
   (e: 'open-img', img: AIMsgImage): void
   /** 「图片不可用」重试：文件可能还在（LRU 淘汰 / 瞬时读失败） */
   (e: 'retry-img', img: AIMsgImage): void
@@ -1285,6 +1287,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
                     @restore-checkpoint="(cp) => emit('restore-checkpoint', cp)"
                     @open-img="(img) => emit('open-img', img)"
                     @open-jobs="(id) => emit('open-jobs', id)"
+                    @open-in-editor="(p) => emit('open-in-editor', p)"
                     @expand="expandToolRes(tc.id)"
                   />
                 </template>
@@ -1556,6 +1559,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
                     @restore-checkpoint="(cp) => emit('restore-checkpoint', cp)"
                     @open-img="(img) => emit('open-img', img)"
                     @open-jobs="(id) => emit('open-jobs', id)"
+                    @open-in-editor="(p) => emit('open-in-editor', p)"
                     @focus-approval="emit('focus-approval')"
                   />
                 </template>

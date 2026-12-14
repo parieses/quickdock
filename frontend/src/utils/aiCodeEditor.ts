@@ -17,7 +17,7 @@ import type { Tree } from '@lezer/common'
 // codemirror 核心、@codemirror/commands、@codemirror/state、@codemirror/search 以及
 // 各 lang-* 语言包仍走动态 import，保留「首次打开编辑器才下载」的懒加载效益。
 import {
-  EditorView, keymap, placeholder as cmPlaceholder,
+  EditorView, keymap, placeholder as cmPlaceholder, gutter, GutterMarker,
   // basicSetup 的其余成分（见下方 extensions 里拼的同款清单）：view 家的
   // 行号/选区绘制/光标族 + language 家的缩进/括号匹配/默认高亮。
   // 之所以不再用 codemirror 包的 basicSetup：它把裸的 foldGutter() 写死在里面，
@@ -26,21 +26,27 @@ import {
   // 拆开拼才能换成 SVG 标记（editorGuides.ts），其余成分原样保留。
   lineNumbers, highlightActiveLineGutter, highlightSpecialChars,
   drawSelection, dropCursor, rectangularSelection, crosshairCursor, highlightActiveLine,
+  // 滚动时催语法解析（见 parseCatchUp）：ViewPlugin 是值，ViewUpdate 是类型
+  ViewPlugin,
 } from '@codemirror/view'
+import type { ViewUpdate } from '@codemirror/view'
 import {
   HighlightStyle, StreamLanguage, syntaxHighlighting, defaultHighlightStyle,
   // 块级折叠（foldGutter 的 SVG 标记 + foldAll/foldAt 系列 + 缩进参考线，
   // 见 editorGuides.ts）。仍是同一个 @codemirror/language 模块，本就在 eager
   // chunk 里，补具名 import 不改变加载时机，也不新增依赖。
   foldAll, unfoldAll, foldable, foldEffect, unfoldEffect, foldedRanges,
-  foldGutter, foldKeymap, indentOnInput, bracketMatching,
+  foldGutter, foldKeymap, indentOnInput, bracketMatching, indentUnit,
   // 缩略图取 token：要按语法树切出「这一行的哪几列是关键字/字符串」，
   // 只靠自己按行长度画横条，画出来是一排右对齐的条形码（用户原话「小地图是假的」）。
   highlightingFor, syntaxTree, language as cmLanguage,
+  // 视口内是否已经有语法树 + 同步把解析推进一步（滚动催色，见 parseCatchUp）
+  syntaxTreeAvailable, forceParsing,
 } from '@codemirror/language'
 // 折叠列 SVG 标记 + 缩进参考线（只依赖上面两个已静态加载的包）
 import { foldMarkerDOM, indentGuides } from './editorGuides'
 import { expandDollarReplacement } from './regexReplace'
+import type { ChangeMark } from './editorChangeMarks'
 import { getStyleTags, tags as t } from '@lezer/highlight'
 import { i18n } from '../i18n'
 import { log } from './logger'
@@ -126,6 +132,10 @@ export interface CodeEditorHandle {
   redo(): void
   /** 运行时切换软换行。不重建编辑器，只重配置那条 compartment */
   setLineWrapping(on: boolean): void
+  /** 运行时切换缩进宽度/空格与制表符。同样只重配置 compartment，不重建实例 */
+  setIndent(size: number, useTabs: boolean): void
+  /** Git 未提交改动的行标记（1-based 行号）。空数组 = 清掉所有标记 */
+  setChangeMarkers(marks: ChangeMark[]): void
   /**
    * 强制重新测量布局。
    *
@@ -197,6 +207,12 @@ export interface CodeEditorOpts {
    * 正文写作传 false：用户的 Tab 是想离开输入框，被吃成缩进会很难受。
    */
   tabIndent?: boolean
+  /** 缩进宽度（空格数），默认 4。1–8 之外的值会被夹住 */
+  indentSize?: number
+  /** true = 缩进用制表符，false（默认）= 空格 */
+  indentTabs?: boolean
+  /** Git 未提交改动的行标记（打开时若已知，可避免先空白再闪一下） */
+  changeMarkers?: ChangeMark[]
   /**
    * 兼容位（历史遗留）：折叠能力已经对所有调用方默认开启（折叠 gutter +
    * foldAll/foldAt 系列不再需要门禁），这个开关不再影响任何行为。
@@ -218,6 +234,40 @@ async function languageFor(filename: string): Promise<Extension | null> {
     return null
   }
 }
+
+/**
+ * go.mod / go.sum 的着色。
+ *
+ * 这两个文件每个 Go 项目都有，但既不是 Go 源码（lang-go 会把 `module`/`require`
+ * 当普通标识符，整篇无颜色），也不是 ini（注释是 // 而不是 #）。
+ * 语法只有几类：// 注释、指令关键字、引号字符串、版本号 vX.Y.Z、括号与 =>。
+ * 自己写二十行 stream tokenizer，比为一个文件拉一整个语言包便宜。
+ *
+ * go.sum 每行是「模块路径 版本 哈希」，同一套规则正好也把路径与版本分开着色。
+ */
+const goModLanguage = StreamLanguage.define({
+  name: 'go-mod',
+  token(stream) {
+    if (stream.eatSpace()) return null
+    if (stream.match('//')) {
+      stream.skipToEnd()
+      return 'comment'
+    }
+    if (stream.match('=>')) return 'operator'
+    if (stream.match(/^[()]/)) return 'operator'
+    // 版本号吃到空白或右括号：v1.2.3、v0.0.0-20200101120000-abcdef123456、v1.2.3/go.mod
+    if (stream.match(/^v\d[^\s)]*/)) return 'number'
+    if (stream.match(/^"[^"]*"?/)) return 'string'
+    // 关键字必须带 \b 收尾，否则 `golang` 会被 `go` 吃掉前两个字符
+    if (stream.match(/^(module|go|toolchain|require|exclude|replace|retract|use|godebug|ignore)\b/)) {
+      return 'keyword'
+    }
+    // 模块路径：golang.org/x/text、github.com/foo/bar/v2
+    if (stream.match(/^[A-Za-z_][\w.\-/:=+]*/)) return 'variableName'
+    stream.next()
+    return null
+  },
+})
 
 async function languageForOnce(filename: string): Promise<Extension | null> {
   const name = (filename || '').trim().toLowerCase()
@@ -294,6 +344,9 @@ async function languageForOnce(filename: string): Promise<Extension | null> {
       const m = await import('@codemirror/legacy-modes/mode/shell')
       return StreamLanguage.define(m.shell)
     }
+    // go.mod / go.sum：见上方 goModLanguage 的注释（不进 lang-go，也不是 ini）
+    case 'mod': case 'sum':
+      return goModLanguage
     case 'toml': {
       const m = await import('@codemirror/legacy-modes/mode/toml')
       return StreamLanguage.define(m.toml)
@@ -340,6 +393,60 @@ function tokClass(classes: string | null): string {
   return ''
 }
 
+/**
+ * 滚动时催一次语法解析。
+ *
+ * CM 的语言解析不是同步的：@codemirror/language 的 ParseWorker 在视口变化时只是
+ * requestIdleCallback 排一次队，真正的解析要等浏览器空闲。滚动期间浏览器恰好不
+ * 给空闲时间，视口就跑得比解析快——新进入视口的行先以「无 token」渲染，停下来
+ * 才补上颜色，视觉上就是「文字突然变色」。
+ *
+ * 这里在视口变化后的下一帧主动 forceParsing 一次，让颜色和文字一起到位。边界：
+ * - 先判 syntaxTreeAvailable：视口末尾（含前瞻）已经有树就一个字都不干，静止时
+ *   开销为零。StreamLanguage 会让它误报 true（见 minimapTree 的注释），但这类
+ *   legacy 模式本来就逐行同步解析、不滞后，误报刚好不催。
+ * - 前瞻 2500 字符（约一屏半）：滚动是连续的，只解析到视口末尾等于下一帧又要等。
+ * - 12ms 预算：一帧只有 16.7ms，留出绘制余量，补不上就交回原来的渐进补色——
+ *   宁可偶尔还闪一下，也不能把滚动拖卡。滚动停止后 CM 自己的 idle 解析会接手。
+ * - 必须延后到 rAF：forceParsing 内部会 view.dispatch({})，在 update 里同步
+ *   dispatch 会被 CM 判成「update 进行中」直接抛异常。
+ */
+const parseCatchUp = ViewPlugin.fromClass(
+  class {
+    private raf = 0
+    constructor(private readonly view: EditorView) {
+      // 首次挂载也要催：打开文件的头一帧同样没有树，否则会先白一下再上色
+      this.schedule()
+    }
+    update(u: ViewUpdate) {
+      if (u.viewportChanged) this.schedule()
+    }
+    destroy() {
+      if (this.raf) cancelAnimationFrame(this.raf)
+    }
+    private schedule() {
+      if (this.raf) return
+      this.raf = requestAnimationFrame(() => {
+        this.raf = 0
+        // 纯文本（没有语言包）时 facet 为空，催解析是空转，直接跳过
+        if (!this.view.state.facet(cmLanguage)) return
+        const { state, viewport } = this.view
+        // 超大文件（只读打开的那类）不催：解析进度本来就追不上，每帧 12ms 只会
+        // 让滚动变卡，交回 CM 自己按 idle 慢慢补更合适
+        if (state.doc.length > 400_000) return
+        const upto = Math.min(state.doc.length, viewport.to + 2500)
+        if (syntaxTreeAvailable(state, upto)) return
+        try {
+          forceParsing(this.view, upto, 12)
+        } catch (e) {
+          // 解析失败只是没有颜色，绝不冒泡（与 languageFor 同一口径）
+          log.warn('CodeEditor', 'parse catch-up failed', e)
+        }
+      })
+    }
+  },
+)
+
 /** 1-based 行号 → clamp 到 [1, lines]；NaN / 0 / 负数一律落到第 1 行 */
 function clampLine(lines: number, line: number): number {
   const n = Math.trunc(line) || 1
@@ -353,7 +460,7 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
   // moveLine/copyLine/deleteLine（行级操作）、toggleComment（注释开关）、
   // selectNextOccurrence / selectSelectionMatches 来自 search 包（多光标选词），
   // 都在同一个懒加载时点里顺手取出，不改变加载时机。
-  const [{ indentWithTab, undo, redo, history, defaultKeymap, historyKeymap, moveLineUp, moveLineDown, copyLineUp, copyLineDown, deleteLine, toggleComment }, { Compartment, EditorState, Transaction }, searchMod, acMod, lintMod] =
+  const [{ indentWithTab, undo, redo, history, defaultKeymap, historyKeymap, moveLineUp, moveLineDown, copyLineUp, copyLineDown, deleteLine, toggleComment }, { Compartment, EditorState, Transaction, RangeSet }, searchMod, acMod, lintMod] =
     await importWithRetry(() => Promise.all([
       import('@codemirror/commands'),
       import('@codemirror/state'),
@@ -468,6 +575,43 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
   }
 
   const wrapComp = new Compartment()
+  // 缩进也放 Compartment：状态栏里切 2/4/8 空格或制表符时只换这一条配置，
+  // 不重建编辑器——重建会丢 undo 历史、光标位置和折叠状态。
+  const indentComp = new Compartment()
+  const clampIndent = (n: number) => Math.max(1, Math.min(8, Math.floor(n) || 4))
+  const indentExt = (size: number, tabs: boolean): Extension => [
+    EditorState.tabSize.of(size),
+    indentUnit.of(tabs ? '\t' : ' '.repeat(size)),
+  ]
+
+  // Git 改动标记列。行号由页面从 GitFileDiff 的 + 侧解析好送进来，这里只负责画。
+  // 用 Compartment：保存 / 外部改动后刷新标记不必重建编辑器（那会丢 undo 和光标）。
+  const changeComp = new Compartment()
+  let changeMarks: ChangeMark[] = opts.changeMarkers ?? []
+  class ChangeGutterMark extends GutterMarker {
+    constructor(private kind: ChangeMark['kind']) { super() }
+    eq(other: ChangeGutterMark) { return other.kind === this.kind }
+    toDOM() {
+      const el = document.createElement('span')
+      el.className = 'qd-changemark is-' + this.kind
+      el.title = this.kind === 'add' ? tf('editorChangeAdded') : tf('editorChangeRemoved')
+      return el
+    }
+  }
+  const changeGutterExt = (marks: ChangeMark[]): Extension => gutter({
+    class: 'cm-changeGutter',
+    markers: (view) => {
+      if (!marks.length) return RangeSet.empty
+      const last = view.state.doc.lines
+      const ranges = marks
+        .filter((m) => m.line >= 1 && m.line <= last)
+        .map((m) => new ChangeGutterMark(m.kind).range(view.state.doc.line(m.line).from))
+        .sort((a, b) => a.from - b.from)
+      return RangeSet.of(ranges, true)
+    },
+    // 空文件时也要占住这一列的宽度，否则第一行有标记时行号会左右跳
+    initialSpacer: () => new ChangeGutterMark('add'),
+  })
   const view = new EditorView({
     doc: opts.value,
     extensions: [
@@ -542,6 +686,8 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
       // 软换行放 Compartment 里：菜单里能随时切（代码看结构时不折行、
       // 看长注释时要折行），重建整个编辑器只为了换个折行开关太贵。
       wrapComp.of(opts.lineWrapping ? EditorView.lineWrapping : []),
+      indentComp.of(indentExt(clampIndent(opts.indentSize ?? 4), opts.indentTabs === true)),
+      changeComp.of(changeGutterExt(changeMarks)),
       opts.placeholder ? cmPlaceholder(opts.placeholder) : [],
       EditorView.theme({
         '&': { height: '100%', fontSize: opts.fontSize || '12px', backgroundColor: 'transparent' },
@@ -563,6 +709,15 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
         // 不透明底色会把光标所在行的选区盖没，表现为「选中漏一行」。
         '.cm-activeLine': { backgroundColor: 'var(--color-active-line)' },
         '.cm-activeLineGutter': { backgroundColor: 'var(--color-active-line)' },
+        // Git 改动标记列：紧跟行号右侧的一条细竖线，不抢行号文字的注意力。
+        // 宽度固定，空文件时 initialSpacer 也会占住，避免标记出现时行号左右跳。
+        '.cm-changeGutter': { width: '8px' },
+        '.cm-changeGutter .cm-gutterElement': { padding: '0 2px 0 1px' },
+        '.qd-changemark': {
+          display: 'block', width: '3px', height: '100%', minHeight: '15px', borderRadius: '1px',
+        },
+        '.qd-changemark.is-add': { backgroundColor: 'var(--color-success-ink)' },
+        '.qd-changemark.is-del': { backgroundColor: 'var(--color-warning-ink)' },
         // 选中底色分两档：CM 自带的 baseTheme 在深色下仍是浅紫 #d7d4f0，
         // 且 focused 那条选择器特异性更高，只能 !important 压过。
         // 之前两档都用 --color-accent-muted（50% 蓝），文字被糊住、
@@ -620,6 +775,8 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
         '.cm-completionIcon': { opacity: '0.55' },
       }),
       syntaxHighlighting(cmTokens),
+      // 滚动时把解析催上：否则快速下滑会看到「先没颜色、停下滑才变色」
+      parseCatchUp,
       lang ? [lang] : [],
       // 只读：编辑与光标交互一起关掉，但保留高亮/行号/滚动/搜索
       opts.readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [],
@@ -1207,6 +1364,18 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
         effects: wrapComp.reconfigure(on ? EditorView.lineWrapping : []),
       })
       view.requestMeasure()
+    },
+    setIndent: (size: number, useTabs: boolean) => {
+      const n = clampIndent(size)
+      view.dispatch({
+        effects: indentComp.reconfigure(indentExt(n, useTabs)),
+      })
+    },
+    setChangeMarkers: (marks: ChangeMark[]) => {
+      changeMarks = marks
+      view.dispatch({
+        effects: changeComp.reconfigure(changeGutterExt(changeMarks)),
+      })
     },
     requestMeasure: () => view.requestMeasure(),
     minimapData,

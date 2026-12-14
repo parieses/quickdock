@@ -132,7 +132,7 @@ import {
 } from '../../bindings/quickdock/services/ai/aiservice'
 import { PickFolderPath } from '../../bindings/quickdock/services/plugin/pluginservice'
 import { RevealInExplorer } from '../../bindings/quickdock/services/system/systemservice'
-import { EditorOpenWindow } from '../../bindings/quickdock/services/editor/editorservice'
+import { EditorOpenAiDiff, EditorOpenWindow } from '../../bindings/quickdock/services/editor/editorservice'
 
 import { reportError } from '../utils/reportError'
 import { makeThumb } from '../utils/aiImage'
@@ -4156,6 +4156,16 @@ async function openArtifactInEditor(a: AIArtifact) {
   }
 }
 
+/** AI 写文件后的逐块处理：把那次改动的 diff 交给编辑器窗口 */
+async function openAiDiffInEditor(payload: { path: string; diff: string }) {
+  try {
+    unwrap(await EditorOpenAiDiff(payload.path, payload.diff))
+  } catch (e) {
+    reportError(e, 'ai.openAiDiffInEditor')
+    toast.error(t('openInEditorFail'))
+  }
+}
+
 function saveAsNote(content: string) {
   if (!content || !content.trim()) return
   void sa.saveToNote({ content: content.trim(), title: noteTitleOf(content) })
@@ -4814,6 +4824,7 @@ onUnmounted(() => {
         @save-note="saveAsNote"
         @restore-checkpoint="restoreCheckpoint"
         @open-jobs="openJobsAt"
+        @open-in-editor="openAiDiffInEditor"
         @run-plan="runPlan"
         @plan-approve="(m) => planDecision(m, 'approve')"
         @plan-revise="(m, item) => planDecision(m, 'revise', item)"

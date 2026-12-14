@@ -126,6 +126,32 @@ export interface TreeDrop {
   toDir: string
 }
 
+/** 工作区里一条改动（`git status --porcelain` 的一行，字段对应 services/git.FileStat） */
+export interface ScmChange {
+  status: string
+  path: string
+  desc: string
+}
+
+/**
+ * 当前根的仓库状态（GitRepoStatus 的 data，字段对应 services/git.RepoStatus）。
+ *
+ * 由页面持有而不是面板自己请求：左侧活动栏的角标要显示改动数，而面板只在切到
+ * 那个视图时才挂载——请求放页面里，角标与列表才共用同一次查询。
+ */
+export interface ScmStatus {
+  path: string
+  branch: string
+  upstream: string
+  ahead: number
+  behind: number
+  changes: ScmChange[]
+  clean: boolean
+  noCommits: boolean
+  gitMissing: boolean
+  error: string
+}
+
 /**
  * 树里发生了一次文件系统变动。
  *

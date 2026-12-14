@@ -20,7 +20,17 @@ import { reportError } from '../utils/reportError'
 // 所以「先退出预览内搜索、再关面板」这个收起顺序只能由父组件的 Esc 分支判断。
 //
 // expanded 同理上提：放大要隐藏结果列表，而列表是父组件的 DOM，高度 class 也挂在父组件。
-const props = defineProps<{ path: string; searching: boolean; expanded: boolean }>()
+const props = defineProps<{
+  path: string
+  searching: boolean
+  expanded: boolean
+  /**
+   * 有没有「放大」这一档。命令面板里放大是「藏起结果列表、预览顶满」，
+   * 而编辑器标签页里预览本来就占满整块正文，没有第二个状态可切——
+   * 那里传 false，否则按钮点下去图标切了、布局一动不动，看起来像坏了。
+   */
+  expandable?: boolean
+}>()
 const emit = defineEmits<{
   (e: 'update:searching', v: boolean): void
   (e: 'update:expanded', v: boolean): void
@@ -129,10 +139,13 @@ watch(
       failed.value = false
       return
     }
+    // 首次加载（组件刚挂载、res 还是空）不防抖：编辑器里点开一张图，白等
+    // 180ms 才出画面纯属无谓。防抖只对「列表里连着换选中项」有意义，
+    // 那种情况 res 一定已经有值。
     timer = setTimeout(() => {
       timer = null
       void load(p)
-    }, LOAD_DEBOUNCE_MS)
+    }, res.value ? LOAD_DEBOUNCE_MS : 0)
   },
   { immediate: true },
 )
@@ -275,6 +288,7 @@ function toggleSearch() {
 // 放大：把面板里 262px 的预览区顶到整块剩余高度，并让父组件藏起结果列表。
 // 这是「独立预览浮窗」的廉价替代 —— 不值得为了看清一张 PDF 再开一个窗口。
 const canExpand = computed(() => {
+  if (props.expandable === false) return false
   const r = res.value
   return !!r && r.kind !== 'missing'
 })

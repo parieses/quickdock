@@ -23,6 +23,7 @@ import type { CodeEditorHandle } from '../utils/aiCodeEditor'
 import { importWithRetry } from '../utils/lazyImport'
 import { log } from '../utils/logger'
 import EditorMinimap from './editor/EditorMinimap.vue'
+import type { ChangeMark } from '../utils/editorChangeMarks'
 
 const props = withDefaults(
   defineProps<{
@@ -46,6 +47,12 @@ const props = withDefaults(
      * 可以随时打开；配置文件弹窗等其它调用方保持默认值即可。
      */
     lineWrapping?: boolean
+    /** 缩进宽度（空格数，1–8），默认 4。内置编辑器状态栏可热切换 */
+    indentSize?: number
+    /** 缩进用制表符而不是空格，默认 false */
+    indentTabs?: boolean
+    /** Git 未提交改动的行标记。空数组 = 不画这一列 */
+    changeMarkers?: ChangeMark[]
     /**
      * 贴边模式：去掉外边距/圆角/描边，让编辑区直接铺满父容器。
      *
@@ -55,7 +62,7 @@ const props = withDefaults(
      */
     bare?: boolean
   }>(),
-  { readonly: false, filename: '', statusBar: true, minimap: false, lineWrapping: false, bare: false },
+  { readonly: false, filename: '', statusBar: true, minimap: false, lineWrapping: false, indentSize: 4, indentTabs: false, changeMarkers: () => [], bare: false },
 )
 
 const emit = defineEmits<{
@@ -154,6 +161,9 @@ async function mount() {
       filename: props.filename,
       readOnly: props.readonly,
       lineWrapping: props.lineWrapping,
+      indentSize: props.indentSize,
+      indentTabs: props.indentTabs,
+      changeMarkers: props.changeMarkers,
       fontSize: '13px',
       onChange: (v) => emit('update:modelValue', v),
       onSave: () => emit('save'),
@@ -251,6 +261,16 @@ watch(
   () => props.lineWrapping,
   (v) => ed?.setLineWrapping(!!v),
 )
+// 缩进同软换行：走内核的 compartment，切 2/4/8 空格不丢 undo 历史与光标位置
+watch(
+  [() => props.indentSize, () => props.indentTabs],
+  ([size, tabs]) => ed?.setIndent(size, !!tabs),
+)
+// Git 改动标记随保存 / 外部改动刷新，不必重建编辑器
+watch(
+  () => props.changeMarkers,
+  (v) => ed?.setChangeMarkers(v ?? []),
+)
 // 菜单里开关缩略图：v-if 会重建成新实例，内核那边不会自己再推一次数据源，
 // 所以实例一出现就得把「滚动容器 + token 数据源」重新交过去，否则再打开时是空白。
 watch(miniRef, (m) => {
@@ -320,10 +340,16 @@ function unfoldAll() {
 function foldAtCursor() {
   ed?.foldAtCursor()
 }
+function setIndent(size: number, useTabs: boolean) {
+  ed?.setIndent(size, useTabs)
+}
+function setChangeMarkers(marks: ChangeMark[]) {
+  ed?.setChangeMarkers(marks)
+}
 
 defineExpose({
   markSaved, focus, requestMeasure, revealLine, undo, redo, openFind, openReplace,
-  foldAll, unfoldAll, foldAtCursor,
+  foldAll, unfoldAll, foldAtCursor, setIndent, setChangeMarkers,
 })
 </script>
 

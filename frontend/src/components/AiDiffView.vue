@@ -10,7 +10,14 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-const props = defineProps<{ diff: string }>()
+const props = defineProps<{
+  diff: string
+  /** 被改文件的绝对路径。有它才给「在编辑器中逐块处理」的入口 */
+  path?: string
+}>()
+const emit = defineEmits<{
+  (e: 'open-in-editor', payload: { path: string; diff: string }): void
+}>()
 const { t } = useI18n()
 
 // 折叠阈值：一屏大约 12 行，再多就把卡片撑长、把正文挤出视野。
@@ -56,5 +63,19 @@ const signOf = (k: DiffLineKind): string => (k === 'add' ? '+' : k === 'del' ? '
     <button v-if="hiddenCount > 0 && !expanded" class="qd-diff-more" @click="expanded = true">
       {{ t('aiDiffExpand', { n: lines.length }) }}
     </button>
+    <!-- 事后逐块处理：审批卡的勾选发生在写盘前，这里是写完之后发现某块不想要 -->
+    <button
+      v-if="path && diff" class="qd-diff-editor" type="button"
+      @click="emit('open-in-editor', { path: path!, diff })"
+    >{{ t('aiDiffOpenInEditor') }}</button>
   </div>
 </template>
+
+<style scoped>
+.qd-diff-editor {
+  display: block; margin: 2px 0 4px; padding: 2px 0;
+  border: none; background: transparent; color: var(--color-accent-ink);
+  font-family: inherit; font-size: var(--text-xs); cursor: pointer;
+}
+.qd-diff-editor:hover { text-decoration: underline; }
+</style>

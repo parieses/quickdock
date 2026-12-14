@@ -34,6 +34,8 @@ const emit = defineEmits<{
   (e: 'open-jobs', id: string): void
   (e: 'focus-approval'): void
   (e: 'expand'): void
+  /** 把这次改动的 diff 送进编辑器逐 hunk 处理 */
+  (e: 'open-in-editor', payload: { path: string; diff: string }): void
 }>()
 
 const { t } = useI18n()
@@ -127,7 +129,10 @@ const jobIsRunning = computed(() => {
     </div>
     <div v-else-if="live && tc.approval === 'allowed'" class="ai-approval-done">{{ t('aiApprovalAllowed') }}</div>
     <!-- 行级 diff：结果串只说「改成功了」，这里说「改成了什么」。 -->
-    <AiDiffView v-if="tc.diff" :diff="tc.diff" />
+    <AiDiffView
+      v-if="tc.diff" :diff="tc.diff" :path="tc.path"
+      @open-in-editor="(p) => emit('open-in-editor', p)"
+    />
     <div v-if="tc.error" class="ai-tool-err">{{ tc.error }}</div>
     <!-- 截图回显：图先显示，点开看原图；没读到（旧图被清理）时退回 JSON 文本。 -->
     <img

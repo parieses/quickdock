@@ -10,9 +10,9 @@
  * 让他重走一遍右键菜单是最烦的交互），所以树自己调后端，只把「变动了什么」
  * 告诉页面，由页面同步标签。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Check, ChevronDown, Folder, Loader, RefreshCw, X } from '@lucide/vue'
+import { Check, ChevronDown, Eye, EyeOff, Folder, Loader, RefreshCw, X } from '@lucide/vue'
 import {
   EditorDelete, EditorListDir, EditorMkdir, EditorMove, EditorSave,
 } from '../../../bindings/quickdock/services/editor/editorservice'
@@ -20,7 +20,7 @@ import { RevealInExplorer } from '../../../bindings/quickdock/services/system/sy
 import { unwrap } from '../../utils/api'
 import { copyToClipboard } from '../../utils/clipboard'
 import { defaultEolFor } from '../../utils/editorDefaults'
-import { baseName, dirOf, normPath, samePath } from '../../utils/editorPath'
+import { baseName, dirOf, normPath, pathCovers, samePath } from '../../utils/editorPath'
 import { getErrorMessage } from '../../utils/error'
 import { log } from '../../utils/logger'
 import { useToast } from '../../composables/useToast'
@@ -30,6 +30,7 @@ import EditorTreeNode from './EditorTreeNode.vue'
 import type {
   MoveResult, TreeDrop, TreeEdit, TreeEditSubmit, TreeEntry, TreeMutation,
 } from './editorTypes'
+import { TREE_DIR_REGISTRY, type TreeDirRegistry } from './editorTreeWatch'
 
 const props = defineProps<{
   root: string
@@ -65,6 +66,18 @@ const pendingDelete = ref<TreeEntry | null>(null)
 const busy = ref(false)
 /** 每次文件系统变动后递增，让已展开的节点重载自己那一层 */
 const refreshToken = ref(0)
+
+/**
+ * 已经展开的目录由节点自己登记（见 EditorTreeNode），轮询时只 stat 这些路径 + 根。
+ * 全仓递归 scandir 在大型仓库里是几万次 stat，而用户真正看得到的只有展开的几层。
+ */
+const expandedDirs = new Set<string>()
+const treeDirRegistry: TreeDirRegistry = {
+  add: (p) => expandedDirs.add(p),
+  remove: (p) => expandedDirs.delete(p),
+  paths: () => [...expandedDirs],
+}
+provide(TREE_DIR_REGISTRY, treeDirRegistry)
 
 /**
  * 显示隐藏文件。存 localStorage 而不是走设置表：这是「这个窗口这一次看着方便」
@@ -106,8 +119,75 @@ async function reload() {
 
 /** 变动之后：重载顶层 + 让所有已展开的子节点重载自己那一层 */
 async function afterMutate() {
+  treeSignatures.clear()
   await reload()
   refreshToken.value++
+}
+
+/**
+ * 磁盘变化自动刷新。
+ *
+ * 不引入 fsnotify：Windows 上句柄数有上限、网络盘会静默失效、重命名要自己拼成
+ * 「删除+新建」三件事，而这里要的只是「几秒内跟上外部改动」。项目里脚本监听
+ * 走的是同一套 stat 轮询（见 services/script/watch.go 的注释），保持口径一致。
+ *
+ * 签名用一层条目的 path/isDir/size/mtime 拼成，只在真的变了时才重取那一层；
+ * 「同一秒里等长改写」这类极端情况会漏，保存时的摘要校验仍是最后一道防线。
+ */
+const TREE_WATCH_INTERVAL = 4000
+const treeSignatures = new Map<string, string>()
+let treeWatchTimer = 0
+let watchBusy = false
+let watchSeq = 0
+
+function dirSignature(list: TreeEntry[]): string {
+  return list
+    .map((e) => `${e.path}\u0000${e.isDir ? 1 : 0}\u0000${e.size}\u0000${e.modTime}`)
+    .join('\u0001')
+}
+
+async function detectDiskChanges() {
+  if (!props.root || document.hidden || watchBusy) return
+  // 正在内联编辑 / 拖放 / 开着菜单时不动树：这时刷新会把输入框或菜单冲掉
+  if (edit.value || busy.value || ctx.value || menuOpen.value || rootDropActive.value) return
+  const seq = ++watchSeq
+  const paths = [props.root, ...treeDirRegistry.paths().filter((p) => pathCovers(props.root, p))]
+  watchBusy = true
+  try {
+    const next = new Map<string, string>()
+    await Promise.all(paths.map(async (p) => {
+      let sig: string
+      try {
+        sig = dirSignature(unwrap<TreeEntry[]>(await EditorListDir(p, includeHidden.value)) ?? [])
+      } catch (e) {
+        // 目录被外部删掉 / 权限临时变了也算「磁盘变了」，让上层刷新把它摘掉
+        sig = 'ERR:' + getErrorMessage(e)
+      }
+      next.set(p, sig)
+    }))
+    // 切根 / 清空期间挂着的旧请求不许回填，否则会把新根的签名写成旧目录的
+    if (seq !== watchSeq) return
+    let changed = false
+    for (const [p, sig] of next) {
+      if (treeSignatures.has(p) && treeSignatures.get(p) !== sig) changed = true
+    }
+    // 新展开的目录只建基线（展开那一刻节点自己已经取过一层）；折叠/消失的目录
+    // 忘掉自己的那份即可，不能整个清空——那会让其它目录白丢一轮基线。
+    for (const p of treeSignatures.keys()) {
+      if (!next.has(p)) treeSignatures.delete(p)
+    }
+    for (const [p, sig] of next) treeSignatures.set(p, sig)
+    if (!changed) return
+    await reload()
+    refreshToken.value++
+  } finally {
+    watchBusy = false
+  }
+}
+
+function startTreeWatch() {
+  window.clearInterval(treeWatchTimer)
+  treeWatchTimer = window.setInterval(() => void detectDiskChanges(), TREE_WATCH_INTERVAL)
 }
 
 function pick(r: string) {
@@ -126,6 +206,8 @@ function forget(r: string) {
 watch(() => props.root, () => {
   entries.value = []
   edit.value = null
+  treeSignatures.clear()
+  watchSeq++
   void reload()
 }, { immediate: true })
 
@@ -199,6 +281,7 @@ function toggleHidden() {
   } catch {
     // 隐私模式下写不进去：开关本次会话内仍然生效，不为此报错
   }
+  treeSignatures.clear()
   void reload()
 }
 
@@ -232,14 +315,21 @@ function startRename(entry: { path: string; name: string; isDir: boolean }) {
  *
  * 目标是「当前打开的标签」而不是「最后一个点过的树行」：树没有选中态，
  * 引入一套选中态只为一个快捷键不值，而当前标签本来就等于「我正在看这个文件」。
- * 焦点在编辑器正文或输入框里时不抢——那时 F2 有可能是别人的快捷键。
+ *
+ * 只在输入框里让路：**不能**把「焦点在 CodeMirror 正文」也算进去——点开文件后
+ * 焦点就在正文上，而那正是最想按 F2 的时候（CodeMirror 没有绑 F2，不冲突）。
+ * 早先那版因为加了这条排除，「F2 改名」实际上永远不触发。
  */
 function onGlobalKeydown(e: KeyboardEvent) {
   if (e.key !== 'F2' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
   if (edit.value || !props.activePath) return
   const el = document.activeElement as HTMLElement | null
-  if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.closest('.cm-editor'))) return
+  if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return
   e.preventDefault()
+  // 标签所在的目录可能已经不在当前树根里（用户手动切到了别的目录看别的项目）。
+  // 这时只设 edit 是没有一行能渲染输入框的，看上去就是「按了 F2 没反应」，
+  // 所以先把根切回这个文件所在的目录。
+  if (!pathCovers(props.root, props.activePath)) emit('change-root', dirOf(props.activePath))
   startRename({
     path: props.activePath,
     name: baseName(props.activePath),
@@ -247,8 +337,14 @@ function onGlobalKeydown(e: KeyboardEvent) {
   })
 }
 
-onMounted(() => window.addEventListener('keydown', onGlobalKeydown))
-onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKeydown))
+onMounted(() => {
+  window.addEventListener('keydown', onGlobalKeydown)
+  startTreeWatch()
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGlobalKeydown)
+  window.clearInterval(treeWatchTimer)
+})
 
 /**
  * 提交一次内联编辑。
@@ -376,6 +472,18 @@ function onRootDrop(e: DragEvent) {
       </button>
       <button type="button" class="tree-btn" :title="t('editorTreeRefresh')" @click="reload">
         <RefreshCw :size="13" />
+      </button>
+      <!-- 常显的隐藏文件开关：之前只在根下拉菜单里，等于没人找得到（用户报「. 开头的文件看不到」） -->
+      <button
+        type="button"
+        class="tree-btn"
+        :class="{ 'is-on': includeHidden }"
+        :title="t('editorShowHidden')"
+        :aria-pressed="includeHidden"
+        @click="toggleHidden"
+      >
+        <Eye v-if="includeHidden" :size="13" />
+        <EyeOff v-else :size="13" />
       </button>
 
       <!-- 根下拉：用一层透明遮罩接住外部点击，省掉 document 级监听 -->
@@ -602,6 +710,11 @@ function onRootDrop(e: DragEvent) {
 .tree-btn:hover {
   background: var(--color-bg-hover);
   color: var(--color-text-primary);
+}
+
+/* 隐藏文件开关打开时常亮：否则「开着」和「关着」长得一样，用户会以为点了没反应 */
+.tree-btn.is-on {
+  color: var(--color-accent-ink);
 }
 
 .tree-backdrop {

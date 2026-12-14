@@ -8,13 +8,14 @@
  * 自引用：Vue 3 的 script setup 组件可以用自己的文件名递归（见模板里的
  * <EditorTreeNode>），不必再包一层渲染函数。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { ChevronDown, ChevronRight, Folder, FolderOpen, Loader } from '@lucide/vue'
 import { EditorListDir } from '../../../bindings/quickdock/services/editor/editorservice'
 import { unwrap } from '../../utils/api'
 import { getErrorMessage } from '../../utils/error'
 import { pathCovers, samePath } from '../../utils/editorPath'
 import type { TreeDrop, TreeEdit, TreeEditSubmit, TreeEntry } from './editorTypes'
+import { TREE_DIR_REGISTRY } from './editorTreeWatch'
 import EditorTreeInput from './EditorTreeInput.vue'
 import FileIcon from './FileIcon.vue'
 
@@ -43,6 +44,12 @@ const emit = defineEmits<{
   (e: 'edit-cancel'): void
   (e: 'drop-on', payload: TreeDrop): void
 }>()
+
+/**
+ * 树外壳的磁盘轮询只查「用户展开过的目录」，由每个节点在展开/折叠时登记自己。
+ * 用 inject 而不是逐层 emit：递归组件往上冒泡一条纯状态信息，样板代码比收益多。
+ */
+const dirs = inject(TREE_DIR_REGISTRY, null)
 
 const expanded = ref(false)
 const loading = ref(false)
@@ -83,6 +90,7 @@ async function reload() {
 async function expand() {
   if (expanded.value) return
   expanded.value = true
+  dirs?.add(props.entry.path)
   if (children.value === null) await reload()
 }
 
@@ -93,10 +101,15 @@ async function toggle() {
   }
   if (expanded.value) {
     expanded.value = false
+    dirs?.remove(props.entry.path)
     return
   }
   await expand()
 }
+
+// 父目录被外部删掉 / 改名时，节点会连着整棵子树一起卸载；不注销的话 registry
+// 里会攒着一堆死路径，之后每轮轮询都去 stat 一个不存在的目录。
+onBeforeUnmount(() => dirs?.remove(props.entry.path))
 
 function onChevron(e: MouseEvent) {
   e.stopPropagation()

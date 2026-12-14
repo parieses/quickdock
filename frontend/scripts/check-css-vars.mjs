@@ -43,7 +43,10 @@ const used = new Map() // var -> Set<file>
 
 for (const file of files) {
   const raw = stripComments(readFileSync(file, 'utf8'))
-  for (const m of raw.matchAll(/(--[A-Za-z0-9_-]+)\s*:/g)) defined.add(m[1])
+  // 定义处允许带引号：在 JS 里写内联样式是 `'--iq-color': 'var(--color-border)'`，
+  // 引号夹在名字和冒号之间。不认它就会把「运行时注入的变量」全报成未定义，
+  // 而这类变量正是在同一个 style 对象里被 var() 引用的（见 utils/editorGuides.ts）。
+  for (const m of raw.matchAll(/(--[A-Za-z0-9_-]+)['"]?\s*:/g)) defined.add(m[1])
   for (const m of raw.matchAll(/var\(\s*(--[A-Za-z0-9_-]+)\s*([,)])/g)) {
     if (m[2] === ',') continue // 有回退值，允许未定义
     if (!used.has(m[1])) used.set(m[1], new Set())
