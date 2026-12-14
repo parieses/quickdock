@@ -75,6 +75,7 @@ import {
 } from '@lucide/vue'
 
 import { reportError } from '../utils/reportError'
+import { commitGraph, laneVar, ROW_H, type GraphRow } from '../utils/gitGraph'
 // 返回值里的结构由后端 JSON 直接给出，Wails 绑定生成器不会为它们单独生成类型
 // （与 MonitorPage 的 MonitorLog 同一处理），故在此本地声明，字段与 json tag 一致。
 interface RepoRef { path: string; name: string; addedAt: string }
@@ -434,102 +435,13 @@ const showGraph = computed(() => !fileHist.value && !histQuery.value.trim() && !
    照旧往右开 lane 只会留下一排悬空到列表底部的线头。 */
 const firstParentOnly = computed(() => logScope.value === 'current' && !fileHist.value && !searchResults.value)
 
-const LANE_W = 12            // 单条 lane 宽（含线间距）
-const ROW_H = 100            // SVG 纵向用 0-100 归一化，实际高度随行高走
-const CY = ROW_H / 2
-const LANE_COLORS = 6
-const laneX = (l: number) => l * LANE_W + LANE_W / 2
-
-interface GraphPath { d: string; color: number }
-interface GraphRow {
-  lane: number
-  color: number
-  merge: boolean
-  x: number
-  paths: GraphPath[]
-}
-
-/** 自上而下一遍扫完：每行拿到节点所在 lane、颜色，以及要画的线段。
- *  竖线用 V 一次到底，合并/汇入用三次贝塞尔，圆点最后画上去盖住穿过的线。
- *  配色按 lane 序号固定：lane 空出来再被新分支占用时，颜色不会跟着变——
- *  否则同一列会「上半截紫、下半截蓝」，看着像线断了。 */
-const graphData = computed<{ rows: GraphRow[]; width: number }>(() => {
-  const lanes: (string | null)[] = []   // lane → 它正在等的提交
-  const colorOf = (k: number) => k % LANE_COLORS
-  let maxLanes = 0
-  let prevActive: number[] = []
-  const rows: GraphRow[] = []
-
-  const alloc = () => {
-    const free = lanes.indexOf(null)
-    if (free >= 0) return free
-    lanes.push(null)
-    return lanes.length - 1
-  }
-
-  for (const c of shownCommits.value) {
-    let li = lanes.indexOf(c.hash)
-    if (li < 0) li = alloc()
-    const color = colorOf(li)
-    const x = laneX(li)
-    const paths: GraphPath[] = []
-
-    // 同一提交被多条 lane 同时等待（合并后重复出现）：其余 lane 在本行并回节点
-    const converge: number[] = []
-    for (let k = li + 1; k < lanes.length; k++) {
-      if (lanes[k] === c.hash) { converge.push(k); lanes[k] = null }
-    }
-
-    // 从上一行下来的线：节点 lane 画到中点，其余贯穿整行
-    for (const k of prevActive) {
-      if (k === li || converge.includes(k)) continue
-      paths.push({ d: `M${laneX(k)} 0V${ROW_H}`, color: colorOf(k) })
-    }
-    if (prevActive.includes(li)) paths.push({ d: `M${x} 0V${CY}`, color })
-    for (const k of converge) {
-      const kx = laneX(k)
-      paths.push({ d: `M${kx} 0C${kx} ${CY - 8} ${x} ${CY - 10} ${x} ${CY}`, color: colorOf(k) })
-    }
-
-    // 节点向下：第一个父沿用本 lane；父已被别的 lane 等着就弯过去；其余父各开一条
-    const parents = c.parents || []
-    let down = false
-    const p0 = parents[0]
-    if (p0) {
-      const dup = lanes.findIndex((h, k) => h === p0 && k !== li)
-      if (dup >= 0) {
-        const dx = laneX(dup)
-        paths.push({ d: `M${x} ${CY}C${x} ${CY + 10} ${dx} ${CY + 12} ${dx} ${ROW_H}`, color: colorOf(dup) })
-        lanes[li] = null
-      } else {
-        lanes[li] = p0
-        down = true
-      }
-    } else {
-      lanes[li] = null
-    }
-    for (const p of firstParentOnly.value ? [] : parents.slice(1)) {
-      let j = lanes.indexOf(p)
-      if (j < 0) { j = alloc(); lanes[j] = p }
-      const jx = laneX(j)
-      paths.push({ d: `M${x} ${CY}C${x} ${CY + 10} ${jx} ${CY + 12} ${jx} ${ROW_H}`, color: colorOf(j) })
-    }
-    if (down) paths.push({ d: `M${x} ${CY}V${ROW_H}`, color })
-
-    rows.push({ lane: li, color, merge: parents.length > 1, x, paths })
-
-    // 行末收缩尾部空 lane，图宽才不会越滚越大
-    while (lanes.length && lanes[lanes.length - 1] === null) lanes.pop()
-    maxLanes = Math.max(maxLanes, lanes.length, li + 1, converge.length ? converge[converge.length - 1] + 1 : 0)
-    prevActive = lanes.map((h, k) => (h !== null ? k : -1)).filter(k => k >= 0)
-  }
-  return { rows, width: maxLanes ? maxLanes * LANE_W + 4 : 0 }
-})
+/** 图形排布与 lane 配色抽在 utils/gitGraph：GitPage 与编辑器 SCM 面板共用一套。 */
+const graphData = computed<{ rows: GraphRow[]; width: number }>(() =>
+  commitGraph(shownCommits.value, { firstParentOnly: firstParentOnly.value }),
+)
 
 const graphRows = computed(() => graphData.value.rows)
 const graphWidth = computed(() => (showGraph.value ? graphData.value.width : 0))
-/** lane 配色走 CSS 变量，深浅主题各一套（见 .git-main 上的 --git-lane-*）。 */
-const laneVar = (c: number) => `var(--git-lane-${(c % LANE_COLORS) + 1})`
 
 // ---- 加载 ----
 

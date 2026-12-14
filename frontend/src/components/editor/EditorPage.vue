@@ -28,17 +28,26 @@ import EditorDiffPane from './EditorDiffPane.vue'
 import EditorDiffTable from './EditorDiffTable.vue'
 import EditorHistoryPane from './EditorHistoryPane.vue'
 import EditorAiDiffPane from './EditorAiDiffPane.vue'
+import EditorAiPane from './EditorAiPane.vue'
 import EditorQuickOpen from './EditorQuickOpen.vue'
+import EditorOutlinePane from './EditorOutlinePane.vue'
 import EditorMenuBar from './EditorMenuBar.vue'
+import EditorProjectMenu from './EditorProjectMenu.vue'
 import EditorTitleBar from './EditorTitleBar.vue'
 import EditorRail from './EditorRail.vue'
 import {
-  EditorGrant, EditorQuitDecision, EditorRead, EditorRecoveryDrop, EditorRecoveryDropAll,
+  EditorGrant, EditorAiComplete, EditorQuitDecision, EditorRead, EditorRecoveryDrop, EditorRecoveryDropAll,
   EditorRecoveryList, EditorRecoverySave, EditorRecoveryTake, EditorSave, EditorSessionLoad,
   EditorSessionSave, EditorSetDirtyCount, EditorStat, EditorTakeAiDiffRequest, EditorTakeOpenRequest,
 } from '../../../bindings/quickdock/services/editor/editorservice'
-import { GitFileDiff, GitRepoRoot, GitRepoStatus } from '../../../bindings/quickdock/services/git/gitservice'
-import type { ScmStatus, SessionData, TreeMutation } from './editorTypes'
+import {
+  GitBranches, GitCheckout, GitCommit, GitCommitMessageAI, GitCreateBranch, GitDiscardChanges, GitFileBlame, GitFileDiff,
+  GitLog, GitPull, GitPush, GitRepoRoot, GitRepoStatus, GitStage, GitStashApply, GitStashDrop, GitStashList,
+  GitStashPop, GitStashSave, GitUnstage,
+} from '../../../bindings/quickdock/services/git/gitservice'
+import type { ScmBranches, ScmCommit, ScmStatus, ScmStash, SessionData, TreeMutation } from './editorTypes'
+import type { OutlineEntry } from '../../utils/aiCodeEditor'
+import { blameLabel } from '../../utils/editorBlame'
 import { unwrap, apiErrorCode } from '../../utils/api'
 import { RevealInExplorer } from '../../../bindings/quickdock/services/system/systemservice'
 import { copyToClipboard } from '../../utils/clipboard'
@@ -175,7 +184,7 @@ const dropAt = ref(-1)
 const tabsEl = ref<HTMLElement | null>(null)
 
 const sidebarOpen = ref(true)
-const sidebarView = ref<'tree' | 'search' | 'scm'>('tree')
+const sidebarView = ref<'tree' | 'search' | 'scm' | 'outline' | 'ai'>('tree')
 const roots = ref<string[]>([])
 const root = ref('')
 const quickOpen = ref(false)
@@ -206,10 +215,12 @@ const previewSearching = ref(false)
 // 跟着会话跨机器同步反而会让人换台电脑就发现布局变了。localStorage 在
 // 同一 WebView2 数据目录下的所有窗口同源共享，不需要走后端设置表。
 const PREF_KEY = 'qd_editor_view'
-function loadPrefs(): { minimap: boolean; wrap: boolean; indentSize: number; indentTabs: boolean; changes: boolean } {
+function loadPrefs(): { minimap: boolean; wrap: boolean; indentSize: number; indentTabs: boolean; changes: boolean; blame: boolean; theme: string } {
+  const THEMES = ['default', 'nord', 'dracula', 'solarized']
+  const theme = (s: unknown) => (typeof s === 'string' && THEMES.includes(s) ? s : 'default')
   try {
     const raw = localStorage.getItem(PREF_KEY)
-    if (!raw) return { minimap: true, wrap: false, indentSize: 4, indentTabs: false, changes: true }
+    if (!raw) return { minimap: true, wrap: false, indentSize: 4, indentTabs: false, changes: true, blame: false, theme: 'default' }
     const o = JSON.parse(raw)
     return {
       minimap: o?.minimap !== false,
@@ -219,9 +230,12 @@ function loadPrefs(): { minimap: boolean; wrap: boolean; indentSize: number; ind
       indentTabs: o?.indentTabs === true,
       // 改动标记默认开：与 VS Code 的 git gutter 一致，非 git 文件静默不画
       changes: o?.changes !== false,
+      // blame 默认关：行尾多一列字是显性视觉开销，要看的用户自己开
+      blame: o?.blame === true,
+      theme: theme(o?.theme),
     }
   } catch {
-    return { minimap: true, wrap: false, indentSize: 4, indentTabs: false, changes: true }
+    return { minimap: true, wrap: false, indentSize: 4, indentTabs: false, changes: true, blame: false, theme: 'default' }
   }
 }
 const prefs = loadPrefs()
@@ -230,7 +244,10 @@ const lineWrap = ref(prefs.wrap)
 const indentSize = ref(prefs.indentSize)
 const indentTabs = ref(prefs.indentTabs)
 const showChangeMarks = ref(prefs.changes)
-watch([showMinimap, lineWrap, indentSize, indentTabs, showChangeMarks], () => {
+const showBlame = ref(prefs.blame)
+/** 编辑器配色预设：只覆盖编辑器窗口的 token（data-edtheme 作用域），不动 App 主题 */
+const edTheme = ref(prefs.theme)
+watch([showMinimap, lineWrap, indentSize, indentTabs, showChangeMarks, showBlame, edTheme], () => {
   try {
     localStorage.setItem(PREF_KEY, JSON.stringify({
       minimap: showMinimap.value,
@@ -238,6 +255,8 @@ watch([showMinimap, lineWrap, indentSize, indentTabs, showChangeMarks], () => {
       indentSize: indentSize.value,
       indentTabs: indentTabs.value,
       changes: showChangeMarks.value,
+      blame: showBlame.value,
+      theme: edTheme.value,
     }))
   } catch {
     // 隐私模式下写不进去：偏好失效不值得打断使用
@@ -445,6 +464,80 @@ function forgetRoot(r: string) {
   if (samePath(root.value, r)) root.value = next[Math.min(idx, next.length - 1)]
   roots.value = next
   if (keptDirty) toast.error(t('editorRootForgotKeptDirty', { n: keptDirty }))
+}
+
+// ---- 项目切换（顶部菜单栏「转到」后面那颗按钮） ----
+
+/**
+ * 「最近」清单跨会话留一份：编辑器窗口常开常关，只靠会话里的 roots 的话，
+ * 重开窗口后下拉里就只剩本次打开过的目录，历史项目全没了。
+ * localStorage 足够——路径敏感信息本来就落在用户自己机器上。
+ */
+const RECENT_ROOTS_KEY = 'qd-editor-recent-roots'
+
+function readRecentRoots(): string[] {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(RECENT_ROOTS_KEY) || '[]')
+    return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+/** 只增不删的历史记录；下拉清单由 recentRoots computed 合并生成 */
+const recentStored = ref<string[]>(readRecentRoots())
+
+/**
+ * 下拉里的清单：本次会话打开过的目录倒序在前（最近点开的最靠上），
+ * 历史记录兜底排在后面。roots 按打开顺序存（slice(-8) 追加），所以要 reverse。
+ */
+const recentRoots = computed<string[]>(() => {
+  const list: string[] = []
+  for (const r of [...roots.value].reverse()) {
+    if (!list.some((x) => samePath(x, r))) list.push(r)
+  }
+  for (const r of recentStored.value) {
+    if (!list.some((x) => samePath(x, r))) list.push(r)
+  }
+  return list.slice(0, 12)
+})
+
+watch(recentRoots, (list) => {
+  try {
+    localStorage.setItem(RECENT_ROOTS_KEY, JSON.stringify(list))
+  } catch {
+    // 隐私模式写不进去就算了：下拉退化为只显示本次会话的目录
+  }
+})
+
+/** 下拉里选中一个项目：授权 + 换根 + 回到资源管理器（与「打开文件夹」同一套落点） */
+async function pickRecentRoot(d: string) {
+  if (samePath(root.value, d)) {
+    sidebarOpen.value = true
+    sidebarView.value = 'tree'
+    return
+  }
+  try {
+    await EditorGrant(d)
+    pushRoot(d)
+    root.value = d
+    sidebarOpen.value = true
+    sidebarView.value = 'tree'
+  } catch (e) {
+    toast.error(getErrorMessage(e))
+  }
+}
+
+/**
+ * 下拉里的 ×：目录还在本次会话里就走 forgetRoot（连标签一起收），
+ * 只是历史记录就直接划掉。
+ */
+function removeRecentRoot(d: string) {
+  if (roots.value.some((x) => samePath(x, d))) {
+    forgetRoot(d)
+  } else {
+    recentStored.value = recentStored.value.filter((x) => !samePath(x, d))
+  }
 }
 
 /**
@@ -759,7 +852,7 @@ function openSearchPane() {
  * 点活动栏图标。点「当前视图」= 收起侧栏，与桌面编辑器一致：
  * 三个入口常驻，多出来的那个「收起」按钮就不必每次都被找到。
  */
-function selectView(v: 'tree' | 'search' | 'scm') {
+function selectView(v: 'tree' | 'search' | 'scm' | 'outline' | 'ai') {
   if (sidebarOpen.value && sidebarView.value === v) {
     sidebarOpen.value = false
     return
@@ -776,10 +869,24 @@ function openScmPane() {
   void loadScm()
 }
 
+// ---- AI 工作区（活动栏第 5 个视图）：对当前文件描述需求，AI 直接改文件 ----
+
+/**
+ * 当前激活的文本标签（AI 面板的「附带当前文件」chip 数据源）。预览/差异/未命名
+ * 标签都不算：它们没有一份可指给 AI 的真实文件。
+ */
+const aiActiveFile = computed(() => {
+  const tb = current.value
+  if (!tb || tb.preview || tb.diff || tb.aiDiff || tb.untitled || tb.loading || tb.error) return null
+  return { path: tb.path, name: tb.name }
+})
+
 /** 侧栏标题：跟着活动栏的选中项走，切了视图就得跟着换字，否则标题是一句谎话 */
 const sideTitle = computed(() => {
   if (sidebarView.value === 'search') return t('editorSearchTitle')
   if (sidebarView.value === 'scm') return t('editorScmTitle')
+  if (sidebarView.value === 'outline') return t('editorOutlineTitle')
+  if (sidebarView.value === 'ai') return t('editorAiTitle')
   return t('editorTreeTitle')
 })
 
@@ -838,6 +945,344 @@ function refreshScm() {
 }
 
 const scmErrorText = computed(() => (scmRepo.value ? scmError.value : t('editorScmNotRepo')))
+
+/**
+ * —— 源代码管理的动作面：提交 / 暂存 / 分支 / 推拉，全部在编辑器窗口闭环 ——
+ *
+ * 全部复用主窗口 Git 页同一条 GitService 绑定（不画第二套口径），path 一律传
+ * 仓库顶层：status 的 porcelain 路径相对顶层，stage/commit 在顶层执行才能命中
+ * 子目录树根下的文件。
+ */
+const scmBusy = ref(false)
+
+function scmGitPath(): string {
+  return scmRepoRoot.value || root.value || ''
+}
+
+/** 有没有进过暂存区的改动：决定「提交」按钮是只提交暂存区还是整包提交 */
+const scmHasStaged = computed(() =>
+  (scm.value?.changes ?? []).some((c) => {
+    const f = c.status.charAt(0)
+    return f !== ' ' && f !== '?' && f !== '!'
+  }),
+)
+
+async function scmCommit(message: string): Promise<boolean> {
+  const p = scmGitPath()
+  const msg = message.trim()
+  if (!p || !msg || scmBusy.value) return false
+  scmBusy.value = true
+  try {
+    unwrap(await GitCommit(p, msg, !scmHasStaged.value))
+    toast.success(t('editorScmCommitted'))
+    scheduleScm(300)
+    return true
+  } catch (e) {
+    toast.error(getErrorMessage(e))
+    return false
+  } finally {
+    scmBusy.value = false
+  }
+}
+
+/** AI 生成提交信息（GitCommitMessageAI 自己选暂存区/全部改动）。失败静默返回空串，弹层留在面板输入框不动 */
+async function scmAiMessage(): Promise<string> {
+  const p = scmGitPath()
+  if (!p) return ''
+  scmBusy.value = true
+  try {
+    const r = unwrap<{ message?: string }>(await GitCommitMessageAI(p))
+    return r?.message ?? ''
+  } catch (e) {
+    toast.error(getErrorMessage(e))
+    return ''
+  } finally {
+    scmBusy.value = false
+  }
+}
+
+async function scmStageFiles(files: string[], stage: boolean) {
+  const p = scmGitPath()
+  if (!p || !files.length) return
+  try {
+    unwrap(stage ? await GitStage(p, files) : await GitUnstage(p, files))
+    scheduleScm(200)
+  } catch (e) {
+    toast.error(getErrorMessage(e))
+  }
+}
+
+async function scmBranchList(): Promise<ScmBranches | null> {
+  const p = scmGitPath()
+  if (!p) return null
+  try {
+    return unwrap<ScmBranches>(await GitBranches(p))
+  } catch (e) {
+    toast.error(getErrorMessage(e))
+    return null
+  }
+}
+
+async function scmCheckout(name: string): Promise<boolean> {
+  const p = scmGitPath()
+  if (!p || scmBusy.value) return false
+  scmBusy.value = true
+  try {
+    unwrap(await GitCheckout(p, name))
+    toast.success(t('editorScmCheckedOut', { name }))
+    // 切分支会成片改磁盘：SCM 立刻重查；树与标签交给 4s 磁盘轮询与 stat 检测
+    scheduleScm(100)
+    return true
+  } catch (e) {
+    toast.error(getErrorMessage(e))
+    return false
+  } finally {
+    scmBusy.value = false
+  }
+}
+
+/** 新建分支 = create + checkout（与 Git 页/主流面板一致：建完就切过去） */
+async function scmCreateBranch(name: string): Promise<boolean> {
+  const p = scmGitPath()
+  if (!p || scmBusy.value) return false
+  scmBusy.value = true
+  try {
+    unwrap(await GitCreateBranch(p, name, ''))
+    unwrap(await GitCheckout(p, name))
+    toast.success(t('editorScmCheckedOut', { name }))
+    scheduleScm(100)
+    return true
+  } catch (e) {
+    toast.error(getErrorMessage(e))
+    return false
+  } finally {
+    scmBusy.value = false
+  }
+}
+
+async function scmPull(): Promise<boolean> {
+  const p = scmGitPath()
+  if (!p || scmBusy.value) return false
+  scmBusy.value = true
+  try {
+    unwrap(await GitPull(p))
+    toast.success(t('editorScmPulled'))
+    scheduleScm(100)
+    return true
+  } catch (e) {
+    toast.error(getErrorMessage(e))
+    return false
+  } finally {
+    scmBusy.value = false
+  }
+}
+
+async function scmPush(): Promise<boolean> {
+  const p = scmGitPath()
+  if (!p || scmBusy.value) return false
+  scmBusy.value = true
+  try {
+    // GitPush 自己兜底无上游的情况（自动 -u origin <branch>）
+    unwrap(await GitPush(p))
+    toast.success(t('editorScmPushed'))
+    scheduleScm(100)
+    return true
+  } catch (e) {
+    toast.error(getErrorMessage(e))
+    return false
+  } finally {
+    scmBusy.value = false
+  }
+}
+
+/** 仓库相对路径 → 绝对路径。分隔符跟 scmRepoRoot 走（Windows 下是反斜杠）。 */
+function scmAbsOfRepoRel(rel: string): string {
+  const rp = scmRepoRoot.value || root.value || ''
+  const sep = rp.includes('\\') ? '\\' : '/'
+  return rp.replace(/[\\/]+$/, '') + sep + rel.replace(/\//g, sep)
+}
+
+/**
+ * 放弃更改（GitDiscardChanges）：后端自己分未跟踪（git clean -f -d）/已跟踪
+ * （git restore），includeStaged 固定 false——面板只对未暂存行提供放弃，已暂存的
+ * 要先取消暂存再放弃，语义才干净。动作分两路收尾：被删的未跟踪文件按树删除口径
+ * 关标签（脏标签保留标黄点），被还原的文件重读干净标签。
+ */
+async function scmDiscard(rels: string[], untrackedAbs: string[]) {
+  const p = scmGitPath()
+  if (!p || !rels.length || scmBusy.value) return
+  scmBusy.value = true
+  try {
+    unwrap(await GitDiscardChanges(p, rels, false))
+    toast.success(t('editorScmDiscarded'))
+    for (const abs of untrackedAbs) onTreeMutated({ deleted: abs })
+    const restored = rels
+      .map((r) => scmAbsOfRepoRel(r))
+      .filter((abs) => !untrackedAbs.some((u) => samePath(u, abs)))
+    await onReplacedInFiles(restored)
+    scheduleScm(100)
+  } catch (e) {
+    toast.error(getErrorMessage(e))
+  } finally {
+    scmBusy.value = false
+  }
+}
+
+/** 提交历史（面板折叠区展开时才请求）。null = 失败，面板显示自己的错误态 */
+async function scmLoadLog(): Promise<ScmCommit[] | null> {
+  const p = scmGitPath()
+  if (!p) return null
+  try {
+    return unwrap<ScmCommit[]>(await GitLog(p, 30))
+  } catch {
+    return null
+  }
+}
+
+/** 贮藏清单。失败返回 null，面板显示错误态 */
+async function scmLoadStashes(): Promise<ScmStash[] | null> {
+  const p = scmGitPath()
+  if (!p) return null
+  try {
+    return unwrap<ScmStash[]>(await GitStashList(p))
+  } catch {
+    return null
+  }
+}
+
+/** 贮藏当前全部改动（含未跟踪）。message 留空 = git 自动生成 WIP 文案 */
+async function scmStashSave() {
+  const p = scmGitPath()
+  if (!p || scmBusy.value) return
+  scmBusy.value = true
+  try {
+    unwrap(await GitStashSave(p, '', true))
+    toast.success(t('editorScmStashSaved'))
+    scheduleScm(200)
+  } catch (e) {
+    toast.error(getErrorMessage(e))
+  } finally {
+    scmBusy.value = false
+  }
+}
+
+/** 恢复贮藏：pop = 同时删掉条目。恢复会改磁盘，但改了哪些文件拿不到——
+ *  打开的标签靠 stale 黄点提示，不强行重读（脏标签重读会丢内容） */
+async function scmStashApply(ref: string, pop: boolean) {
+  const p = scmGitPath()
+  if (!p || scmBusy.value) return
+  scmBusy.value = true
+  try {
+    unwrap(await (pop ? GitStashPop(p, ref) : GitStashApply(p, ref)))
+    toast.success(t(pop ? 'editorScmStashApplied' : 'editorScmStashSaved'))
+    scheduleScm(200)
+  } catch (e) {
+    toast.error(getErrorMessage(e))
+  } finally {
+    scmBusy.value = false
+  }
+}
+
+async function scmStashDrop(ref: string) {
+  const p = scmGitPath()
+  if (!p || scmBusy.value) return
+  scmBusy.value = true
+  try {
+    unwrap(await GitStashDrop(p, ref))
+    toast.success(t('editorScmStashDropped'))
+    scheduleScm(200)
+  } catch (e) {
+    toast.error(getErrorMessage(e))
+  } finally {
+    scmBusy.value = false
+  }
+}
+
+// —— 行内 blame：行尾「作者 · 时间」。 ——
+// 只画当前激活且干净的标签：blame 按行号归属，dirty 后行号会漂，宁可不画也不
+// 画错位。文档一变扩展自己清装饰（见 aiCodeEditor 的 blameField），重算时机
+// 只有三处：切标签、保存成功、外部重载完成——都是「行号重新可信」的时刻。
+let blameSeq = 0
+async function refreshBlame() {
+  const seq = ++blameSeq
+  const tab = current.value
+  if (!tab) return
+  const inst = paneRefs.get(tab.path)
+  if (!inst) return
+  // 干净才画：blame 按行号归属，dirty 后行号会漂。这些条件里有任何一个不满足，
+  // 就把已有的 blame 撤掉（菜单关掉、文件变脏、离开仓库……都算）。
+  // 脏检查不调 isDirty()：它是 `tab is Tab` 的正向守卫，放在 || 里取反时
+  // TS 会把已窄化的 tab 推成 never（isDirty 自己的实现就是 content !== saved）。
+  if (!showBlame.value || tab.preview || tab.diff || tab.aiDiff || tab.untitled
+    || tab.loading || tab.error || tab.content !== tab.saved || !scmRepo.value || !scmRepoRoot.value) {
+    inst.setBlame?.(null)
+    return
+  }
+  const rel = relUnder(scmRepoRoot.value, tab.path)
+  if (!rel) {
+    inst.setBlame?.(null)
+    return
+  }
+  try {
+    const r = unwrap<{ lines?: { line: number; author: string; ts: number }[] } | null>(
+      await GitFileBlame(scmRepoRoot.value, rel, ''),
+    )
+    if (seq !== blameSeq) return // 已经切走：别把旧文件的 blame 画到新文件上
+    const map = new Map<number, string>()
+    for (const l of r?.lines ?? []) {
+      if (l.line > 0) map.set(l.line, blameLabel(l.author, l.ts))
+    }
+    inst.setBlame?.(map)
+  } catch {
+    if (seq === blameSeq) inst.setBlame?.(null)
+    // 非 git 文件 / blame 失败静默：菜单开关还开着，下次保存会再试
+  }
+}
+watch([active, showBlame, scmRepoRoot, scmRepo], () => {
+  void refreshBlame()
+  scheduleOutline(150)
+})
+
+// —— 大纲面板：从激活标签的整篇语法树抽符号。 ——
+// 树在编辑器内核里已按文档版本缓存（minimapTree），这里只是消费，不重新解析。
+const outlineItems = ref<OutlineEntry[]>([])
+let outlineTimer = 0
+function scheduleOutline(delay = 250) {
+  window.clearTimeout(outlineTimer)
+  outlineTimer = window.setTimeout(() => {
+    const inst = current.value ? paneRefs.get(current.value.path) : null
+    outlineItems.value = inst?.getOutline?.() ?? []
+  }, delay)
+}
+function onOutlineGo(line: number) {
+  const tab = current.value
+  const inst = tab ? paneRefs.get(tab.path) : null
+  if (!tab || !inst) return
+  inst.revealLine?.(line)
+  inst.focus?.()
+}
+
+// —— AI 续写（窄版内联补全）：Ctrl+\ / 菜单「AI 续写」触发。 ——
+// 拿光标前后上下文 → 后端一次性问模型 → ghost text 预览。Tab 才插入，Esc/打字
+// 即消失；不做自动逐键补全（要 FIM 端点，多数 provider 不支持）。
+const aiGhostBusy = ref(false)
+async function aiCompleteAtCursor() {
+  const tab = current.value
+  if (!tab || aiGhostBusy.value || tab.preview || tab.diff || tab.aiDiff || tab.loading || tab.error) return
+  const inst = paneRefs.get(tab.path)
+  if (!inst) return
+  const { prefix, suffix } = inst.getContext?.() ?? { prefix: '', suffix: '' }
+  if (!prefix.trim() && !suffix.trim()) return
+  aiGhostBusy.value = true
+  try {
+    const r = unwrap<{ text?: string }>(await EditorAiComplete(tab.path, prefix, suffix, tab.name))
+    if (r?.text) inst.showGhost?.(r.text)
+  } catch (e) {
+    toast.error(getErrorMessage(e))
+  } finally {
+    aiGhostBusy.value = false
+  }
+}
 
 /**
  * 新建「未命名」标签：Ctrl+N / 菜单「新建」都只做这一件事——不弹系统对话框。
@@ -981,6 +1426,8 @@ async function saveAs(target?: Tab) {
     scheduleSessionSave(0)
     scheduleScm(300)
     void refreshChangeMarks(tab)
+    void refreshBlame()
+    scheduleOutline(300)
     toast.success(t('editorSaved'))
   } catch (e) {
     toast.error(getErrorMessage(e))
@@ -1013,6 +1460,15 @@ function onMenuAction(id: string) {
       break
     case 'view-search': openSearchPane(); break
     case 'view-scm': openScmPane(); break
+    case 'view-ai':
+      sidebarOpen.value = true
+      sidebarView.value = 'ai'
+      break
+    case 'view-outline':
+      sidebarOpen.value = true
+      sidebarView.value = 'outline'
+      scheduleOutline(50)
+      break
     case 'quick-open': toggleQuickOpen(); break
     case 'fold-all': currentPane()?.foldAll?.(); break
     case 'unfold-all': currentPane()?.unfoldAll?.(); break
@@ -1024,6 +1480,15 @@ function onMenuAction(id: string) {
       changeMarkCache.clear()
       for (const t of tabs.value) void refreshChangeMarks(t)
       break
+    case 'toggle-blame':
+      showBlame.value = !showBlame.value
+      void refreshBlame()
+      break
+    case 'ai-complete': void aiCompleteAtCursor(); break
+    case 'theme-default': edTheme.value = 'default'; break
+    case 'theme-nord': edTheme.value = 'nord'; break
+    case 'theme-dracula': edTheme.value = 'dracula'; break
+    case 'theme-solarized': edTheme.value = 'solarized'; break
   }
 }
 
@@ -1087,6 +1552,10 @@ async function load(tab: Tab) {
     tab.loading = false
   }
   void refreshChangeMarks(tab)
+  // blame 的 watch 只盯 active/showBlame/scmRepoRoot：active 变化发生在读盘之前，
+  // 那一刻 tab 还在 loading，被「干净才画」拦下后就没人再补。读完后若是当前
+  // 标签必须补一次，否则刚打开的文件永远不出 blame（保存/切标签才出现）。
+  if (tabs.value[active.value] === tab && !tab.error) void refreshBlame()
 }
 
 interface StatResult {
@@ -1173,6 +1642,8 @@ async function save(tab: Tab) {
     // 刚写完盘，磁盘那份就是我这份：黄点必须清，否则 1s 后 stat 比对又会亮回来
     tab.stale = false
     void refreshChangeMarks(tab)
+    void refreshBlame()
+    scheduleOutline(300)
     toast.success(t('editorSaved'))
   } catch (e) {
     if (apiErrorCode(e) === 'editor_changed') {
@@ -1562,6 +2033,9 @@ watch(active, async () => {
 
 function onPaneReady(tab: Tab) {
   void refreshChangeMarks(tab)
+  // 内容装载完成 = 行号重新可信，blame 与大纲都在这一刻补算
+  void refreshBlame()
+  scheduleOutline(250)
   void nextTick(() => {
     const inst = paneRefs.get(tab.path)
     inst?.requestMeasure?.()
@@ -2219,7 +2693,7 @@ onBeforeUnmount(() => {
   <!-- id + data-file-drop-target：Wails 只把拖放投递给标了这个属性的元素，
        真实路径由宿主的 WindowFilesDropped 事件带回来（见 windows.go 的同名 hook）。
        整个窗口都是落点：编辑器里拖文件进来只可能是「打开它」。 -->
-  <div id="ed-drop" data-file-drop-target class="ed-root">
+  <div id="ed-drop" data-file-drop-target class="ed-root" :data-edtheme="edTheme">
     <!-- 自绘标题栏：菜单（文件 / 编辑 / 查看 / 转到）+ 最小化 / 最大化 / 关闭。
          窗口是无边框的（见 windows.go），所以系统标题栏那一行由这里顶上去 -->
     <EditorTitleBar>
@@ -2229,9 +2703,19 @@ onBeforeUnmount(() => {
         :minimap="showMinimap"
         :wrap="lineWrap"
         :changes="showChangeMarks"
+        :blame="showBlame"
+        :theme="edTheme"
         :sidebar-open="sidebarOpen"
         :sidebar-view="sidebarView"
         @action="onMenuAction"
+      />
+      <!-- 项目切换器：排在「转到」后面，显示当前根目录名 -->
+      <EditorProjectMenu
+        :root="root"
+        :recent="recentRoots"
+        @open-folder="openFolderDialog"
+        @pick="pickRecentRoot"
+        @remove="removeRecentRoot"
       />
     </EditorTitleBar>
 
@@ -2288,8 +2772,35 @@ onBeforeUnmount(() => {
           :active-path="currentPath"
           :root="root"
           :repo-root="scmRepoRoot"
+          :busy="scmBusy"
+          :has-staged="scmHasStaged"
           @refresh="refreshScm"
           @diff="openDiff"
+          :commit="scmCommit"
+          :ai-message="scmAiMessage"
+          :load-branches="scmBranchList"
+          :load-log="scmLoadLog"
+          :load-stashes="scmLoadStashes"
+          @stage="(f, s) => scmStageFiles(f, s)"
+          @checkout="(n) => scmCheckout(n)"
+          @create-branch="(n) => scmCreateBranch(n)"
+          @pull="scmPull"
+          @discard="(rels, untrackedAbs) => scmDiscard(rels, untrackedAbs)"
+          @stash-save="scmStashSave"
+          @stash-apply="(ref, pop) => scmStashApply(ref, pop)"
+          @stash-drop="(ref) => scmStashDrop(ref)"
+          @push="scmPush"
+        />
+        <EditorOutlinePane
+          v-else-if="sidebarView === 'outline' && root"
+          :items="outlineItems"
+          :caret-line="current?.caret?.line ?? 0"
+          @go="onOutlineGo"
+        />
+        <EditorAiPane
+          v-else-if="sidebarView === 'ai'"
+          :root="root"
+          :active-file="aiActiveFile"
         />
         <div v-else class="ed-side-empty">{{ t('editorTreeNoRoot') }}</div>
       </aside>
@@ -2482,8 +2993,9 @@ onBeforeUnmount(() => {
                 :indent-size="indentSize"
                 :indent-tabs="indentTabs"
                 :change-markers="showChangeMarks ? (changeMarks[tab.path] || NO_MARKS) : NO_MARKS"
+                :on-ai-complete="aiCompleteAtCursor"
                 bare
-                @update:model-value="tab.content = $event"
+                @update:model-value="tab.content = $event; scheduleOutline(400)"
                 @save="save(tab)"
                 @caret="(l, c) => onCaret(tab, l, c)"
                 @ready="onPaneReady(tab)"
@@ -2780,6 +3292,71 @@ onBeforeUnmount(() => {
   background: var(--color-bg-primary);
   color: var(--color-text-primary);
   overflow: hidden;
+}
+
+/* —— 编辑器配色预设 ——
+   只覆盖编辑器窗口这一个作用域（data-edtheme 挂在 .ed-root 上，CSS 变量级联给
+   侧栏/标签/CodeMirror/cm-theme），App 其它页面不受影响——「编辑器主题与 App
+   主题解耦」不做全局档，预设只服务代码阅读场景。变量名与 style.css 一一对应，
+   改名前先去那边核对（token 拼错静默 fallback，界面不会报错）。 */
+.ed-root[data-edtheme='nord'] {
+  --color-bg-primary: #2e3440;
+  --color-bg-secondary: #353c4a;
+  --color-bg-tertiary: #3b4252;
+  --color-bg-hover: #434c5e;
+  --color-card-bg: #3b4252;
+  --color-popover-bg: #434c5e;
+  --color-modal-bg: #4c566a;
+  --color-active-line: rgba(236, 239, 244, 0.05);
+  --color-border: #434c5e;
+  --color-border-light: #4c566a;
+  --color-border-focus-soft: #5e81ac;
+  --color-text-primary: #eceff4;
+  --color-text-secondary: #d8dee9;
+  --color-text-muted: #8892a8;
+  --color-accent: #88c0d0;
+  --color-accent-ink: #8fbcbb;
+  --color-accent-bg: rgba(136, 192, 208, 0.16);
+}
+
+.ed-root[data-edtheme='dracula'] {
+  --color-bg-primary: #282a36;
+  --color-bg-secondary: #2f3140;
+  --color-bg-tertiary: #343746;
+  --color-bg-hover: #44475a;
+  --color-card-bg: #343746;
+  --color-popover-bg: #3a3d4d;
+  --color-modal-bg: #44475a;
+  --color-active-line: rgba(248, 248, 242, 0.05);
+  --color-border: #3d4053;
+  --color-border-light: #44475a;
+  --color-border-focus-soft: #6272a4;
+  --color-text-primary: #f8f8f2;
+  --color-text-secondary: #e2e2dc;
+  --color-text-muted: #6272a4;
+  --color-accent: #bd93f9;
+  --color-accent-ink: #bd93f9;
+  --color-accent-bg: rgba(189, 147, 249, 0.16);
+}
+
+.ed-root[data-edtheme='solarized'] {
+  --color-bg-primary: #002b36;
+  --color-bg-secondary: #05313d;
+  --color-bg-tertiary: #073642;
+  --color-bg-hover: #0a4150;
+  --color-card-bg: #073642;
+  --color-popover-bg: #0b4553;
+  --color-modal-bg: #0d4d5c;
+  --color-active-line: rgba(147, 161, 161, 0.06);
+  --color-border: #0a4150;
+  --color-border-light: #0d4d5c;
+  --color-border-focus-soft: #268bd2;
+  --color-text-primary: #eee8d5;
+  --color-text-secondary: #93a1a1;
+  --color-text-muted: #586e75;
+  --color-accent: #268bd2;
+  --color-accent-ink: #2aa198;
+  --color-accent-bg: rgba(38, 139, 210, 0.16);
 }
 
 /* 拖拽悬停：Wails 在 dragenter 时给落点加 .file-drop-target-active。

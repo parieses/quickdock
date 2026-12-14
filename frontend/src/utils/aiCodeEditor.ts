@@ -26,6 +26,9 @@ import {
   // 拆开拼才能换成 SVG 标记（editorGuides.ts），其余成分原样保留。
   lineNumbers, highlightActiveLineGutter, highlightSpecialChars,
   drawSelection, dropCursor, rectangularSelection, crosshairCursor, highlightActiveLine,
+  // 行内 blame（行尾灰字）与 AI 续写 ghost text 的装饰载体：
+  // Decoration.widget 画行尾小字；数据存取用下面 @codemirror/state 的 Field/Effect。
+  Decoration, DecorationSet, WidgetType,
   // 滚动时催语法解析（见 parseCatchUp）：ViewPlugin 是值，ViewUpdate 是类型
   ViewPlugin,
 } from '@codemirror/view'
@@ -46,6 +49,11 @@ import {
 // 折叠列 SVG 标记 + 缩进参考线（只依赖上面两个已静态加载的包）
 import { foldMarkerDOM, indentGuides } from './editorGuides'
 import { expandDollarReplacement } from './regexReplace'
+// Range 只是装饰区间的类型标注（CM 的 Decoration.set 吃 Range<Decoration>[]）；
+// StateEffect/StateField 是状态注入的载体，@codemirror/state 已随 view 静态加载，
+// 显式引入不改变分块。
+import { StateEffect, StateField } from '@codemirror/state'
+import type { Range } from '@codemirror/state'
 import type { ChangeMark } from './editorChangeMarks'
 import { getStyleTags, tags as t } from '@lezer/highlight'
 import { i18n } from '../i18n'
@@ -89,6 +97,44 @@ export interface SearchFlags {
   wholeWord?: boolean
   /** 按正则解释搜索词；替换文本支持 $1 / $& / $$ 捕获组 */
   regexp?: boolean
+}
+
+/** 大纲面板的一条符号（kind 决定图标，line 是 1-based 行号） */
+export interface OutlineEntry {
+  name: string
+  kind: 'heading' | 'class' | 'function' | 'method'
+  line: number
+}
+
+/** 声明行里会挡在符号名前面的修饰字（各语言混着收，宁多勿漏） */
+const OUTLINE_KEYWORDS = new Set([
+  'type', 'struct', 'class', 'interface', 'enum', 'trait', 'object', 'record', 'impl', 'pub',
+  'export', 'default', 'abstract', 'final', 'sealed', 'static', 'public', 'private', 'protected',
+  'internal', 'readonly', 'declare', 'func', 'function', 'fn', 'def', 'async', 'const', 'let', 'var',
+  'void', 'int', 'char', 'float', 'double', 'long', 'short', 'signed', 'unsigned', 'bool', 'boolean',
+  'string', 'byte', 'rune', 'any', 'union', 'namespace', 'module', 'package', 'data', 'override',
+  'virtual', 'inline', 'explicit', 'operator', 'extends', 'implements', 'with', 'of', 'mut',
+])
+
+/**
+ * 从声明首行抽符号名：第一个非关键字的标识符；若某标识符后面紧跟参数括号，
+ * 优先取它（函数/方法名）。例：
+ *  - `pub struct Bar {`           → Bar
+ *  - `type Foo struct {`          → Foo
+ *  - `func (f *Foo) Do() {`       → Do（跳过接收者里的 f / Foo）
+ *  - `int main() { return 0; }`   → main
+ */
+function outlineSymbol(line: string): string {
+  const re = /[A-Za-z_$][\w$]*/g
+  let m: RegExpExecArray | null
+  let plain = ''
+  while ((m = re.exec(line))) {
+    const w = m[0]
+    if (OUTLINE_KEYWORDS.has(w)) continue
+    if (/^\s*\(/.test(line.slice(m.index + w.length))) return w
+    if (!plain) plain = w
+  }
+  return plain
 }
 
 export interface CodeEditorHandle {
@@ -136,6 +182,24 @@ export interface CodeEditorHandle {
   setIndent(size: number, useTabs: boolean): void
   /** Git 未提交改动的行标记（1-based 行号）。空数组 = 清掉所有标记 */
   setChangeMarkers(marks: ChangeMark[]): void
+  /**
+   * 行内 blame：行号 → 「作者 · 时间」小字，画在行尾。
+   * 文档一变扩展自己清空（dirty 时行号会漂），页面在保存/切标签后重算。
+   * null = 清掉。
+   */
+  setBlame(map: ReadonlyMap<number, string> | null): void
+  /**
+   * AI 续写的 ghost text：在光标处显示灰色预览。Tab 接受、Esc 或打字取消。
+   * 一次只有一个预览；空串等价于清除。
+   */
+  showGhost(text: string): void
+  /** 大纲符号：从整篇语法树抽 heading/class/function/method，供大纲面板。无语言/解析失败返回空数组 */
+  outlineData(): OutlineEntry[]
+  /**
+   * 光标前后的上下文文本（AI 续写的输入）。prefix 从光标往前至多 n 字符、
+   * suffix 往后至多 n 字符，都在文档实际范围内截取。
+   */
+  contextAround(n: number): { prefix: string; suffix: string }
   /**
    * 强制重新测量布局。
    *
@@ -209,6 +273,8 @@ export interface CodeEditorOpts {
   tabIndent?: boolean
   /** 缩进宽度（空格数），默认 4。1–8 之外的值会被夹住 */
   indentSize?: number
+  /** Ctrl+\ 触发 AI 续写：编辑器只管把按键交出来，动作由页面做（弹层/请求/ghost） */
+  onAiComplete?: () => void
   /** true = 缩进用制表符，false（默认）= 空格 */
   indentTabs?: boolean
   /** Git 未提交改动的行标记（打开时若已知，可避免先空白再闪一下） */
@@ -612,6 +678,122 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
     // 空文件时也要占住这一列的宽度，否则第一行有标记时行号会左右跳
     initialSpacer: () => new ChangeGutterMark('add'),
   })
+
+  // —— 行内 blame：行尾灰字「作者 · 时间」。 ——
+  // 数据由页面按标签算好送进来（谁 blame 一次、什么时候重算是页面的策略）；
+  // 这里只管两件事：画、以及文档一变就清——dirty 之后行号会漂，宁可不显示
+  // 也不显示错位的归属。扩展常驻（空 map 时零装饰、零开销），开关只在页面侧。
+  const EMPTY_BLAME: ReadonlyMap<number, string> = new Map()
+  const setBlameEffect = StateEffect.define<ReadonlyMap<number, string> | null>()
+  class BlameWidget extends WidgetType {
+    constructor(readonly text: string) { super() }
+    eq(other: BlameWidget) { return other.text === this.text }
+    toDOM() {
+      const el = document.createElement('span')
+      el.className = 'cm-blame-inline'
+      el.textContent = this.text
+      el.setAttribute('aria-hidden', 'true')
+      return el
+    }
+    // 不参与选区/拖选：blame 是标注不是内容，粘出去就是脏数据
+    ignoreEvent() { return true }
+  }
+  const blameField = StateField.define<ReadonlyMap<number, string>>({
+    create: () => EMPTY_BLAME,
+    update(value, tr) {
+      for (const e of tr.effects) if (e.is(setBlameEffect)) return e.value ?? EMPTY_BLAME
+      // 任何编辑都作废：重算由页面在保存/外部重载后触发
+      if (tr.docChanged) return EMPTY_BLAME
+      return value
+    },
+    provide: (f) => ViewPlugin.fromClass(
+      class {
+        decorations: DecorationSet = Decoration.none
+        constructor(v: EditorView) { this.decorations = this.build(v) }
+        update(u: ViewUpdate) {
+          if (u.docChanged || u.transactions.some((tr) => tr.effects.some((e) => e.is(setBlameEffect)))) {
+            this.decorations = this.build(u.view)
+          }
+        }
+        build(v: EditorView): DecorationSet {
+          const map = v.state.field(f)
+          if (!map.size) return Decoration.none
+          const ranges: Range<Decoration>[] = []
+          for (let i = 1; i <= v.state.doc.lines; i++) {
+            const text = map.get(i)
+            if (!text) continue
+            ranges.push(Decoration.widget({ widget: new BlameWidget(text), side: 1 }).range(v.state.doc.line(i).to))
+          }
+          return Decoration.set(ranges, true)
+        }
+      },
+      { decorations: (v) => v.decorations },
+    ),
+  })
+
+  // —— AI 续写的 ghost text：光标处灰字预览，Tab 接受、Esc/打字取消。 ——
+  // 窄版内联补全：不自动触发、不追 FIM 端点，只在用户显式要求时给一段接续建议。
+  const ghostEffect = StateEffect.define<{ pos: number; text: string } | null>()
+  class GhostWidget extends WidgetType {
+    constructor(readonly text: string) { super() }
+    eq(other: GhostWidget) { return other.text === this.text }
+    toDOM() {
+      const el = document.createElement('span')
+      el.className = 'cm-ghost'
+      el.textContent = this.text
+      el.setAttribute('aria-hidden', 'true')
+      return el
+    }
+    ignoreEvent() { return true }
+  }
+  const ghostField = StateField.define<{ pos: number; text: string } | null>({
+    create: () => null,
+    update(value, tr) {
+      for (const e of tr.effects) if (e.is(ghostEffect)) return e.value
+      // 文档一动就消失：预览是基于当时内容生成的，编辑后继续显示会误导
+      if (tr.docChanged) return null
+      return value
+    },
+    provide: (f) => ViewPlugin.fromClass(
+      class {
+        decorations: DecorationSet = Decoration.none
+        constructor(v: EditorView) { this.decorations = this.build(v) }
+        update(u: ViewUpdate) {
+          if (u.docChanged || u.selectionSet || u.transactions.some((tr) => tr.effects.some((e) => e.is(ghostEffect)))) {
+            this.decorations = this.build(u.view)
+          }
+        }
+        build(v: EditorView): DecorationSet {
+          const g = v.state.field(f)
+          if (!g || !g.text) return Decoration.none
+          const pos = Math.max(0, Math.min(g.pos, v.state.doc.length))
+          return Decoration.set([Decoration.widget({ widget: new GhostWidget(g.text), side: 1 }).range(pos)], true)
+        }
+      },
+      { decorations: (v) => v.decorations },
+    ),
+  })
+  function ghostText(): string {
+    const g = view.state.field(ghostField, false)
+    return g?.text ?? ''
+  }
+  function acceptGhost(): boolean {
+    const g = view.state.field(ghostField, false)
+    if (!g?.text) return false
+    view.dispatch({
+      changes: { from: g.pos, insert: g.text },
+      selection: { anchor: g.pos + g.text.length },
+      effects: ghostEffect.of(null),
+    })
+    return true
+  }
+  /** 有预览时撤掉它；没有则返回 false 让 Esc 继续往下找别的消费者 */
+  function clearGhost(): boolean {
+    if (!view.state.field(ghostField, false)?.text) return false
+    view.dispatch({ effects: ghostEffect.of(null) })
+    return true
+  }
+
   const view = new EditorView({
     doc: opts.value,
     extensions: [
@@ -623,7 +805,10 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
         // Ctrl+G 双语义：查找栏开着时是「下一个匹配」（浏览器惯例），关着时是跳行（VS Code 惯例）。
         { key: 'Mod-g', run: () => (findBar.hidden ? (openGoto(), true) : (stepMatch(1), true)) },
         { key: 'Mod-Shift-g', run: () => (findBar.hidden ? false : (stepMatch(-1), true)) },
-        { key: 'Escape', run: () => (!findBar.hidden ? (closeFind(), true) : !gotoBar.hidden ? (closeGoto(), true) : false) },
+        // Esc 的优先级：关查找栏 > 关跳行栏 > 撤掉 AI ghost 预览 > 交给 CM 默认
+        { key: 'Escape', run: () => (!findBar.hidden ? (closeFind(), true) : !gotoBar.hidden ? (closeGoto(), true) : clearGhost()) },
+        // Ctrl+\ 触发 AI 续写（菜单同款）。动作在页面：拿上下文→请求→回填 ghost
+        { key: 'Mod-\\', run: () => { opts.onAiComplete?.(); return true } },
         // 行级操作（VS Code 同款）：Alt+↑/↓ 移行、Shift+Alt+↑/↓ 复制行、
         // Ctrl+Shift+K 删行、Ctrl+/ 注释开关。toggleComment 依赖语言的
         // commentTokens 数据（lang-* 包多数自带）；少数 StreamLanguage
@@ -642,6 +827,9 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
         { key: 'Mod-Shift-{', run: () => foldToggleAtCursor(false) },
         { key: 'Mod-Shift-]', run: () => foldToggleAtCursor(true) },
         { key: 'Mod-Shift-}', run: () => foldToggleAtCursor(true) },
+        // AI 续写的 ghost text：有预览时 Tab = 接受。必须排在 indentWithTab 前面：
+        // 同一张 keymap 表里先声明的先命中，没预览时返回 false 自然落回缩进
+        { key: 'Tab', run: acceptGhost },
         // Tab 插入缩进只在代码场景要；正文写作里 Tab 应该能离开输入框
         ...(opts.tabIndent === false ? [] : [indentWithTab]),
       ]),
@@ -688,6 +876,8 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
       wrapComp.of(opts.lineWrapping ? EditorView.lineWrapping : []),
       indentComp.of(indentExt(clampIndent(opts.indentSize ?? 4), opts.indentTabs === true)),
       changeComp.of(changeGutterExt(changeMarks)),
+      blameField,
+      ghostField,
       opts.placeholder ? cmPlaceholder(opts.placeholder) : [],
       EditorView.theme({
         '&': { height: '100%', fontSize: opts.fontSize || '12px', backgroundColor: 'transparent' },
@@ -709,6 +899,24 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
         // 不透明底色会把光标所在行的选区盖没，表现为「选中漏一行」。
         '.cm-activeLine': { backgroundColor: 'var(--color-active-line)' },
         '.cm-activeLineGutter': { backgroundColor: 'var(--color-active-line)' },
+        // 行内 blame：行尾灰字标注，不是内容——不参与选择、不响应鼠标
+        '.cm-blame-inline': {
+          marginLeft: '12px',
+          color: 'var(--color-text-muted)',
+          fontSize: '0.85em',
+          fontStyle: 'italic',
+          whiteSpace: 'pre',
+          userSelect: 'none',
+          pointerEvents: 'none',
+        },
+        // AI 续写预览：同 blame 一族的行内灰字，但跟随光标、可被 Tab 一次性接受
+        '.cm-ghost': {
+          color: 'var(--color-text-muted)',
+          opacity: 0.75,
+          whiteSpace: 'pre',
+          userSelect: 'none',
+          pointerEvents: 'none',
+        },
         // Git 改动标记列：紧跟行号右侧的一条细竖线，不抢行号文字的注意力。
         // 宽度固定，空文件时 initialSpacer 也会占住，避免标记出现时行号左右跳。
         '.cm-changeGutter': { width: '8px' },
@@ -1376,6 +1584,75 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
       view.dispatch({
         effects: changeComp.reconfigure(changeGutterExt(changeMarks)),
       })
+    },
+    setBlame: (map: ReadonlyMap<number, string> | null) => {
+      view.dispatch({ effects: setBlameEffect.of(map) })
+    },
+    showGhost: (text: string) => {
+      if (!text) {
+        view.dispatch({ effects: ghostEffect.of(null) })
+        return
+      }
+      view.dispatch({ effects: ghostEffect.of({ pos: view.state.selection.main.head, text }) })
+    },
+    outlineData: (): OutlineEntry[] => {
+      const st = view.state
+      const tree = minimapTree()
+      if (!tree) return []
+      const out: OutlineEntry[] = []
+      const seen = new Set<number>()
+      // 各语言的 Lezer 语法节点名不统一，按词根匹配主流命名；命不中的语言
+      // 返回空数组，大纲面板显示「没有符号」——宁可少，不猜错。
+      // Go 语法用 Decl/Spec 后缀（FunctionDecl/MethodDecl/TypeSpec），
+      // C/C++ 的结构体叫 StructSpecifier——都在后缀清单里放行。
+      const kinds: [RegExp, OutlineEntry['kind']][] = [
+        [/Heading/i, 'heading'],
+        [/Method(Definition|Declaration|Item|Def|Decl)?$/i, 'method'],
+        [/Function(Definition|Declaration|Item|Def|Decl)?$/i, 'function'],
+        [/(Class|Interface|Struct|Trait|Enum|Object)(Definition|Declaration|Item|Def|Decl|Specifier)?$/i, 'class'],
+        [/TypeSpec$/, 'class'],
+      ]
+      tree.iterate({
+        enter: (node) => {
+          const name = node.name
+          if (!name || name === 'Document' || name === 'Program' || name === 'Script') return
+          // 关键字本身也是语法树节点，名字就是字面量（struct/interface/…），首字母
+          // 小写；语法规则名都是 PascalCase。不挡掉的话正则会命中关键字节点，
+          // 大纲里出现一行「struct 679」——名字是关键字、行号是它出现的位置。
+          const c0 = name[0]
+          if (c0 < 'A' || c0 > 'Z') return
+          for (const [re, kind] of kinds) {
+            if (!re.test(name)) continue
+            const ln = st.doc.lineAt(node.from)
+            // 同一行命中的嵌套节点（变量初始化里的 FunctionExpression 之类）只取最外层
+            if (seen.has(ln.number)) return
+            seen.add(ln.number)
+            const raw = st.doc.sliceString(node.from, Math.min(node.to, ln.to)).trim()
+            let label: string
+            if (kind === 'heading') {
+              label = raw.replace(/^#+\s*/, '')
+            } else {
+              // 声明行首行往往是一串修饰关键字（pub struct Bar { / func (f *Foo) Do() {
+              // / int main() {），拿「第一个非关键字标识符，且函数名优先取后面紧跟
+              // 括号的那个」当符号名，比把整行塞进大纲可读得多。
+              label = outlineSymbol(raw) || raw.replace(/\s+/g, ' ').slice(0, 60)
+            }
+            label = label.replace(/\s+/g, ' ').slice(0, 60)
+            if (label) out.push({ name: label, kind, line: ln.number })
+            return
+          }
+        },
+      })
+      // 深控上限：大纲是导航不是索引，五千行的文件抽 500 条足够翻
+      if (out.length > 500) out.length = 500
+      return out
+    },
+    contextAround: (n: number) => {
+      const doc = view.state.doc
+      const head = view.state.selection.main.head
+      const from = Math.max(0, head - Math.max(1, n))
+      const to = Math.min(doc.length, head + Math.max(1, n))
+      return { prefix: doc.sliceString(from, head), suffix: doc.sliceString(head, to) }
     },
     requestMeasure: () => view.requestMeasure(),
     minimapData,

@@ -11,8 +11,7 @@
  *   head      HEAD ↔ 工作区（默认：SCM 列表里看到的就是这个）
  *   cached    HEAD ↔ 索引区（已暂存的部分）
  *   unstaged  索引区 ↔ 工作区（还没暂存的部分）
- * 四种呈现：并排 / 统一 / 完整旧版 / 完整新版。后两种直接展示后端带回来的全文，
- * 让「我要看改之前整份文件」不必在 hunk 之间拼。
+ * 两种呈现：并排（左前右后）/ 统一。
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -34,7 +33,7 @@ interface DiffData {
 }
 
 type Mode = 'head' | 'cached' | 'unstaged'
-type View = 'side' | 'unified' | 'old' | 'new'
+type View = 'side' | 'unified'
 
 const props = defineProps<{
   /** 仓库顶层：git 命令的 -C 参数 */
@@ -155,14 +154,6 @@ watch(() => [props.repoRoot, props.file], () => void load())
         type="button" class="ediff-ic" :class="{ 'is-on': view === 'unified' }"
         :title="t('editorScmDiffUnified')" @click="view = 'unified'"
       ><Rows3 :size="13" /></button>
-      <button
-        type="button" class="ediff-ic" :class="{ 'is-on': view === 'old' }"
-        :title="t('editorScmDiffOld')" @click="view = 'old'"
-      >{{ t('editorScmDiffOldShort') }}</button>
-      <button
-        type="button" class="ediff-ic" :class="{ 'is-on': view === 'new' }"
-        :title="t('editorScmDiffNew')" @click="view = 'new'"
-      >{{ t('editorScmDiffNewShort') }}</button>
       <span class="ediff-div"></span>
       <button
         v-if="staged" type="button" class="ediff-ic" :disabled="busy"
@@ -218,8 +209,6 @@ watch(() => [props.repoRoot, props.file], () => void load())
       <pre v-else-if="view === 'unified'" class="ediff-pre"><span
         v-for="(l, i) in unified.lines" :key="i" :class="l.startsWith('@@') ? 'hunk' : l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : l.startsWith('diff ') || l.startsWith('index ') || l.startsWith('--- ') || l.startsWith('+++ ') ? 'meta' : ''"
       >{{ l }}</span><span v-if="unified.truncated" class="ediff-trunc">… {{ t('editorScmDiffTruncated') }}</span></pre>
-
-      <pre v-else class="ediff-pre ediff-fulltext">{{ view === 'old' ? data.old : data.new }}</pre>
     </div>
   </div>
 </template>
@@ -354,7 +343,6 @@ watch(() => [props.repoRoot, props.file], () => void load())
 .ediff-pre span.del { color: var(--color-danger-ink); background: var(--color-danger-bg); }
 .ediff-pre span.hunk { color: var(--color-accent-ink); background: var(--color-bg-tertiary); }
 .ediff-pre span.meta { color: var(--color-text-muted); }
-.ediff-fulltext { padding-left: var(--space-4); }
 .ediff-trunc { color: var(--color-text-muted); }
 
 .ediff-spin { animation: ediff-spin 0.9s linear infinite; }

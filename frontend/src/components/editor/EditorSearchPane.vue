@@ -11,7 +11,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronRight, Loader, Search } from '@lucide/vue'
+import { ChevronRight, Files, Loader, RefreshCw, Settings2, X } from '@lucide/vue'
 import { EditorReplaceInFiles, EditorSearch } from '../../../bindings/quickdock/services/editor/editorservice'
 import { unwrap } from '../../utils/api'
 import { baseName } from '../../utils/editorPath'
@@ -42,7 +42,9 @@ const regex = ref(false)
 const include = ref('')
 const exclude = ref('')
 const respectGitignore = ref(readGitignorePref())
-const showFilters = ref(false)
+/** 「包含的文件 / 排除的文件」两条折叠行（VS Code 搜索的布局） */
+const showIncl = ref(false)
+const showExcl = ref(false)
 const replaceOpen = ref(false)
 const replacement = ref('')
 
@@ -157,6 +159,18 @@ async function run() {
 function schedule() {
   window.clearTimeout(timer)
   timer = window.setTimeout(run, 280)
+}
+
+/** 标题行的「清除」：查询词、替换词、包含/排除一起清，回到刚打开的状态 */
+function clearSearch() {
+  query.value = ''
+  replacement.value = ''
+  include.value = ''
+  exclude.value = ''
+  result.value = null
+  err.value = ''
+  notice.value = ''
+  cursor.value = -1
 }
 
 watch([() => props.root, query, caseSensitive, wholeWord, regex, include, exclude, respectGitignore], schedule)
@@ -300,8 +314,41 @@ defineExpose({ focus })
 
 <template>
   <div class="sp">
+    <!-- 标题行右侧的两个动作：标题「搜索」由侧栏头（ed-side-head）负责，这里不重复 -->
+    <div class="sp-head">
+      <Loader v-if="busy" :size="12" class="sp-spin" />
+      <span class="sp-spacer"></span>
+      <button
+        type="button"
+        class="sp-ico"
+        :title="t('editorSearchRefresh')"
+        :disabled="!query.trim()"
+        @click="run"
+      >
+        <RefreshCw :size="13" />
+      </button>
+      <button
+        type="button"
+        class="sp-ico"
+        :title="t('editorSearchClear')"
+        :disabled="!query.trim() && !result"
+        @click="clearSearch"
+      >
+        <X :size="13" />
+      </button>
+    </div>
+
     <div class="sp-bar">
-      <Search :size="13" class="sp-icon" />
+      <!-- 折叠箭头管替换框（VS Code 同款位置），Aa / ab / .* 收进输入框右侧 -->
+      <button
+        type="button"
+        class="sp-chev-btn"
+        :class="{ 'is-on': replaceOpen }"
+        :title="t('editorReplaceToggle')"
+        @click="replaceOpen = !replaceOpen"
+      >
+        <ChevronRight :size="12" class="sp-chev" :class="{ 'is-open': replaceOpen }" />
+      </button>
       <input
         ref="inputRef"
         v-model="query"
@@ -337,42 +384,7 @@ defineExpose({ focus })
       >.*</button>
     </div>
 
-    <div class="sp-bar sp-bar-2">
-      <button
-        type="button"
-        class="sp-more"
-        :class="{ 'is-on': showFilters || include || exclude }"
-        :title="t('editorSearchFilters')"
-        @click="showFilters = !showFilters"
-      >
-        <ChevronRight :size="12" class="sp-chev" :class="{ 'is-open': showFilters }" />
-        {{ t('editorSearchFilters') }}
-      </button>
-      <button
-        type="button"
-        class="sp-tog sp-tog-wide"
-        :class="{ 'is-on': replaceOpen }"
-        :title="t('editorReplaceToggle')"
-        @click="replaceOpen = !replaceOpen"
-      >{{ t('editorReplace') }}</button>
-    </div>
-
-    <div v-if="showFilters" class="sp-filters">
-      <label class="sp-field">
-        <span class="sp-label">{{ t('editorSearchInclude') }}</span>
-        <input v-model="include" class="sp-input sp-input-sm" type="text" spellcheck="false" placeholder="src/*.go" />
-      </label>
-      <label class="sp-field">
-        <span class="sp-label">{{ t('editorSearchExclude') }}</span>
-        <input v-model="exclude" class="sp-input sp-input-sm" type="text" spellcheck="false" placeholder="*.min.js" />
-      </label>
-      <label class="sp-check">
-        <input v-model="respectGitignore" type="checkbox" />
-        <span>{{ t('editorSearchGitignore') }}</span>
-      </label>
-    </div>
-
-    <div v-if="replaceOpen" class="sp-replace">
+    <div v-if="replaceOpen" class="sp-sub">
       <input
         v-model="replacement"
         class="sp-input"
@@ -384,6 +396,43 @@ defineExpose({ focus })
       <button type="button" class="sp-btn" :disabled="replacing || !query.trim()" @click="askReplace">
         {{ t('editorReplaceAll') }}
       </button>
+    </div>
+
+    <!-- 折叠行：图标在右、文字在左（VS Code 搜索的「包含的文件 / 排除的文件」） -->
+    <div class="sp-fold">
+      <button
+        type="button"
+        class="sp-fold-btn"
+        :class="{ 'is-on': showIncl || !!include }"
+        @click="showIncl = !showIncl"
+      >
+        <ChevronRight :size="11" class="sp-chev" :class="{ 'is-open': showIncl }" />
+        <span class="sp-fold-label">{{ t('editorSearchIncludeSection') }}</span>
+        <Files :size="13" class="sp-fold-ico" />
+      </button>
+      <div v-if="showIncl" class="sp-fold-body">
+        <input v-model="include" class="sp-input" type="text" spellcheck="false" placeholder="src/*.go" />
+      </div>
+    </div>
+
+    <div class="sp-fold">
+      <button
+        type="button"
+        class="sp-fold-btn"
+        :class="{ 'is-on': showExcl || !!exclude }"
+        @click="showExcl = !showExcl"
+      >
+        <ChevronRight :size="11" class="sp-chev" :class="{ 'is-open': showExcl }" />
+        <span class="sp-fold-label">{{ t('editorSearchExcludeSection') }}</span>
+        <Settings2 :size="13" class="sp-fold-ico" />
+      </button>
+      <div v-if="showExcl" class="sp-fold-body">
+        <input v-model="exclude" class="sp-input" type="text" spellcheck="false" placeholder="*.min.js" />
+        <label class="sp-check">
+          <input v-model="respectGitignore" type="checkbox" />
+          <span>{{ t('editorSearchGitignore') }}</span>
+        </label>
+      </div>
     </div>
 
     <div class="sp-meta">
@@ -473,23 +522,69 @@ defineExpose({ focus })
   min-height: 0;
 }
 
+/* 标题行动作区：右侧两个小图标（重新搜索 / 清除），与 VS Code 搜索头同一位置 */
+.sp-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 6px 0;
+}
+
+.sp-spacer {
+  flex: 1;
+}
+
+.sp-ico {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.sp-ico:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.sp-ico:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .sp-bar {
   flex: none;
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 6px 8px 3px;
-}
-
-/* 第二行不加下边框：它和第一行是一个整体（搜索框 + 它的两个入口） */
-.sp-bar-2 {
-  padding: 0 8px 6px;
+  padding: 6px 8px 6px 4px;
   border-bottom: 1px solid var(--color-border-light);
 }
 
-.sp-icon {
+.sp-chev-btn {
   flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 24px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.sp-chev-btn:hover,
+.sp-chev-btn.is-on {
+  color: var(--color-text-primary);
 }
 
 .sp-input {
@@ -508,10 +603,6 @@ defineExpose({ focus })
 
 .sp-input:focus {
   border-color: var(--color-border-focus-soft);
-}
-
-.sp-input-sm {
-  height: 22px;
 }
 
 .sp-tog {
@@ -534,19 +625,28 @@ defineExpose({ focus })
   border-color: var(--color-accent);
 }
 
-.sp-tog-wide {
-  min-width: 0;
-  padding: 0 7px;
-  font-size: var(--text-xs);
+/* 替换框 / 折叠行的输入体：跟着主行走，不再各自画边框 */
+.sp-sub {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
 }
 
-.sp-more {
-  flex: 1;
-  display: inline-flex;
+/* 「包含的文件 / 排除的文件」折叠行：文字在左、图标在右 */
+.sp-fold {
+  flex: none;
+  padding: 0 4px;
+}
+
+.sp-fold-btn {
+  display: flex;
   align-items: center;
-  gap: 2px;
-  height: 22px;
-  padding: 0 2px;
+  gap: 3px;
+  width: 100%;
+  height: 24px;
+  padding: 0 4px;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -557,12 +657,38 @@ defineExpose({ focus })
   cursor: pointer;
 }
 
-.sp-more:hover {
+.sp-fold-btn:hover {
   color: var(--color-text-primary);
 }
 
-.sp-more.is-on {
-  color: var(--color-accent-ink);
+.sp-fold-btn.is-on {
+  color: var(--color-text-primary);
+}
+
+.sp-fold-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sp-fold-ico {
+  flex: none;
+  color: var(--color-text-muted);
+}
+
+.sp-fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 2px 4px 6px 18px;
+}
+
+/* .sp-input 的 flex:1 是给横向行用的：在纵向折叠体里会变成「纵向撑满」 */
+.sp-fold-body .sp-input {
+  flex: none;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .sp-chev {
@@ -573,28 +699,6 @@ defineExpose({ focus })
   transform: rotate(90deg);
 }
 
-.sp-filters {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--color-border-light);
-}
-
-.sp-field {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.sp-label {
-  flex: none;
-  width: 46px;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-}
-
 .sp-check {
   display: flex;
   align-items: center;
@@ -602,15 +706,6 @@ defineExpose({ focus })
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   cursor: pointer;
-}
-
-.sp-replace {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--color-border-light);
 }
 
 .sp-btn {

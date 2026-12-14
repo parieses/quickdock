@@ -152,6 +152,46 @@ export interface ScmStatus {
   error: string
 }
 
+/** 一条分支 / 标签（GitBranches 的行，远程与标签只是多了标记位） */
+export interface ScmBranch {
+  name: string
+  current: boolean
+  remote?: boolean
+  tag?: boolean
+  ahead?: number
+  behind?: number
+}
+
+export interface ScmBranches {
+  local: ScmBranch[]
+  remote: ScmBranch[]
+  tags: ScmBranch[]
+}
+
+/** 一条提交（GitLog 的行，字段对应 services/git.Commit 的 json tag） */
+export interface ScmCommit {
+  hash: string
+  parents?: string[]
+  short: string
+  author: string
+  email: string
+  ts: number
+  subject: string
+  refs: string
+  /** 后端标好：是否在当前分支（HEAD）上 */
+  onHead?: boolean
+}
+
+/** 一条贮藏（GitStashList 的行，字段对应 services/git.StashEntry） */
+export interface ScmStash {
+  ref: string
+  index: number
+  branch: string
+  message: string
+  auto: boolean
+  ts: number
+}
+
 /**
  * 树里发生了一次文件系统变动。
  *

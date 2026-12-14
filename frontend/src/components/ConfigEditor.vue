@@ -19,7 +19,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { CodeEditorHandle } from '../utils/aiCodeEditor'
+import type { CodeEditorHandle, OutlineEntry } from '../utils/aiCodeEditor'
 import { importWithRetry } from '../utils/lazyImport'
 import { log } from '../utils/logger'
 import EditorMinimap from './editor/EditorMinimap.vue'
@@ -53,6 +53,8 @@ const props = withDefaults(
     indentTabs?: boolean
     /** Git 未提交改动的行标记。空数组 = 不画这一列 */
     changeMarkers?: ChangeMark[]
+    /** Ctrl+\ 触发 AI 续写。动作在页面（请求 + ghost 回填），这里只传按键 */
+    onAiComplete?: () => void
     /**
      * 贴边模式：去掉外边距/圆角/描边，让编辑区直接铺满父容器。
      *
@@ -164,6 +166,7 @@ async function mount() {
       indentSize: props.indentSize,
       indentTabs: props.indentTabs,
       changeMarkers: props.changeMarkers,
+      onAiComplete: () => props.onAiComplete?.(),
       fontSize: '13px',
       onChange: (v) => emit('update:modelValue', v),
       onSave: () => emit('save'),
@@ -347,9 +350,30 @@ function setChangeMarkers(marks: ChangeMark[]) {
   ed?.setChangeMarkers(marks)
 }
 
+/** 行内 blame：行号 → 「作者 · 时间」。null/空 = 清掉 */
+function setBlame(map: ReadonlyMap<number, string> | null) {
+  ed?.setBlame(map)
+}
+
+/** AI 续写预览：ghost text 放到光标处，Tab 接受、Esc 取消 */
+function showGhost(t2: string) {
+  ed?.showGhost(t2)
+}
+
+/** 大纲符号（从整篇语法树抽），供大纲面板 */
+function getOutline(): OutlineEntry[] {
+  return ed?.outlineData() ?? []
+}
+
+/** 光标前后上下文（AI 续写的输入） */
+function getContext(): { prefix: string; suffix: string } {
+  return ed?.contextAround(4000) ?? { prefix: '', suffix: '' }
+}
+
 defineExpose({
   markSaved, focus, requestMeasure, revealLine, undo, redo, openFind, openReplace,
   foldAll, unfoldAll, foldAtCursor, setIndent, setChangeMarkers,
+  setBlame, showGhost, getOutline, getContext,
 })
 </script>
 

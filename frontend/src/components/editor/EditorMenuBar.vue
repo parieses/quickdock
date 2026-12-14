@@ -22,8 +22,12 @@ const props = defineProps<{
   wrap: boolean
   /** Git 未提交改动的行标记 */
   changes: boolean
+  /** 行内 blame（行尾「作者 · 时间」小字） */
+  blame: boolean
+  /** 编辑器配色预设 id（default = 跟随 App） */
+  theme: string
   sidebarOpen: boolean
-  sidebarView: 'tree' | 'search' | 'scm'
+  sidebarView: 'tree' | 'search' | 'scm' | 'outline' | 'ai'
 }>()
 
 const emit = defineEmits<{ (e: 'action', id: string): void }>()
@@ -50,7 +54,7 @@ interface MenuGroup {
 }
 
 const groups = computed<MenuGroup[]>(() => {
-  const viewOn = (v: 'tree' | 'search' | 'scm') => props.sidebarOpen && props.sidebarView === v
+  const viewOn = (v: 'tree' | 'search' | 'scm' | 'outline' | 'ai') => props.sidebarOpen && props.sidebarView === v
   return [
     {
       id: 'file',
@@ -81,6 +85,8 @@ const groups = computed<MenuGroup[]>(() => {
         { sep: true },
         { id: 'find', label: t('ceFind'), key: 'Ctrl+F', disabled: !props.hasTab },
         { id: 'replace', label: t('editorMenuReplace'), key: 'Ctrl+H', disabled: !props.hasTab },
+        { sep: true },
+        { id: 'ai-complete', label: t('editorMenuAiComplete'), key: 'Ctrl+\\', disabled: !props.hasTab },
       ],
     },
     {
@@ -92,6 +98,8 @@ const groups = computed<MenuGroup[]>(() => {
         { id: 'view-tree', label: t('editorTreeTitle'), checked: viewOn('tree') },
         { id: 'view-search', label: t('editorSearchTitle'), key: 'Ctrl+Shift+F', checked: viewOn('search') },
         { id: 'view-scm', label: t('editorScmTitle'), key: 'Ctrl+Shift+G', checked: viewOn('scm') },
+        { id: 'view-ai', label: t('editorAiTitle'), checked: viewOn('ai') },
+        { id: 'view-outline', label: t('editorOutlineTitle'), checked: viewOn('outline') },
         { sep: true },
         { id: 'quick-open', label: t('editorQuickOpenName'), key: 'Ctrl+P' },
         { sep: true },
@@ -102,6 +110,12 @@ const groups = computed<MenuGroup[]>(() => {
         { id: 'toggle-minimap', label: t('editorMenuMinimap'), checked: props.minimap },
         { id: 'toggle-wrap', label: t('editorMenuWrap'), checked: props.wrap },
         { id: 'toggle-changes', label: t('editorShowChanges'), checked: props.changes },
+        { id: 'toggle-blame', label: t('editorShowBlame'), checked: props.blame },
+        { sep: true },
+        { id: 'theme-default', label: t('editorThemeDefault'), checked: props.theme === 'default' },
+        { id: 'theme-nord', label: t('editorThemeNord'), checked: props.theme === 'nord' },
+        { id: 'theme-dracula', label: t('editorThemeDracula'), checked: props.theme === 'dracula' },
+        { id: 'theme-solarized', label: t('editorThemeSolarized'), checked: props.theme === 'solarized' },
       ],
     },
     {

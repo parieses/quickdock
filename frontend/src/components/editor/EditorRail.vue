@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 左侧活动栏：资源管理器 / 搜索 / 源代码管理。
+ * 左侧活动栏：资源管理器 / 搜索 / 源代码管理 / 大纲。
  *
  * 为什么要有它：这三个视图是并列的「入口」，之前挤在侧栏标题行里两个小图标
  * （第三个还没位置），收起侧栏后更是只剩一个箭头。竖排图标条是桌面编辑器的
@@ -9,11 +9,11 @@
  * 组件只画按钮并上报意图，谁管 sidebarOpen / sidebarView 由页面决定：
  * 「点当前视图 = 收起侧栏」这类规则属于页面状态机，放这里会变成第二份真值。
  */
-import { ChevronsLeft, ChevronsRight, Files, GitBranch, Search } from '@lucide/vue'
+import { ChevronsLeft, ChevronsRight, Files, GitBranch, ListTree, Search, Sparkles } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 
 const props = defineProps<{
-  view: 'tree' | 'search' | 'scm'
+  view: 'tree' | 'search' | 'scm' | 'outline' | 'ai'
   /** 侧栏展开着才算「当前选中的视图高亮」，收起时三个都不高亮 */
   open: boolean
   /** 工作区改动数：> 0 才显示角标（与 VS Code 的源代码管理角标同一语义） */
@@ -21,7 +21,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'select', view: 'tree' | 'search' | 'scm'): void
+  (e: 'select', view: 'tree' | 'search' | 'scm' | 'outline' | 'ai'): void
   (e: 'toggle'): void
 }>()
 
@@ -60,6 +60,27 @@ const { t } = useI18n()
     >
       <GitBranch :size="19" />
       <span v-if="scmCount" class="rail-badge">{{ scmCount > 99 ? '99+' : scmCount }}</span>
+    </button>
+    <!-- AI 工作区：紧挨源代码管理下面，改文件的动作跟在 git 动作后面是同一族 -->
+    <button
+      type="button"
+      class="rail-btn"
+      :class="{ 'is-on': open && view === 'ai' }"
+      :title="t('editorAiTitle')"
+      :aria-pressed="open && view === 'ai'"
+      @click="emit('select', 'ai')"
+    >
+      <Sparkles :size="19" />
+    </button>
+    <button
+      type="button"
+      class="rail-btn"
+      :class="{ 'is-on': open && view === 'outline' }"
+      :title="t('editorOutlineTitle')"
+      :aria-pressed="open && view === 'outline'"
+      @click="emit('select', 'outline')"
+    >
+      <ListTree :size="19" />
     </button>
 
     <span class="rail-spacer"></span>
