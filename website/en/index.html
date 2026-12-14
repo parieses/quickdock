@@ -464,6 +464,23 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">Built-in editor arrives; smarter AI packing and background jobs</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>A brand-new built-in editor: Ctrl+Alt+E opens an independent window whose file tree and tab set restore on reopen; staging, committing, branches, push/pull and stashing all live inside the editor now, with one-click AI commit messages; Ctrl+\ completes inline on the current file, alongside inline blame, an outline pane, cross-file search &amp; replace and local history snapshots — "Open in editor" works from every page</li>
+          <li>AI packing gets the zip_pack tool: zip files and folders in one step, with .env and key files skipped by default — no more having the model write a throwaway packing script and run it</li>
+          <li>Finished background jobs now deliver their result card back to the session that started them, so you can switch away and still come back to resume with one click; the AI jobs panel gains "stop all" to end every running job at once</li>
+          <li>Model choice is remembered per session: different tasks under the same profile keep their own model instead of bleeding into each other</li>
+          <li>SSH and editor windows hidden for 30 minutes straight release their memory automatically; reopening stays instant and SSH sessions stay connected</li>
+          <li>Two small fixes: the MCP tool list no longer shows duplicates, and the "Network activity" nav entry is hidden by default for existing users too</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.67</span>
+          <span class="log-date">2026-12-10</span>
           <span class="log-title">Approve a whole AI plan at once; Ctrl+K unifies search, and the environment manager gains logs and self-checks</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -515,22 +532,6 @@
         </ul>
       </details>
 
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.64</span>
-          <span class="log-date">2026-12-03</span>
-          <span class="log-title">A glass UI, and an AI that stops to ask</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>Cards, popovers and input areas are translucent, with per-layer alpha re-balanced at material level — wallpaper is finally visible under Mica / Acrylic</li>
-          <li>The last Settings page now has a version history: a timeline of what changed in each release, newest 5 expanded, in your interface language</li>
-          <li>When the AI needs a decision it renders a question card — whole-row checkboxes, paging, a one-line note per option, free-form addition — and the turn actually waits for your answer</li>
-          <li>Git conflicts are resolved in place: ours / base / theirs side by side, pick a side, then continue or abort the rebase or merge</li>
-          <li>Bulk complete / restate / delete in Todos; cancel a single netdrive transfer; restore deleted monitors right on the page</li>
-          <li>Scenes import from JSON; script file-watching can be switched off; a single declared plugin capability can be revoked</li>
-        </ul>
-      </details>
 
 
       

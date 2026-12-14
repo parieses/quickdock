@@ -11,7 +11,7 @@
 `资源集合` · `全局热键` · `运行环境` · `AI agent` · `插件生态`
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-4a9eff?style=flat-square)
-![Version](https://img.shields.io/badge/Version-v0.0.67-4a9eff?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v0.0.68-4a9eff?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-4a9eff?style=flat-square)
 ![Built with](https://img.shields.io/badge/Built%20with-Go%20%2B%20Vue-4a9eff?style=flat-square)
 ![Framework](https://img.shields.io/badge/Framework-Wails%20v3-4a9eff?style=flat-square)
@@ -82,7 +82,7 @@ QuickDock 把它们收进同一个窗口，按资源树和快捷键组织，另�
 按用途找，它覆盖这些词：
 
 - **桌面效率**：Windows 启动器 / 桌面启动器 / 快捷启动工具 / 应用启动器 / 桌面整理 / 效率工具箱 / 开发者工具箱 / 命令面板（`Ctrl+K` 全局搜索并直达条目）/ 剪贴板历史管理（文本、图片、文件与清洗规则）/ 窗口管理与贴屏分屏（九宫格排版）/ 截图标注与贴图 / 界面锁屏
-- **开发环境**：本地开发环境管理器 / 运行时与 SDK 版本管理（多版本并存、切换、启停、配置、日志）/ 本地开发站点与 HTTPS 证书（mkcert，自身不监听端口）/ PATH 可视化 / 项目目录体检 / SSH 终端与 SFTP 文件管理 / Git 面板 / 下载器图形界面（aria2）/ 网盘聚合浏览（OpenList、WebDAV）
+- **开发环境**：本地开发环境管理器 / 运行时与 SDK 版本管理（多版本并存、切换、启停、配置、日志）/ 本地开发站点与 HTTPS 证书（mkcert，自身不监听端口）/ PATH 可视化 / 项目目录体检 / 内置代码编辑器（Git 动作与 AI 协作内置）/ SSH 终端与 SFTP 文件管理 / Git 面板 / 下载器图形界面（aria2）/ 网盘聚合浏览（OpenList、WebDAV）
 - **任务与监控**：待办清单 · 看板 · 四象限 · 番茄钟 / 定时任务调度（cron 与间隔、每日、每周、每月）/ 本机脚本任务（JS、Python、Shell、Go、PHP 直接跑，依赖自动装）/ 网站与端口监控 · 状态页 / 通知中心 / 邮件验证码收取
 - **数据与安全**：本地知识库问答（FTS5 检索 + 向量召回融合）/ 快捷笔记与双向链接 / 本地密码管理器（AES-256-GCM 加密，密钥由系统 DPAPI 包裹，配浏览器扩展自动填充）/ 跨机数据迁移与备份
 - **AI**：本地 AI 助手 / AI 编程 agent（改文件、跑命令、按步回滚）/ AI 运行轨迹与用量统计 / MCP 服务器（`http://127.0.0.1:9230/mcp`）/ 插件生态
@@ -102,6 +102,7 @@ QuickDock 把它们收进同一个窗口，按资源树和快捷键组织，另�
 | 剪贴板自动规则 | — | 按条件清洗复制进来的内容：去空白、删空行、去重行、排序、JSON 格式化、去 ANSI 颜色、URL 解码、大小写转换。规则可排优先级，可模拟来源窗口试跑 |
 | 快捷笔记 | — | 树形 Markdown 笔记库，自动保存，失焦隐藏；正文支持 `[[wiki]]` 链接与反向链接，笔记 / 待办 / 项目条目可互相关联并点击跳转。另有关联图谱与块级大纲：图谱按链接力度导向排布，大纲可折叠到任意标题层级。左栏按「最近编辑」分组，命令面板可直接跳到任一篇；命令面板没搜到任何结果时，会把当前输入摆成「加入到笔记」，回车即存成一篇新文档（标题取首行） |
 | 书签 | — | 直接读本机 Chrome / Edge / Brave / Chromium / Vivaldi / Firefox 的书签（Chrome 系读 `Bookmarks` JSON，Firefox 复制 `places.sqlite` 再读），也可选浏览器导出的 HTML：文件夹映射成集合（多级路径进组名）、书签落成「网页」类型项目，归一化 URL 判重，重复导入幂等。导入后按需补全网站图标、可查死链（404 / 反爬 / 地址已变 / 内容已变四类）、合并重复条目、看收藏画像（从未打开、积压超 30 天、本周新增），也能把当前书签整份导出成浏览器可再导入的 Netscape HTML。**RSS / Atom 订阅并进同一个「阅读」页**：按源间隔抓取，条目入本地，关键词命中的新文章推送通知 |
+| 内置编辑器 | `Ctrl+Alt+E` | 独立无边框编辑器窗口：文件树 + 多标签（标签组自动恢复），页内查找与跨文件搜索替换；SCM 面板把 Git 动作搬进窗口（暂存 / 提交 / AI 生成提交信息 / 分支 / 推拉 / 贮藏 / 放弃更改），大纲与行内 blame 就地看结构与历史；AI 工作区面板与主窗口共用会话，`Ctrl+\` 行内续写。各页面的「用编辑器打开」一键直达，详见下方「内置编辑器」 |
 | 今日时间线 | — | 总览「接下来」卡片的「查看今日全部」按钮打开弹框：待办、提醒、定时任务与专注按时间排成一列，日 / 周两个范围，6×7 月历可点日期查看当天安排，月历上的点按类型着色；重复待办按当前排期显示 |
 | 本周复盘 | — | 总览卡片把近 7 天（滚动窗口，周一早上打开不会是空的）的完成待办、专注时长、AI 花费、脚本与定时任务成败、站点告警、新增内容汇总成一组数字；叙述默认按数字本地拼，可直接改，也可一键让 AI 写成一段话（走廉价档），复制或存为笔记 |
 | 后台模块 | — | 设置里的模块总闸管的是后台循环真跑不跑：订阅抓取、书签死链检查、网站监控、环境版本检查、检查更新、定时任务、待办提醒、脚本触发八个模块可单独停用，关闭前逐条列出影响什么，停用期间对应页面顶部出「就地重新打开」的提示条。与侧栏显隐是两个开关——藏起来不等于停下来 |
@@ -139,7 +140,7 @@ QuickDock 把它们收进同一个窗口，按资源树和快捷键组织，另�
 |------|------|
 | AI 助手 | OpenAI / DeepSeek / Kimi / 通义 / Ollama / Azure / 自定义兼容接口；一条接入可挂多个模型，模型胶囊二级切换；SSE 流式、思考过程与工具调用默认收起、多会话，会话可重命名、搜索、星标置顶、一键摘要与导出 Markdown，长篇对话可分段加载也能接着上次的回答继续生成；Key 经 DPAPI 加密，编辑时可查看明文与一键复制 |
 | 提示词库 | 内置 13 条常用话术，可在「设置 → AI 助手」里增删改；输入框 `+` 面板按分类级联展开，插入时才替换 `{{date}}` 等变量，还能把本对话产物与工作目录文件挂成引用 chip |
-| AI agent | 内置 AI 能直接改文件、跑命令：执行前逐步审批（可按命令族记住，多段拼接命令不会误命中已放行的族），也可以一次批整份计划 —— AI 先提交要改的文件与要跑的命令，批准后计划内操作不再逐步打断，计划外的仍然逐条确认；写盘前快照与按步回滚、行级 diff、项目规则文件、项目级钩子、@ 引用文件与历史对话、接入外部 MCP server；执行权限三档（只读 / 默认 / 完全访问），只读档连写类工具都不挂载、完全访问需勾选风险确认；选中 skill 后读取其 SKILL.md 免越界确认，并在对话气泡上标出本次挂了哪些技能；长命令转后台（面板看日志、可终止），能通过工具启停环境管理里的运行时、读写 frpc 配置；回答生成中还能插话，插话挂在「等待插入」时可以直接撤回、退回输入框改完再发；回答末尾固定标注「内容由 AI 生成，请核实重要信息」；需要你定方向时弹提问卡（整行勾选、可带一行说明、可翻页、可自由补充），这一轮会停在那儿等你答完，不会自己假设一个方向往下做 |
+| AI agent | 内置 AI 能直接改文件、跑命令：执行前逐步审批（可按命令族记住，多段拼接命令不会误命中已放行的族），也可以一次批整份计划 —— AI 先提交要改的文件与要跑的命令，批准后计划内操作不再逐步打断，计划外的仍然逐条确认；写盘前快照与按步回滚、行级 diff、项目规则文件、项目级钩子、@ 引用文件与历史对话、接入外部 MCP server；执行权限三档（只读 / 默认 / 完全访问），只读档连写类工具都不挂载、完全访问需勾选风险确认；选中 skill 后读取其 SKILL.md 免越界确认，并在对话气泡上标出本次挂了哪些技能；长命令转后台（面板看日志、可终止；结束后结果卡投回原会话，可一键续跑，也能在面板一键全部结束），能通过工具启停环境管理里的运行时、读写 frpc 配置；回答生成中还能插话，插话挂在「等待插入」时可以直接撤回、退回输入框改完再发；回答末尾固定标注「内容由 AI 生成，请核实重要信息」；需要你定方向时弹提问卡（整行勾选、可带一行说明、可翻页、可自由补充），这一轮会停在那儿等你答完，不会自己假设一个方向往下做 |
 | AI 运行轨迹 | 工具栏「轨迹」抽屉把一次回答拆成运行树：每一步跑了哪个工具、耗时、改了几行、子 agent 派了什么活都按层级列出来，跑完的会话可回看；运行中每秒刷新、落终态自动停。「子任务」视图汇总本次会话派出去的 agent 及各自步骤，步骤多也不卡。长对话的上下文压缩在轨迹和正文里都留痕，能看到压缩前后体积 |
 | 上下文用量 | 工具栏可打开上下文统计弹框，实时看本会话占了多少 token、距模型窗口与预算还有多少、压缩过几次；窗口按模型名自动认，也能手动触发一次压缩 |
 | 回答渲染 | LaTeX 公式、Mermaid 流程图、代码高亮、表格排序与 CSV 导出、html 代码块沙箱预览；图与公式可复制为图片；回答写过的文件挂成「产物」条，点开即预览，配置文件可在右侧面板直接编辑（CodeMirror 6） |
@@ -544,6 +545,20 @@ AI 完成通知有前置判断：主窗口可见且当前停在 AI 对话页时�
 </details>
 
 <details>
+<summary><b>内置编辑器</b></summary>
+
+- **入口与窗口**：全局热键 `Ctrl+Alt+E`（可改键），Git 面板、SSH、脚本任务、监控等各页面的「用编辑器打开」与命令面板都能直达。无边框独立窗口带自绘标题栏与顶部菜单，可切换项目目录。关闭即隐藏复用、再唤起秒开，连续隐藏半小时未用才真正销毁释放内存——有未保存标签时永远不会被销毁
+- **文件与标签**：左侧文件树随外部改动自动刷新；多标签编辑，标签组（含每个标签的光标位置）自动恢复；正在编辑的文件定期写恢复快照，崩溃后能找回未保存内容
+- **查找与搜索**：页内查找高亮全部命中；跨文件搜索替换走 VS Code 式面板——结果按文件分组树状呈现，替换先 dryRun 报真实数字、再逐条确认，有未保存改动的文件一律跳过，替换成功后自动重载受影响的干净标签
+- **SCM 面板**：Git 动作不出编辑器——暂存 / 提交 / 撤销暂存、AI 一键生成提交信息、分支切换、推拉、贮藏、放弃更改（先给 3 秒内联二次确认）；文件 diff 就地查看，提交图与主窗口 Git 面板共用同一套排线算法
+- **大纲与 blame**：大纲面板按语法树列出符号、点按跳转；gutter 行内 blame 悬停看提交详情，文件一改自动失效，不显示过期的归属
+- **AI 协作**：编辑器内的 AI 工作区面板与主窗口共用同一套会话体系（工作目录、审批、记忆都在）；`Ctrl+\` 对当前文件行内续写，模型产出先以 ghost 文本预览、确认才插入；AI 改动以 diff 呈现，可勾选部分块采纳或整份撤销，应用前不动文件
+- **本地历史**：保存前的内容落成本地快照，可按时间点对比与恢复——没有 git 的目录也能找回上一个版本
+- **外观**：四档编辑器配色预设独立于应用主题（只作用编辑器窗口）；显示缩进标记、可调字号
+
+</details>
+
+<details>
 <summary><b>DeepSeek Harness</b></summary>
 
 内嵌 [DeepSeek Harness](https://github.com/deepseek-ai/dsh)，提供完整的 Agent 编程入口（工具、文件、终端、会话）。
@@ -592,7 +607,7 @@ AI 完成通知有前置判断：主窗口可见且当前停在 AI 对话页时�
   - **工作目录**：新建任务时定好，之后不能改（换目录等于换空间）。工具栏显示当前绑定的目录，点一下可在资源管理器打开。AI 的相对路径都按它解析，写操作也只在其中发生。没有可用目录时写操作会被明确拒绝，不会静默失败
   - **网页**：`web_fetch` 抓一个网址返回可读正文（标题 + 去掉脚本/导航后的文字），超出 `maxChars` 时返回 `nextOffset`，**续读传 `offset` 而不是重抓整页**；`web_links` 抽页面链接（正文抽取会把 `<a>` 压成纯文字，没有它就顺着链接走下去）；`web_head` 只看状态码/响应头/证书到期。只支持 http/https，响应限 4MB、单次 15 秒、最多 5 次重定向；GBK 等非 UTF-8 页面会自动转码。本机地址可抓（看 dev server），链路本地网段（169.254/16）拒绝
   - **代码**：`dir_list` 看目录结构，`git_status` / `git_diff` 看改动，`file_write` 新建文件（父目录自动创建；文件已存在时默认拒绝覆盖，避免吃掉用户手改的内容），`file_edit` 精确替换（`old_string` 必须唯一匹配，多处会报错并列出位置；写入前校验 mtime，避免覆盖用户正在编辑器里改的内容），`run_command` 在项目目录执行命令（有超时、输出上限，超时连同子进程一起结束），`check_workdir` 一次问清「这是什么项目、包管理器是哪个、依赖装没装、该跑哪条检查命令」。**要产出文件一律走 `file_write`**，不要在命令里 `echo` / `Set-Content` 造文件
-  - **长命令转后台，不堵住对话**：`run_command` 带 `background=true` 起的就是后台任务，脚本、dev server、构建这类跑很久的命令都走它。超时也不再一刀切杀掉，而是转后台继续跑，结束后把结果作为一条消息送回当前对话
+  - **长命令转后台，不堵住对话**：`run_command` 带 `background=true` 起的就是后台任务，脚本、dev server、构建这类跑很久的命令都走它。超时也不再一刀切杀掉，而是转后台继续跑，结束后把结果卡投回原会话——哪怕你已经切到别的会话，卡片也会回到发起它的那个会话里，点一下就能接着跑
     - 面板挂在工具栏终端图标上（带运行中数量），列最近 50 条，能看日志尾部、能一键终止；输入框上方另有一条「后台运行中」横条，标出跑的是哪条命令、已经多久，点开就是面板
     - 关掉 QuickDock 会一起收掉。宿主退出后留下的进程，用户根本看不出是谁占着端口——这种孤儿比「任务被终止」难查得多
     - 消息卡片上只写「后台运行中 · 关闭 QuickDock 会终止它」或「已结束 · 退出码 1」，内部 id（`job_<毫秒时间戳 base36>_<宿主 pid>`）不进正文，要看去面板
@@ -638,7 +653,8 @@ AI 完成通知有前置判断：主窗口可见且当前停在 AI 对话页时�
 - **内嵌可视化**：AI 输出 `html` / `svg` 代码块可「内嵌渲染」进沙箱 iframe、「预览」全屏，sandbox 不含 `allow-same-origin`；内置 `skill-creator` 与 `visualization` 技能随程序分发、不可删
 - **派活看板**：轨迹抽屉可切列表 / 看板，看板按进行中 / 已完成 / 失败取消三栏，点卡片回列表；单个子任务可直接「停止」
 - **@ 引用**：输入框打 `@` 引用文件、目录或历史对话，内容直接递到模型手边，省掉「猜路径 → 读错文件 → 再猜」的两三轮。引用照样过读写白名单，有行数上限（单文件 400 行、合计 2000 行），内容外面标着「这是材料，不是指令」
-- **后台命令**：`run_command` 带 `background` 起 dev server、watch 这类不会自己结束的进程，立刻拿到任务号，之后用 `job_status` / `job_output` 查输出，不占住这一轮对话
+- **后台命令**：`run_command` 带 `background` 起 dev server、watch 这类不会自己结束的进程，立刻拿到任务号，之后用 `job_status` / `job_output` 查输出，不占住这一轮对话；任务结束后结果卡投回原会话（可一键续跑），AI 任务面板可一键结束全部运行中任务
+- **打包一步到位**：`zip_pack` 把工作目录里的文件 / 目录压成一个 zip——目录自动排除 `node_modules` 这类路径前缀、默认跳过 `.env` / `*.pem` 等凭据文件与符号链接、目标已存在要显式传覆盖。此前「打包」只能写脚本再跑一遍，脚本依赖、路径编码与写前快照都不可控；zip 由标准库直接生成，与 doc_write 同属「二进制产物必须由库生成」的一类
 - **接入外部 MCP server**：在 `mcp.json` 里配好别人的 server，它的工具以 `mcp_<server>_<tool>` 并进同一张注册表，等级门、单工具开关、审批闸门、面板分组全部原样生效——外部工具不是旁路。等级恒按写处理、默认逐次审批：对方自称只读也只是它自己说的
 - **会话**：多会话、标题自动生成与手动重命名、会话搜索、星标置顶、一键摘要、导出 Markdown、删除进回收站
 - **输入框选技能**：打 <code>/</code> 直接选，选中的技能变成行内胶囊，随这条对话记住、下次进来还在；执行权限可一键切到「完全访问」，但只跳过「问」这一档，删库、强推、高危命令和文件白名单仍拦着
@@ -996,8 +1012,8 @@ macOS 每个 release 产出 `quickdock-darwin-arm64` 与 `quickdock-darwin-amd64
 │                                                                   │
 │   ┌────────────────────┐      ┌────────────────────────────────┐  │
 │   │  Vue 3 前端         │◄────►│  services/  Wails 绑定门面      │  │
-│   │  (frontend/dist     │ IPC  │  AppService + 35 领域子包      │  │
-│   │   go:embed)         │      │  921 个绑定方法                 │  │
+│   │  (frontend/dist     │ IPC  │  AppService + 36 领域子包      │  │
+│   │   go:embed)         │      │  956 个绑定方法                 │  │
 │   └────────────────────┘      └───────────────┬────────────────┘  │
 │                                                │ 单向依赖          │
 │                                 ┌──────────────▼────────────────┐  │
@@ -1016,12 +1032,12 @@ macOS 每个 release 产出 `quickdock-darwin-arm64` 与 `quickdock-darwin-amd64
 
 几点实现上的选择：
 
-- **门面分层**：领域能力下沉到 35 个门面子包，宿主核心留在 AppService；`wails3 generate bindings` 生成 35 个 Service / 921 个绑定方法（口径以 bindings 导出函数为准，见下方项目结构）
+- **门面分层**：领域能力下沉到 36 个门面子包，宿主核心留在 AppService；`wails3 generate bindings` 生成 36 个 Service / 956 个绑定方法（口径以 bindings 导出函数为准，见下方项目结构）
 - **截图层用原生窗口**：自建 Win32 分层窗口整帧提交，工具条、标注、图形都画进同一张 DIB，可以避免 WebView 流程带来的闪烁
 - **次级窗口延迟创建**：首次热键触发时才创建 WebView2，减少启动白屏；浮窗位置经 kvstore 持久化
 - **后台服务**：SQLite WAL、待办（10s）、定时与监控调度器、订阅抓取、书签死链检查、AI 流式 HTTP 服务、邮件 IMAP 长连接、天气轮询、插件健康检查、DSH 隐藏进程、内置 MCP（9230）；常驻循环统一按「后台模块」总闸启停，关掉的模块真的不跑
 - **安全**：纯 Go SQLite 无 CGO，SQL 列名白名单，API Key、邮箱授权码与密码库统一走 DPAPI，单实例锁防止并发写库，本地流式服务使用随机端口与随机 token；AI 的外部工具调用另过审批闸门，文件读写统一走 `fsguard` 白名单。给浏览器扩展用的本地 API 只绑回环、校验扩展 Origin 与 Bearer token，且只在开关打开时监听。`quickdock://` 深链与 MCP `action_dispatch` 共用同一批白名单动作，脚本 HTTP 触发逐脚本授权、凭证可轮换
-- **规模**：Go 源码约 23.0 万行（`services` 10.4 万 + `internal` 12.4 万 + 入口与窗口 0.42 万，含 254 个测试文件），前端约 16.2 万行（168 个 Vue 组件 + 182 个 TS 模块，其中 41 个单测文件）
+- **规模**：Go 源码约 24.1 万行（`services` 11.2 万 + `internal` 12.4 万 + 入口与窗口 0.46 万，含 270 个测试文件），前端约 17.8 万行（188 个 Vue 组件 + 208 个 TS 模块，其中 51 个单测文件）
 
 ---
 
@@ -1109,7 +1125,7 @@ wails3 generate bindings -ts -i -clean   # 等价于 cd frontend && npm run bind
 ```
 quickdock/
 ├── main.go / tray.go / windows.go        # 入口、托盘、浮动窗口、单实例锁
-├── services/                             # Wails 门面层，宿主 + 35 领域子包，923 个绑定方法
+├── services/                             # Wails 门面层，宿主 + 36 领域子包，956 个绑定方法
 │   ├── service.go  api_result.go  types.go  lifecycle.go
 │   ├── hotkey.go  theme.go  autostart.go  winmgr_service.go
 │   ├── app_launcher.go  focus.go  tool.go  clipboard_sys.go  clipboard_files.go
@@ -1117,10 +1133,11 @@ quickdock/
 │   ├── schedule.go  schedule_runner.go  reminder.go  webhook_notify.go
 │   ├── monitor_checker.go  notify.go  visibility.go  navbadge.go
 │   ├── storage.go  storage_service.go  clipboard_image.go  clipboard_ocr.go
-│   └── ai/ clipboard/ collection/ credentials/ diag/ download/ dsh/ env/
-│       feed/ frecency/ git/ item/ kb/ logtail/ mailbox/ mcp/ monitor/ note/
-│       netactivity/ netdisk/ notify/ plugin/ port/ recycle/ scene/ script/
-│       shelf/ snapshot/ sshx/ system/ todo/ update/ weather/
+│   └── ai/ bookmark/ clipboard/ collection/ credentials/ dashboard/ diag/
+│       download/ dsh/ editor/ env/ feed/ frecency/ git/ item/ kb/ logtail/
+│       mailbox/ mcp/ monitor/ netactivity/ netdisk/ note/ notify/ plugin/
+│       port/ recycle/ scene/ script/ shelf/ snapshot/ sshx/ system/ todo/
+│       update/ weather/
 ├── internal/                             # 引擎层，被门面调用，无 Wails 绑定
 │   ├── db/  env/  sites/  sshx/  dsh/  plugin/  platform/  scriptrun/  sync/  webdav/  webdavsrv/
 │   ├── mcp/  mcpclient/  fsguard/  fsview/   # 宿主 MCP、外部 MCP 客户端、文件读写闸门与浏览器
@@ -1133,7 +1150,7 @@ quickdock/
 │   ├── App.vue  main.ts  style.css  pages/  i18n/  stores/  types/  styles/  constants/
 │   ├── composables/                      # AI / 环境 / 命令面板的逻辑，commandSearch/ 检索编排、useDialogFocus 焦点陷阱
 │   ├── utils/                            # a11y 指令、日志、格式化、lazyImport（动态导入重试与降级）等无状态工具
-│   └── components/                       # 三栏主界面、面板、设置、插件、环境、脚本任务（ScriptPage）、监控等；QdModal/QdSwitch/QdTabs 为统一样式地基
+│   └── components/                       # 三栏主界面、面板、设置、插件、环境、脚本任务（ScriptPage）、监控、编辑器（editor/）等；QdModal/QdSwitch/QdTabs 为统一样式地基
 ├── plugins/                              # 宿主骨架与开发模板，外部插件在独立仓库
 ├── browser-ext/                          # Chrome / Edge 扩展（MV3），与桌面同仓；出包见 pack.py
 ├── build/  docs/  website/  image/  Taskfile.yml

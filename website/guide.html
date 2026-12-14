@@ -77,11 +77,12 @@
         <a href="#s22">22 书签</a>
         <a href="#s23">23 网盘</a>
         <a href="#s24">24 Git</a>
-        <a href="#s25">25 插件</a>
-        <a href="#s26">26 DeepSeek Harness</a>
-        <a href="#s27">27 AI 回答怎么走</a>
-        <a href="#s28">28 浏览器与电脑操作</a>
-        <a href="#s29">29 模型、提示词与上下文</a>
+        <a href="#s25">25 内置编辑器</a>
+        <a href="#s26">25 插件</a>
+        <a href="#s27">26 DeepSeek Harness</a>
+        <a href="#s28">27 AI 回答怎么走</a>
+        <a href="#s29">28 浏览器与电脑操作</a>
+        <a href="#s30">29 模型、提示词与上下文</a>
       </aside>
 
       <div class="doc-main">
@@ -123,6 +124,7 @@
             <li><kbd>F1</kbd> 区域截图，被占用时回退 <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>A</kbd></li>
             <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>W</kbd> 窗口排版浮层，另有 15 个贴屏热键在「设置 → 窗口管理」</li>
             <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>S</kbd> SSH 远程终端</li>
+            <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>E</kbd> 内置编辑器</li>
             <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>L</kbd> 锁定界面，需先在「设置 → 安全」设启动密码</li>
             <li>全部可在「设置 → 快捷键设置」里改，改完立即生效，不用重启。录制时按逗号、句号这类标点键不再卡住，关窗前有未保存的改动会拦一下。忘了按什么就在命令面板里输入 <code>cheatsheet</code>，弹出的表读的是你当前的键位。</li>
           </ul>
@@ -442,8 +444,23 @@
           </ul>
         </section>
 
+
         <section class="doc-sec" id="s25">
-          <h2><span>25</span>插件</h2>
+          <h2><span>25</span>内置编辑器</h2>
+          <p>侧栏各页面的「用编辑器打开」，或 <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>E</kbd> 直接唤起。一个独立的无边框窗口，把日常改文件要用的东西装在一起。</p>
+          <ul>
+            <li>左侧文件树 + 多标签：外部改动自动刷新；关掉的标签组下次打开自动恢复，正在编辑的文件定期写恢复快照，崩溃后能找回没保存的内容。</li>
+            <li>页内查找高亮全部命中；跨文件搜索替换走 VS Code 式面板，替换先试跑一遍报真实数字、再逐条确认，有未保存改动的文件会跳过。</li>
+            <li>SCM 面板把 Git 动作搬进窗口：暂存、提交、分支切换、推拉、贮藏，提交信息可以让 AI 按当前 diff 生成；放弃更改前有 3 秒内联确认，不会一点就丢。</li>
+            <li>大纲按语法树列符号点跳；gutter 行内 blame 悬停看提交详情，文件一改自动失效，不显示过期的归属。</li>
+            <li>AI 工作区面板与主窗口共用同一套会话（工作目录、审批、记忆都在）；<kbd>Ctrl</kbd><kbd>\</kbd> 对当前文件行内续写，产出先以 ghost 文本预览、确认才插入；AI 改动以 diff 呈现，可以勾选部分块采纳或整份撤销。</li>
+            <li>本地历史：每次保存前落一份快照，可按时间点对比与恢复——没有 git 的目录也能找回上一个版本。</li>
+            <li>四档编辑器配色预设独立于应用主题；窗口关闭即隐藏复用，再唤起秒开，连续隐藏半小时未用才真正释放内存（有未保存内容时不会销毁）。</li>
+          </ul>
+        </section>
+
+        <section class="doc-sec" id="s26">
+          <h2><span>26</span>插件</h2>
           <p>侧栏「插件」。插件是可装卸的小功能，装完立即生效，不用重启应用。</p>
           <ul>
             <li>两种装法：右上角「安装插件」选 zip（或者直接把 zip 拖进页面），也可以进「在线市场」挑一个装。市场源能自己加，内网镜像也能填。</li>
@@ -455,8 +472,8 @@
           </ul>
         </section>
 
-        <section class="doc-sec" id="s26">
-          <h2><span>26</span>DeepSeek Harness</h2>
+        <section class="doc-sec" id="s27">
+          <h2><span>27</span>DeepSeek Harness</h2>
           <p>侧栏「DeepSeek Harness」不是一个内置页面，它拉起 DeepSeek 官方开源 Agent 框架的独立窗口——工具调用、读写文件、跑终端都在那边完成。</p>
           <ul>
             <li>第一次点会提示装运行环境：应用负责下载 Node 运行时、装 DSH，装完给一个「打开 DeepSeek」的按钮，整个过程不用开终端。</li>
@@ -467,8 +484,8 @@
           </ul>
         </section>
 
-        <section class="doc-sec" id="s27">
-          <h2><span>27</span>AI 回答怎么走</h2>
+        <section class="doc-sec" id="s28">
+          <h2><span>28</span>AI 回答怎么走</h2>
           <p>第 13 节讲入口，这一节讲一次回答里你能插手的那几步。</p>
           <ul>
             <li><b>澄清卡</b>：方向有歧义时先列 2–4 个互斥选项，你在下面补一句再发送；一次最多 4 题，答完这张卡就不能再改。</li>
@@ -480,8 +497,8 @@
           </ul>
         </section>
 
-        <section class="doc-sec" id="s28">
-          <h2><span>28</span>浏览器与电脑操作</h2>
+        <section class="doc-sec" id="s29">
+          <h2><span>29</span>浏览器与电脑操作</h2>
           <p>这些是 AI 的写类工具，默认逐次批准；当前仅 Windows。</p>
           <ul>
             <li><b>浏览器工具</b>：<code>browser_open</code> / <code>browser_tabs</code> / <code>screenshot</code> / <code>dom</code> / <code>eval</code> / <code>content</code> / <code>close</code>。密码库页打开「浏览器集成」并装扩展后，状态显示「扩展已连接 · AI 可操作你的浏览器」，走你的真实浏览器和登录态；<code>browser_tabs</code> 能列出你已经开着的标签。<code>dom</code> 按 CSS 选择器点击、填表、读元素，协作模式也能用；<code>eval</code> 只在无头模式可用（扩展 CSP 禁止任意脚本）。</li>
@@ -494,8 +511,8 @@
           </ul>
         </section>
 
-        <section class="doc-sec" id="s29">
-          <h2><span>29</span>模型、提示词与上下文</h2>
+        <section class="doc-sec" id="s30">
+          <h2><span>30</span>模型、提示词与上下文</h2>
           <p>这一节都在「设置 → AI 助手」和输入框这一圈里，调一次对后面每一轮都生效。</p>
           <ul>
             <li><b>一条接入挂多个模型</b>：填好地址和 Key 拉取模型列表后，勾选想用的几个——只勾一个就是老行为。勾了多个之后，输入框的胶囊按「接入 → 模型」二级展开，选中哪个就用哪个，主模型临时不可用时按勾选顺序自动兜底。</li>
@@ -508,8 +525,8 @@
           </ul>
         </section>
 
-        <section class="doc-sec" id="s30">
-          <h2><span>30</span>深链与外部调用</h2>
+        <section class="doc-sec" id="s31">
+          <h2><span>31</span>深链与外部调用</h2>
           <p>在「设置 → 打开方式」里打开「浏览器深链」后，<code>quickdock://</code> 链接可以从浏览器、文档或别的程序里直接唤起应用并执行动作。注册写在当前用户注册表，不需要管理员权限。</p>
           <ul>
             <li><code>quickdock://open/todo?id=…</code> 打开某页并定位到指定条目（页面 id 与侧栏一致）；<code>quickdock://new/todo?title=买牛奶&amp;due=2026-12-09</code> 新建待办；<code>quickdock://new/note?title=周报</code> 新建笔记；<code>quickdock://script/run/&lt;脚本ID&gt;</code> 运行脚本（需先在脚本的触发器面板里勾选「允许外部 HTTP 触发」）；<code>quickdock://ai/ask?q=…</code> 打开 AI 并预填问题——只预填，不会替你发送。</li>

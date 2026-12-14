@@ -77,11 +77,12 @@
         <a href="#s22">22 Bookmarks</a>
         <a href="#s23">23 Netdisk</a>
         <a href="#s24">24 Git</a>
-        <a href="#s25">25 Plugins</a>
-        <a href="#s26">26 DeepSeek Harness</a>
-        <a href="#s27">27 How an AI answer flows</a>
-        <a href="#s28">28 Browser &amp; computer control</a>
-        <a href="#s29">29 Models, prompts &amp; context</a>
+        <a href="#s25">25 Editor</a>
+        <a href="#s26">25 Plugins</a>
+        <a href="#s27">26 DeepSeek Harness</a>
+        <a href="#s28">27 How an AI answer flows</a>
+        <a href="#s29">28 Browser &amp; computer control</a>
+        <a href="#s30">29 Models, prompts &amp; context</a>
       </aside>
 
       <div class="doc-main">
@@ -123,6 +124,7 @@
             <li><kbd>F1</kbd> region screenshot, falling back to <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>A</kbd> when it's taken</li>
             <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>W</kbd> window tiling overlay, plus 15 more snap hotkeys under Settings → Window Management</li>
             <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>S</kbd> SSH terminal</li>
+            <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>E</kbd> Editor</li>
             <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>L</kbd> lock the UI (set a startup password under Settings → Security first)</li>
             <li>All of them can be rebound under Settings → Hotkey Settings, effective immediately, no restart. Pressing punctuation such as commas or full stops while recording no longer freezes the dialog, and closing a window with unsaved changes asks first. If you forget one, type <code>cheatsheet</code> in the command palette; the sheet reads your current bindings.</li>
           </ul>
@@ -443,8 +445,23 @@
           </ul>
         </section>
 
+
         <section class="doc-sec" id="s25">
-          <h2><span>25</span>Plugins</h2>
+          <h2><span>25</span>Editor</h2>
+          <p>"Open in editor" from any sidebar page, or <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>E</kbd> directly. An independent borderless window that bundles what everyday file editing needs.</p>
+          <ul>
+            <li>File tree plus multi-tab editing: external changes refresh automatically; closed tab sets restore on reopen, and the file being edited gets periodic recovery snapshots so unsaved work survives a crash.</li>
+            <li>In-file find highlights every match; cross-file search &amp; replace uses a VS Code-style panel — replace does a dry run first and confirms entry by entry, and files with unsaved edits are skipped.</li>
+            <li>The SCM panel brings Git actions into the window: stage, commit, branch switching, push/pull, stash, with AI-generated commit messages from the current diff; discarding changes asks for a 3-second inline confirmation first.</li>
+            <li>The outline pane lists symbols from the syntax tree for quick jumps; inline blame in the gutter shows commit details on hover and expires as soon as the file changes, so it never shows stale attribution.</li>
+            <li>The AI workspace panel shares the same session system as the main window (working directory, approvals, memory included); <kbd>Ctrl</kbd><kbd>\</kbd> completes inline on the current file — output appears as ghost text and lands only after you confirm; AI changes render as a diff you can apply per hunk or revert entirely.</li>
+            <li>Local history: a snapshot before every save, comparable and restorable by point in time — even folders without git can get the previous version back.</li>
+            <li>Four editor color presets, independent of the app theme; closing hides the window for instant recall, and it is truly destroyed only after 30 minutes hidden (never while tabs are unsaved).</li>
+          </ul>
+        </section>
+
+        <section class="doc-sec" id="s26">
+          <h2><span>26</span>Plugins</h2>
           <p>Sidebar → Plugins. Plugins are small features you install and remove; they take effect immediately, no restart.</p>
           <ul>
             <li>Two ways in: "install plugin" in the header picks a zip (or drop a zip onto the page), or browse the online marketplace. Marketplace sources are configurable, so an internal mirror works too.</li>
@@ -456,8 +473,8 @@
           </ul>
         </section>
 
-        <section class="doc-sec" id="s26">
-          <h2><span>26</span>DeepSeek Harness</h2>
+        <section class="doc-sec" id="s27">
+          <h2><span>27</span>DeepSeek Harness</h2>
           <p>Sidebar → DeepSeek Harness is not a built-in page: it launches a separate window running DeepSeek's open-source agent framework, where tool calls, file edits and terminal runs happen.</p>
           <ul>
             <li>The first click offers to set up the runtime: the app downloads Node, installs DSH and leaves you an "open DeepSeek" button — no terminal needed.</li>
@@ -468,8 +485,8 @@
           </ul>
         </section>
 
-        <section class="doc-sec" id="s27">
-          <h2><span>27</span>How an AI answer flows</h2>
+        <section class="doc-sec" id="s28">
+          <h2><span>28</span>How an AI answer flows</h2>
           <p>Section 13 covers the entry points; this one covers the steps where you can step in.</p>
           <ul>
             <li><b>Clarify card</b>: when the direction is ambiguous, the assistant offers two to four mutually exclusive options. Add a line below and send; up to four questions at once, and a finished card cannot be changed.</li>
@@ -481,8 +498,8 @@
           </ul>
         </section>
 
-        <section class="doc-sec" id="s28">
-          <h2><span>28</span>Browser &amp; computer control</h2>
+        <section class="doc-sec" id="s29">
+          <h2><span>29</span>Browser &amp; computer control</h2>
           <p>These are write-class AI tools, approved one by one by default; Windows only for now.</p>
           <ul>
             <li><b>Browser tools</b>: <code>browser_open</code> / <code>browser_tabs</code> / <code>screenshot</code> / <code>dom</code> / <code>eval</code> / <code>content</code> / <code>close</code>. Turn on "browser integration" in the vault page and install the extension: the status reads "extension connected — AI can drive your browser", using your real browser and login state; <code>browser_tabs</code> lists the tabs you already have open. <code>dom</code> clicks, fills and reads elements by CSS selector and works in live mode too; <code>eval</code> is headless-only (extension CSP blocks arbitrary scripts).</li>
@@ -495,8 +512,8 @@
           </ul>
         </section>
 
-        <section class="doc-sec" id="s29">
-          <h2><span>29</span>Models, prompts &amp; context</h2>
+        <section class="doc-sec" id="s30">
+          <h2><span>30</span>Models, prompts &amp; context</h2>
           <p>Everything here lives under Settings → AI Assistant and around the composer, and applies to every round after you set it.</p>
           <ul>
             <li><b>Several models per endpoint</b>: after pulling the model list, tick the ones you want — a single tick keeps the old behaviour. With several ticked, the composer chip expands as endpoint → model, and switching applies immediately; if the main model is temporarily unavailable, fallback walks the ticked list.</li>
@@ -509,8 +526,8 @@
           </ul>
         </section>
 
-        <section class="doc-sec" id="s30">
-          <h2><span>30</span>Deep links and external calls</h2>
+        <section class="doc-sec" id="s31">
+          <h2><span>31</span>Deep links and external calls</h2>
           <p>After enabling "browser deep link" under Settings → Open with, a <code>quickdock://</code> link can wake the app and run an action from the browser, a document or another program. Registration writes to the current user's registry — no admin rights needed.</p>
           <ul>
             <li><code>quickdock://open/todo?id=…</code> opens a page and focuses an entry (page ids match the sidebar); <code>quickdock://new/todo?title=Milk&amp;due=2026-12-09</code> creates a todo; <code>quickdock://new/note?title=Report</code> creates a note; <code>quickdock://script/run/&lt;id&gt;</code> runs a script (it must have "allow external HTTP trigger" enabled first); <code>quickdock://ai/ask?q=…</code> opens AI with the question pre-filled — pre-filled only, never auto-sent.</li>

@@ -4,6 +4,18 @@
 >
 > Release convention: add a `## vX.Y.Z` section per release (heading exactly matches the tag), optional `YYYY-MM-DD` date line, then `- ` bullets written as user-facing feature descriptions. Historical sections are append-only.
 
+## v0.0.68
+
+2026-12-14
+
+- A brand-new built-in editor: Ctrl+Alt+E opens an independent borderless window; the file tree and tab set restore on reopen, and the file being edited gets periodic recovery snapshots so unsaved work survives a crash; in-file find plus VS Code-style cross-file search &amp; replace (dry run first, confirm entry by entry, files with unsaved edits skipped); "Open in editor" works from every page.
+- Git and AI live inside the editor: the SCM panel handles stage / commit / branches / push-pull / stash / discard (inline confirmation), AI drafts commit messages from the current diff, and the commit graph shares the main Git panel's lane algorithm; the AI workspace panel shares the main window's session system, Ctrl+\ completes inline (ghost preview, lands only on confirm), AI changes render as a diff you can apply per hunk or revert entirely; plus an outline pane, inline blame, local history snapshots and four editor color presets.
+- AI packing gains the zip_pack tool: zip files and folders inside the working directory in one step, credential files (.env, keys) and symlinks skipped by default, overwriting requires an explicit flag — no more throwaway packing scripts.
+- Finished background jobs deliver their result card back to the session that started them, ready to resume with one click even after you switched away; the AI jobs panel gains "stop all" to end every running job across sessions.
+- Model choice is remembered per session: different tasks under the same profile keep their own model instead of bleeding into each other.
+- SSH and editor windows hidden for 30 minutes straight are destroyed to free memory, with instant recall afterwards and SSH sessions staying connected; editor windows with unsaved tabs are never destroyed.
+- Fixes: the two MCP tool registries are deduplicated by name when merged (no more duplicate env_status), and the "Network activity" nav entry is hidden by default for existing users too.
+
 ## v0.0.67
 
 2026-12-10

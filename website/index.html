@@ -464,6 +464,23 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">内置编辑器上线，AI 打包与后台任务更顺手</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>全新内置编辑器：Ctrl+Alt+E 唤起独立窗口，文件树与多标签关掉再开自动恢复；Git 的暂存、提交、分支、推拉、贮藏都搬进了窗口，提交信息可以让 AI 一键生成；Ctrl+\ 对当前文件行内续写，另有行内 blame、大纲、跨文件搜索替换与本地历史快照，各页面的「用编辑器打开」一键直达</li>
+          <li>AI 打包有了 zip_pack 工具：把文件和目录压成 zip 一步到位，默认跳过 .env、密钥这类凭据文件，也不用再让模型现写一个打包脚本再跑一遍</li>
+          <li>后台任务跑完，结果卡自动回到发起它的那个会话——中途切走了也能找回来一键续跑；AI 任务面板新增「全部结束」，一键停掉所有运行中的任务</li>
+          <li>模型选择按会话记忆：同一个档案下，不同任务各自记住自己选的模型，不再互相串</li>
+          <li>SSH 与编辑器窗口连续隐藏半小时后自动释放内存，下次唤起照旧秒开，SSH 连接保持不断线</li>
+          <li>修掉两处小问题：MCP 工具列表不再出现重复项；侧栏「网络活动」对老用户也恢复默认隐藏</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.67</span>
+          <span class="log-date">2026-12-10</span>
           <span class="log-title">AI 一次批整份计划，Ctrl+K 统一搜索，环境管理补日志与自检</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -515,22 +532,6 @@
         </ul>
       </details>
 
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.64</span>
-          <span class="log-date">2026-12-03</span>
-          <span class="log-title">界面玻璃化，AI 学会停下来等你回答</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>卡片、浮层与输入区默认半透明，材质档下重新配平透过率 —— 开 Mica / Acrylic 后终于能看见壁纸在底下透</li>
-          <li>设置最后一页新增版本历史：时间线列出每一版改了什么，默认展开最近 5 条，中英界面各读自己那份</li>
-          <li>AI 需要你定方向时弹提问卡：整行勾选、可翻页、选项带一行说明、也能自己补充；这一轮会停在那儿等你答完再继续</li>
-          <li>Git 冲突就地解决：我方 / 基线 / 对方三路对比，选边写入后直接继续或中止 rebase、merge</li>
-          <li>待办多选批量完成 / 改状态 / 删除；网盘传输可单条取消；监控删掉的站点在页面内就能捞回</li>
-          <li>场景可导入 JSON；脚本的文件监听可一键关掉；插件能单独撤销某一类已声明的能力</li>
-        </ul>
-      </details>
 
 
       
