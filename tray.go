@@ -51,6 +51,13 @@ const CTRL_BACKQUOTE = "Ctrl+" + ctrlBackquote
 // 以及注册失败回退时的兜底使用——真实生效的键以 getSshAccel() 为准。
 const SSH_ACCEL = "Ctrl+Alt+S"
 
+// EDITOR_ACCEL 编辑器窗口全局热键的默认值（Ctrl+Alt+E，E=Editor）。
+//
+// 与 ssh_hotkey 同族：设置键 editor_hotkey 存 "modifiers,vk"，
+// 本常量只在 DB 无配置时作为默认、以及注册失败回退时的兜底——
+// 真实生效的键以 getEditorAccel() 为准。
+const EDITOR_ACCEL = "Ctrl+Alt+E"
+
 //go:embed build/tray.ico
 var trayIcoEmbed []byte
 
@@ -130,9 +137,9 @@ var (
 	currentAppAccel         string
 	currentClipAccel        string
 	currentPaletteAccel     string
-	currentNoteAccel        string
 	currentShotAccel        string
 	currentSshAccel         string
+	currentEditorAccel      string
 	currentLockAccel        string
 	currentWinmgrAccels     []string
 	currentWinmgrFloatAccel string
@@ -229,7 +236,7 @@ func hideMainWindow(win *application.WebviewWindow) {
 // 键盘监听，密码框里的按键会漏下去（回车被当成「复制并关闭」、被发给 SSH 远端）。
 // 改成「热键一律不弹浮窗，只唤出主窗口」，密码输入就只剩主窗口一处。
 //
-// 拦截范围：剪贴板 Ctrl+` / 命令面板 Ctrl+K / 笔记 Ctrl+Alt+N / SSH Ctrl+Alt+S。
+// 拦截范围：剪贴板 Ctrl+` / 命令面板 Ctrl+K / SSH Ctrl+Alt+S / 编辑器 Ctrl+Alt+E。
 // **窗口排版 Ctrl+Alt+W 放行**，截图 F1 与贴边 Ctrl+Alt+方向键同样放行——三者都只
 // 操作别的应用的窗口或屏幕像素，不读 QuickDock 的任何用户数据。
 //
@@ -721,13 +728,12 @@ func waitForRestartPredecessor() {
 
 // ===== GlobalShortcut 加速器 =====
 
-func setAccelerators(appAccel, clipAccel, paletteAccel, noteAccel string) {
+func setAccelerators(appAccel, clipAccel, paletteAccel string) {
 	accelMu.Lock()
 	defer accelMu.Unlock()
 	currentAppAccel = appAccel
 	currentClipAccel = clipAccel
 	currentPaletteAccel = paletteAccel
-	currentNoteAccel = noteAccel
 }
 
 func getAppAccel() string {
@@ -748,12 +754,6 @@ func getPaletteAccel() string {
 	return currentPaletteAccel
 }
 
-func getNoteAccel() string {
-	accelMu.Lock()
-	defer accelMu.Unlock()
-	return currentNoteAccel
-}
-
 // SSH 热键与截图热键一样单独存取，不进 setAccelerators 的批量签名——
 // 新增一个热键不必去改那一圈调用点。空串表示「当前没注册成功」，跳过注销。
 func getSshAccel() string {
@@ -766,6 +766,19 @@ func setSshAccel(accel string) {
 	accelMu.Lock()
 	defer accelMu.Unlock()
 	currentSshAccel = accel
+}
+
+// 编辑器热键（默认 Ctrl+Alt+E）同样单独存取，理由同 SSH 热键。
+func getEditorAccel() string {
+	accelMu.Lock()
+	defer accelMu.Unlock()
+	return currentEditorAccel
+}
+
+func setEditorAccel(accel string) {
+	accelMu.Lock()
+	defer accelMu.Unlock()
+	currentEditorAccel = accel
 }
 
 // 截图热键单独存取：它不在 setAccelerators 的批量签名里，
@@ -910,10 +923,10 @@ func ReregisterHotkey(modifiers, vk uintptr) {
 		if svc := appSvc.Load(); svc != nil && svc.DB != nil {
 			svc.DB.SetSetting("hotkey", "2,32")
 		}
-		setAccelerators(fallbackAccel, getClipAccel(), getPaletteAccel(), getNoteAccel())
+		setAccelerators(fallbackAccel, getClipAccel(), getPaletteAccel())
 	} else {
 		logger.I("QuickDock: 全局快捷键 [%s] 已更新", newAccel)
-		setAccelerators(newAccel, getClipAccel(), getPaletteAccel(), getNoteAccel())
+		setAccelerators(newAccel, getClipAccel(), getPaletteAccel())
 	}
 }
 
@@ -939,39 +952,10 @@ func ReregisterClipboardHotkey(modifiers, vk uintptr) {
 		if svc := appSvc.Load(); svc != nil && svc.DB != nil {
 			svc.DB.SetSetting("clipboard_hotkey", "2,192")
 		}
-		setAccelerators(getAppAccel(), fallbackAccel, getPaletteAccel(), getNoteAccel())
+		setAccelerators(getAppAccel(), fallbackAccel, getPaletteAccel())
 	} else {
 		logger.I("QuickDock: 剪贴板快捷键 [%s] 已更新", newAccel)
-		setAccelerators(getAppAccel(), newAccel, getPaletteAccel(), getNoteAccel())
-	}
-}
-
-func ReregisterNoteHotkey(modifiers, vk uintptr) {
-	app := getHotkeyApp()
-	if app == nil {
-		logger.I("QuickDock: 应用未初始化，跳过热键重注册")
-		return
-	}
-
-	oldAccel := getNoteAccel()
-	if oldAccel != "" {
-		app.GlobalShortcut.Unregister(oldAccel)
-	}
-
-	newAccel := modVKToAccelerator(int(modifiers), int(vk))
-	cb := showNoteWindow
-
-	if err := app.GlobalShortcut.Register(newAccel, cb); err != nil {
-		logger.W("QuickDock: 笔记热键 [%s] 注册失败: %v，回退到 Ctrl+Alt+N", newAccel, err)
-		fallbackAccel := "Ctrl+Alt+N"
-		app.GlobalShortcut.Register(fallbackAccel, cb)
-		if svc := appSvc.Load(); svc != nil && svc.DB != nil {
-			svc.DB.SetSetting("note_hotkey", "3,78")
-		}
-		setAccelerators(getAppAccel(), getClipAccel(), getPaletteAccel(), fallbackAccel)
-	} else {
-		logger.I("QuickDock: 笔记快捷键 [%s] 已注册", newAccel)
-		setAccelerators(getAppAccel(), getClipAccel(), getPaletteAccel(), newAccel)
+		setAccelerators(getAppAccel(), newAccel, getPaletteAccel())
 	}
 }
 
@@ -1018,7 +1002,13 @@ func handleScreenshotHotkey() {
 	go svc.CaptureSelection()
 }
 
-// showNoteWindow 切换笔记独立窗口的显隐状态
+// showNoteWindow 切换笔记独立窗口的显隐状态。
+//
+// 2026-12-13：快捷笔记的全局热键（Ctrl+Alt+N）已下线——浮窗内容改用命令面板
+// 的「加入到笔记」入口（见 frontend matchers.matchNoteSave）。这里保留实现，
+// 但目前**没有任何调用方**（托盘菜单里也没有这一项）：将来要恢复入口，接上
+// 一个按钮即可，别当成死代码删掉——NotePanel / #/note 路由 / HideNoteWindow
+// 都还挂在它上面。
 func showNoteWindow() {
 	// 锁定期间不弹浮窗，改为唤出主窗口锁层（见 lockBlocksHotkey 的说明）
 	if lockBlocksHotkey() {
@@ -1074,10 +1064,6 @@ func SuspendHotkeys() {
 	if paletteAccel != "" {
 		app.GlobalShortcut.Unregister(paletteAccel)
 	}
-	noteAccel := getNoteAccel()
-	if noteAccel != "" {
-		app.GlobalShortcut.Unregister(noteAccel)
-	}
 	shotAccel := getShotAccel()
 	if shotAccel != "" {
 		app.GlobalShortcut.Unregister(shotAccel)
@@ -1085,6 +1071,10 @@ func SuspendHotkeys() {
 	sshAccel := getSshAccel()
 	if sshAccel != "" {
 		app.GlobalShortcut.Unregister(sshAccel)
+	}
+	editorAccel := getEditorAccel()
+	if editorAccel != "" {
+		app.GlobalShortcut.Unregister(editorAccel)
 	}
 	// 锁定热键也要挂起：设置页捕获时不挂，用户想把它改成某个组合键，
 	// 按下旧键会直接把应用锁上，根本没有捕获的机会。
@@ -1285,13 +1275,14 @@ func registerWinmgrFloatHotkey(app *application.App) string {
 	return ""
 }
 
-// registerAllHotkeys 统一注册主窗口/剪贴板/命令面板/快捷笔记四个全局快捷键。
+// registerAllHotkeys 统一注册主窗口/剪贴板/命令面板三个全局快捷键。
+// 快捷笔记的热键已下线（2026-12-13）：浮窗内容改为命令面板「加入到笔记」入口。
 // 从 DB 读取配置，注册失败时回退到默认值并写回 DB。
 func registerAllHotkeys(app *application.App) {
 	// 重注册前先注销上一轮已注册的快捷键，避免修改设置保存后旧热键残留、
 	// 新旧热键同时生效直到进程重启。与 Reregister* 系列保持一致。
 	resetHotkeyWarnings()
-	for _, old := range append([]string{getAppAccel(), getClipAccel(), getPaletteAccel(), getNoteAccel(), getShotAccel(), getSshAccel(), getLockAccel(), getWinmgrFloatAccel()}, getWinmgrAccels()...) {
+	for _, old := range append([]string{getAppAccel(), getClipAccel(), getPaletteAccel(), getShotAccel(), getSshAccel(), getEditorAccel(), getLockAccel(), getWinmgrFloatAccel()}, getWinmgrAccels()...) {
 		if old != "" {
 			app.GlobalShortcut.Unregister(old)
 		}
@@ -1299,11 +1290,12 @@ func registerAllHotkeys(app *application.App) {
 	appMods, appVk := MOD_CONTROL, int(VK_SPACE)
 	clipMods, clipVk := MOD_CONTROL, int(VK_OEM_3)
 	paletteMods, paletteVk := MOD_CONTROL, int(0x4B)
-	noteMods, noteVk := MOD_CONTROL|MOD_ALT, int(0x4E)
 	// 截图热键默认 F1 —— 无修饰键，mods 为 0（parseHotkeySetting 需允许 0）。
 	shotMods, shotVk := 0, 0x70
-	// SSH 终端窗口热键默认 Ctrl+Alt+S（S=SSH，与快捷笔记的 Ctrl+Alt+N 同族）。
+	// SSH 终端窗口热键默认 Ctrl+Alt+S（S=SSH）。
 	sshMods, sshVk := MOD_CONTROL|MOD_ALT, int(0x53)
+	// 编辑器窗口热键默认 Ctrl+Alt+E（E=Editor，与 SSH 的 S 同族）。
+	editorMods, editorVk := MOD_CONTROL|MOD_ALT, int(0x45)
 	// 启动锁热键默认 Ctrl+Alt+L（L=Lock）。
 	lockMods, lockVk := MOD_CONTROL|MOD_ALT, int(0x4C)
 	if svc := appSvc.Load(); svc != nil && svc.DB != nil {
@@ -1316,14 +1308,14 @@ func registerAllHotkeys(app *application.App) {
 		if raw, err := svc.DB.GetSetting("palette_hotkey"); err == nil && raw != "" {
 			paletteMods, paletteVk = parseHotkeySetting(raw)
 		}
-		if raw, err := svc.DB.GetSetting("note_hotkey"); err == nil && raw != "" {
-			noteMods, noteVk = parseHotkeySetting(raw)
-		}
 		if raw, err := svc.DB.GetSetting("screenshot_hotkey"); err == nil && raw != "" {
 			shotMods, shotVk = parseHotkeySetting(raw)
 		}
 		if raw, err := svc.DB.GetSetting("ssh_hotkey"); err == nil && raw != "" {
 			sshMods, sshVk = parseHotkeySetting(raw)
+		}
+		if raw, err := svc.DB.GetSetting("editor_hotkey"); err == nil && raw != "" {
+			editorMods, editorVk = parseHotkeySetting(raw)
 		}
 		if raw, err := svc.DB.GetSetting("lock_hotkey"); err == nil && raw != "" {
 			lockMods, lockVk = parseHotkeySetting(raw)
@@ -1333,9 +1325,9 @@ func registerAllHotkeys(app *application.App) {
 	appAccel := modVKToAccelerator(appMods, appVk)
 	clipAccel := modVKToAccelerator(clipMods, clipVk)
 	paletteAccel := modVKToAccelerator(paletteMods, paletteVk)
-	noteAccel := modVKToAccelerator(noteMods, noteVk)
 	shotAccel := modVKToAccelerator(shotMods, shotVk)
 	sshAccel := modVKToAccelerator(sshMods, sshVk)
+	editorAccel := modVKToAccelerator(editorMods, editorVk)
 	lockAccel := modVKToAccelerator(lockMods, lockVk)
 
 	// 主窗口热键回调
@@ -1432,21 +1424,6 @@ func registerAllHotkeys(app *application.App) {
 		logger.I("命令面板快捷键 [%s] 已注册", paletteAccel)
 	}
 
-	// 快捷笔记热键（默认 Ctrl+Alt+N），复用剪贴板独立窗口导航到 #/note
-	registeredNoteAccel := noteAccel
-	if err := app.GlobalShortcut.Register(noteAccel, showNoteWindow); err != nil {
-		logger.W("笔记热键 [%s] 注册失败: %v，回退到 Ctrl+Alt+N", noteAccel, err)
-		if ferr := app.GlobalShortcut.Register("Ctrl+Alt+N", showNoteWindow); ferr != nil {
-			logger.W("回退热键 Ctrl+Alt+N 同样注册失败: %v（笔记快捷键本次不可用）", ferr)
-			registeredNoteAccel = ""
-		} else {
-			registeredNoteAccel = "Ctrl+Alt+N"
-		}
-		addHotkeyWarning(noteAccel)
-	} else {
-		logger.I("笔记快捷键 [%s] 已注册", noteAccel)
-	}
-
 	// 截图热键（默认 F1，无修饰键）。F1 极易被前台程序占用，注册失败时
 	// 回退到 Ctrl+Shift+A（仅本次进程内存生效，不写库——写库会永久改掉用户的配置）。
 	registeredShotAccel := shotAccel
@@ -1496,6 +1473,25 @@ func registerAllHotkeys(app *application.App) {
 	}
 	setSshAccel(registeredSshAccel)
 
+	// 编辑器窗口热键（默认 Ctrl+Alt+E，设置页可改）：语义是「唤起/前置」而不是
+	// 「切换」——编辑器里通常有未保存的改动，按一下把窗口藏起来，用户第一反应是
+	// 「内容没了」。回退策略与前几个同构：当前键不是默认键时先退回默认键再试一次，
+	// 回退只在本进程内存生效、不写库。
+	registeredEditorAccel := editorAccel
+	defaultEditorAccel := modVKToAccelerator(MOD_CONTROL|MOD_ALT, 0x45)
+	if err := app.GlobalShortcut.Register(editorAccel, showEditorWindow); err != nil {
+		logger.W("编辑器热键 [%s] 注册失败: %v，回退到 %s", editorAccel, err, EDITOR_ACCEL)
+		if editorAccel != defaultEditorAccel && app.GlobalShortcut.Register(defaultEditorAccel, showEditorWindow) == nil {
+			registeredEditorAccel = defaultEditorAccel
+		} else {
+			registeredEditorAccel = ""
+		}
+		addHotkeyWarning(editorAccel)
+	} else {
+		logger.I("编辑器快捷键 [%s] 已注册", editorAccel)
+	}
+	setEditorAccel(registeredEditorAccel)
+
 	// 启动锁热键（默认 Ctrl+Alt+L）：只在已设密码时有意义，未设密码时直接不注册，
 	// 免得用户按下后什么都没发生却以为热键坏了。
 	// 锁定状态下按下同样无效（Lock 幂等），不需要额外判断。
@@ -1516,7 +1512,7 @@ func registerAllHotkeys(app *application.App) {
 	}
 	setLockAccel(registeredLockAccel)
 
-	setAccelerators(registeredAppAccel, registeredClipAccel, registeredPaletteAccel, registeredNoteAccel)
+	setAccelerators(registeredAppAccel, registeredClipAccel, registeredPaletteAccel)
 
 	// 注册失败的热键（多为被其它程序占用）：延迟 4s 再推前端——注册发生在启动早期，
 	// 此时主窗口 WebView2 尚未挂载，立即 emit 会丢；延迟后前端已就绪，可弹 toast 提示改绑。

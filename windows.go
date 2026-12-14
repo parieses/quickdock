@@ -633,9 +633,15 @@ func initSshWindow(app *application.App) *application.WebviewWindow {
 
 // initEditorWindow 创建内置编辑器窗口（延迟初始化）。
 //
-// 形态与 SSH 窗口一致（有边框 / 可缩放 / 任务栏可见 / 关闭即隐藏复用），
-// 理由同 initSshWindow：编辑器是「主窗口旁边长期开着改文件」的工作台，
+// 与 SSH 窗口一样是「任务栏可见 / 可缩放 / 关闭即隐藏复用」的工作台窗口，
+// 理由同 initSshWindow：编辑器是「主窗口旁边长期开着改文件」的地方，
 // 失焦即隐或固定尺寸都会让「一边看文档一边改」变得不可能。
+//
+// **唯一不同：编辑器是无边框窗口**。菜单要并进系统标题栏那一行（见前端
+// editor/EditorTitleBar.vue），有原生标题栏就做不到——那一行是 DWM 画的，
+// 里面塞不进 HTML。Wails v3 的 Frameless 用的是「保留 WS_OVERLAPPEDWINDOW
+// 样式 + WM_NCCALCSIZE 把客户区撑满」的做法，所以阴影、圆角、贴边分屏、
+// 最小化动画、以及前端的八向边框拖拽都还在，只是标题栏换成了自己画的。
 func initEditorWindow(app *application.App) *application.WebviewWindow {
 	opts := application.WebviewWindowOptions{
 		Title:            uiText("快启坞 - 编辑器", "QuickDock - Editor"),
@@ -643,7 +649,7 @@ func initEditorWindow(app *application.App) *application.WebviewWindow {
 		Height:           editorWinHeight,
 		MinWidth:         int(720 * uiZoom),
 		MinHeight:        int(480 * uiZoom),
-		Frameless:        false,
+		Frameless:        true,
 		AlwaysOnTop:      false,
 		BackgroundColour: floatingWindowBackground(),
 		Windows:          application.WindowsWindow{HiddenOnTaskbar: false},
@@ -658,7 +664,11 @@ func initEditorWindow(app *application.App) *application.WebviewWindow {
 
 		DefaultContextMenuDisabled: true,
 	}
-	applyWindowBackdrop(&opts, false)
+	// 不套系统材质（SSH 窗口套了，这里刻意不同）：Win11 会给「有 DWM 材质的
+	// 无边框窗口」画回原生关闭按钮，要去掉就得 stripGhostCaptionButtons 摘掉
+	// WS_SYSMENU，代价是该窗口不再响应 Alt+F4 与系统菜单。编辑器是常驻工作台，
+	// Alt+F4 比一条材质值钱；而且 EditorPage 的根背景是实色的 bg-primary，
+	// 材质本来就透不出来，两边视觉上没有区别。
 	applySavedWinPos(app, &opts, "editor")
 	win := app.Window.NewWithOptions(opts)
 	logWindowCreated("floating", opts.Title)
@@ -982,6 +992,35 @@ func showSshWindow() {
 		return
 	}
 	sshServiceRef.OpenSshWindow()
+}
+
+// showEditorWindow 唤起/前置编辑器窗口（全局热键入口，默认 Ctrl+Alt+E）。
+//
+// 语义与 SSH 窗口一致：「唤起/前置」而不是「切换」——编辑器里通常有未保存的改动，
+// 按一下热键就把窗口藏起来，用户第一反应是「内容没了」。要收起来用最小化或关闭
+// （关闭即隐藏，下次按热键还能回来），那是用户明确做过的动作。
+//
+// 也不在这里自己判断窗口在不在：窗口是懒创建的，Getter 内部负责在主线程建窗，
+// 这里再加一层判断只会让「首次按热键」多出一种失败形态。
+func showEditorWindow() {
+	// 锁定期间不弹编辑器：打开过的文件路径、内容都是敏感信息
+	if lockBlocksHotkey() {
+		return
+	}
+	svc := appSvc.Load()
+	if svc == nil || svc.GetEditorWindow == nil {
+		logger.W("QuickDock: 编辑器窗口未就绪，热键忽略")
+		return
+	}
+	win := svc.GetEditorWindow()
+	if win == nil {
+		logger.W("QuickDock: 编辑器窗口创建失败，热键忽略")
+		return
+	}
+	// 与 EditorOpenWindow 同一套唤回顺序：最小化时 SW_SHOW 不生效，必须先还原
+	win.UnMinimise()
+	win.Show()
+	win.Focus()
 }
 
 // EnsureConfigDir 确保配置目录存在（用于 WebviewUserDataPath）

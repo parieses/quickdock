@@ -327,6 +327,41 @@ func (s *GitService) saveRepos(repos []RepoRef) error {
 
 // -------- 状态 --------
 
+// RepoRoot 一个路径所属仓库的顶层目录（只探测，不改仓库清单）。
+type RepoRoot struct {
+	Path   string `json:"path"`
+	Root   string `json:"root"` // 仓库顶层绝对路径（/ 分隔）；空 = 不在仓库里
+	Inside bool   `json:"inside"`
+}
+
+// GitRepoRoot 探测 path 属于哪个仓库、顶层在哪。
+//
+// 为什么需要它：`git status --porcelain` 的路径**相对仓库顶层**，不是相对当前目录
+// （在子目录里跑，输出仍然是 `src/a/b.go`）。编辑器的树根常常是某个文件所在的子目录，
+// 直接拿树根去拼 status 的路径会拼出一个不存在的路径。
+//
+// 与 GitAddRepo 的分工：那个会往仓库清单里写一条，是「加入面板」的动作；
+// 这里只回答「顶层在哪」，不落库、不改任何状态，可以被高频调用。
+func (s *GitService) GitRepoRoot(path string) *services.ApiResult {
+	out := RepoRoot{Path: path}
+	bin, err := findGit()
+	if err != nil {
+		return services.Ok(out)
+	}
+	raw, _, err := run(bin, path, cmdTimeout, "rev-parse", "--show-toplevel")
+	if err != nil {
+		// 不在仓库里（或路径不存在）：不是错误，调用方只用 Inside 决定要不要显示
+		return services.Ok(out)
+	}
+	root := strings.TrimSpace(raw)
+	if root == "" {
+		return services.Ok(out)
+	}
+	out.Root = filepath.ToSlash(filepath.Clean(root))
+	out.Inside = true
+	return services.Ok(out)
+}
+
 // GitRepoStatus 汇总一个仓库的当前状态：分支、领先/落后、工作区改动。
 //
 // 拆成单仓库接口而不是「列表里带状态」：仓库数量少但每个都要跑 2~3 条 git 命令，

@@ -138,6 +138,7 @@ func (s *EditorService) EditorMove(from, to string) *services.ApiResult {
 	}
 	s.migrateSessionPrefix(src, dst)
 	migrateRecoveryPrefix(src, dst)
+	migrateHistoryPrefix(src, dst)
 	return services.Ok(editorMoveResult{From: src, To: dst})
 }
 
@@ -169,6 +170,7 @@ func (s *EditorService) EditorDelete(path string) *services.ApiResult {
 	s.dropGrantsUnder(norm)
 	s.dropSessionUnder(norm)
 	removeRecoveryUnder(norm)
+	clearHistoryUnder(norm)
 	return services.Ok(norm)
 }
 

@@ -3,9 +3,17 @@ package editor
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	"quickdock/services"
 )
+
+// aiDiffRequest 一次「在编辑器里看 AI 改动」的请求。diff 是 AI 写文件时生成的
+// unified 文本（old→new）；编辑器据此按 hunk 勾选保留/撤销。
+type aiDiffRequest struct {
+	Path string `json:"path"`
+	Diff string `json:"diff"`
+}
 
 // EditorOpenWindow 打开（或聚焦）编辑器窗口，并把 paths 交给它。
 //
@@ -61,6 +69,64 @@ func (s *EditorService) EditorOpenWindow(paths []string) *services.ApiResult {
 		app.Event.Emit("editor:open", map[string]interface{}{"paths": opened})
 	}
 	return services.Ok(map[string]interface{}{"opened": opened, "skipped": skipped})
+}
+
+// EditorOpenAiDiff 把 AI 写文件时的 diff 送进编辑器，并唤起窗口。
+//
+// 为什么不直接让前端把 diff 塞进 URL/事件：窗口是懒创建 + Hide/Show 复用的，
+// 首次加载期间发的事件没有接收方。与 paths 一样先入队，前端 mount 后取一次兜底。
+// 授权仍然顺手做在这里——入口是用户点 AI 卡片上的按钮，属于显式点名。
+func (s *EditorService) EditorOpenAiDiff(path, diff string) *services.ApiResult {
+	if s.App == nil || s.App.GetEditorWindow == nil {
+		return services.FailMsg("编辑器窗口未就绪")
+	}
+	if strings.TrimSpace(diff) == "" {
+		return fail(CodeInvalidInput, "没有可显示的改动")
+	}
+	norm, err := normalizePath(path)
+	if err != nil {
+		return fail(CodeInvalidInput, "文件路径无效")
+	}
+	st, err := os.Stat(norm)
+	if err != nil || st.IsDir() {
+		return fail(CodeInvalidInput, "文件不存在或不是可编辑文件")
+	}
+	if err := s.grantForOpen([]string{norm}); err != nil {
+		return failErr(err)
+	}
+
+	req := aiDiffRequest{Path: norm, Diff: diff}
+	s.pushAiDiff(req)
+
+	win := s.App.GetEditorWindow()
+	if win == nil {
+		return services.FailMsg("编辑器窗口创建失败")
+	}
+	win.UnMinimise()
+	win.Show()
+	win.Focus()
+	if app := s.App.App(); app != nil {
+		app.Event.Emit("editor:open-ai-diff", map[string]interface{}{"path": norm, "diff": diff})
+	}
+	return services.Ok(map[string]interface{}{"path": norm})
+}
+
+// EditorTakeAiDiffRequest 取走攒下的 AI diff 请求，取完即清空（同 paths 的兜底语义）。
+func (s *EditorService) EditorTakeAiDiffRequest() *services.ApiResult {
+	s.aiDiffMu.Lock()
+	out := s.aiDiffPending
+	s.aiDiffPending = nil
+	s.aiDiffMu.Unlock()
+	if out == nil {
+		out = []aiDiffRequest{}
+	}
+	return services.Ok(out)
+}
+
+func (s *EditorService) pushAiDiff(req aiDiffRequest) {
+	s.aiDiffMu.Lock()
+	s.aiDiffPending = append(s.aiDiffPending, req)
+	s.aiDiffMu.Unlock()
 }
 
 // EditorTakeOpenRequest 取走「窗口还没就绪时攒下的待打开路径」，取完即清空。

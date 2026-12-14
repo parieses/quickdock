@@ -14,6 +14,7 @@
 package editor
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -52,6 +53,11 @@ type EditorService struct {
 	// pendingMu / pending：窗口尚未加载完时攒下的待打开路径（见 EditorTakeOpenRequest）。
 	pendingMu sync.Mutex
 	pending   []string
+
+	// aiDiffMu / aiDiffPending：AI 写文件后的 diff 队列，窗口没加载完时攒在这里
+	// （与 paths 同一套理由，见 EditorTakeAiDiffRequest）。
+	aiDiffMu      sync.Mutex
+	aiDiffPending []aiDiffRequest
 }
 
 func NewService(app *services.AppService) *EditorService {
@@ -332,9 +338,13 @@ func (s *EditorService) saveText(path, content, baseDigest, encoding, eol string
 	}
 
 	var perm os.FileMode = 0o644
+	// cur 留到 atomicWrite 之后用：覆盖前那一份字节就是本地历史的素材。
+	// 提到 if 外是为了让「保存真的成功了」成为留痕的前提——写失败不该留下历史。
+	var cur []byte
+	var rerr error
 	if !creating {
 		// 现有内容用来兜底两件事：没传编码/EOL 时按磁盘上的实际格式写回。
-		cur, rerr := os.ReadFile(norm)
+		cur, rerr = os.ReadFile(norm)
 		if rerr != nil {
 			return nil, wrapErr(CodeReadFailed, "读取文件失败", rerr)
 		}
@@ -389,6 +399,13 @@ func (s *EditorService) saveText(path, content, baseDigest, encoding, eol string
 
 	if err := atomicWrite(norm, body, perm); err != nil {
 		return nil, wrapErr(CodeWriteFailed, "保存失败", err)
+	}
+
+	// 保存成功后留一版旧内容。只在真覆盖了旧文件、且内容确实变了时才留：
+	// 单纯切编码/EOL（正文没变）不该堆版本；新建文件本来就没有「上一版」。
+	// 编码/EOL 传空串，让 snapshotHistory 自己从旧字节检测——那才是旧版自身的格式。
+	if !creating && len(cur) > 0 && !bytes.Equal(cur, body) {
+		snapshotHistory(norm, cur, "", "")
 	}
 
 	nst, err := os.Stat(norm)

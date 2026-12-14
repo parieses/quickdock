@@ -19,13 +19,13 @@ type hotkeySetting struct {
 
 // 热键设置定义
 var hotkeySettings = []hotkeySetting{
-	{"hotkey", 2, 32, "Ctrl+Space"},         // 主热键
-	{"clipboard_hotkey", 2, 0xC0, "Ctrl+`"}, // 剪贴板热键
-	{"palette_hotkey", 2, 0x4B, "Ctrl+K"},   // 命令面板热键
-	{"note_hotkey", 3, 0x4E, "Ctrl+Alt+N"},  // 笔记热键（Ctrl+Alt+N：N=Note，与 SSH 的 Ctrl+Alt+S 同族）
-	{"screenshot_hotkey", 0, 0x70, "F1"},    // 截图热键（无修饰键，故 modifiers 为 0）
-	{"ssh_hotkey", 3, 0x53, "Ctrl+Alt+S"},   // SSH 终端窗口热键（S=SSH）
-	{"lock_hotkey", 3, 0x4C, "Ctrl+Alt+L"},  // 启动锁热键（L=Lock）
+	{"hotkey", 2, 32, "Ctrl+Space"},          // 主热键
+	{"clipboard_hotkey", 2, 0xC0, "Ctrl+`"},  // 剪贴板热键
+	{"palette_hotkey", 2, 0x4B, "Ctrl+K"},    // 命令面板热键
+	{"screenshot_hotkey", 0, 0x70, "F1"},     // 截图热键（无修饰键，故 modifiers 为 0）
+	{"ssh_hotkey", 3, 0x53, "Ctrl+Alt+S"},    // SSH 终端窗口热键（S=SSH）
+	{"editor_hotkey", 3, 0x45, "Ctrl+Alt+E"}, // 编辑器窗口热键（E=Editor，与 N/S 同族）
+	{"lock_hotkey", 3, 0x4C, "Ctrl+Alt+L"},   // 启动锁热键（L=Lock）
 }
 
 // ===== 热键配置 =====
@@ -60,16 +60,6 @@ func (a *AppService) SetPaletteHotkeyConfig(modifiers, vk int) *ApiResult {
 	return a.setHotkeyConfigByKey("palette_hotkey", modifiers, vk)
 }
 
-// GetNoteHotkeyConfig 获取笔记热键配置
-func (a *AppService) GetNoteHotkeyConfig() *ApiResult {
-	return a.getHotkeyConfigByKey("note_hotkey", 3, 0x4E, "Ctrl+Alt+N")
-}
-
-// SetNoteHotkeyConfig 设置笔记热键配置
-func (a *AppService) SetNoteHotkeyConfig(modifiers, vk int) *ApiResult {
-	return a.setHotkeyConfigByKey("note_hotkey", modifiers, vk)
-}
-
 // GetSshHotkeyConfig 获取 SSH 终端窗口热键配置
 func (a *AppService) GetSshHotkeyConfig() *ApiResult {
 	return a.getHotkeyConfigByKey("ssh_hotkey", 3, 0x53, "Ctrl+Alt+S")
@@ -78,6 +68,16 @@ func (a *AppService) GetSshHotkeyConfig() *ApiResult {
 // SetSshHotkeyConfig 设置 SSH 终端窗口热键配置
 func (a *AppService) SetSshHotkeyConfig(modifiers, vk int) *ApiResult {
 	return a.setHotkeyConfigByKey("ssh_hotkey", modifiers, vk)
+}
+
+// GetEditorHotkeyConfig 获取编辑器窗口热键配置
+func (a *AppService) GetEditorHotkeyConfig() *ApiResult {
+	return a.getHotkeyConfigByKey("editor_hotkey", 3, 0x45, "Ctrl+Alt+E")
+}
+
+// SetEditorHotkeyConfig 设置编辑器窗口热键配置
+func (a *AppService) SetEditorHotkeyConfig(modifiers, vk int) *ApiResult {
+	return a.setHotkeyConfigByKey("editor_hotkey", modifiers, vk)
 }
 
 // GetScreenshotHotkeyConfig 获取截图热键配置（默认 F1，无修饰键）
