@@ -25,8 +25,8 @@ const server = await createServer({
   // 本地 .vite 缓存是热的，看不出代价；CI 每次全新 checkout，等于在检查语法之前
   // 先完整预构建十几个重依赖 —— 白吃一两分钟和一大截内存，也是「本地能过、发版
   // 却挂在 exit status 116」时唯一与本地不同的那件重活。
-  // 字典是纯 `export default {}`（无 import），configFile:false 下用内置 esbuild
-  // 转译即可，与完整配置的结果完全一致。
+  // 字典与各域分文件之间只有相对 import，configFile:false 下 Vite 的 SSR 加载器
+  // 用内置 esbuild 逐个转译即可，与完整配置的结果完全一致。
   configFile: false,
   root: fileURLToPath(new URL('../../', import.meta.url)),
   // NODE_ENV 已是 production（要的是 vue-i18n 的抛错分支），但 vite 仍按开发模式
@@ -49,7 +49,7 @@ let total = 0
 const failures = []
 
 for (const locale of LOCALES) {
-  const mod = await server.ssrLoadModule(`/src/i18n/${locale}.ts`)
+  const mod = await server.ssrLoadModule(`/src/i18n/${locale}/index.ts`)
   const pairs = []
   collect(mod.default || mod, '', pairs)
   total += pairs.length
