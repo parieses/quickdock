@@ -53,6 +53,8 @@ const props = withDefaults(
     indentTabs?: boolean
     /** Git 未提交改动的行标记。空数组 = 不画这一列 */
     changeMarkers?: ChangeMark[]
+    /** 滚动超过末行（最后一行能滚到视口中间），默认关；内置编辑器菜单可切 */
+    scrollPastEnd?: boolean
     /** Ctrl+\ 触发 AI 续写。动作在页面（请求 + ghost 回填），这里只传按键 */
     onAiComplete?: () => void
     /**
@@ -64,7 +66,7 @@ const props = withDefaults(
      */
     bare?: boolean
   }>(),
-  { readonly: false, filename: '', statusBar: true, minimap: false, lineWrapping: false, indentSize: 4, indentTabs: false, changeMarkers: () => [], bare: false },
+  { readonly: false, filename: '', statusBar: true, minimap: false, lineWrapping: false, indentSize: 4, indentTabs: false, changeMarkers: () => [], scrollPastEnd: false, bare: false },
 )
 
 const emit = defineEmits<{
@@ -90,7 +92,19 @@ let pendingReveal = 0
 let sizeObs: ResizeObserver | null = null
 
 const text = computed(() => props.modelValue ?? '')
-const lineCount = computed(() => (text.value ? text.value.split('\n').length : 1))
+/**
+ * 数行数。不用 split('\n').length：split 会为每一行分配一个子串，而这两个调用点
+ * （状态栏行数、降级态光标定位）都跟着输入走——三万行的文件每次击键就是三万个
+ * 短字符串的垃圾。indexOf 扫描不分配任何对象。
+ */
+function countLines(s: string): number {
+  if (!s) return 1
+  let n = 1
+  let i = -1
+  while ((i = s.indexOf('\n', i + 1)) !== -1) n++
+  return n
+}
+const lineCount = computed(() => countLines(text.value))
 
 // ---- 修改状态（基线在父组件保存成功后刷新）----
 const base = ref(props.modelValue ?? '')
@@ -137,7 +151,7 @@ let mountSeq = 0
 function caretFromOffset(offset: number) {
   const before = text.value.slice(0, Math.max(0, offset))
   const nl = before.lastIndexOf('\n')
-  caret.value = { line: before.split('\n').length, col: before.length - nl }
+  caret.value = { line: countLines(before), col: before.length - nl }
 }
 
 async function mount() {
@@ -163,6 +177,7 @@ async function mount() {
       filename: props.filename,
       readOnly: props.readonly,
       lineWrapping: props.lineWrapping,
+      scrollPastEnd: props.scrollPastEnd,
       indentSize: props.indentSize,
       indentTabs: props.indentTabs,
       changeMarkers: props.changeMarkers,
@@ -263,6 +278,11 @@ watch(
 watch(
   () => props.lineWrapping,
   (v) => ed?.setLineWrapping(!!v),
+)
+// 滚动超过末行同走 compartment
+watch(
+  () => props.scrollPastEnd,
+  (v) => ed?.setScrollPastEnd(!!v),
 )
 // 缩进同软换行：走内核的 compartment，切 2/4/8 空格不丢 undo 历史与光标位置
 watch(

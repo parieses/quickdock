@@ -3,6 +3,8 @@
 // 单独一个文件而不是放在某个 .vue 的 <script setup> 里：script setup 不允许
 // export 语句，而文件树、搜索、QuickOpen 三个组件都要用同一份定义；
 // 各写一遍必然漂移。字段与 services/editor 的 json tag 一一对应。
+import type { ChangeMark } from '../../utils/editorChangeMarks'
+import type { OutlineEntry } from '../../utils/aiCodeEditor'
 
 /** 一层目录里的一个条目（EditorListDir） */
 export interface TreeEntry {
@@ -124,6 +126,34 @@ export interface TreeEditSubmit {
 export interface TreeDrop {
   from: string
   toDir: string
+}
+
+/**
+ * ConfigEditor 通过 defineExpose 暴露给编辑器页面的方法集。
+ *
+ * 页面在 paneRefs 里按 path 存实例句柄并到处调它们。之前这张表是 `Map<string, any>`，
+ * 每个调用点都得写 `?.methods?.()` —— 拼错方法名不报错、只是静默不执行（`setValue`
+ * 就是这么被调了两年才发现 ConfigEditor 根本没导出它，靠 props 的 watch 兜住的）。
+ * 这里与 ConfigEditor.vue 的 defineExpose 一一对应：改那处要回来改这里，TS 会在
+ * 调用点直接报出来。
+ */
+export interface EditorPaneHandle {
+  focus(): void
+  requestMeasure(): void
+  revealLine(line: number): void
+  undo(): void
+  redo(): void
+  openFind(): void
+  openReplace(): void
+  foldAll(): void
+  unfoldAll(): void
+  foldAtCursor(): void
+  setIndent(size: number, useTabs: boolean): void
+  setChangeMarkers(marks: ChangeMark[]): void
+  setBlame(map: ReadonlyMap<number, string> | null): void
+  showGhost(text: string): void
+  getOutline(): OutlineEntry[]
+  getContext(): { prefix: string; suffix: string }
 }
 
 /** 工作区里一条改动（`git status --porcelain` 的一行，字段对应 services/git.FileStat） */

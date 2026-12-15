@@ -26,6 +26,8 @@ import {
   // 拆开拼才能换成 SVG 标记（editorGuides.ts），其余成分原样保留。
   lineNumbers, highlightActiveLineGutter, highlightSpecialChars,
   drawSelection, dropCursor, rectangularSelection, crosshairCursor, highlightActiveLine,
+  // 滚动超过末行：最后一行能滚到视口中间（菜单「查看 → 滚动超过末行」可切）
+  scrollPastEnd,
   // 行内 blame（行尾灰字）与 AI 续写 ghost text 的装饰载体：
   // Decoration.widget 画行尾小字；数据存取用下面 @codemirror/state 的 Field/Effect。
   Decoration, DecorationSet, WidgetType,
@@ -178,6 +180,8 @@ export interface CodeEditorHandle {
   redo(): void
   /** 运行时切换软换行。不重建编辑器，只重配置那条 compartment */
   setLineWrapping(on: boolean): void
+  /** 运行时切换「滚动超过末行」。同走 compartment，不重建实例 */
+  setScrollPastEnd(on: boolean): void
   /** 运行时切换缩进宽度/空格与制表符。同样只重配置 compartment，不重建实例 */
   setIndent(size: number, useTabs: boolean): void
   /** Git 未提交改动的行标记（1-based 行号）。空数组 = 清掉所有标记 */
@@ -279,6 +283,11 @@ export interface CodeEditorOpts {
   indentTabs?: boolean
   /** Git 未提交改动的行标记（打开时若已知，可避免先空白再闪一下） */
   changeMarkers?: ChangeMark[]
+  /**
+   * 滚动超过末行：滚轮滑到底时最后一行能升到视口中央，而不是贴着底边。
+   * 默认关（保持原有滚动手感）；编辑器窗口在「查看」菜单里可随时切。
+   */
+  scrollPastEnd?: boolean
   /**
    * 兼容位（历史遗留）：折叠能力已经对所有调用方默认开启（折叠 gutter +
    * foldAll/foldAt 系列不再需要门禁），这个开关不再影响任何行为。
@@ -641,6 +650,8 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
   }
 
   const wrapComp = new Compartment()
+  // 滚动超过末行也放 Compartment：菜单里随时切，不必重建编辑器
+  const scrollPastEndComp = new Compartment()
   // 缩进也放 Compartment：状态栏里切 2/4/8 空格或制表符时只换这一条配置，
   // 不重建编辑器——重建会丢 undo 历史、光标位置和折叠状态。
   const indentComp = new Compartment()
@@ -874,6 +885,7 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
       // 软换行放 Compartment 里：菜单里能随时切（代码看结构时不折行、
       // 看长注释时要折行），重建整个编辑器只为了换个折行开关太贵。
       wrapComp.of(opts.lineWrapping ? EditorView.lineWrapping : []),
+      scrollPastEndComp.of(opts.scrollPastEnd ? scrollPastEnd() : []),
       indentComp.of(indentExt(clampIndent(opts.indentSize ?? 4), opts.indentTabs === true)),
       changeComp.of(changeGutterExt(changeMarks)),
       blameField,
@@ -1570,6 +1582,12 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
     setLineWrapping: (on: boolean) => {
       view.dispatch({
         effects: wrapComp.reconfigure(on ? EditorView.lineWrapping : []),
+      })
+      view.requestMeasure()
+    },
+    setScrollPastEnd: (on: boolean) => {
+      view.dispatch({
+        effects: scrollPastEndComp.reconfigure(on ? scrollPastEnd() : []),
       })
       view.requestMeasure()
     },

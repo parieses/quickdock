@@ -41,21 +41,21 @@ import {
   EditorSessionSave, EditorSetDirtyCount, EditorStat, EditorTakeAiDiffRequest, EditorTakeOpenRequest,
 } from '../../../bindings/quickdock/services/editor/editorservice'
 import {
-  GitBranches, GitCheckout, GitCommit, GitCommitMessageAI, GitCreateBranch, GitDiscardChanges, GitFileBlame, GitFileDiff,
+  GitBranches, GitCheckout, GitCommit, GitCommitMessageAI, GitCreateBranch, GitDiscardChanges, GitFileDiff,
   GitLog, GitPull, GitPush, GitRepoRoot, GitRepoStatus, GitStage, GitStashApply, GitStashDrop, GitStashList,
   GitStashPop, GitStashSave, GitUnstage,
 } from '../../../bindings/quickdock/services/git/gitservice'
-import type { ScmBranches, ScmCommit, ScmStatus, ScmStash, SessionData, TreeMutation } from './editorTypes'
+import type { EditorPaneHandle, ScmBranches, ScmCommit, ScmStatus, ScmStash, SessionData, TreeMutation } from './editorTypes'
 import type { OutlineEntry } from '../../utils/aiCodeEditor'
-import { blameLabel } from '../../utils/editorBlame'
 import { unwrap, apiErrorCode } from '../../utils/api'
 import { RevealInExplorer } from '../../../bindings/quickdock/services/system/systemservice'
 import { copyToClipboard } from '../../utils/clipboard'
 import { baseName, dirOf, pathCovers, relUnder, replacePathPrefix, samePath, splitAbsolute } from '../../utils/editorPath'
 import { defaultEolFor } from '../../utils/editorDefaults'
 import { historyUnifiedDiff } from '../../utils/editorHistory'
-import { changeMarksFromDiff } from '../../utils/editorChangeMarks'
-import type { ChangeMark } from '../../utils/editorChangeMarks'
+import { useEditorChangeMarks } from './useEditorChangeMarks'
+import { useEditorBlame } from './useEditorBlame'
+import { useEditorViewPrefs } from './useEditorViewPrefs'
 import { isMarkdownPath, previewKindOf } from '../../utils/editorPreview'
 import { bumpIndexVersion, markRecent } from '../../utils/editorIndexCache'
 import { scmRelInRoot } from '../../utils/editorScm'
@@ -204,6 +204,18 @@ const scmRepo = ref(true)
 const scmRepoRoot = ref('')
 /** 改动数：活动栏角标 */
 const scmCount = computed(() => scm.value?.changes.length ?? 0)
+/**
+ * 状态栏的分支读数：`main ↑2 ↓1`（ahead/behind 为 0 时不显示）。
+ * 数据就在 scm 里（每次 loadScm 一起拿到），状态栏常显不必等切到 SCM 面板。
+ */
+const branchLabel = computed(() => {
+  const s = scm.value
+  if (!s?.branch) return ''
+  let out = s.branch
+  if (s.ahead > 0) out += ` ↑${s.ahead}`
+  if (s.behind > 0) out += ` ↓${s.behind}`
+  return out
+})
 let scmTimer = 0
 
 /**
@@ -211,57 +223,11 @@ let scmTimer = 0
  * 预览标签用 v-if 挂载（见模板注释），没有跨标签的残留状态需要复位。
  */
 const previewSearching = ref(false)
-// ---- 视图偏好（只存本机）：小地图/软换行是「这台机器上顺手」的选择，
-// 跟着会话跨机器同步反而会让人换台电脑就发现布局变了。localStorage 在
-// 同一 WebView2 数据目录下的所有窗口同源共享，不需要走后端设置表。
-const PREF_KEY = 'qd_editor_view'
-function loadPrefs(): { minimap: boolean; wrap: boolean; indentSize: number; indentTabs: boolean; changes: boolean; blame: boolean; theme: string } {
-  const THEMES = ['default', 'nord', 'dracula', 'solarized']
-  const theme = (s: unknown) => (typeof s === 'string' && THEMES.includes(s) ? s : 'default')
-  try {
-    const raw = localStorage.getItem(PREF_KEY)
-    if (!raw) return { minimap: true, wrap: false, indentSize: 4, indentTabs: false, changes: true, blame: false, theme: 'default' }
-    const o = JSON.parse(raw)
-    return {
-      minimap: o?.minimap !== false,
-      wrap: o?.wrap === true,
-      // 旧版本没有缩进偏好：补默认值，不能让 localStorage 里的老对象把状态栏显示成 undefined
-      indentSize: o?.indentSize === 2 || o?.indentSize === 8 ? o.indentSize : 4,
-      indentTabs: o?.indentTabs === true,
-      // 改动标记默认开：与 VS Code 的 git gutter 一致，非 git 文件静默不画
-      changes: o?.changes !== false,
-      // blame 默认关：行尾多一列字是显性视觉开销，要看的用户自己开
-      blame: o?.blame === true,
-      theme: theme(o?.theme),
-    }
-  } catch {
-    return { minimap: true, wrap: false, indentSize: 4, indentTabs: false, changes: true, blame: false, theme: 'default' }
-  }
-}
-const prefs = loadPrefs()
-const showMinimap = ref(prefs.minimap)
-const lineWrap = ref(prefs.wrap)
-const indentSize = ref(prefs.indentSize)
-const indentTabs = ref(prefs.indentTabs)
-const showChangeMarks = ref(prefs.changes)
-const showBlame = ref(prefs.blame)
-/** 编辑器配色预设：只覆盖编辑器窗口的 token（data-edtheme 作用域），不动 App 主题 */
-const edTheme = ref(prefs.theme)
-watch([showMinimap, lineWrap, indentSize, indentTabs, showChangeMarks, showBlame, edTheme], () => {
-  try {
-    localStorage.setItem(PREF_KEY, JSON.stringify({
-      minimap: showMinimap.value,
-      wrap: lineWrap.value,
-      indentSize: indentSize.value,
-      indentTabs: indentTabs.value,
-      changes: showChangeMarks.value,
-      blame: showBlame.value,
-      theme: edTheme.value,
-    }))
-  } catch {
-    // 隐私模式下写不进去：偏好失效不值得打断使用
-  }
-})
+// ---- 视图偏好（只存本机）：抽在 useEditorViewPrefs（同目录） ----
+const {
+  showMinimap, lineWrap, indentSize, indentTabs, showChangeMarks, showBlame,
+  edTheme, autoSave, autoSaveDelay, scrollPastEnd,
+} = useEditorViewPrefs()
 /** 缩进是全局视图偏好（与小地图/软换行同源），不对单个文件生效 */
 const INDENTS = [
   { size: 2, tabs: false },
@@ -279,57 +245,44 @@ function setIndent(size: number, tabs: boolean) {
 }
 
 /**
- * Git 未提交改动的行标记：走 GitFileDiff 的 head 维度（与 SCM 列表、diff 标签
- * 同一口径），只把 unified diff 的 + 侧行号翻译成 gutter 上的一条竖线。
- * 每次打开/保存/切回标签各算一次，按内容摘要缓存；非 git 文件静默跳过。
+ * Git 未提交改动的行标记（gutter 竖线）：缓存、在飞合并、按标签判新旧那一整套
+ * 都是自包含的，抽到了 useEditorChangeMarks（同目录），这里只拿回响应式表与操作。
  */
-const NO_MARKS: ChangeMark[] = []
-const changeMarks = ref<Record<string, ChangeMark[]>>({})
-const changeMarkCache = new Map<string, ChangeMark[]>()
-let changeSeq = 0
-
-async function refreshChangeMarks(tab: Tab) {
-  const clear = () => { changeMarks.value = { ...changeMarks.value, [tab.path]: NO_MARKS } }
-  if (!showChangeMarks.value || tab.preview || tab.diff || tab.aiDiff || tab.untitled || tab.loading || tab.error) {
-    clear()
-    return
-  }
-  const key = `${tab.path}|${tab.digest}|${tab.modTime}|${tab.size}`
-  const cached = changeMarkCache.get(key)
-  if (cached) {
-    changeMarks.value = { ...changeMarks.value, [tab.path]: cached }
-    return
-  }
-  const seq = ++changeSeq
-  try {
-    const rr = unwrap<{ root: string; inside: boolean }>(await GitRepoRoot(tab.path))
-    if (!rr?.inside || !rr.root) { clear(); return }
-    const rel = relUnder(rr.root, tab.path).replace(/\\/g, '/')
-    if (!rel) { clear(); return }
-    const d = unwrap<{ diff: string }>(await GitFileDiff(rr.root, rel, 'head'))
-    const marks = changeMarksFromDiff(d?.diff ?? '')
-    changeMarkCache.set(key, marks)
-    if (seq === changeSeq) changeMarks.value = { ...changeMarks.value, [tab.path]: marks }
-  } catch {
-    // 仓库探测失败 / 没装 git / 文件刚被删：与 SCM 面板同口径静默降级
-    if (seq === changeSeq) clear()
-  }
-}
+const { NO_MARKS, changeMarks, refreshChangeMarks, dropChangeMarks, clearChangeMarkCache } =
+  useEditorChangeMarks(showChangeMarks)
 /** 每个标签的 ConfigEditor 实例。用普通 Map：这些实例不需要响应式，只需要能调方法 */
-const paneRefs = new Map<string, any>()
+const paneRefs = new Map<string, EditorPaneHandle>()
+/**
+ * 已经被激活过的标签。
+ *
+ * 编辑器面板用 v-show 保状态（undo 栈 / 滚动位置），但 v-show 一样会把组件真正
+ * 挂载出来 —— 每个打开过的标签都常驻一个 CodeMirror。20 个标签就是 20 个内核，
+ * 而用户通常只在看其中一个。这里改成「首次激活才挂载」：没看过的标签不建内核，
+ * 看过的照旧 v-show 保活，行为和原来一致。
+ */
+const visitedTabs = reactive(new Set<Tab>())
 
 const current = computed<Tab | undefined>(() => tabs.value[active.value])
 const currentPath = computed(() => current.value?.path ?? '')
 const currentDirty = computed(() => !!current.value && current.value.content !== current.value.saved)
 /** 所有未保存的标签。退出确认要用它，顺序即标签顺序（列表展示不会跳动）。 */
-const dirtyTabs = computed(() => tabs.value.filter((t) => isDirty(t)))
+const dirtyTabs = computed(() => tabs.value.filter((t) => isDirtyTab(t)))
+/**
+ * 交给搜索面板的「未保存路径」名单。
+ *
+ * 不要在模板里写 `dirtyTabs.map(...)`：那会在**每次重渲染**都造一个新数组，
+ * 父组件因为任何一个无关状态变化重渲染时，子组件的 props 引用都变，跟着白跑一遍。
+ */
+const dirtyTabPaths = computed(() => dirtyTabs.value.map((t) => t.path))
 const lineCount = computed(() => {
   const s = current.value?.content ?? ''
   if (!s) return 1
+  // 逐字符 charCodeAt 循环 + split('\n') 都不合适：split 会为每一行分配一个
+  // 子串（3 万行的文件 = 3 万个字符串对象），而 computed 在每次击键都会重算，
+  // 一秒内产生的垃圾够触发多轮 GC。indexOf 扫描是零分配，且比两者都快。
   let n = 1
-  for (let i = 0; i < s.length; i++) {
-    if (s.charCodeAt(i) === 10) n++
-  }
+  let i = -1
+  while ((i = s.indexOf('\n', i + 1)) !== -1) n++
   return n
 })
 
@@ -552,8 +505,9 @@ function syncRootShell(path: string) {
   if (!root.value || !pathCovers(root.value, path)) root.value = d
 }
 
+/** 模板 ref 回调给的是组件实例，这里收口成 EditorPaneHandle（与 defineExpose 一一对应） */
 function setPaneRef(path: string, el: unknown) {
-  if (el) paneRefs.set(path, el)
+  if (el) paneRefs.set(path, el as EditorPaneHandle)
   else paneRefs.delete(path)
 }
 
@@ -613,7 +567,10 @@ async function openAt(path: string, line = 0, silent = false) {
     untitled: false,
   })
   tabs.value.push(tab)
-  active.value = tabs.value.length - 1
+  // 会话恢复期间不逐个激活：切到每个标签都会挂载它的 CodeMirror（见模板里的懒挂载），
+  // 20 个标签就等于开窗时一口气建 20 个内核——哪怕只有最后一个留在屏幕上。
+  // 整批结束由 restoreSession 统一设 active。
+  if (!restoring.value) active.value = tabs.value.length - 1
   await load(tab)
   if (tab.error) {
     // 会话恢复时文件可能已被删除或授权被撤销：静默跳过，不要让用户每次启动
@@ -737,7 +694,8 @@ async function onAiDiffApply(text: string) {
         t.size = r.size
         t.modTime = r.modTime
         t.stale = false
-        paneRefs.get(t.path)?.setValue?.(text)
+        // 正文同步靠 ConfigEditor 对 modelValue 的 watch，这里不用再调 setValue
+        // （它本来就没在 defineExpose 里，之前那行 `?.setValue?.()` 是一直没执行的死代码）
         void refreshChangeMarks(t)
       } else {
         t.stale = true
@@ -806,6 +764,9 @@ function onTreeMutated(p: TreeMutation) {
     // 标签的 key 是 path：换路径会让 ConfigEditor 重建，先清掉旧实例引用，
     // 避免 paneRefs 里留一条永远不再被读到的僵尸（与另存为同一处理）。
     paneRefs.delete(tb.path)
+    // 改动标记也按 path 存：不清旧 key，关掉这个标签时只删新 path，
+    // 旧 path 那一份会一直留在 changeMarks 里
+    dropChangeMarks(tb.path)
     tb.path = np
     tb.name = baseName(np)
   }
@@ -844,6 +805,13 @@ function openSearchPane() {
   sidebarOpen.value = true
   sidebarView.value = 'search'
   void nextTick(() => searchRef.value?.focus())
+}
+
+/** Ctrl+Shift+O / 转到菜单「转到符号」：打开大纲面板并立刻抽一次符号 */
+function gotoOutline() {
+  sidebarOpen.value = true
+  sidebarView.value = 'outline'
+  scheduleOutline(50)
 }
 
 // ---- 左侧活动栏：资源管理器 / 搜索 / 源代码管理 ----
@@ -1202,42 +1170,13 @@ async function scmStashDrop(ref: string) {
 // 只画当前激活且干净的标签：blame 按行号归属，dirty 后行号会漂，宁可不画也不
 // 画错位。文档一变扩展自己清装饰（见 aiCodeEditor 的 blameField），重算时机
 // 只有三处：切标签、保存成功、外部重载完成——都是「行号重新可信」的时刻。
-let blameSeq = 0
-async function refreshBlame() {
-  const seq = ++blameSeq
-  const tab = current.value
-  if (!tab) return
-  const inst = paneRefs.get(tab.path)
-  if (!inst) return
-  // 干净才画：blame 按行号归属，dirty 后行号会漂。这些条件里有任何一个不满足，
-  // 就把已有的 blame 撤掉（菜单关掉、文件变脏、离开仓库……都算）。
-  // 脏检查不调 isDirty()：它是 `tab is Tab` 的正向守卫，放在 || 里取反时
-  // TS 会把已窄化的 tab 推成 never（isDirty 自己的实现就是 content !== saved）。
-  if (!showBlame.value || tab.preview || tab.diff || tab.aiDiff || tab.untitled
-    || tab.loading || tab.error || tab.content !== tab.saved || !scmRepo.value || !scmRepoRoot.value) {
-    inst.setBlame?.(null)
-    return
-  }
-  const rel = relUnder(scmRepoRoot.value, tab.path)
-  if (!rel) {
-    inst.setBlame?.(null)
-    return
-  }
-  try {
-    const r = unwrap<{ lines?: { line: number; author: string; ts: number }[] } | null>(
-      await GitFileBlame(scmRepoRoot.value, rel, ''),
-    )
-    if (seq !== blameSeq) return // 已经切走：别把旧文件的 blame 画到新文件上
-    const map = new Map<number, string>()
-    for (const l of r?.lines ?? []) {
-      if (l.line > 0) map.set(l.line, blameLabel(l.author, l.ts))
-    }
-    inst.setBlame?.(map)
-  } catch {
-    if (seq === blameSeq) inst.setBlame?.(null)
-    // 非 git 文件 / blame 失败静默：菜单开关还开着，下次保存会再试
-  }
-}
+const { refreshBlame, clearBlameCache } = useEditorBlame({
+  showBlame,
+  current,
+  scmRepo,
+  scmRepoRoot,
+  paneRefs,
+})
 watch([active, showBlame, scmRepoRoot, scmRepo], () => {
   void refreshBlame()
   scheduleOutline(150)
@@ -1410,6 +1349,11 @@ async function saveAs(target?: Tab) {
     // 标签的 key 是 path：换路径会让 ConfigEditor 重建，先清掉旧实例引用，
     // 避免 paneRefs 里留一条永远不再被读到的僵尸。
     paneRefs.delete(tab.path)
+    dropChangeMarks(tab.path)
+    // 自动保存定时器也按 path 存：旧 key 的定时器到点后仍会拿旧 path 去 save，
+    // 而那个路径已经不该再被写了
+    window.clearTimeout(autoSaveTimers.get(tab.path) ?? 0)
+    autoSaveTimers.delete(tab.path)
     tab.path = r.path
     tab.name = baseName(r.path)
     tab.saved = tab.content
@@ -1469,19 +1413,22 @@ function onMenuAction(id: string) {
       sidebarView.value = 'outline'
       scheduleOutline(50)
       break
+    case 'goto-symbol': gotoOutline(); break
     case 'quick-open': toggleQuickOpen(); break
     case 'fold-all': currentPane()?.foldAll?.(); break
     case 'unfold-all': currentPane()?.unfoldAll?.(); break
     case 'fold-cursor': currentPane()?.foldAtCursor?.(); break
     case 'toggle-minimap': showMinimap.value = !showMinimap.value; break
     case 'toggle-wrap': lineWrap.value = !lineWrap.value; break
+    case 'toggle-scroll-past-end': scrollPastEnd.value = !scrollPastEnd.value; break
     case 'toggle-changes':
       showChangeMarks.value = !showChangeMarks.value
-      changeMarkCache.clear()
+      clearChangeMarkCache()
       for (const t of tabs.value) void refreshChangeMarks(t)
       break
     case 'toggle-blame':
       showBlame.value = !showBlame.value
+      clearBlameCache()
       void refreshBlame()
       break
     case 'ai-complete': void aiCompleteAtCursor(); break
@@ -1610,7 +1557,28 @@ async function checkStale(onlyActive = false) {
   }
 }
 
-async function save(tab: Tab) {
+/**
+ * 正在写盘的标签。同一标签同时只允许一次 EditorSave。
+ *
+ * 没有这道闸时：自动保存（debounce 到点）与手动 Ctrl+S 撞在一起，两次请求带的是
+ * **同一个** baseDigest；先到的那个成功并把磁盘摘要换了，后到的必然拿到
+ * `editor_changed` —— 用户啥也没干，却弹出一个「文件已被外部修改」的冲突框。
+ * 自动保存把这个概率从「手快点两下」放大到「每次打字停顿」。
+ */
+const savingPaths = new Set<string>()
+/**
+ * 写盘期间又被要求保存的标签 → 补存那次要不要静默。
+ *
+ * 只靠上面那道闸会漏一种情况：写入 v1 的过程中用户又敲了几个字变成 v2，接着按
+ * Ctrl+S —— 请求被闸挡掉且不会再有下一次触发（自动保存关着时尤其明显），v2 就
+ * 一直挂在那儿，而用户以为已经存了。这里记一笔，当前这趟写完后立刻补存。
+ *
+ * 静默与否取「合并后最响的那个」：自动保存和手动保存抢同一段时间时，手动那次
+ * 必须给出反馈（成功/失败），否则用户按了 Ctrl+S 却什么都没看到。
+ */
+const pendingResave = new Map<string, boolean>()
+
+async function save(tab: Tab, opts?: { silent?: boolean }) {
   // 未命名标签没有磁盘路径可写：Ctrl+S 的语义在这里就是「第一次保存」，
   // 直接走另存为问路径。存成功后 saveAs 会清掉 untitled 标记。
   if (tab.untitled) { void saveAs(tab); return }
@@ -1627,6 +1595,12 @@ async function save(tab: Tab) {
   // 正文没变但用户切了编码/EOL：必须照样写一次，否则「转成 UTF-8」只会是
   // 状态栏上的一个字符串，磁盘上的文件一个字节都没动。
   if (tab.content === tab.saved && !tab.conv) return
+  // 同标签已有一次写在飞：记一笔待补存（见 pendingResave 的说明），不要并发写。
+  if (savingPaths.has(tab.path)) {
+    pendingResave.set(tab.path, (pendingResave.get(tab.path) ?? true) && !!opts?.silent)
+    return
+  }
+  savingPaths.add(tab.path)
   try {
     const r = unwrap<EditorSaveResult>(
       await EditorSave(tab.path, tab.content, tab.digest, tab.encoding, tab.eol),
@@ -1644,7 +1618,9 @@ async function save(tab: Tab) {
     void refreshChangeMarks(tab)
     void refreshBlame()
     scheduleOutline(300)
-    toast.success(t('editorSaved'))
+    // 自动保存不弹「已保存」：打字停顿一次就弹一条，比不提示还吵。
+    // 标签上的未保存圆点消失本身就是反馈。
+    if (!opts?.silent) toast.success(t('editorSaved'))
   } catch (e) {
     if (apiErrorCode(e) === 'editor_changed') {
       const data = (e as any)?.data ?? {}
@@ -1660,9 +1636,56 @@ async function save(tab: Tab) {
       void loadConflictDisk(tab)
       return
     }
-    toast.error(getErrorMessage(e))
+    // 自动保存失败不打扰用户：磁盘满/权限这类问题在手动保存时才值得打断，
+    // 而自动保存每停顿一次就 toast 一次，会变成一屏红字。
+    if (!opts?.silent) toast.error(getErrorMessage(e))
+  } finally {
+    savingPaths.delete(tab.path)
+    // 写完这一趟，把期间攒下的那次补存掉；静默标记沿用合并后的结果。
+    // 标签已经关掉（用户选了「丢弃修改」）就不再补存——那等于把他刚丢的内容写回去。
+    const pendingSilent = pendingResave.get(tab.path)
+    if (pendingSilent !== undefined) {
+      pendingResave.delete(tab.path)
+      if (tabs.value.includes(tab)) void save(tab, { silent: pendingSilent })
+    }
   }
 }
+
+// ---- 自动保存 ----
+
+/** 每个标签的自动保存定时器，key 是 tab.path */
+const autoSaveTimers = new Map<string, number>()
+
+/**
+ * 自动保存：用户改动后 debounce 一段时间写盘。
+ *
+ * 挂在编辑器的 update:modelValue 上而不是 watch(content)：watch 在**切标签**时
+ * 也会触发（换成了另一个标签的正文），于是「点开一个带未保存内容的标签看一眼」
+ * 就会把它自动写进磁盘——恢复副本里那份用户还没确认的内容被静默落盘，是最不该
+ * 发生的事。只有真正敲键盘产生的 onChange 才排这一趟。
+ */
+function scheduleAutoSave(tab: Tab) {
+  if (!autoSave.value) return
+  if (tab.preview || tab.diff || tab.aiDiff || tab.untitled || tab.loading || tab.error || tab.readOnly) return
+  if (tab.content === tab.saved && !tab.conv) return
+  // 磁盘已被外部改过（黄点）时不自动写：那一定撞摘要校验、当场弹冲突框，
+  // 而用户此刻正在打字，弹框会打断他。等他按 Ctrl+S 或点黄点自己决定。
+  if (tab.stale) return
+  window.clearTimeout(autoSaveTimers.get(tab.path) ?? 0)
+  autoSaveTimers.set(tab.path, window.setTimeout(() => {
+    autoSaveTimers.delete(tab.path)
+    // 若此刻已有一次写在飞，save 会把它记进 pendingResave 并在写完后补存，
+    // 不必在这里自己重排（那样会和那次补存重复写一遍）。
+    void save(tab, { silent: true })
+  }, autoSaveDelay.value))
+}
+
+/** 关掉自动保存时，把还在排队的定时器一起撤掉（否则关掉开关后仍会写一次盘） */
+watch(autoSave, (on) => {
+  if (on) return
+  for (const t of autoSaveTimers.values()) window.clearTimeout(t)
+  autoSaveTimers.clear()
+})
 
 function closeTab(tab: Tab) {
   requestClose([tab])
@@ -1897,6 +1920,15 @@ function revealTab(i: number) {
 function removeTab(tab: Tab) {
   const i = tabs.value.indexOf(tab)
   if (i < 0) return
+  // 清掉自动保存定时器与「写完后补存」的标记，避免标签关掉后还会被保存
+  window.clearTimeout(autoSaveTimers.get(tab.path) ?? 0)
+  autoSaveTimers.delete(tab.path)
+  pendingResave.delete(tab.path)
+  // 懒挂载的「已知集合」也要摘掉，否则 Set 一直拿着已关标签的引用（内存泄漏）
+  visitedTabs.delete(tab)
+  // 只有最后一个同路径的标签关掉时才摘改动标记：diff 标签与普通标签共用同一个
+  // path，先关 diff 就把标记删了，普通标签的 gutter 会突然空掉。
+  if (!tabs.value.some((x) => x !== tab && samePath(x.path, tab.path))) dropChangeMarks(tab.path)
   // 副本跟着标签走：它保护的是「这个标签还没存的内容」，标签都没了再在下次启动
   // 弹出来提示恢复，等于让用户重新面对一份他刚刚明确丢弃的东西。
   // 但 diff 标签共用源文件的真实 path——关掉它不该把同一文件普通标签的副本清掉。
@@ -1929,8 +1961,8 @@ function onHistoryRestore(content: string, encoding: string, eol: string) {
   tab.conv = encChanged || eolChanged
     ? t('editorConvertOnSave', { enc: encLabel(tab.encoding), eol: eolLabel(tab.eol) })
     : ''
-  // 正文写回后 CodeMirror 需要同步（关闭面板后用户看到的就是恢复的内容）
-  paneRefs.get(tab.path)?.setValue?.(content)
+  // 正文写回 tab.content 后，ConfigEditor 会根据 modelValue 的 watch 同步到 CodeMirror
+  // （关闭面板后用户看到的就是恢复的内容）；这里不再另调 setValue。
   toast.success(t('editorHistoryRestored'))
 }
 
@@ -2018,7 +2050,12 @@ function eolLabel(eol: string): string {
 // ---- 标签切换后补一次布局测量 ----
 // v-show 隐藏的编辑器在切回来时 display 由 none 变回 flex，CM 的自动测量偶尔晚一拍，
 // 表现就是「切过去是空白的，再切一次才正常」。
-watch(active, async () => {
+watch(active, async (n, old) => {
+  // 记下「看过」：新激活的那个要挂载，刚离开的那个要继续保活（v-show）
+  for (const idx of [old, n]) {
+    const t = tabs.value[idx]
+    if (t) visitedTabs.add(t)
+  }
   await nextTick()
   const tab = tabs.value[active.value]
   if (tab) paneRefs.get(tab.path)?.requestMeasure?.()
@@ -2169,12 +2206,23 @@ const recoveries = ref<RecoveryItem[]>([])
 const recoveryOpen = ref(false)
 const recoveryBusy = ref(false)
 
-function isDirty(tab: Tab | undefined): tab is Tab {
+/**
+ * 纯布尔脏检查：只回答「这个标签有没有未保存的修改」，不做类型收窄。
+ * 用于 filter / if 等布尔上下文，避免类型守卫在 || 取反时把 tab 收窄成 never。
+ */
+function isDirtyTab(tab: Tab | undefined): boolean {
   return !!tab && !tab.diff && !tab.aiDiff && !tab.error && !tab.loading && !tab.readOnly && tab.content !== tab.saved
+}
+
+/** 类型守卫版：需要把 tab 收窄成 Tab 时用（如 scheduleRecovery 的入参） */
+function isDirty(tab: Tab | undefined): tab is Tab {
+  return isDirtyTab(tab)
 }
 
 function scheduleRecovery(tab: Tab | undefined) {
   window.clearTimeout(recoveryTimer)
+  // 这里用类型守卫版（isDirty 内部就是 isDirtyTab）：下面要拿收窄后的 tab 去闭包，
+  // 布尔版不会让 TS 摘掉 undefined。
   if (!isDirty(tab)) return
   const target = tab
   recoveryTimer = window.setTimeout(() => void flushRecovery(target), RECOVERY_DELAY)
@@ -2183,7 +2231,7 @@ function scheduleRecovery(tab: Tab | undefined) {
 async function flushRecovery(tab: Tab) {
   // 未命名标签没有真实路径：恢复副本记在伪路径上，重启后也打不开，
   // 白白占一个槽位。它本来就是「关掉即消失」的临时标签。
-  if (!isDirty(tab) || tab.untitled) return
+  if (!isDirtyTab(tab) || tab.untitled) return
   if (recoveryWritten.get(tab.path) === tab.content) return
   try {
     await EditorRecoverySave(tab.path, tab.content, tab.digest, tab.size, tab.modTime, tab.encoding, tab.eol)
@@ -2325,6 +2373,8 @@ function sizeLabel(n: number): string {
  */
 const quitAsk = ref(false)
 const quitAskBusy = ref(false)
+/** 「保存全部并退出」的进度：null = 没在保存。批量存多个文件时用户要知道卡在哪一步 */
+const quitSaveProgress = ref<{ done: number; total: number } | null>(null)
 
 function syncDirtyCount(n: number) {
   // 同步失败不打扰用户：它只影响「退出时会不会多问一句」，不影响内容本身
@@ -2368,18 +2418,22 @@ function onQuitDiscard() {
 async function onQuitSaveAll() {
   if (quitAskBusy.value) return
   quitAskBusy.value = true
+  const list = [...dirtyTabs.value]
+  quitSaveProgress.value = { done: 0, total: list.length }
   try {
-    for (const tab of [...dirtyTabs.value]) {
+    for (const tab of list) {
       await save(tab)
-      if (isDirty(tab)) {
+      if (isDirtyTab(tab)) {
         // 没存上：冲突弹层已经弹出来了（或错误已 toast），退出先停下
         quitAsk.value = false
         await answerQuit('cancel')
         return
       }
+      quitSaveProgress.value = { done: quitSaveProgress.value.done + 1, total: list.length }
     }
   } finally {
     quitAskBusy.value = false
+    quitSaveProgress.value = null
   }
   await answerQuit('quit')
 }
@@ -2457,9 +2511,12 @@ watch(
   [() => tabs.value.map((x) => x.path).join('|'), active, roots],
   () => scheduleSessionSave(),
 )
+// 光标位置也进会话（下次打开回到上次停的地方），但不值得每次停顿都写一次盘：
+// 一次写就是一次后端 JSON 落盘，而它只是「恢复时的光标准星」。抬到 4s，
+// 并且失焦（切到别的程序/准备关窗）时立刻补写，补上「刚移动完就切走」那一档。
 watch(
   [() => current.value?.caret.line, () => current.value?.caret.col],
-  () => scheduleSessionSave(1800),
+  () => scheduleSessionSave(4000),
 )
 // 正文一变就排一次副本落盘。debounce 只有一个定时器，所以切标签时先把手头那个
 // 立即写完（下面那个 watch），否则它会被新标签的排期清掉，A 的最后一次改动就丢了。
@@ -2486,6 +2543,9 @@ watch(root, () => {
 /** 切到别的程序时提前落一次：用户很可能就此关掉进程或重启机器 */
 function onWindowBlur() {
   void flushRecoveryNow()
+  // 会话（标签 / 光标 / 根）也补写一次：上面把光标那条 debounce 抬到 4s 了，
+  // 光移动完光标就切走的话，不补这一下，下次打开还停在旧位置。
+  void flushSession()
 }
 
 /**
@@ -2570,7 +2630,10 @@ function onKeydown(ev: KeyboardEvent) {
   }
   if (k === 'o') {
     ev.preventDefault()
-    if (ev.shiftKey) void openFolderDialog()
+    // Ctrl+Alt+O 打开文件夹；Ctrl+Shift+O 让给「转到符号」（VS Code 同键位）。
+    // 打开文件夹本来就有菜单入口、用得也少，而 O=outline 是代码编辑器的肌肉记忆。
+    if (ev.altKey) void openFolderDialog()
+    else if (ev.shiftKey) gotoOutline()
     else void openFileDialog()
     return
   }
@@ -2684,6 +2747,8 @@ onBeforeUnmount(() => {
   offAiDiff = null
   window.clearTimeout(saveTimer)
   window.clearTimeout(recoveryTimer)
+  for (const t of autoSaveTimers.values()) window.clearTimeout(t)
+  autoSaveTimers.clear()
   void flushRecoveryNow()
   void flushSession()
 })
@@ -2702,6 +2767,7 @@ onBeforeUnmount(() => {
         :tab-count="tabs.length"
         :minimap="showMinimap"
         :wrap="lineWrap"
+        :scroll-past-end="scrollPastEnd"
         :changes="showChangeMarks"
         :blame="showBlame"
         :theme="edTheme"
@@ -2759,7 +2825,7 @@ onBeforeUnmount(() => {
           v-else-if="sidebarView === 'search' && root"
           ref="searchRef"
           :root="root"
-          :dirty-paths="dirtyTabs.map((x) => x.path)"
+          :dirty-paths="dirtyTabPaths"
           @open="(p, l) => openAt(p, l)"
           @close="sidebarView = 'tree'"
           @replaced="onReplacedInFiles"
@@ -2977,7 +3043,14 @@ onBeforeUnmount(() => {
                 @update:searching="previewSearching = $event"
               />
             </div>
-            <div v-show="i === active && !tab.preview && !tab.diff && !tab.aiDiff && !tab.error" class="ed-pane">
+            <!-- 首次激活才挂载（visitedTabs），之后照旧 v-show 保活：未看过的标签不建
+                 CodeMirror 内核，切过去才创建；看过的保持 undo/滚动状态。
+                 pendingLine / revealLine 走「没实例就先记下」那条路，首次挂载后 onPaneReady 补跳 -->
+            <div
+              v-if="i === active || visitedTabs.has(tab)"
+              v-show="i === active && !tab.preview && !tab.diff && !tab.aiDiff && !tab.error"
+              class="ed-pane"
+            >
               <div v-if="tab.loading" class="ed-pane-state">
                 <Loader :size="16" class="ed-spin" /> {{ t('loading') }}
               </div>
@@ -2990,12 +3063,13 @@ onBeforeUnmount(() => {
                 :status-bar="false"
                 :minimap="showMinimap"
                 :line-wrapping="lineWrap"
+                :scroll-past-end="scrollPastEnd"
                 :indent-size="indentSize"
                 :indent-tabs="indentTabs"
                 :change-markers="showChangeMarks ? (changeMarks[tab.path] || NO_MARKS) : NO_MARKS"
                 :on-ai-complete="aiCompleteAtCursor"
                 bare
-                @update:model-value="tab.content = $event; scheduleOutline(400)"
+                @update:model-value="tab.content = $event; scheduleOutline(400); scheduleAutoSave(tab)"
                 @save="save(tab)"
                 @caret="(l, c) => onCaret(tab, l, c)"
                 @ready="onPaneReady(tab)"
@@ -3012,6 +3086,11 @@ onBeforeUnmount(() => {
         <!-- 状态栏：语言/编码/EOL/行列/行数都收在这一条里（ConfigEditor 自带那条已关） -->
         <div v-if="current" class="ed-status">
           <span class="ed-st">{{ langLabel(current.path) }}</span>
+          <!-- git 分支常显：不用切到 SCM 面板也知道当前在哪个分支上 -->
+          <template v-if="branchLabel">
+            <span class="ed-sep">·</span>
+            <span class="ed-st ed-branch" :title="t('editorStatusBranch')">{{ branchLabel }}</span>
+          </template>
           <!-- 预览标签没有编码/换行/行列：它根本没有可编辑的正文，
                把这些读数摆上去只会让人以为「这个文件的行数是 0」 -->
           <span v-if="current.aiDiff" class="ed-st">{{ t('editorAiDiffTitle') }}</span>
@@ -3082,6 +3161,15 @@ onBeforeUnmount(() => {
           <span class="ed-sep">·</span>
           <span class="ed-st">{{ t('editorLines', { n: lineCount }) }}</span>
           </template>
+          <!-- 自动保存开关：点击切换，状态栏常显当前状态 -->
+          <button
+            v-if="!current.preview && !current.diff && !current.aiDiff"
+            type="button"
+            class="ed-st-btn ed-auto-save"
+            :class="{ 'is-on': autoSave }"
+            :title="autoSave ? t('editorAutoSaveOn') : t('editorAutoSaveOff')"
+            @click="autoSave = !autoSave"
+          >{{ autoSave ? t('editorAutoSaveOn') : t('editorAutoSaveOff') }}</button>
           <span v-if="currentDirty" class="ed-dirty">{{ t('editorUnsaved') }}</span>
           <span v-if="current.conv" class="ed-conv" :title="current.conv">{{ current.conv }}</span>
           <span v-if="current.readOnly && !current.preview" class="ed-ro">{{ t('editorReadOnly') }}</span>
@@ -3174,6 +3262,9 @@ onBeforeUnmount(() => {
       @update:model-value="onQuitCancel"
     >
       <p class="ed-modal-text">{{ t('editorQuitBody', { n: dirtyTabs.length }) }}</p>
+      <p v-if="quitSaveProgress" class="ed-modal-meta">
+        {{ t('editorQuitSaving', { done: quitSaveProgress.done, total: quitSaveProgress.total }) }}
+      </p>
       <ul class="ed-quit-list">
         <li v-for="tab in dirtyTabs.slice(0, 5)" :key="tab.path" class="ed-quit-item">
           <FileIcon :name="tab.name" :size="14" />
@@ -3294,70 +3385,10 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
-/* —— 编辑器配色预设 ——
-   只覆盖编辑器窗口这一个作用域（data-edtheme 挂在 .ed-root 上，CSS 变量级联给
-   侧栏/标签/CodeMirror/cm-theme），App 其它页面不受影响——「编辑器主题与 App
-   主题解耦」不做全局档，预设只服务代码阅读场景。变量名与 style.css 一一对应，
-   改名前先去那边核对（token 拼错静默 fallback，界面不会报错）。 */
-.ed-root[data-edtheme='nord'] {
-  --color-bg-primary: #2e3440;
-  --color-bg-secondary: #353c4a;
-  --color-bg-tertiary: #3b4252;
-  --color-bg-hover: #434c5e;
-  --color-card-bg: #3b4252;
-  --color-popover-bg: #434c5e;
-  --color-modal-bg: #4c566a;
-  --color-active-line: rgba(236, 239, 244, 0.05);
-  --color-border: #434c5e;
-  --color-border-light: #4c566a;
-  --color-border-focus-soft: #5e81ac;
-  --color-text-primary: #eceff4;
-  --color-text-secondary: #d8dee9;
-  --color-text-muted: #8892a8;
-  --color-accent: #88c0d0;
-  --color-accent-ink: #8fbcbb;
-  --color-accent-bg: rgba(136, 192, 208, 0.16);
-}
-
-.ed-root[data-edtheme='dracula'] {
-  --color-bg-primary: #282a36;
-  --color-bg-secondary: #2f3140;
-  --color-bg-tertiary: #343746;
-  --color-bg-hover: #44475a;
-  --color-card-bg: #343746;
-  --color-popover-bg: #3a3d4d;
-  --color-modal-bg: #44475a;
-  --color-active-line: rgba(248, 248, 242, 0.05);
-  --color-border: #3d4053;
-  --color-border-light: #44475a;
-  --color-border-focus-soft: #6272a4;
-  --color-text-primary: #f8f8f2;
-  --color-text-secondary: #e2e2dc;
-  --color-text-muted: #6272a4;
-  --color-accent: #bd93f9;
-  --color-accent-ink: #bd93f9;
-  --color-accent-bg: rgba(189, 147, 249, 0.16);
-}
-
-.ed-root[data-edtheme='solarized'] {
-  --color-bg-primary: #002b36;
-  --color-bg-secondary: #05313d;
-  --color-bg-tertiary: #073642;
-  --color-bg-hover: #0a4150;
-  --color-card-bg: #073642;
-  --color-popover-bg: #0b4553;
-  --color-modal-bg: #0d4d5c;
-  --color-active-line: rgba(147, 161, 161, 0.06);
-  --color-border: #0a4150;
-  --color-border-light: #0d4d5c;
-  --color-border-focus-soft: #268bd2;
-  --color-text-primary: #eee8d5;
-  --color-text-secondary: #93a1a1;
-  --color-text-muted: #586e75;
-  --color-accent: #268bd2;
-  --color-accent-ink: #2aa198;
-  --color-accent-bg: rgba(38, 139, 210, 0.16);
-}
+/* —— 编辑器配色预设（nord / dracula / solarized）——
+   定义已收口到 src/style.css 末尾的「编辑器配色预设」一节：那是 token 取值本身，
+   按约定所有颜色定义都放那里。这里只保留 data-edtheme 的挂载点：.ed-root 上的
+   属性会让 style.css 里那三组作用域覆盖级联给侧栏/标签/CodeMirror。 */
 
 /* 拖拽悬停：Wails 在 dragenter 时给落点加 .file-drop-target-active。
    整窗落点不适合刷底色（会闪一大片），改用内描边，边距感也更像「投递框」。 */
@@ -3794,6 +3825,16 @@ onBeforeUnmount(() => {
 .ed-st-btn:hover {
   background: var(--color-bg-hover);
   color: var(--color-text-primary);
+}
+
+/* 自动保存开关：开启时着色提示当前状态 */
+.ed-auto-save.is-on {
+  color: var(--color-accent);
+  background: var(--color-accent-bg);
+}
+
+.ed-auto-save.is-on:hover {
+  color: var(--color-accent-ink);
 }
 
 .ed-pop-backdrop {

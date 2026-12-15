@@ -20,6 +20,8 @@ const props = defineProps<{
   /** 视图项要显示勾选态，否则点完看不出当前是开还是关 */
   minimap: boolean
   wrap: boolean
+  /** 滚动超过末行 */
+  scrollPastEnd: boolean
   /** Git 未提交改动的行标记 */
   changes: boolean
   /** 行内 blame（行尾「作者 · 时间」小字） */
@@ -62,7 +64,7 @@ const groups = computed<MenuGroup[]>(() => {
       items: [
         { id: 'new', label: t('editorMenuNew'), key: 'Ctrl+N' },
         { id: 'open-file', label: t('editorMenuOpenFile'), key: 'Ctrl+O' },
-        { id: 'open-folder', label: t('editorMenuOpenFolder'), key: 'Ctrl+Shift+O' },
+        { id: 'open-folder', label: t('editorMenuOpenFolder'), key: 'Ctrl+Alt+O' },
         { sep: true },
         { id: 'save', label: t('save'), key: 'Ctrl+S', disabled: !props.hasTab },
         { id: 'save-as', label: t('editorMenuSaveAs'), key: 'Ctrl+Shift+S', disabled: !props.hasTab },
@@ -109,6 +111,7 @@ const groups = computed<MenuGroup[]>(() => {
         { sep: true },
         { id: 'toggle-minimap', label: t('editorMenuMinimap'), checked: props.minimap },
         { id: 'toggle-wrap', label: t('editorMenuWrap'), checked: props.wrap },
+        { id: 'toggle-scroll-past-end', label: t('editorMenuScrollPastEnd'), checked: props.scrollPastEnd },
         { id: 'toggle-changes', label: t('editorShowChanges'), checked: props.changes },
         { id: 'toggle-blame', label: t('editorShowBlame'), checked: props.blame },
         { sep: true },
@@ -122,6 +125,8 @@ const groups = computed<MenuGroup[]>(() => {
       id: 'go',
       title: t('editorMenuGo'),
       items: [
+        { id: 'goto-symbol', label: t('editorMenuGotoSymbol'), key: 'Ctrl+Shift+O', disabled: !props.hasTab },
+        { sep: true },
         { id: 'next-tab', label: t('editorNextTab'), key: 'Ctrl+Tab', disabled: props.tabCount < 2 },
         { id: 'prev-tab', label: t('editorPrevTab'), key: 'Ctrl+Shift+Tab', disabled: props.tabCount < 2 },
       ],

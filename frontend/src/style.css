@@ -1461,3 +1461,70 @@ html.qd-backdrop[data-theme="light"] {
   --color-bg-hover: #2f3746;
   --color-bg-active: #343d4e;
 }
+
+/* ==================== 编辑器配色预设 ====================
+   只覆盖编辑器窗口这一个作用域（data-edtheme 挂在 .ed-root 上，CSS 变量级联给
+   侧栏/标签/CodeMirror/cm-theme），App 其它页面不受影响——「编辑器主题与 App
+   主题解耦」不做全局档，预设只服务代码阅读场景。变量名与上方 token 一一对应，
+   改名前先核对；token 拼错静默 fallback，界面不会报错。
+   定义放这里而不是 EditorPage.vue 的 scoped style：它们是 token 取值本身，
+   按约定所有颜色定义都收口在 style.css。 */
+.ed-root[data-edtheme='nord'] {
+  --color-bg-primary: #2e3440;
+  --color-bg-secondary: #353c4a;
+  --color-bg-tertiary: #3b4252;
+  --color-bg-hover: #434c5e;
+  --color-card-bg: #3b4252;
+  --color-popover-bg: #434c5e;
+  --color-modal-bg: #4c566a;
+  --color-active-line: rgba(236, 239, 244, 0.05);
+  --color-border: #434c5e;
+  --color-border-light: #4c566a;
+  --color-border-focus-soft: #5e81ac;
+  --color-text-primary: #eceff4;
+  --color-text-secondary: #d8dee9;
+  --color-text-muted: #8892a8;
+  --color-accent: #88c0d0;
+  --color-accent-ink: #8fbcbb;
+  --color-accent-bg: rgba(136, 192, 208, 0.16);
+}
+
+.ed-root[data-edtheme='dracula'] {
+  --color-bg-primary: #282a36;
+  --color-bg-secondary: #2f3140;
+  --color-bg-tertiary: #343746;
+  --color-bg-hover: #44475a;
+  --color-card-bg: #343746;
+  --color-popover-bg: #3a3d4d;
+  --color-modal-bg: #44475a;
+  --color-active-line: rgba(248, 248, 242, 0.05);
+  --color-border: #3d4053;
+  --color-border-light: #44475a;
+  --color-border-focus-soft: #6272a4;
+  --color-text-primary: #f8f8f2;
+  --color-text-secondary: #e2e2dc;
+  --color-text-muted: #6272a4;
+  --color-accent: #bd93f9;
+  --color-accent-ink: #bd93f9;
+  --color-accent-bg: rgba(189, 147, 249, 0.16);
+}
+
+.ed-root[data-edtheme='solarized'] {
+  --color-bg-primary: #002b36;
+  --color-bg-secondary: #05313d;
+  --color-bg-tertiary: #073642;
+  --color-bg-hover: #0a4150;
+  --color-card-bg: #073642;
+  --color-popover-bg: #0b4553;
+  --color-modal-bg: #0d4d5c;
+  --color-active-line: rgba(147, 161, 161, 0.06);
+  --color-border: #0a4150;
+  --color-border-light: #0d4d5c;
+  --color-border-focus-soft: #268bd2;
+  --color-text-primary: #eee8d5;
+  --color-text-secondary: #93a1a1;
+  --color-text-muted: #586e75;
+  --color-accent: #268bd2;
+  --color-accent-ink: #2aa198;
+  --color-accent-bg: rgba(38, 139, 210, 0.16);
+}

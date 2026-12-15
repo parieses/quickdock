@@ -14,7 +14,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   AlertTriangle, Archive, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleCheck,
-  GitBranch, Loader, Minus, Plus, RefreshCw, Sparkles, Undo2,
+  GitBranch, Loader, Minus, Plus, RefreshCw, Sparkles, Undo2, X,
 } from '@lucide/vue'
 import type { ScmBranches, ScmCommit, ScmStatus, ScmStash } from './editorTypes'
 import { baseName, dirOf, normPath, samePath } from '../../utils/editorPath'
@@ -124,13 +124,11 @@ const rows = computed<Row[]>(() => {
   return out
 })
 
-/**
- * 三组而不是「更改 / 未跟踪」两组：porcelain 的两位状态码里，第一位是索引、
- * 第二位是工作区。「 M」和「M 」都是 M，落在同一组会让用户以为自己没暂存过。
- * 「MM」归到已暂存组（点开默认看 HEAD ↔ 工作区，差异面板里还能切到「未暂存」那一面）。
- */
+/** 改动列表的筛选词。只看名字/路径子串（不区分大小写），改动多时用来快速定位 */
+const filter = ref('')
 const groups = computed(() => {
-  const all = rows.value
+  const q = filter.value.trim().toLowerCase()
+  const all = q ? rows.value.filter((r) => `${r.dir}/${r.name}`.toLowerCase().includes(q)) : rows.value
   const list = [
     { key: 'staged', label: t('editorScmGroupStaged', { n: all.filter((r) => r.staged).length }), rows: all.filter((r) => r.staged) },
     { key: 'changed', label: t('editorScmGroupChanges', { n: all.filter((r) => !r.staged && !r.untracked).length }), rows: all.filter((r) => !r.staged && !r.untracked) },
@@ -139,6 +137,7 @@ const groups = computed(() => {
   return list.filter((g) => g.rows.length)
 })
 const total = computed(() => rows.value.length)
+const hasFilter = computed(() => filter.value.trim() !== '')
 
 /**
  * 分组头的批量暂存/取消暂存（VS Code 分组行上的 +/−）。
@@ -451,9 +450,25 @@ watch(() => props.status, () => {
       </div>
       <div v-else-if="status?.gitMissing" class="sc-state">{{ t('editorScmNoGit') }}</div>
       <template v-else-if="status">
+        <!-- 改动列表筛选：改动多时按名字/路径子串过滤，只看名字不区分大小写 -->
+        <div v-if="total" class="sc-filter">
+          <input
+            v-model="filter"
+            type="text"
+            class="sc-filter-input"
+            :placeholder="t('editorScmFilter')"
+            spellcheck="false"
+          />
+          <button v-if="hasFilter" type="button" class="sc-filter-clear" @click="filter = ''">
+            <X :size="12" />
+          </button>
+        </div>
         <div v-if="status.clean" class="sc-state sc-clean">
           <CircleCheck :size="14" />
           <span>{{ t('editorScmClean') }}</span>
+        </div>
+        <div v-else-if="hasFilter && !groups.length" class="sc-state">
+          {{ t('editorScmFilterEmpty') }}
         </div>
         <template v-for="g in groups" :key="g.key">
           <div class="sc-group">
@@ -845,6 +860,44 @@ watch(() => props.status, () => {
   font-weight: 600;
 }
 .sc-cbtn.is-primary:hover:not(:disabled) { filter: brightness(1.1); background: var(--color-accent-bg); }
+
+/* —— 改动列表筛选 —— */
+.sc-filter {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--color-border-light);
+}
+.sc-filter-input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  outline: none;
+}
+.sc-filter-input:focus { border-color: var(--color-accent); }
+.sc-filter-input::placeholder { color: var(--color-text-muted); }
+.sc-filter-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+.sc-filter-clear:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 
 /* —— 改动列表 —— */
 .sc-body {
