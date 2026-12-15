@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"quickdock/internal/fsguard"
@@ -58,6 +59,13 @@ type EditorService struct {
 	// （与 paths 同一套理由，见 EditorTakeAiDiffRequest）。
 	aiDiffMu      sync.Mutex
 	aiDiffPending []aiDiffRequest
+
+	// searchGen 是「内容搜索」的代号。每来一次 EditorSearch 就把它 +1，
+	// 正在遍历的那一趟下次进入回调时发现自己已不是最新，立刻放弃。
+	// 前端在输入框上做 280ms 防抖 + 序号丢弃旧结果，但**丢弃结果不等于停掉
+	// 遍历**：连着敲五个字符就是五趟 WalkDir 同时在跑，后四趟的结果没人要。
+	// 大目录（上限 2000 个文件、每个最多读 1MB）下这是实打实的磁盘 IO 浪费。
+	searchGen atomic.Uint64
 }
 
 func NewService(app *services.AppService) *EditorService {

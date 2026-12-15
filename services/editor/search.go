@@ -119,8 +119,17 @@ func (s *EditorService) EditorSearch(root string, opts editorSearchOptions) *ser
 	}
 	filter := newTreeFilter(norm, opts.Include, opts.Exclude, opts.RespectGitignore)
 
+	// 这一趟的代号。下一次 EditorSearch 会把它顶掉，下面回调里据此提前收手。
+	myGen := s.searchGen.Add(1)
+
 	res := editorSearchResult{Root: norm, Query: q, Files: []editorSearchFile{}}
 	_ = walkTree(norm, false, filter, func(p string, d fs.DirEntry) bool {
+		// 已经有更新的搜索在跑：别再读完剩下的目录了。返回 false 让 WalkDir
+		// 尽快退出（它只会在下一个条目上再回调一次）。
+		if s.searchGen.Load() != myGen {
+			res.Truncated = true
+			return false
+		}
 		if res.Scanned >= maxSearchFiles {
 			res.Truncated = true
 			return false
