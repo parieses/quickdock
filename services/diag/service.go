@@ -19,6 +19,10 @@ import (
 // 本域不依赖宿主 DB，仅操作日志目录；App 回指宿主以保持统一门面形态。
 type DiagService struct {
 	App *services.AppService
+
+	// WindowStatsFn 由 main 注入：统计应用当前窗口（主窗口 + 浮窗 + 插件独立窗）。
+	// diag 包不能 import main，故用函数注入；未注入时窗口读数返回 0。
+	WindowStatsFn func() WindowStats
 }
 
 // NewDiagService 创建诊断门面服务，App 为宿主服务引用。

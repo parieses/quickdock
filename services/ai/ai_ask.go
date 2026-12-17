@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -38,6 +39,11 @@ const (
 	// 而超预算的后果是"用户的问题被悄悄砍掉"，很难复现也很难排查。
 	AskMaxUserRune = askMaxUserRune
 
+	// askMaxPromptHardRune 显式声明更大预算时的绝对上限。
+	// 一次性问答不再静默截断 question：超过预算直接报错让调用方裁剪；
+	// 编辑器整文件修改等确实需要长上下文的调用方显式传预算，但不得超过这里。
+	askMaxPromptHardRune = 100000
+
 	// askMaxTokens 输出上限（下限保护 + 兜底）：档案里配的 MaxTokens 更小时
 	// 沿用档案值（用户可能故意调小省钱），配得更大时压到这里。
 	// 之前是 2048——返回裁剪上限是 32000 字，两边严重失配：长回答在 token
@@ -65,6 +71,9 @@ type AIAskRequest struct {
 	Question string `json:"question"`
 	// TimeoutSec 可选超时秒数，0 用默认 30s，上限 120s。
 	TimeoutSec int `json:"timeoutSec"`
+	// MaxPromptRunes 覆盖本次 question 的预算上限（0 = 默认 AskMaxUserRune）。
+	// 超过时 prepareAsk 直接拒绝而不是静默截断；调用方必须自己裁剪内容。
+	MaxPromptRunes int `json:"maxPromptRunes,omitempty"`
 	// MaxTokens 可选上限，0 用档案配置或默认值。
 	MaxTokens int `json:"maxTokens"`
 	// DisableThinking 这一轮强制不思考。
@@ -167,11 +176,18 @@ func (a *AIService) prepareAsk(req AIAskRequest) (*askPrepared, *services.ApiRes
 	if n := len([]rune(system)); n > askMaxSystemRune {
 		system = string([]rune(system)[:askMaxSystemRune])
 	}
-	if n := len([]rune(question)); n > askMaxUserRune {
-		// 截断是从头保留：说明调用方没按 AskMaxUserRune 做预算，末尾（往往
-		// 就是用户本次的问题）会被砍掉。这里留一行日志便于定位，不静默发生。
-		logger.W("[ai] 一次性问答 question 超过 %d rune，末尾被截断（原长 %d）", askMaxUserRune, n)
-		question = string([]rune(question)[:askMaxUserRune])
+	limit := askMaxUserRune
+	if req.MaxPromptRunes > 0 {
+		limit = req.MaxPromptRunes
+		if limit > askMaxPromptHardRune {
+			limit = askMaxPromptHardRune
+		}
+	}
+	if n := len([]rune(question)); n > limit {
+		// 不再静默截断：截断会把调用方放在末尾的关键内容（常常就是问题本身）
+		// 悄悄砍掉。超限直接拒绝，强制调用方按预算裁剪或显式声明 MaxPromptRunes。
+		logger.W("[ai] 一次性问答 question 超过预算 %d rune（当前 %d），拒绝执行", limit, n)
+		return nil, services.FailMsg(fmt.Sprintf("一次性问答输入超过 %d 字上限（当前 %d 字），请精简后重试", limit, n))
 	}
 
 	timeout := askTimeout

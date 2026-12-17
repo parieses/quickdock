@@ -34,7 +34,11 @@ const (
 	// CREATE_UNICODE_ENVIRONMENT：lpEnvironment 传的是 UTF-16 块时必须置此位，
 	// 否则系统按 ANSI 解析该块（每条被当成单字节串），会触发 ERROR_INVALID_PARAMETER(87)。
 	createUnicodeEnvironment = 0x00000400
-	infinite                 = 0xFFFFFFFF
+	// STARTF_USESTDHANDLES：必须置位（句柄保持 0）。不置位时 Windows 会把父进程
+	// 的标准句柄直接留给子进程，cmd.exe 之类往 stdout 写时输出会漏到宿主控制台，
+	// 而不是走伪控制台管道；置位且句柄为 0 时由系统把子进程标准句柄绑到伪控制台。
+	startfUseStdHandles = 0x00000100
+	infinite            = 0xFFFFFFFF
 )
 
 var (
@@ -201,6 +205,7 @@ func startConPty(exe string, args []string, dir string, env []string) (*ConPty, 
 	si := startupInfoExW{}
 	si.cb = uint32(unsafe.Sizeof(si))
 	si.lpAttributeList = attrPtr
+	si.dwFlags = startfUseStdHandles
 
 	// 命令行需按 Windows argv 规则转义（路径含空格时尤其重要）。
 	cmdLine := syscall.EscapeArg(exe)

@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -457,8 +458,8 @@ func normalizeRunCwd(cwd string) string {
 	return cwd
 }
 
-func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink EventSink) AgentRunResult {
-	res := AgentRunResult{ConvID: strings.TrimSpace(req.ConvID)}
+func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink EventSink) (res AgentRunResult) {
+	res = AgentRunResult{ConvID: strings.TrimSpace(req.ConvID)}
 
 	// 这一轮起的后台任务（run_command background=true）记在 ctx 上。
 	// 用户点停止时 ctx 被取消，这里把它们一并收掉：命令类工具会随 ctx 死，
@@ -830,6 +831,13 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 		// 轨迹关闭时 runID 为空，defer 直接跳过——那条路本就不落表。
 		if runID := res.RunID; runID != "" {
 			defer func() {
+				// 最后一道 panic 兜底：任何漏出主循环的 panic 也不能让状态被写成完成。
+				if r := recover(); r != nil {
+					logger.E("[ai] runAgent panic conv=%s: %v\n%s", res.ConvID, r, debug.Stack())
+					if res.Err == nil {
+						res.Err = fmt.Errorf("内部错误: %v", r)
+					}
+				}
 				status, errMsg := finalRunStatus(res)
 				if uerr := a.App.DB.UpdateAgentRunStatus(runID, status, errMsg); uerr != nil {
 					logger.W("[ai] 回填 run 终态失败 run=%s: %v", runID, uerr)
@@ -1382,6 +1390,28 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 			logger.W("[ai] 写入消息级清单失败 conv=%s: %v", res.ConvID, err)
 		}
 	}
+
+	// 循环主体的 panic 兜底：先尽力固化已经生成的当前段与工具轨迹，再把错误
+	// 写回 res.Err 让状态 defer 记成失败。外层 handler 的 recover 只会断流，
+	// 那样 records/wireTail 全丢、run 还可能被标成「已完成」。
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		logger.E("[ai] runAgent panic conv=%s: %v\n%s", res.ConvID, r, debug.Stack())
+		func() {
+			defer func() { _ = recover() }()
+			if assistantBuf.Len() > 0 || reasoningBuf.Len() > 0 || len(records) > segStart {
+				saveSegment(assistantBuf.String(), true)
+			}
+			persistWire()
+		}()
+		if res.Err == nil {
+			res.Err = fmt.Errorf("内部错误: %v", r)
+		}
+		sink.Event("error", map[string]any{"message": "AI 执行异常，本轮已中断"})
+	}()
 
 	var reasonCb func(text string)
 	if cfg.ThinkingEnabled {

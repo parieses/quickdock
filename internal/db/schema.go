@@ -188,6 +188,7 @@ var baseTables = []string{
 		body TEXT NOT NULL DEFAULT '',
 		ref_type TEXT NOT NULL DEFAULT '',
 		ref_id TEXT NOT NULL DEFAULT '',
+		i18n TEXT NOT NULL DEFAULT '',
 		read INTEGER NOT NULL DEFAULT 0,
 		created_ts INTEGER NOT NULL
 	)`,
@@ -1453,6 +1454,8 @@ func (d *Database) migrate() error {
 		{"scenes", "no_search", "INTEGER NOT NULL DEFAULT 0"},
 		{"collections", "no_search", "INTEGER NOT NULL DEFAULT 0"},
 		{"items", "no_search", "INTEGER NOT NULL DEFAULT 0"},
+		// notifications：结构化 i18n 文案（前端按语言渲染；老记录空串退回 title/body）。
+		{"notifications", "i18n", "TEXT NOT NULL DEFAULT ''"},
 		// file_shelf.group_name：置物架分组。老库补空串 = 全部落在「未分组」，
 		// 与升级前的单层清单完全一致（列表按 group_name 优先排序，空串排最前）。
 		{"file_shelf", "group_name", "TEXT NOT NULL DEFAULT ''"},

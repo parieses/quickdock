@@ -197,6 +197,33 @@ func (m *Manager) emitProgressLocked() {
 	m.onProgress(m.download)
 }
 
+// MemoryStatus 内存诊断用的轻量状态快照。
+//
+// 与 Status() 的区别：Status 会触发 nativeAvailable()（可能起 PowerShell 探测
+// 系统 OCR 语言包，缓存 30 秒）；诊断页每 2 秒刷新一次，不能反复拉子进程。
+// 这里只读内存里的字段与几个模型文件的 Stat。
+type MemoryStatus struct {
+	Current      EngineID `json:"current"`
+	EngineLoaded bool     `json:"engineLoaded"`
+	ModelsReady  bool     `json:"modelsReady"`
+	Downloading  bool     `json:"downloading"`
+}
+
+// MemoryStatus 返回当前 OCR 引擎与模型加载状态（不触发外部探测）。
+func (m *Manager) MemoryStatus() MemoryStatus {
+	m.mu.Lock()
+	cur := m.current
+	downloading := m.download.Active
+	p := m.paddle
+	m.mu.Unlock()
+	return MemoryStatus{
+		Current:      cur,
+		EngineLoaded: p != nil && p.isLoaded(),
+		ModelsReady:  allAssetsPresent(ModelDir()),
+		Downloading:  downloading,
+	}
+}
+
 // Current 返回当前选中的引擎。
 func (m *Manager) Current() EngineID {
 	m.mu.Lock()

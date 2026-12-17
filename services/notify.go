@@ -1,6 +1,7 @@
 package services
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -9,6 +10,45 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
+
+// NotifyPart 通知文案的一段：要么是 i18n key + 参数（前端按当前语言渲染），
+// 要么是原样动态文本（URL、名称、错误原文等）。多段按顺序拼接，便于正文里
+// 可选的行（如「连续 N 次失败」）各自独立本地化、不产生组合爆炸。
+type NotifyPart struct {
+	Text string                 `json:"text,omitempty"`
+	Key  string                 `json:"key,omitempty"`
+	Args map[string]interface{} `json:"args,omitempty"`
+}
+
+// NotifyI18n 一条通知的结构化文案。Title/Body 为空时前端直接显示记录里的原文。
+type NotifyI18n struct {
+	Title []NotifyPart `json:"title,omitempty"`
+	Body  []NotifyPart `json:"body,omitempty"`
+}
+
+// NotifyKey 构造一段 i18n 文案。
+func NotifyKey(key string, args map[string]interface{}) NotifyPart {
+	return NotifyPart{Key: key, Args: args}
+}
+
+// NotifyText 构造一段原样文本。
+func NotifyText(text string) NotifyPart {
+	return NotifyPart{Text: text}
+}
+
+// PushNotificationI18n 写入带结构化文案的通知：通知中心按当前界面语言渲染，
+// title/body 仍作为兜底（旧前端、桌面气泡、webhook 及语言包缺键时使用）。
+func PushNotificationI18n(a *AppService, kind, level, title, body, refType, refID string, loc NotifyI18n) *ApiResult {
+	raw := ""
+	if len(loc.Title) > 0 || len(loc.Body) > 0 {
+		if b, err := json.Marshal(loc); err != nil {
+			logger.W("[notify] 序列化结构化文案失败: %v", err)
+		} else {
+			raw = string(b)
+		}
+	}
+	return a.pushNotification(kind, level, title, body, refType, refID, raw)
+}
 
 // PushNotification 是应用内通知中心（左下角铃铛）的唯一写入入口。
 //
@@ -22,6 +62,10 @@ import (
 //
 // 失败不向上抛：通知是锦上添花，它的失败不该让监控轮询或任务执行变成失败。
 func (a *AppService) PushNotification(kind, level, title, body, refType, refID string) *ApiResult {
+	return a.pushNotification(kind, level, title, body, refType, refID, "")
+}
+
+func (a *AppService) pushNotification(kind, level, title, body, refType, refID, i18nJSON string) *ApiResult {
 	if a.DB == nil {
 		return FailMsg("数据库未就绪")
 	}
@@ -32,7 +76,7 @@ func (a *AppService) PushNotification(kind, level, title, body, refType, refID s
 	}
 	rec, err := a.DB.InsertNotification(&db.NotifyItem{
 		Kind: kind, Level: level, Title: title, Body: body,
-		RefType: refType, RefID: refID,
+		RefType: refType, RefID: refID, I18n: i18nJSON,
 	})
 	if err != nil {
 		logger.W("[notify] 写入通知失败: %v", err)

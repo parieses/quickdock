@@ -68,7 +68,7 @@ watch(() => props.visible, (v) => { if (v) loadHotkeys() }, { immediate: true })
 // 命令面板内的键位：这些是交互定义而非用户可配项，故以常量呈现（键帽本身不是文案，走数据不走 i18n）。
 const paletteRows: Row[] = [
   { labelKey: 'cheatSheetNavUD', keys: '↑ ↓' },
-  { labelKey: 'cheatSheetNavLR', keys: '← →' },
+  { labelKey: 'cheatSheetNavTab', keys: 'Tab / Shift + Tab' },
   { labelKey: 'cheatSheetExec', keys: 'Enter' },
   { labelKey: 'cheatSheetActionMenu', keys: 'Ctrl + Enter' },
   { labelKey: 'cheatSheetClose', keys: 'Esc' },

@@ -899,19 +899,19 @@ func (a *AppService) notifyScheduleRun(t *db.ScheduledTask, status, result strin
 
 	// 结果 + 耗时明确拼进 body：机器人消息一定带「执行结果」，而不是只看到任务名。
 	res := strings.TrimSpace(result)
+	resultText := res
+	if resultText == "" {
+		resultText = status // 结果为空兜底，至少给个 ok/fail
+	}
+	durationText := "—"
+	if durationMs > 0 {
+		durationText = (time.Duration(durationMs) * time.Millisecond).String()
+	}
 	var b strings.Builder
 	b.WriteString("结果：")
-	if res == "" {
-		b.WriteString(status) // 结果为空兜底，至少给个 ok/fail
-	} else {
-		b.WriteString(res)
-	}
+	b.WriteString(resultText)
 	b.WriteString("\n耗时：")
-	if durationMs > 0 {
-		b.WriteString((time.Duration(durationMs) * time.Millisecond).String())
-	} else {
-		b.WriteString("—")
-	}
+	b.WriteString(durationText)
 
 	// 分渠道：系统通知与机器人各自可关。此前是一个 notify 布尔同时决定两者，
 	// 于是「只想在桌面看到、不想往手机机器人推」这种最普通的诉求无处表达。
@@ -930,7 +930,12 @@ func (a *AppService) notifyScheduleRun(t *db.ScheduledTask, status, result strin
 	if status != "ok" {
 		level = "warn"
 	}
-	a.PushNotification("schedule", level, title, b.String(), "schedule", t.ID)
+	PushNotificationI18n(a, "schedule", level, title, b.String(), "schedule", t.ID, NotifyI18n{
+		Title: []NotifyPart{NotifyKey("ncScheduleTitle", map[string]interface{}{"icon": icon, "name": t.Name})},
+		Body: []NotifyPart{NotifyKey("ncScheduleBody", map[string]interface{}{
+			"result": resultText, "duration": durationText,
+		})},
+	})
 }
 
 // executeTask 执行单个任务，返回 (status, result)

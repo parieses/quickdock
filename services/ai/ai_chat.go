@@ -633,7 +633,7 @@ func (a *AIService) buildAIMessagesWithin(ctx context.Context, cfg AIProfile, co
 	// 分段埋点：一次 run 里可能因为压缩/超窗重试组装多次，用累加而不是覆盖。
 	buildStart := time.Now()
 	defer func() { addRunTiming(ctx, "build", time.Since(buildStart)) }()
-	hist, err := a.App.DB.ListAIMessages(convID)
+	hist, err := a.App.DB.ListAIMessagesForContext(convID)
 	if err != nil {
 		return nil, err
 	}

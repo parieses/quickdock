@@ -60,6 +60,12 @@ func (e *paddleEngine) prepare() error {
 	return e.loadLocked()
 }
 
+func (e *paddleEngine) isLoaded() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.loaded && e.engine != nil
+}
+
 func (e *paddleEngine) reset() {
 	e.mu.Lock()
 	defer e.mu.Unlock()

@@ -3,6 +3,7 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ScrollText, FolderOpen, RefreshCw, Copy, Check, AlertTriangle, Trash2, HardDrive, Radio, Plus, X, Pause, Play, Sparkles, PackagePlus } from '@lucide/vue'
 import QdSearchBox from './QdSearchBox.vue'
+import MemoryDiagPanel from './MemoryDiagPanel.vue'
 import { ListLogFiles, ReadLogFile, ListCrashFiles, ClearCrashFiles, GetLogStorage, ClearLogs, ExportBundle, RevealBundleDir } from '../../bindings/quickdock/services/diag/diagservice'
 import { OpenLogsDir, GetLogsInfo } from '../../bindings/quickdock/services/system/systemservice'
 import { SelectLocalFile } from '../../bindings/quickdock/services/appservice'
@@ -848,6 +849,9 @@ onUnmounted(() => {
           {{ rawLines.length ? t('logNoMatch') : t('logEmpty') }}
         </p>
       </div>
+
+      <!-- 内存诊断：宿主进程 / Go 堆 / WebView JS 堆 / OCR 状态 / 窗口数 / AI 缓存条目 -->
+      <MemoryDiagPanel />
 
       <!-- 日志占用：全目录的全局读数，横排钉在主区底部。
            原来在 232px 侧栏里占一整张卡片，把三个文件分区挤成一条缝。 -->

@@ -948,6 +948,7 @@ export default {
   aiPlanRevise: 'Revise this item',
   aiPlanSkip: 'Skip this item',
   aiPlanApproveMsg: 'Plan approved — begin execution',
+  aiPlanDecisionQueued: 'Queued: will be sent after the current answer finishes (or click "Send now" above the input)',
   aiPlanReviseMsg: 'Please revise this item in the plan',
   aiPlanSkipMsg: 'Please skip this item in the plan',
   aiTaskDone: 'Done',

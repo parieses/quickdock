@@ -69,7 +69,10 @@ type AppService struct {
 	// 语义：传入 system 与 question，返回模型正文与所用模型名。
 	// 由 main.go 在创建 aiSvc 之后注入；未注入时调用方须判 nil（插件无 AI 配置、
 	// AI 服务构造失败等）。
-	AskAIFn func(system, question string, timeoutSec int) (text string, model string, err error)
+	//
+	// 可选 maxPromptRunes 由需要的调用方显式声明更大的问题预算（0/缺省 = 默认
+	// AskMaxUserRune）；超过预算会被拒绝而非静默截断。
+	AskAIFn func(system, question string, timeoutSec int, maxPromptRunes ...int) (text string, model string, err error)
 
 	// RunAIScheduledFn 注入「定时任务到点跑一段 AI 提示词」（实现在 services/ai 包）。
 	//

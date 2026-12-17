@@ -174,6 +174,11 @@ export function useAiMarkdownBlocks(deps: Deps) {
     liveBlockCache.clear()
   }
 
+  // 诊断页「内存」读数：只读两个 Map 的条目数，不触发任何渲染/解析。
+  function cacheStats() {
+    return { msgEntries: msgBlockCache.size, liveEntries: liveBlockCache.size }
+  }
+
   return {
     splitMarkdownBlocks,
     renderBlock,
@@ -182,5 +187,6 @@ export function useAiMarkdownBlocks(deps: Deps) {
     renderLiveBlocks,
     primeMessageBlocks,
     pruneMessageBlocks,
+    cacheStats,
   }
 }

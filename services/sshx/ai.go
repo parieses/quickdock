@@ -449,7 +449,11 @@ func (s *SshService) askOnce(req SshAiAskRequest, onToken, onReason func(string)
 
 	// 历史摘要压缩：把过长的多轮历史压成有界摘要，避免 prompt 随轮数线性膨胀
 	// （即用户感受到的「越问越卡」）。recent 保留最近 2 轮原文，其余进摘要。
-	recent, summary := compressSshHistory(s.App.AskAIFn, req.PrevSummary, req.History)
+	// 摘要压缩的原始问答由前端传入，可能超过默认 4000 预算；给 16000 字上限，
+	// 仍超时 compressSshHistory 会按约定退回 prevSummary，不影响主问答。
+	recent, summary := compressSshHistory(func(system, question string, timeoutSec int) (string, string, error) {
+		return s.App.AskAIFn(system, question, timeoutSec, 16000)
+	}, req.PrevSummary, req.History)
 
 	prompt := buildSshAiPrompt(hostLabel, hostEnv, req.ScreenText, question, recent, req.Selection, summary)
 

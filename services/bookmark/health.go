@@ -286,26 +286,38 @@ func (s *BookmarkService) notifyChanges(hits []changedHit) {
 	// 只列前 8 条：通知正文再长也读不完，用户要看全量可以去书签页的「已变化」。
 	const maxList = 8
 	var b strings.Builder
+	listPart := []services.NotifyPart{}
 	for i, h := range hits {
 		if i >= maxList {
 			break
 		}
 		b.WriteString("· " + h.Name + "\n")
+		if i > 0 {
+			listPart = append(listPart, services.NotifyText("\n"))
+		}
+		listPart = append(listPart, services.NotifyText("· "+h.Name))
 	}
 	if len(hits) > maxList {
 		b.WriteString(fmt.Sprintf("…等 %d 个", len(hits)))
+		listPart = append(listPart, services.NotifyText("\n"), services.NotifyKey("ncBookmarkMore", map[string]interface{}{"n": len(hits)}))
 	}
 
 	title := fmt.Sprintf("🔄 %d 个网页内容有更新", len(hits))
+	titlePart := services.NotifyKey("ncBookmarkManyTitle", map[string]interface{}{"n": len(hits)})
 	if len(hits) == 1 {
 		title = "🔄 网页内容已变化：" + hits[0].Name
+		titlePart = services.NotifyKey("ncBookmarkOneTitle", map[string]interface{}{"name": hits[0].Name})
 	}
 	body := strings.TrimSpace(b.String()) + "\n\n在书签页「已变化」里查看"
+	bodyParts := append(listPart, services.NotifyText("\n\n"), services.NotifyKey("ncBookmarkViewAll", nil))
 
 	s.App.NotifyDesktop("bookmark-change-"+time.Now().Format("20060102150405"), title, body)
 	_ = s.App.SendWebhookMessage(title, body, "")
 	// refId 指向第一条：点通知能落到书签页并定位到那条，比只写个汇总标题有用
-	s.App.PushNotification("bookmark", "info", title, body, "bookmark", hits[0].ID)
+	services.PushNotificationI18n(s.App, "bookmark", "info", title, body, "bookmark", hits[0].ID, services.NotifyI18n{
+		Title: []services.NotifyPart{titlePart},
+		Body:  bodyParts,
+	})
 }
 
 // persistHealth 落库。写库失败只记日志：单条写失败不该中断整轮检查。

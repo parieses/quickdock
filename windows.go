@@ -820,6 +820,40 @@ func initPaletteWindow(app *application.App) *application.WebviewWindow {
 	return win
 }
 
+// quickdockBaseWindowStats 统计主窗口与各浮窗（不含插件独立窗口）的已创建 / 可见数。
+// 诊断页「活动窗口数」由 main 注入诊断服务时与插件窗口数相加。
+func quickdockBaseWindowStats() (created, visible int) {
+	add := func(win *application.WebviewWindow) {
+		if win == nil {
+			return
+		}
+		created++
+		if win.IsVisible() {
+			visible++
+		}
+	}
+	add(GetMainWindow())
+	clipboardWinLock.Lock()
+	add(clipboardWin)
+	clipboardWinLock.Unlock()
+	paletteWinLock.Lock()
+	add(paletteWin)
+	paletteWinLock.Unlock()
+	noteWinLock.Lock()
+	add(noteWin)
+	noteWinLock.Unlock()
+	winmgrWinLock.Lock()
+	add(winmgrWin)
+	winmgrWinLock.Unlock()
+	sshWinLock.Lock()
+	add(sshWin)
+	sshWinLock.Unlock()
+	editorWinLock.Lock()
+	add(editorWin)
+	editorWinLock.Unlock()
+	return
+}
+
 // ===== AppService 注入工厂函数 =====
 
 // paletteWindowGetter 返回 AppService 使用的命令面板窗口 getter

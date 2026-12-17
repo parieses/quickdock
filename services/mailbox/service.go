@@ -768,20 +768,32 @@ func (s *MailboxService) pushNew(m internalmailbox.Message) {
 	// 持锁期间只做入队：PushNotification 会写库，别把它放进锁里。
 	go func() {
 		title := fmt.Sprintf("验证码 %s", m.Code)
+		titleKey := "ncMailCodeTitle"
+		titleArgs := map[string]interface{}{"code": m.Code}
 		level := "info"
 		switch m.Kind {
 		case "password":
 			title, level = "安全提醒：账号密码已变更", "warn"
+			titleKey, titleArgs = "ncMailPasswordTitle", nil
 		case "login":
 			title, level = "安全提醒：账号在新设备或新地点登录", "warn"
+			titleKey, titleArgs = "ncMailLoginTitle", nil
 		case "reset":
 			title, level = "密码重置：点开邮件查看重置链接", "warn"
+			titleKey, titleArgs = "ncMailResetTitle", nil
 		}
 		body := m.Subject
+		loc := services.NotifyI18n{
+			Title: []services.NotifyPart{services.NotifyKey(titleKey, titleArgs)},
+			Body:  []services.NotifyPart{services.NotifyText(m.Subject)},
+		}
 		if m.From != "" {
 			body = m.From + " · " + m.Subject
+			loc.Body = []services.NotifyPart{services.NotifyKey("ncMailBodyFrom", map[string]interface{}{
+				"from": m.From, "subject": m.Subject,
+			})}
 		}
-		s.app.PushNotification("imap", level, title, body, "page:dashboard", m.ID)
+		services.PushNotificationI18n(s.app, "imap", level, title, body, "page:dashboard", m.ID, loc)
 	}()
 }
 

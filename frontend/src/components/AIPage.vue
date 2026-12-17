@@ -9,6 +9,7 @@ import {
 } from '@lucide/vue'
 import { Marked } from 'marked'
 import { unwrap } from '../utils/api'
+import { registerAiCacheProbe } from '../utils/memoryDiag'
 import AiSidePanel from './AiSidePanel.vue'
 import AiConversationSidebar from './AiConversationSidebar.vue'
 import AiToolbar from './AiToolbar.vue'
@@ -677,16 +678,15 @@ async function rememberGrantAndAllow(tc: AIToolCall) {
   }
   await approveTool(tc, 'allow', true)
 }
+// 计划相关动作（开始执行 / 批准 / 改一项 / 跳过）最终都是切回 chat 模式，
+// 把人的决定当作一条 user 消息发回模型：决策本身不是执行，真正动手的仍是模型，
+// 这样它有机会解释为什么跳过了某一步。模式要落库（AISetConversationMode），
+// 否则切走再回来又被 selectConv 读回 plan；留在计划模式里发，工具面还是只读的。
 //
-// 必须先切模式再发送：留在计划模式里发，工具面还是只读的，模型会一边说
-// 「我来改」一边什么都调不动。模式要落库（AISetConversationMode），
-// 否则切走再回来又被 selectConv 读回 plan。
-async function runPlan(m: AIMessage) {
-  // 只看这条会话自己：别的任务在跑不影响它（并行是允许的）。
-  if (runOf(activeId.value)) {
-    toast.error(t('aiSameConvRunning'))
-    return
-  }
+// 同一会话还在生成时不弹「这条任务还在生成」的错误：把这句话排进「等待插入」
+// 队列，当前回答结束后自动作为下一条消息发出（也可在横条上点「立即发送」）。
+// 先切模式再排队：补发时后端按会话存的 mode 选工具面。
+async function dispatchPlanMessage(text: string, tag: string) {
   const convID = activeId.value
   if (convID) {
     try {
@@ -694,42 +694,38 @@ async function runPlan(m: AIMessage) {
       const c = conversations.value.find((x) => x.id === convID)
       if (c) c.mode = 'chat'
     } catch (e) {
-      reportError(e, 'AIPage.runPlan')
+      reportError(e, tag)
       return
     }
   }
   mode.value = 'chat'
+  const placed = queueInjectText(convID, text)
+  if (placed !== 'none') {
+    toast.success(t('aiPlanDecisionQueued'))
+    return
+  }
+  // 没有在跑的轮次：借用输入框走正常发送（与 continueGeneration 同款写法，
+  // send 组装完立刻把用户正在打的草稿还回去，不等流结束）。
+  const draft = input.value
+  input.value = text
+  const sending = send()
+  input.value = draft
+  await sending
+}
+
+async function runPlan(m: AIMessage) {
   // 前缀与计划之间空两行：模型对「指令」和「材料」的边界靠空行判断，
   // 挤在一起容易把计划里的第一句当成指令的一部分。
-  input.value = `${t('aiPlanRunPrefix')}\n\n${m.content}`
-  await send()
+  await dispatchPlanMessage(`${t('aiPlanRunPrefix')}\n\n${m.content}`, 'AIPage.runPlan')
 }
 
 // 清单卡的三档决策：批准整份 / 改一项 / 跳过一项。
-// 与 runPlan 同一条「切回 chat 再把人的决定当 user 消息发回模型」的通道——
-// 决策本身不是执行，真正动手的仍是模型，这样它有机会解释为什么跳过了某一步。
 async function planDecision(m: AIMessage | null, action: 'approve' | 'revise' | 'skip', item?: { id?: string; text: string }) {
-  if (runOf(activeId.value)) {
-    toast.error(t('aiSameConvRunning'))
-    return
-  }
   const prefix = action === 'approve' ? t('aiPlanApproveMsg')
     : action === 'revise' ? t('aiPlanReviseMsg') : t('aiPlanSkipMsg')
   const planText = m?.content || activeRun.value?.plan?.items.map((i) => i.text).join('\n') || ''
-  const convID = activeId.value
-  if (convID) {
-    try {
-      unwrap(await AISetConversationMode(convID, 'chat'))
-      const c = conversations.value.find((x) => x.id === convID)
-      if (c) c.mode = 'chat'
-    } catch (e) {
-      reportError(e, 'AIPage.planDecision')
-      return
-    }
-  }
-  mode.value = 'chat'
-  input.value = item ? `${prefix}：${item.text}\n\n${planText}` : `${prefix}\n\n${planText}`
-  await send()
+  const text = item ? `${prefix}：${item.text}\n\n${planText}` : `${prefix}\n\n${planText}`
+  await dispatchPlanMessage(text, 'AIPage.planDecision')
 }
 
 /** 按 id 找澄清调用：流式期在 run 里，历史卡在消息的 tool_calls 里。 */
@@ -1015,13 +1011,21 @@ const {
 // 传 streamingHere 而不是 streaming：后台在跑别的会话时，这条会话照样能 @ 引用
 } = useAiMention({ input, streaming: streamingHere, hasKey, conversations, convCwd })
 
-// 历史消息图片懒加载：把后端存盘（file 类）的路径读回 dataUrl，回填到消息的 imgList。
-// url 类直发链接，无需加载。返回供模板渲染用的图片数组（file 类未加载完毕时 dataUrl 为空）。
+// 历史消息图片懒加载：把后端存盘（file 类）的路径读回缩略图 dataUrl，回填到消息的
+// imgList。url 类直发链接，无需加载。
 //
-// 常驻内存的上限：一个贴了几十张图的会话，原图 dataUrl 动辄几 MB 一张，逐条常驻会让
-// 内存随会话长度线性涨。所以列表里只放「长边 400 的缩略图」，原图点开时再按 path 读一次
-// （见 openImgViewer）；缩略图也按总字节做 LRU，超过 128MB 就从最旧的一张开始释放。
-const IMG_CACHE_BUDGET = 128 * 1024 * 1024
+// 内存口径：
+//   · 列表里只放「长边 400 的缩略图」，原图点开时再按 path 读一次（见 openImgViewer），
+//     关闭查看器即释放 imgViewerFull；
+//   · 缩略图按总字节做 LRU，上限从 128MB 收到 24MB——原图 dataUrl 动辄几 MB 一张，
+//     多会话常驻时 128MB 只是给贴过图的会话留着；
+//   · 切会话时 retainImgCache 只留当前会话的 AIMsgImage（见 loadMessages / 清空任务）。
+//
+// 加载时机：不再在 resolveMessageImages 里把整页图片一次性并发读盘——消息列表的
+// IntersectionObserver 只在消息进入视口（含 240px 预取边距）时发 need-images，
+// 这里用并发上限 2 的队列逐张读盘 + 生成缩略图，滚得远的历史不会提前占内存。
+const IMG_CACHE_BUDGET = 24 * 1024 * 1024
+const IMG_LOAD_CONCURRENCY = 2
 // 按最近使用从旧到新排列。只记「哪些 img 对象挂着缩略图」，不复制 dataUrl 字符串。
 const imgCache: { img: AIMsgImage; bytes: number }[] = []
 let imgCacheBytes = 0
@@ -1035,7 +1039,7 @@ function dataUrlBytes(s: string) {
 }
 
 // 记入 LRU 并回填。超预算时清空最旧那一张的 dataUrl——气泡会显示「图片不可用」，
-// 切回该会话时 resolveMessageImages 会重新读盘，不会永久丢图。
+// 该消息滚回视口时会重新读盘，不会永久丢图。
 function cacheThumb(img: AIMsgImage, dataUrl: string) {
   const i = imgCache.findIndex((e) => e.img === img)
   if (i >= 0) {
@@ -1066,24 +1070,134 @@ function touchImgCache(img: AIMsgImage) {
   imgCache.push(e)
 }
 
-async function resolveMessageImages(msgs: AIMessage[]) {
-  // 先解析引用结构，再把所有待加载的 file 类图一次性并发拉回。
-  // 一张一张 await 时，N 张图的总耗时是 N 次往返之和——打开一个贴过图的
-  // 长会话会明显停在「加载中」。并发后只等最慢的那一张。
-  const pending: { img: AIMsgImage; path: string }[] = []
-  for (const m of msgs) {
-    if (!m.images) { m.imgList = []; continue }
-    let arr: AIMsgImage[] = []
-    try {
-      const raw = JSON.parse(m.images)
-      if (Array.isArray(raw)) {
-        arr = raw.map((x: any) => ({ kind: x.kind, url: x.url, path: x.path, name: x.name }))
+// retainImgCache 只保留 msgs 里引用的 img 对象对应的缩略图，其余清空 dataUrl 释放。
+// 切会话时消息列表整体替换（resolveMessageImages 会重新解析出新的 AIMsgImage），
+// 不裁剪的话旧会话缩略图会一直躺在 LRU 里直到被挤掉。
+function retainImgCache(msgs: AIMessage[]) {
+  const keep = new Set<AIMsgImage>()
+  for (const m of msgs) for (const img of m.imgList ?? []) keep.add(img)
+  let removed = false
+  for (let i = imgCache.length - 1; i >= 0; i--) {
+    const e = imgCache[i]
+    if (keep.has(e.img)) continue
+    imgCacheBytes -= e.bytes
+    e.img.dataUrl = ''
+    imgCache.splice(i, 1)
+    removed = true
+  }
+  if (removed) imgVersion.value++
+}
+
+// —— 图片加载队列（并发 2 + 代次守卫） ——
+// 切换会话 / 清空任务时 imgLoadGen++：旧会话还在飞的读盘结果会被丢弃，不写进
+// 新会话的缓存，也不弹错；还没开始的旧任务直接丢掉，早点腾出并发槽。
+let imgLoadGen = 0
+const failedImgPaths = new Set<string>()
+const imgQueuedPaths = new Map<string, number>()
+let imgActive = 0
+interface ImgBatch { pending: number; failed: number; lastErr: unknown }
+interface ImgJob { path: string; imgs: AIMsgImage[]; gen: number; batch: ImgBatch }
+const imgQueue: ImgJob[] = []
+
+function pumpImageJobs() {
+  while (imgActive < IMG_LOAD_CONCURRENCY && imgQueue.length) {
+    const job = imgQueue.shift()!
+    imgActive++
+    void runImageJob(job)
+  }
+}
+
+async function runImageJob(job: ImgJob) {
+  let failed = false
+  let err: unknown
+  try {
+    if (job.gen === imgLoadGen) {
+      const full = unwrap<string>(await AILoadImage(job.path))
+      if (!full) throw new Error('empty image payload')
+      // 切会话后不再花 CPU 生成缩略图：结果反正会被代次守卫丢弃。
+      if (job.gen !== imgLoadGen) return
+      const thumb = await makeThumb(full)
+      if (job.gen === imgLoadGen) {
+        for (const img of job.imgs) cacheThumb(img, thumb)
       }
-    } catch { arr = [] }
-    for (const img of arr) {
-      if (img.kind === 'file' && img.path) pending.push({ img, path: img.path })
     }
-    m.imgList = arr
+  } catch (e) {
+    failed = true
+    err = e
+    if (job.gen === imgLoadGen) {
+      // 失败路径也记下来：滚动反复经过同一条消息时不再自动重试（用户可点「重试」）。
+      failedImgPaths.add(job.path)
+      reportError(e, 'AIPage.loadVisibleImages', { silent: true })
+    }
+  } finally {
+    if (imgQueuedPaths.get(job.path) === job.gen) imgQueuedPaths.delete(job.path)
+    imgActive--
+    if (job.gen === imgLoadGen) {
+      job.batch.pending--
+      if (failed) {
+        job.batch.failed++
+        job.batch.lastErr = err
+      }
+      // 同一批可见请求里多张失败只弹一条（逐条已在日志里），避免一屏失效图刷屏。
+      if (job.batch.pending <= 0 && job.batch.failed > 0) {
+        reportError(job.batch.lastErr, 'AIPage.loadVisibleImages', {
+          message: `${t('aiImageLoadFailed')} (${job.batch.failed})`,
+        })
+      }
+    }
+    pumpImageJobs()
+  }
+}
+
+// loadVisibleImages 由 AiMessageList 在消息进入视口时触发；只排队还没加载过的 file 图。
+function loadVisibleImages(imgs: AIMsgImage[]) {
+  if (!imgs.length) return
+  const batch: ImgBatch = { pending: 0, failed: 0, lastErr: null }
+  const byPath = new Map<string, AIMsgImage[]>()
+  for (const img of imgs) {
+    if (img.kind !== 'file' || !img.path || img.dataUrl) continue
+    if (failedImgPaths.has(img.path)) continue
+    if (imgQueuedPaths.get(img.path) === imgLoadGen) continue
+    const list = byPath.get(img.path)
+    if (list) list.push(img)
+    else byPath.set(img.path, [img])
+  }
+  for (const [path, list] of byPath) {
+    imgQueuedPaths.set(path, imgLoadGen)
+    imgQueue.push({ path, imgs: list, gen: imgLoadGen, batch })
+    batch.pending++
+  }
+  if (batch.pending) pumpImageJobs()
+}
+
+// resetImagesFor 切会话 / 清空任务时调用：丢弃旧会话的排队任务与失败记录，
+// 并裁掉不属于新消息列表的缩略图。
+function resetImagesFor(msgs: AIMessage[]) {
+  imgLoadGen++
+  failedImgPaths.clear()
+  if (imgQueue.length) {
+    for (const job of imgQueue) {
+      if (imgQueuedPaths.get(job.path) === job.gen) imgQueuedPaths.delete(job.path)
+    }
+    imgQueue.length = 0
+  }
+  retainImgCache(msgs)
+}
+
+// resolveMessageImages 只解析消息里的图片 / 插入文件引用（挂到 imgList / attachedList）。
+// 读盘不在这里：由消息可见性触发 loadVisibleImages（见上方说明）。
+function resolveMessageImages(msgs: AIMessage[]) {
+  for (const m of msgs) {
+    if (!m.images) { m.imgList = []; } else {
+      let arr: AIMsgImage[] = []
+      try {
+        const raw = JSON.parse(m.images)
+        if (Array.isArray(raw)) {
+          arr = raw.map((x: any) => ({ kind: x.kind, url: x.url, path: x.path, name: x.name }))
+        }
+      } catch { arr = [] }
+      m.imgList = arr
+    }
     // 插入文件：库里只存 name/path 的 JSON，解析出来给气泡渲染 chip。
     // 失败就当没有——历史记录不该因为一条坏 JSON 整个加载不出来。
     m.attachedList = []
@@ -1097,35 +1211,6 @@ async function resolveMessageImages(msgs: AIMessage[]) {
         }
       } catch { m.attachedList = [] }
     }
-  }
-  // 同一张图可能在多条消息里被引用（同一张贴图问了两次），去重少读一次盘。
-  const byPath = new Map<string, AIMsgImage[]>()
-  for (const p of pending) {
-    const list = byPath.get(p.path)
-    if (list) list.push(p.img)
-    else byPath.set(p.path, [p.img])
-  }
-  // 读盘失败必须显式报错（项目硬规则），但不能一张图一条 toast——贴了几十张
-  // 失效图的会话会瞬间堆满屏幕。逐条 silent 记日志，末尾聚合弹一条。
-  let failed = 0
-  let lastErr: unknown
-  await Promise.all(Array.from(byPath.entries()).map(async ([path, imgs]) => {
-    try {
-      const full = unwrap<string>(await AILoadImage(path))
-      if (!full) { failed++; return }
-      const thumb = await makeThumb(full)
-      for (const img of imgs) cacheThumb(img, thumb)
-    } catch (e) {
-      failed++
-      lastErr = e
-      reportError(e, 'AIPage.resolveMessageImages', { silent: true })
-    }
-  }))
-  if (failed) {
-    // 聚合提示带张数；逐条的业务文案已在日志里，这里只给用户一个总数。
-    reportError(lastErr, 'AIPage.resolveMessageImages', {
-      message: `${t('aiImageLoadFailed')} (${failed})`,
-    })
   }
 }
 
@@ -1152,10 +1237,13 @@ async function retryImage(img: AIMsgImage) {
     return
   }
   if (!img.path) return
+  const gen = imgLoadGen
   try {
     const full = unwrap<string>(await AILoadImage(img.path))
-    if (!full) return
+    if (!full || gen !== imgLoadGen) return
     const thumb = await makeThumb(full)
+    if (gen !== imgLoadGen) return
+    failedImgPaths.delete(img.path)
     cacheThumb(img, thumb)
   } catch (e) {
     // 这次是用户主动点的，直接弹提示，让他知道重试失败而不是又静默回到坏图。
@@ -1290,6 +1378,7 @@ const {
   renderLiveBlocks,
   primeMessageBlocks,
   pruneMessageBlocks,
+  cacheStats: blockCacheStats,
 } = useAiMarkdownBlocks({ md })
 
 async function loadProfiles() {
@@ -1537,8 +1626,10 @@ async function loadMessages(convID: string, targetMsgId = '') {
     // 首屏取满一页才认为「还有更早的」；搜索命中跳转是居中窗口，两侧都可能没取满，
     // 只要还有更旧的游标就先亮着入口（点一次若为空会自动收起）。
     hasMoreEarlier.value = olderCursor.value > 0 && (targetMsgId ? list.length > 0 : list.length >= MSG_PAGE_SIZE)
-    await resolveMessageImages(list)
-    if (gen !== messagesGen) return // 等待图片加载期间用户已切换会话，丢弃过期响应
+    // 先把引用结构挂好，再清掉上一会话的缩略图与排队任务；读盘由消息进入视口后触发
+    // （AiMessageList 的 need-images → loadVisibleImages）。
+    resolveMessageImages(list)
+    resetImagesFor(list)
     // 清单跟着「生成它的回复」走：后端把清单 JSON 落在每条回复上（ai_messages.plan），
     // 这里逐条解析成卡片对象；老会话没有消息级清单时才回落到旧口径——
     // 把会话级 plan 挂到最后一条 assistant 消息上（它分不清创建者是谁）。
@@ -1601,8 +1692,7 @@ async function loadEarlierMessages() {
     const existing = new Set(messages.value.map((m) => m.id))
     const older = page.filter((m) => !existing.has(m.id))
     if (older.length) {
-      await resolveMessageImages(older)
-      if (gen !== messagesGen || activeId.value !== convID) return
+      resolveMessageImages(older)
       messages.value = [...older, ...messages.value]
       // 游标前移到这一页最旧的一条；没拿到 row_id 就停掉入口（避免点了没反应）。
       olderCursor.value = Number(older[0].row_id || 0)
@@ -2779,6 +2869,8 @@ function beginBlankTask() {
   stashComposerDraft(activeId.value)
   activeId.value = ''
   messages.value = []
+  // 离开当前会话去空白页：旧会话的缩略图 / 图片加载队列一并释放。
+  resetImagesFor([])
   // 后台可能还有别的任务在跑（用户新建任务前没有停它）：那些流各有各的 run，
   // 这里一个字节都碰不到。只把「当前这条」从草稿流上摘下来——否则上一条还没
   // 拿到会话 id 的新任务会继续替占着落地页，用户看不到刚点开的这张空白页。
@@ -3635,6 +3727,14 @@ function pruneStatMap(list: { id: string }[]) {
   }
 }
 
+// 诊断页「内存」面板：AI 页面常驻缓存只导出条目数（不暴露数据本身）。
+const offAiCacheProbe = registerAiCacheProbe(() => [
+  { key: 'diagMemAiThumbs', entries: imgCache.length, bytes: imgCacheBytes },
+  { key: 'diagMemAiMsgBlocks', entries: blockCacheStats().msgEntries },
+  { key: 'diagMemAiLiveBlocks', entries: blockCacheStats().liveEntries },
+  { key: 'diagMemAiStats', entries: statMap.size },
+])
+
 // 把统计渲染成一行小字。只展示有意义的项：
 // 全耗时 + 首字延迟（用户能感知的等待）+ token 用量。
 // 首字延迟为 0 说明是中断的回复（没等到首字），此时不展示该项。
@@ -3716,6 +3816,7 @@ function formatDuration(ms: number): string {
 const {
   send,
   stop,
+  queueInjectText,
   pendingInjectsHere,
   rushInject,
   cancelInject,
@@ -4557,6 +4658,7 @@ onUnmounted(() => {
   offScheduleRunProgress?.(); offScheduleRunProgress = null
   offMemoryUsage?.(); offMemoryUsage = null
   offJobDone?.(); offJobDone = null
+  offAiCacheProbe()
   document.removeEventListener('mousedown', onDocMouseDown, true)
   document.removeEventListener('keydown', onGlobalKeydown)
   // 这里的 abort 现在只会在「应用退出」时跑到：切到别的导航页是 deactivate，
@@ -4847,6 +4949,7 @@ onUnmounted(() => {
         :loading-earlier="loadingEarlier"
         :dock-clarify-ids="dockClarifyIds"
         :load-earlier="loadEarlierMessages"
+        @need-images="loadVisibleImages"
         @continue="continueGeneration"
         @open-settings="emit('open-settings', 'ai:model')"
         @open-artifact="openArtifactInPanel"

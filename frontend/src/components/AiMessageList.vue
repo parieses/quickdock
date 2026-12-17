@@ -9,10 +9,11 @@
  * 根元素 display:contents：它不生成盒子，`.ai-messages` 与「回到底部」按钮
  * 仍然直接参与 .ai-main 的 flex 布局 / 绝对定位，与拆分前的排版一致。
  */
-import { computed, nextTick, reactive, ref, watch, onUnmounted } from 'vue'
+import { computed, nextTick, reactive, ref, watch, onActivated, onDeactivated, onUnmounted } from 'vue'
 import { FetchSiteFavicons } from '../../bindings/quickdock/services/system/systemservice'
 import { AILoadImage } from '../../bindings/quickdock/services/ai/aiservice'
 import { unwrap } from '../utils/api'
+import { registerAiCacheProbe } from '../utils/memoryDiag'
 import { reportError } from '../utils/reportError'
 import { makeThumb } from '../utils/aiImage'
 import { useI18n } from 'vue-i18n'
@@ -410,6 +411,8 @@ const emit = defineEmits<{
   (e: 'retry-img', img: AIMsgImage): void
   /** 远程图片 404：把 URL 交给父组件暂存并换成可点重试，别留破图 */
   (e: 'img-url-failed', img: AIMsgImage): void
+  /** 消息进入视口：请求父组件按需读盘加载其中尚未加载的 file 类图片 */
+  (e: 'need-images', imgs: AIMsgImage[]): void
   /** 消息流里的「等待确认」→ 回到输入区上方的审批卡 */
   (e: 'focus-approval'): void
   (e: 'copy', text: string): void
@@ -831,12 +834,65 @@ function expandToolRes(id: string) {
 // screen_capture / browser_screenshot 的结果是一段 JSON（path / _image_ref / 尺寸），
 // 只铺在卡片上是一串看不懂的元数据。把 _image_ref 按路径读回缩略图直接显示在卡片里，
 // 点开仍走 open-img 看原图。读盘失败（截图被 24h 清理）时退回 JSON 文本，不弹 toast。
+//
+// shotUrls 不是无上限 Map：一次长任务可能截几十张图，缩略图 dataUrl 常驻会随会话
+// 累积。按条数 64 / 总字节 16MB 双上限做 LRU，淘汰时从 Map 删除（模板退回 JSON 文本），
+// 切会话 / 离开页面时由 clearMessageScopedCaches 统一清空。
+const SHOT_LRU_MAX = 64
+const SHOT_LRU_BUDGET = 16 * 1024 * 1024
 const shotUrls = reactive(new Map<string, string>())
 const shotSeq = ref(0)
 const shotInflight = new Set<string>()
+const shotOrder: string[] = []
+const shotSizes = new Map<string, number>()
+let shotBytes = 0
+// 代次：清空后，清理前发出、清理后才返回的读盘结果不允许再写回新会话的 Map。
+let shotGen = 0
+
+function shotBytesOf(s: string): number {
+  return Math.ceil((s.length * 3) / 4)
+}
+
+function removeShotEntry(id: string) {
+  const bytes = shotSizes.get(id) ?? 0
+  if (shotUrls.has(id)) shotUrls.delete(id)
+  shotSizes.delete(id)
+  shotBytes -= bytes
+  const at = shotOrder.indexOf(id)
+  if (at >= 0) shotOrder.splice(at, 1)
+}
+
+function setShotUrl(id: string, thumb: string) {
+  removeShotEntry(id)
+  shotUrls.set(id, thumb)
+  shotOrder.push(id)
+  const bytes = shotBytesOf(thumb)
+  shotSizes.set(id, bytes)
+  shotBytes += bytes
+  while (shotOrder.length > SHOT_LRU_MAX || shotBytes > SHOT_LRU_BUDGET) {
+    const old = shotOrder[0]
+    if (old === id) break // 当前这张自己就超预算时不能把自己清掉
+    shotOrder.shift()
+    const b = shotSizes.get(old) ?? 0
+    shotSizes.delete(old)
+    shotUrls.delete(old)
+    shotBytes -= b
+  }
+  shotSeq.value++
+}
+
+function clearShots() {
+  shotGen++
+  shotUrls.clear()
+  shotOrder.length = 0
+  shotSizes.clear()
+  shotBytes = 0
+  shotSeq.value++
+}
 
 /** 收集所有工具卡里的截图引用（历史 + 流式），按需加载缩略图。 */
 async function ensureShots() {
+  const gen = shotGen
   const calls: AIToolCall[] = []
   for (const m of props.messages) calls.push(...toolsOf(m))
   calls.push(...streamTools.value)
@@ -846,10 +902,9 @@ async function ensureShots() {
     shotInflight.add(ref)
     try {
       const full = unwrap<string>(await AILoadImage(ref))
-      if (full) {
+      if (full && gen === shotGen) {
         const thumb = await makeThumb(full, 240)
-        shotUrls.set(tc.id, thumb)
-        shotSeq.value++
+        if (gen === shotGen) setShotUrl(tc.id, thumb)
       }
     } catch {
       // 旧截图可能已被 24h/500 张滚动清理，退回 JSON 文本是正确表现。
@@ -862,6 +917,34 @@ async function ensureShots() {
 // 消息或工具结果变化时补一次：新消息带截图、流式工具刚返回 ref 都能覆盖。
 watch(() => [props.messages, streamTools.value.map((t) => t.result)], ensureShots, { immediate: true, deep: false })
 
+// —— 派生缓存生命周期 ——
+//
+// 上面这些按消息 id 记忆化的解析缓存（工具调用 / 技能 / 插入文件 / 分轮思考 /
+// 产物 / 来源）都只在当前屏幕上这批消息有意义：不清理就会随切换过的会话数无限涨，
+// 切到别的页面（KeepAlive deactivate）时旧消息的解析结果和截图缩略图也还占着内存。
+// 统一收口到这一个函数：以后新增消息级缓存记得也在这里清，并在 onDeactivated 复用。
+function clearMessageScopedCaches() {
+  toolCache.clear()
+  skillCache.clear()
+  attachedCache.clear()
+  reasonRoundCache.clear()
+  artCache.clear()
+  sourceCache.clear()
+  clearShots()
+}
+
+// 切会话：旧会话缓存立刻清掉；新会话的消息重新解析/加载。
+watch(() => props.activeId, () => { clearMessageScopedCaches() })
+
+// 诊断页「内存」面板：消息级解析缓存与截图缩略图只导出条目数。
+const offCacheProbe = registerAiCacheProbe(() => [
+  {
+    key: 'diagMemAiParse',
+    entries: toolCache.size + skillCache.size + attachedCache.size + reasonRoundCache.size + artCache.size + sourceCache.size,
+  },
+  { key: 'diagMemAiShots', entries: shotUrls.size, bytes: shotBytes },
+])
+
 // —— 长会话分批渲染 ——
 //
 // content-visibility 省的是「离屏消息的排版」，创建 vnode、挂 DOM 仍然全量发生：
@@ -871,7 +954,8 @@ watch(() => [props.messages, streamTools.value.map((t) => t.result)], ensureShot
 // 往上翻时按同样批量往前放。不做真虚拟滚动：消息高度不固定（代码块、图片、
 // 折叠卡片），虚拟化要自己维护高度缓存与滚动锚定，出错时表现为「滚动位置乱跳」，
 // 比慢一点糟得多。分批渲染没有动态高度问题，代价只是「翻到很早的历史要多点一次」。
-const aiMsgRenderTail = 200
+// 120 条：一张长回答卡片 + 工具详情展开后单条 DOM 不小，200 条在长会话里常驻节点偏多。
+const aiMsgRenderTail = 120
 
 /**
  * 最后一条带清单的 assistant 消息 = 当前清单，更早的是历史归档。
@@ -1097,7 +1181,7 @@ function jumpToTool(key: string): boolean {
 /**
  * 确保某条消息已经挂上 DOM 后再跳过去（搜索命中跳转用）。
  *
- * 默认只挂最近 200 条（见 aiMsgRenderTail），命中更早的消息时 jumpToMsg 找不到
+ * 默认只挂最近 120 条（见 aiMsgRenderTail），命中更早的消息时 jumpToMsg 找不到
  * 节点、静默返回 false——用户点了搜索命中却停在底部，只会以为这个功能坏了。
  * 这里先把上限抬到「包含目标那条」，等一帧再跳。
  *
@@ -1155,8 +1239,71 @@ watch(msgContent, (el, prev) => {
   if (el) resizeObs.observe(el)
 })
 
+// —— 消息图片可见性懒加载 ——
+//
+// 历史消息的 file 类图片不在加载会话时整页并发读盘：只观察当前挂上 DOM 的消息，
+// 进入视口（含 240px 预取边距）才把该条消息里还没 dataUrl 的图片交给父组件排队读盘
+// （父组件并发上限 2、按 path 去重、切会话按代次丢弃）。离屏很远的消息不占缩略图内存。
+let imgVisObs: IntersectionObserver | null = null
+let imgVisRoot: HTMLElement | null = null
+
+function disposeImgObserver() {
+  imgVisObs?.disconnect()
+  imgVisObs = null
+  imgVisRoot = null
+}
+
+function syncImgObserver() {
+  const root = msgArea.value
+  if (!root || typeof IntersectionObserver === 'undefined') {
+    disposeImgObserver()
+    return
+  }
+  if (!imgVisObs || imgVisRoot !== root) {
+    imgVisObs?.disconnect()
+    imgVisRoot = root
+    imgVisObs = new IntersectionObserver((entries) => {
+      for (const ent of entries) {
+        if (!ent.isIntersecting) continue
+        const id = (ent.target as HTMLElement).dataset.msgId
+        if (!id) continue
+        const m = props.messages.find((x) => x.id === id)
+        if (!m?.imgList?.length) continue
+        const need = m.imgList.filter((img) => img.kind === 'file' && img.path && !img.dataUrl)
+        if (need.length) emit('need-images', need)
+      }
+    }, { root, rootMargin: '240px 0px' })
+  }
+  // 每次消息列表 / 渲染窗口变化都重挂观察对象：新挂上的 DOM 要观察，旧节点已释放。
+  imgVisObs.disconnect()
+  for (const el of Array.from(root.querySelectorAll<HTMLElement>('.ai-msg[data-msg-id]'))) {
+    imgVisObs.observe(el)
+  }
+}
+
+// 消息列表、切会话、放开更早消息、淡入淡出切换后都要同步一次；等 nextTick 让 v-for 落 DOM。
+watch(
+  [msgArea, () => props.messages, () => props.activeId, renderLimit, () => props.switching],
+  () => { void nextTick(syncImgObserver) },
+  { flush: 'post' },
+)
+
+onDeactivated(() => {
+  // 切去别的页面：消息区 DOM 不再可见，派生解析缓存与截图缩略图没必要继续占内存；
+  // 重新激活时由渲染与 ensureShots / syncImgObserver 按需补回来。
+  clearMessageScopedCaches()
+  disposeImgObserver()
+})
+
+onActivated(() => {
+  void nextTick(syncImgObserver)
+  void ensureShots()
+})
+
 onUnmounted(() => {
   if (resizeObs) { resizeObs.disconnect(); resizeObs = null }
+  disposeImgObserver()
+  offCacheProbe()
 })
 
 // 父组件要用这两个容器做外部扫描（Mermaid / 表格增强），以及把视口带回最新
@@ -1181,7 +1328,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
         <button v-if="canLoadEarlier" class="ai-load-older" :disabled="loadingEarlier" @click="onLoadEarlier">
           {{ loadingEarlier ? t('aiLoadEarlierDoing') : t('aiLoadEarlierFromServer') }}
         </button>
-        <!-- 更早的历史按需放出来（默认只挂最近 200 条，理由见 aiMsgRenderTail） -->
+        <!-- 更早的历史按需放出来（默认只挂最近 120 条，理由见 aiMsgRenderTail） -->
         <button v-if="olderHidden > 0" class="ai-load-older" @click="showOlder">
           {{ t('aiLoadOlder', { n: Math.min(olderHidden, aiMsgRenderTail) }) }}
         </button>

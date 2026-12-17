@@ -19,7 +19,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 type Span = { line: number; c0: number; c1: number; cls: string }
-type Data = { lines: number; spans: Span[]; ready?: boolean }
+type Data = { lines: number; spans: Span[]; texts?: string[]; ready?: boolean }
 /** 取一段行（0 基，含两端）的 token */
 type Provider = (fromLine: number, toLine: number) => Data
 
@@ -172,21 +172,68 @@ function syncViewport(g: Geometry) {
   vp.style.height = Math.max(6, Math.round(g.boxH)) + 'px'
 }
 
-function drawSpans(ctx: CanvasRenderingContext2D, spans: Span[], g: Geometry, w: number, h: number): boolean {
+function drawSpans(
+  ctx: CanvasRenderingContext2D, spans: Span[], texts: string[] | undefined, from: number,
+  g: Geometry, w: number, h: number,
+): boolean {
   const cw = w / COLS
   const colors = tokenColors()
   if (!colors) return false
   const fallback = themeInk()
-  ctx.globalAlpha = 0.92
-  for (const s of spans) {
-    const y = s.line * PITCH - g.windowTop
-    if (y < -PITCH || y > h) continue
-    const x = Math.min(w - 1, s.c0 * cw)
-    const x2 = Math.min(w, s.c1 * cw)
-    if (x2 <= x) continue
-    ctx.fillStyle = colors[s.cls] || colors['cm-tok-var'] || fallback
-    ctx.fillRect(x, y, Math.max(1, x2 - x), 2)
+  if (!texts || !texts.length) {
+    // 降级路径（无行文本）：按 token span 画 2px 色块
+    ctx.globalAlpha = 0.92
+    for (const s of spans) {
+      const y = s.line * PITCH - g.windowTop
+      if (y < -PITCH || y > h) continue
+      const x = Math.min(w - 1, s.c0 * cw)
+      const x2 = Math.min(w, s.c1 * cw)
+      if (x2 <= x) continue
+      ctx.fillStyle = colors[s.cls] || colors['cm-tok-var'] || fallback
+      ctx.fillRect(x, y, Math.max(1, x2 - x), 2)
+    }
+    ctx.globalAlpha = 1
+    return true
   }
+  // 按真实字符画迷你文字（VS Code 缩略图的观感）：每行先铺一层弱化底字，
+  // 再按 token span 把对应片段覆盖成语法色。横向按「字符宽 → 列宽」缩放对齐。
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(0, 0, w, h)
+  ctx.clip()
+  ctx.font = '2px "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace'
+  ctx.textBaseline = 'top'
+  const charW = Math.max(0.5, ctx.measureText('M').width || 1)
+  const sx = cw / charW
+  ctx.scale(sx, 1)
+  let si = 0
+  for (let i = from; i < from + texts.length; i++) {
+    const raw = texts[i - from] || ''
+    const y = i * PITCH - g.windowTop + 0.2
+    // span 列表按行有序；先推进到当前行
+    while (si < spans.length && spans[si].line < i) si++
+    let sj = si
+    while (sj < spans.length && spans[sj].line === i) sj++
+    if (raw && y >= -PITCH && y <= h) {
+      const line = raw.slice(0, COLS)
+      ctx.globalAlpha = 0.55
+      ctx.fillStyle = fallback
+      ctx.fillText(line, 0, y)
+      for (let k = si; k < sj; k++) {
+        const s = spans[k]
+        const a = Math.max(0, Math.min(COLS, s.c0))
+        const b = Math.max(a, Math.min(COLS, s.c1))
+        if (b <= a) continue
+        const piece = raw.slice(a, b)
+        if (!piece) continue
+        ctx.globalAlpha = 0.88
+        ctx.fillStyle = colors[s.cls] || colors['cm-tok-var'] || fallback
+        ctx.fillText(piece, a * charW, y)
+      }
+    }
+    si = sj
+  }
+  ctx.restore()
   ctx.globalAlpha = 1
   return true
 }
@@ -252,8 +299,8 @@ function draw() {
     if (provider && total <= MAX_SPAN_LINES) {
       try {
         const d = provider(from, to)
-        if (d && d.spans.length && d.spans.length <= MAX_SPANS) {
-          painted = drawSpans(ctx, d.spans, g, w, h)
+        if (d && (d.spans.length || d.texts?.length) && d.spans.length <= MAX_SPANS) {
+          painted = drawSpans(ctx, d.spans, d.texts, from, g, w, h)
           if (!painted && cssRetries < 10) {
             // 色板没探到（样式表还没就绪）：先按横条画着，稍后再试一次
             cssRetries++

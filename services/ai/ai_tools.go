@@ -486,6 +486,53 @@ func skillReadPath(args map[string]any) string {
 	return filepath.Clean(p)
 }
 
+// memoryReadPath 判断本次读工具的目标是否落在记忆目录下，是则返回命中的记忆根。
+//
+// 与技能目录同一类：记忆目录里是宿主维护、提示词要求模型「先读记忆再干活」的
+// 可信内容（全局共享记忆 <数据目录>/ai/memory 与项目记忆 <cwd>/.quickdock），
+// 位于任务目录之外是常态——读它不该弹「越界读取」确认卡，也不该被 scoped 读取
+// 拒绝。命中后由 prepareToolCall 把命中的根注入 _allow，与跳过弹卡成对。
+//
+// 只认绝对路径；相对路径在 scope 内解析，本来就不会越界。返回的根是绝对路径
+// （_allow 会被执行层直接用于 clean/within 比较）。
+func memoryReadPath(args map[string]any, cwd string) (string, bool) {
+	p := mcpsrv.Arg(args, "path")
+	if p == "" || !filepath.IsAbs(p) {
+		return "", false
+	}
+	roots := make([]string, 0, 3)
+	addRoot := func(root string) {
+		root = strings.TrimSpace(root)
+		if root == "" {
+			return
+		}
+		if abs, err := filepath.Abs(root); err == nil {
+			root = abs
+		}
+		for _, r := range roots {
+			if r == root {
+				return
+			}
+		}
+		roots = append(roots, root)
+	}
+	// 全局共享记忆（无空间任务 / 跨任务长期记忆）：平台数据目录下的 ai/memory。
+	addRoot(assistantMemoryRoot())
+	if cwd != "" {
+		addRoot(resolveMemoryScope(cwd).root)
+	}
+	if scope := mcpsrv.Scope(args); scope != "" {
+		addRoot(resolveMemoryScope(scope).root)
+	}
+	for _, root := range roots {
+		abs, outside := fsguard.Outside(p, root)
+		if abs != "" && !outside {
+			return root, true
+		}
+	}
+	return "", false
+}
+
 // parallelSafeTools 允许在同一轮里并行执行的工具白名单。
 //
 // 用白名单常量而不是给 Tool 加一个「我可以并发」的字段：后者会让每个工具
@@ -890,6 +937,8 @@ type toolCallPrep struct {
 	ArgsText string
 	// SkillRead 这次读的是技能目录：不需要越界确认（内容由提示词点名要求）。
 	SkillRead bool
+	// MemoryRead 这次读的是记忆目录：不需要越界确认（宿主维护、提示词要求先读）。
+	MemoryRead bool
 	// Err 参数解析失败；此时 Args 不可用。
 	Err error
 	// Raw 模型给的原始参数串（解析失败时回显给模型）。
@@ -942,6 +991,15 @@ func prepareToolCall(ctx context.Context, c aiToolCall, cwd string) toolCallPrep
 	if prep.SkillRead {
 		args["_allow"] = []string{skillsRoot()}
 	}
+	// 记忆目录（全局 ai/memory 与项目 .quickdock）同理：位于任务目录之外，但也是
+	// 宿主维护的可信内容，模型本来就要读它。跳过越界确认卡 + 注入 _allow 放行，
+	// 缺一就会变成「不弹卡但静默读取失败」。
+	if !prep.SkillRead && pathReadTools[c.Name] {
+		if root, ok := memoryReadPath(args, cwd); ok {
+			prep.MemoryRead = true
+			args["_allow"] = []string{root}
+		}
+	}
 	return prep
 }
 
@@ -983,6 +1041,7 @@ func (a *AIService) execOneToolCall(ctx context.Context, c aiToolCall, round int
 	}
 	args := prep.Args
 	skillRead := prep.SkillRead
+	memoryRead := prep.MemoryRead
 
 	// 同一次提问内，同一个工具 + 完全相同的参数只真执行一次。
 	//
@@ -1031,10 +1090,10 @@ func (a *AIService) execOneToolCall(ctx context.Context, c aiToolCall, round int
 	// 越界读取：只读工具平时不弹卡（读个文件都要确认，三分钟内就会被关掉），
 	// 但目标在当前对话目录之外时必须由用户点名同意——这就是「默认只能操作当前目录」
 	// 的落地点。判定只对带 path 的读类工具做：没有 path 时默认用工作目录，不可能越界。
-	// skill 目录是唯一例外：技能内容由提示词点名要求读取，是宿主自己的可信文件，
-	// 不该为「读技能说明」弹确认卡；放行已在上面注入 _allow 完成。
+	// skill 目录与记忆目录是例外：它们是宿主维护、提示词点名要求读取的可信内容，
+	// 不该为「读技能说明 / 读记忆」弹确认卡；放行已在上面注入 _allow 完成。
 	outsideAbs := ""
-	if scope := mcpsrv.Scope(args); scope != "" && pathReadTools[c.Name] && !skillRead {
+	if scope := mcpsrv.Scope(args); scope != "" && pathReadTools[c.Name] && !skillRead && !memoryRead {
 		if p := mcpsrv.Arg(args, "path"); p != "" {
 			if abs, out := fsguard.Outside(p, scope); out {
 				outsideAbs = abs

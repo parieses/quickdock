@@ -518,18 +518,27 @@ func (s *ScriptService) notify(sc *db.Script, run *db.ScriptRun, status, summary
 		return
 	}
 	title := sc.Name + " 运行失败"
+	titleKey := "ncScriptFailedTitle"
 	switch status {
 	case "timeout":
 		title = sc.Name + " 运行超时"
+		titleKey = "ncScriptTimeoutTitle"
 	case "canceled":
 		title = sc.Name + " 运行已取消"
+		titleKey = "ncScriptCanceledTitle"
 	}
 	streak := s.failStreak(sc.ID)
-	body := fmt.Sprintf("%s\n耗时 %s", summary, dur.Round(time.Millisecond))
+	durText := dur.Round(time.Millisecond).String()
+	body := fmt.Sprintf("%s\n耗时 %s", summary, durText)
+	loc := services.NotifyI18n{
+		Title: []services.NotifyPart{services.NotifyKey(titleKey, map[string]interface{}{"name": sc.Name})},
+		Body:  []services.NotifyPart{services.NotifyKey("ncScriptBody", map[string]interface{}{"summary": summary, "duration": durText})},
+	}
 	if streak > 1 {
 		body += fmt.Sprintf("\n已连续失败 %d 次", streak)
+		loc.Body = append(loc.Body, services.NotifyKey("ncScriptStreakLine", map[string]interface{}{"n": streak}))
 	}
-	s.App.PushNotification("script", "warn", title, body, "script", sc.ID)
+	services.PushNotificationI18n(s.App, "script", "warn", title, body, "script", sc.ID, loc)
 	s.App.NotifyDesktop("script-"+run.ID, title, body)
 }
 

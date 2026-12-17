@@ -71,7 +71,7 @@ func (s *EditorService) EditorAiComplete(path, prefix, suffix, lang string) *ser
 	}
 
 	// 30s：补全要的是「跟着手感」，比提交信息（60s）更要紧，宁可超时报错让用户重试
-	text, _, err := s.App.AskAIFn(aiCompleteSystemPrompt, user.String(), 30)
+	text, _, err := s.App.AskAIFn(aiCompleteSystemPrompt, user.String(), 30, aiCompleteContextRunes+aiCompleteSuffixRunes+1024)
 	if err != nil {
 		return failAI(err)
 	}

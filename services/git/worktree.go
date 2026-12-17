@@ -636,7 +636,7 @@ func (s *GitService) GitCommitMessageAI(path string) *services.ApiResult {
 		prompt.WriteString(clip(diff, aiDiffMaxRune))
 	}
 
-	text, model, err := s.App.AskAIFn(commitMsgSystemPrompt, prompt.String(), 60)
+	text, model, err := s.App.AskAIFn(commitMsgSystemPrompt, prompt.String(), 60, aiDiffMaxRune+8192)
 	if err != nil {
 		return services.Fail(err)
 	}

@@ -117,7 +117,8 @@ func (s *ScriptService) healRun(runID string) (*ScriptPatch, error) {
 	fmt.Fprintf(&b, "=== 日志尾部 ===\n%s\n", logTail)
 	b.WriteString("\n请严格按约定输出 JSON。")
 
-	answer, model, err := s.App.AskAIFn(healSystemPrompt, b.String(), 90)
+	// 源码按 64KB 读入、日志尾巴 16KB，显式声明对应预算避免超 4000 被拒绝。
+	answer, model, err := s.App.AskAIFn(healSystemPrompt, b.String(), 90, 64<<10+16<<10+4096)
 	if err != nil {
 		return nil, fmt.Errorf("AI 分析失败: %w", err)
 	}

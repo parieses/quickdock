@@ -219,7 +219,10 @@ func (s *FeedService) fetchSource(src *db.FeedSource) (int, error) {
 			bodyText := src.Name + "\n" + e.URL
 			s.App.NotifyDesktop("feed-"+row.ID, title, bodyText)
 			_ = s.App.SendWebhookMessage(title, bodyText, "")
-			s.App.PushNotification("feed", "info", title, bodyText, "feed", row.ID)
+			services.PushNotificationI18n(s.App, "feed", "info", title, bodyText, "feed", row.ID, services.NotifyI18n{
+				Title: []services.NotifyPart{services.NotifyKey("ncFeedTitle", map[string]interface{}{"title": e.Title})},
+				Body:  []services.NotifyPart{services.NotifyKey("ncFeedBody", map[string]interface{}{"source": src.Name, "url": e.URL})},
+			})
 		}
 	}
 	etag, lastModified := resp.Header.Get("ETag"), resp.Header.Get("Last-Modified")

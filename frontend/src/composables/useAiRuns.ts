@@ -363,6 +363,30 @@ export function useAiRuns(deps: AiRunsDeps) {
     mentions.value = []
   }
 
+  /**
+   * 把一段程序生成的文本排进指定会话正在跑的那一轮的「等待插入」队列。
+   *
+   * 供计划批准这类「不是用户在输入框里敲的话」使用：不碰输入框/附件/技能，
+   * 默认等当前回答结束后由 send 收尾自动作为下一条用户消息发出；用户也可以在
+   * 横条上点「立即发送」提前接入。返回 none 表示这条会话当前没有在跑的轮次
+   * （调用方应走正常发送），exists 表示相同文本已经排着（避免连点重复批准）。
+   */
+  function queueInjectText(convId: string, text: string): 'queued' | 'exists' | 'none' {
+    const body = text.trim()
+    if (!body) return 'none'
+    const run = convId ? runOf(convId) : runs.value.find((r) => r.rid === draftRunId.value)
+    if (!run) return 'none'
+    for (const p of pendingInjects.value) {
+      if (p.rid === run.rid && p.text === body) return 'exists'
+    }
+    pendingInjects.value.push({
+      id: `inj-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      rid: run.rid,
+      text: body,
+    })
+    return 'queued'
+  }
+
   /** 在「等待插入」那条上点「立即发送」：打断正在生成的回答，让它马上接这句话。
    *
    * 不打断的默认行为是「等模型把手上这段写完再接入」。长回答要吐十几秒，
@@ -687,7 +711,10 @@ export function useAiRuns(deps: AiRunsDeps) {
       run.ctrl = ctrl
       const resp = await postStream('/ai/stream', {
           convId,
-          mode: mode.value,
+          // 代发的是「原来那条会话」的排队消息（如计划批准在当前轮结束后补发）：
+          // 模式 / 权限 / 档案都用那条会话自己的（后端对空字段按会话回落），
+          // 不能拿此刻界面正打开的别的会话的属性去发。
+          mode: delegated ? undefined : mode.value,
           // 快捷提示词（解释/翻译/总结/审阅）已改成直接填进正文的指令前缀，
           // 不再走 promptAction 一次性动作：正文即指令，所见即所得。
           // 归属只在新建时生效：后端忽略已有会话传来的 spaceId，
@@ -708,10 +735,13 @@ export function useAiRuns(deps: AiRunsDeps) {
           //
           // 默认档送 'default' 这个显式值（后端归一成空串）：送空串等于「没表态」，
           // 后端会回落到会话上存的档位，用户从「完全访问」切回「默认」就切不动了。
-          permission: permissionLevel.value === 'full' ? 'full' : permissionLevel.value === 'readonly' ? 'readonly' : 'default',
+          // 代发不送：让后端沿用那条会话自己存的权限档。
+          permission: delegated
+            ? undefined
+            : permissionLevel.value === 'full' ? 'full' : permissionLevel.value === 'readonly' ? 'readonly' : 'default',
           // 模型档案：每次都带输入框里选中的那个。用户在发送前刚切过模型时，
-          // 库里还是上一轮的值，后端必须以这次请求为准。
-          profileId,
+          // 库里还是上一轮的值，后端必须以这次请求为准。代发同理交给会话回落。
+          profileId: delegated ? undefined : profileId,
           // 隔离工作区：已开工作区的会话传什么都无所谓（后端按会话记录续用），
           // 没开的才看这两个字段。分支空 = 用当前分支。
           worktree: worktreeEnabled.value || worktreeActive.value,
@@ -1414,6 +1444,8 @@ export function useAiRuns(deps: AiRunsDeps) {
     stop,
     /** 把一句话插进正在跑的那一轮（发第二句时用） */
     injectMessage,
+    /** 程序生成的文本（计划批准等）排队等当前轮结束后发；返回 none 表示没在跑 */
+    queueInjectText,
     /** 「等待插入」横条上的立即发送 */
     rushInject,
     /** 「等待插入」横条上的撤回：退回输入框，可编辑后重发 */

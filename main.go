@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"quickdock/internal/cli"
 	"quickdock/internal/db"
 	"quickdock/internal/deeplink"
 	envengine "quickdock/internal/env"
@@ -59,6 +60,7 @@ import (
 	snapshotsvc "quickdock/services/snapshot"
 	sshxsvc "quickdock/services/sshx"
 	systemsvc "quickdock/services/system"
+	terminalsvc "quickdock/services/terminal"
 	todosvc "quickdock/services/todo"
 	updatesvc "quickdock/services/update"
 	weathersvc "quickdock/services/weather"
@@ -449,6 +451,11 @@ func main() {
 	// 首启就带深链（应用还没在跑，用户直接点了链接）：先记下来，等主窗口就绪再执行。
 	// 此处只取参数、不解析：解析与执行都要用到后面才装配好的动作目录。
 	startupDeepLink := deeplink.Extract(os.Args)
+	// 终端里的 `qd <命令>` 桥接：翻译成同一条深链，复用解析/白名单/动作目录。
+	// 必须先于下面任何对 startupDeepLink 的判断，否则 qd 启动的进程会被当成普通启动。
+	if startupDeepLink == "" {
+		startupDeepLink = cli.Parse(os.Args[1:])
+	}
 
 	// 数据目录迁移的收尾：把数据库搬到新目录，并删掉旧目录。
 	//
@@ -601,11 +608,16 @@ func main() {
 	// 走一次性接口（不落库、不占流式 convId）而不是复用流式对话：
 	// 这两类调用都是一次性问答，写进用户的 AI 对话历史只会污染列表；
 	// 且流式接口靠前端 SSE 驱动，插件与 Go 侧调用方拿不到那条通道。
-	appService.AskAIFn = func(system, question string, timeoutSec int) (string, string, error) {
+	appService.AskAIFn = func(system, question string, timeoutSec int, maxPromptRunes ...int) (string, string, error) {
+		maxRunes := 0
+		if len(maxPromptRunes) > 0 {
+			maxRunes = maxPromptRunes[0]
+		}
 		r := aiSvc.AIAsk(aisvc.AIAskRequest{
-			System:     system,
-			Question:   question,
-			TimeoutSec: timeoutSec,
+			System:         system,
+			Question:       question,
+			TimeoutSec:     timeoutSec,
+			MaxPromptRunes: maxRunes,
 		})
 		if r == nil {
 			return "", "", errors.New("AI 服务无响应")
@@ -815,6 +827,10 @@ func main() {
 	// 供全局热键走同一条打开路径（见 windows.go 的 showSshWindow）
 	setSshService(sshSvc)
 
+	// 本机终端门面：编辑器侧栏的本地 shell（PTY 能力在 internal/platform）。
+	// 与 sshx 刻意分开：SSH 终端连远端主机，本包只拉起本机 shell 进程。
+	terminalSvc := terminalsvc.NewTerminalService(appService)
+
 	// 密码库门面：条目管理 + 浏览器扩展本地 API（引擎在 internal/credentials）。
 	// 注入的两个函数让 services 生命周期能启动/关闭本地 API，而 services 包
 	// 不必 import 本子包（会成环：子包要取 services.ApiResult）。
@@ -856,7 +872,7 @@ func main() {
 	// 统一动作目录：深链与 MCP 的 dispatch 工具共用同一批动作（见 internal/action）。
 	// 装配在这里是因为它需要三个门面实例；执行器只在真正被调用时才读 DB，
 	// 因此此时 DB 尚未打开也不影响装配。
-	actionCatalog = buildActionCatalog(todoSvc, noteSvc, scriptSvc)
+	actionCatalog = buildActionCatalog(todoSvc, noteSvc, scriptSvc, editorSvc)
 	// SSH 面板的「问 AI」走本地 SSE（见 services/ai/ai_ask_stream.go）。
 	// 注册只能发生在这里：prompt 组装在 sshx、流式端点在 ai，两边互相 import 会成环。
 	aiSvc.RegisterAskStream("ssh", sshSvc.AskOverStream)
@@ -922,7 +938,17 @@ func main() {
 				// 系统拉起新进程，单实例机制把它带到这里）。先显示窗口再执行：
 				// 动作失败时至少有界面能弹出原因，而不是「点了链接什么都没发生」。
 				// 放到 goroutine：回调在框架的实例协调路径里，同步做 DB 写入会拖住发送方。
-				if raw := deeplink.Extract(data.Args); raw != "" {
+				raw := deeplink.Extract(data.Args)
+				// 也可能是终端里敲的 `qd ...`：第二个实例把 argv 原样带过来，
+				// 没有现成深链时按 CLI 翻译一次（与首启同一套翻译/白名单）。
+				if raw == "" {
+					args := data.Args
+					if len(args) > 0 {
+						args = args[1:]
+					}
+					raw = cli.ParseInDir(args, data.WorkingDir)
+				}
+				if raw != "" {
 					go dispatchDeepLink(raw)
 				}
 			},
@@ -962,6 +988,7 @@ func main() {
 			application.NewService(downloadSvc),
 			application.NewService(netdiskSvc),
 			application.NewService(sshSvc),
+			application.NewService(terminalSvc),
 			application.NewService(credentialsSvc),
 			application.NewService(scriptSvc),
 			application.NewService(editorSvc),
@@ -1038,6 +1065,17 @@ func main() {
 
 	// 创建插件窗口管理器（需要 app 引用，只能放在 New 之后）
 	appService.PluginWindowMgr = plugin.NewPluginWindowManager(app, pluginMgr, uiZoom)
+
+	// 诊断页「活动窗口数」：主窗口/浮窗 + 插件独立窗口。必须在窗口管理器创建后注入。
+	diagSvc.WindowStatsFn = func() diagsvc.WindowStats {
+		created, visible := quickdockBaseWindowStats()
+		if pm := appService.PluginWindowMgr; pm != nil {
+			pc, pv := pm.WindowCount()
+			created += pc
+			visible += pv
+		}
+		return diagsvc.WindowStats{Visible: visible, Created: created}
+	}
 
 	// 注入窗口可见性判定，供插件管理器闲置自动降级时跳过「正打开」的插件。
 	pluginMgr.SetWindowVisibleChecker(appService.PluginWindowMgr.IsWindowVisible)
@@ -1290,6 +1328,8 @@ func main() {
 	// 关闭 SSH 终端会话：会话常驻在 Go 侧（关窗口不断连），
 	// 进程退出时必须主动收掉，否则远端会残留一串没断的 shell 进程。
 	sshSvc.Shutdown()
+	// 本机终端同理：不主动收掉会留下挂在进程组里的 shell。
+	_ = terminalSvc.ServiceShutdown()
 	// 取消网盘所有在途传输（下载/上传/列目录共用 transferCtx）。进程退出时正在
 	// 跑的 .part 会由 transport 取消触发清理，不留半截文件；Close 内部 cancel 幂等。
 	netdiskSvc.Close()

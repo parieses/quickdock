@@ -183,7 +183,8 @@ type AIMessage struct {
 	// 与 ToolCalls 是两回事：那个是给界面看的摘要（结果截到 2000 字），
 	// 这个是给下一次请求做前缀缓存用的原文（与发出去的那份逐字节相同）。
 	// 只保留最近一次提问，更早的清空——它是「重建历史」的原料，不是历史本身。
-	Wire string `json:"wire"`
+	// 不下发前端：单条上限十几万字，客户端投影不查这列，omitempty 让空值也不出现在 JSON。
+	Wire string `json:"wire,omitempty"`
 	// Skills 这条用户消息发出时真正挂上的技能名（JSON 数组字符串），空 = 没挂。
 	// 只为了在聊天里标出「这条用到了哪个技能」——在此之前技能只存在于提示词里，
 	// 模型读了 SKILL.md 也只留一条普通工具行，用户看不出自己选的技能生效没有。
@@ -242,6 +243,8 @@ func mapToAIConversation(m map[string]interface{}) AIConversation {
 	return c
 }
 
+// mapToAIMessage 解析全部列（含 wire / estimated_tokens / action），
+// 只给上下文构建、分叉复制等内部路径用（见 ListAIMessagesForContext）。
 func mapToAIMessage(m map[string]interface{}) AIMessage {
 	return AIMessage{
 		ID:               str(m["id"]),
@@ -258,11 +261,48 @@ func mapToAIMessage(m map[string]interface{}) AIMessage {
 		PromptTokens:     integer(m["prompt_tokens"]),
 		CompletionTokens: integer(m["completion_tokens"]),
 		CachedTokens:     integer(m["cached_tokens"]),
+		EstimatedTokens:  integer(m["estimated_tokens"]),
 		Stopped:          integer(m["stopped"]) != 0,
 		ToolCalls:        str(m["tool_calls"]),
 		ToolRounds:       integer(m["tool_rounds"]),
 		Plan:             str(m["plan"]),
 		Wire:             str(m["wire"]),
+		Skills:           str(m["skills"]),
+		CreatedAt:        str(m["created_at"]),
+	}
+}
+
+// aiMessageFrontendCols 下发前端的消息列（显式列出）。
+//
+// 不通配 * 的原因：wire（工具对话原文，单条十几万字）与 estimated_tokens / action
+// 前端都不消费，但 SELECT * 会把它们从 SQLite 读进 Go、再经 JSON 塞给 WebView，
+// 长会话翻页一次就是几 MB 的无谓传输与常驻。分页 / 定位 / 编辑器全量接口统一走这里；
+// 内部要 wire 的路径改用 ListAIMessagesForContext。
+const aiMessageFrontendCols = `rowid AS row_id, id, conv_id, role, content, reasoning_content,
+	reasoning_rounds, images, attached_files, model, prompt_tokens, completion_tokens,
+	cached_tokens, stopped, tool_calls, tool_rounds, plan, skills, created_at`
+
+// mapToAIMessageFrontend 解析裁剪列（见 aiMessageFrontendCols）。刻意不赋 Wire：
+// 即使将来某条查询误带了 wire 列，下发对象里也不会把这份内部原文带出去。
+func mapToAIMessageFrontend(m map[string]interface{}) AIMessage {
+	return AIMessage{
+		ID:               str(m["id"]),
+		RowID:            int64(integer(m["row_id"])),
+		ConvID:           str(m["conv_id"]),
+		Role:             str(m["role"]),
+		Content:          str(m["content"]),
+		ReasoningContent: str(m["reasoning_content"]),
+		ReasoningRounds:  str(m["reasoning_rounds"]),
+		Images:           str(m["images"]),
+		AttachedFiles:    str(m["attached_files"]),
+		Model:            str(m["model"]),
+		PromptTokens:     integer(m["prompt_tokens"]),
+		CompletionTokens: integer(m["completion_tokens"]),
+		CachedTokens:     integer(m["cached_tokens"]),
+		Stopped:          integer(m["stopped"]) != 0,
+		ToolCalls:        str(m["tool_calls"]),
+		ToolRounds:       integer(m["tool_rounds"]),
+		Plan:             str(m["plan"]),
 		Skills:           str(m["skills"]),
 		CreatedAt:        str(m["created_at"]),
 	}
@@ -797,7 +837,7 @@ func (d *Database) ForkAIConversation(srcConvID, upToMessageID string) (*AIConve
 	if err != nil {
 		return nil, 0, err
 	}
-	msgs, err := d.ListAIMessages(srcConvID)
+	msgs, err := d.ListAIMessagesForContext(srcConvID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1465,25 +1505,44 @@ func (d *Database) CountAIUsageConversations(since string) (int, error) {
 	return n, err
 }
 
-// ListAIMessages 某会话的全部消息（按插入顺序正序）
+// ListAIMessages 某会话的全部消息（按插入顺序正序），**前端投影**（不含 wire）。
+//
 // 注意：同一次问答里 user 与 assistant 的 created_at 往往落在同一秒，再用随机 UUID 作为
 // tiebreaker 会导致顺序不确定（偶发 assistant 排在 user 前面）。改用 rowid（插入顺序）可
 // 精确保证 user 消息始终先于其 assistant 回复，且对已存的乱序历史记录无需迁移即可正确展示。
+//
+// 给界面读历史（AIGetMessages 等）走这里；内部要 wire 做上下文/分叉复制请用
+// ListAIMessagesForContext。
 func (d *Database) ListAIMessages(convID string) ([]AIMessage, error) {
-	rows, err := d.ListTableWhere("ai_messages", "conv_id = ? ORDER BY rowid ASC", convID)
+	rows, err := d.Query(
+		"SELECT "+aiMessageFrontendCols+" FROM ai_messages WHERE conv_id = ? ORDER BY rowid ASC", convID)
+	if err != nil {
+		return nil, err
+	}
+	return mapSlice(rows, mapToAIMessageFrontend), nil
+}
+
+// ListAIMessagesForContext 某会话的全部消息（含 wire 等内部列）。
+//
+// 与 ListAIMessages 的区别只在列投影：上下文构建（buildAIMessagesWithin）要用 wire
+// 逐字节重放工具对话，分叉复制要原样搬走全部列；这些路径不该为了拿 wire 就连带
+// 把整份投影语义混在一起，故单独开这个方法。
+func (d *Database) ListAIMessagesForContext(convID string) ([]AIMessage, error) {
+	rows, err := d.Query(
+		"SELECT rowid AS row_id, * FROM ai_messages WHERE conv_id = ? ORDER BY rowid ASC", convID)
 	if err != nil {
 		return nil, err
 	}
 	return mapSlice(rows, mapToAIMessage), nil
 }
 
-// ListAIMessagesPage 分页取消息，供聊天窗"加载更早"用。
+// ListAIMessagesPage 分页取消息，供聊天窗"加载更早"用（前端投影，不含 wire）。
 // beforeRow<=0 取最新一页；>0 取 rowid 更早的一页。返回正序，前端可直接 prepend。
 func (d *Database) ListAIMessagesPage(convID string, limit, beforeRow int) ([]AIMessage, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	q := "SELECT rowid AS row_id, * FROM ai_messages WHERE conv_id = ?"
+	q := "SELECT " + aiMessageFrontendCols + " FROM ai_messages WHERE conv_id = ?"
 	args := []interface{}{convID}
 	if beforeRow > 0 {
 		q += " AND rowid < ?"
@@ -1495,14 +1554,14 @@ func (d *Database) ListAIMessagesPage(convID string, limit, beforeRow int) ([]AI
 	if err != nil {
 		return nil, err
 	}
-	msgs := mapSlice(rows, mapToAIMessage)
+	msgs := mapSlice(rows, mapToAIMessageFrontend)
 	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
 		msgs[i], msgs[j] = msgs[j], msgs[i]
 	}
 	return msgs, nil
 }
 
-// ListAIMessagesAround 取包含目标消息的一段窗口（按 rowid 正序）。
+// ListAIMessagesAround 取包含目标消息的一段窗口（按 rowid 正序，前端投影）。
 //
 // 给「搜索命中跳转」用：原来那条路径会把整个会话全量拉回前端（长会话是几 MB 的
 // JSON），只为了定位到其中一条。现在按目标 rowid 取前后各半页，滚动到目标即可，
@@ -1530,18 +1589,18 @@ func (d *Database) ListAIMessagesAround(convID, msgID string, limit int) ([]AIMe
 		half = 1
 	}
 	before, err := d.Query(
-		"SELECT rowid AS row_id, * FROM ai_messages WHERE conv_id = ? AND rowid <= ? ORDER BY rowid DESC LIMIT ?",
+		"SELECT "+aiMessageFrontendCols+" FROM ai_messages WHERE conv_id = ? AND rowid <= ? ORDER BY rowid DESC LIMIT ?",
 		convID, targetRow, half)
 	if err != nil {
 		return nil, err
 	}
 	after, err := d.Query(
-		"SELECT rowid AS row_id, * FROM ai_messages WHERE conv_id = ? AND rowid > ? ORDER BY rowid ASC LIMIT ?",
+		"SELECT "+aiMessageFrontendCols+" FROM ai_messages WHERE conv_id = ? AND rowid > ? ORDER BY rowid ASC LIMIT ?",
 		convID, targetRow, limit-half)
 	if err != nil {
 		return nil, err
 	}
-	msgs := append(mapSlice(before, mapToAIMessage), mapSlice(after, mapToAIMessage)...)
+	msgs := append(mapSlice(before, mapToAIMessageFrontend), mapSlice(after, mapToAIMessageFrontend)...)
 	sort.SliceStable(msgs, func(i, j int) bool { return msgs[i].RowID < msgs[j].RowID })
 	return msgs, nil
 }

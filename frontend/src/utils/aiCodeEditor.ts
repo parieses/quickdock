@@ -84,6 +84,12 @@ export interface MinimapData {
   lines: number
   spans: MinimapSpan[]
   /**
+   * 请求窗口内每行的正文（与请求的 fromLine 对齐，已截到缩略图可见列数）。
+   * 缩略图按真实文字绘制（VS Code 同款），纯矩形色块看不出代码结构；
+   * 无此字段（老调用方/降级）时缩略图退回按 span 画块。
+   */
+  texts?: string[]
+  /**
    * 该窗口的语法是否已经解析完。长文件是增量解析的，刚打开的那一瞬间后半段还没
    * 上色——调用方看到 false 就隔一帧再要一次，否则缩略图会只画上半截。
    */
@@ -1534,6 +1540,15 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
     const lo = Math.max(1, Math.min(total, Math.floor(fromLine) + 1 || 1))
     const hi = Math.max(lo, Math.min(total, Math.floor(toLine) + 1 || lo))
     const spans: MinimapSpan[] = []
+    // 文本按请求起点对齐：draw 里用 line - from 直接索引。只取前 200 个码元，
+    // 缩略图只画前 COLS(70) 列，长行不用整行复制进来。
+    const texts: string[] = []
+    const from0 = Math.max(0, Math.floor(fromLine))
+    const to0 = Math.min(total - 1, Math.floor(toLine))
+    for (let i = from0; i <= to0; i++) {
+      const raw = doc.line(i + 1).text
+      texts.push(raw.length > 200 ? raw.slice(0, 200) : raw)
+    }
     // 注意：不在这里跳过已折叠行——缩略图的视口框是按「文档行号 → y」映射的，
     // 抽掉行会让框和内容错位。折叠时缩略图留一条空带，比错位好懂。
     if (doc.length) {
@@ -1563,7 +1578,7 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
     // 这里改成看「窗口最后一行有没有拿到 token」——空白行本来就没有 token，算就绪。
     const lastText = doc.line(hi).text
     const ready = lastText.trim() === '' || spans.some((s) => s.line === hi - 1)
-    return { lines: total, spans, ready }
+    return { lines: total, spans, texts, ready }
   }
 
   return {

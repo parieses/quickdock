@@ -293,7 +293,13 @@ func (a *AppService) checkOneMonitor(m *db.Monitor) (string, string) {
 					// 证书临期是此前唯一「静默」的告警：桌面气泡和 webhook 都发了，
 					// 却不进通知中心 —— 用户错过那一下气泡，就再也查不到"哪天提示过证书快过期"。
 					// 去重靠 LastCertWarned（续期后重置），不会刷屏，放心入库。
-					a.PushNotification("monitor", "warn", title, body, "monitor", m.ID)
+					certDate := time.Unix(expiresAt, 0).Format("2006-01-02")
+					PushNotificationI18n(a, "monitor", "warn", title, body, "monitor", m.ID, NotifyI18n{
+						Title: []NotifyPart{NotifyKey("ncMonCertTitle", map[string]interface{}{"name": m.Name})},
+						Body: []NotifyPart{NotifyKey("ncMonCertBody", map[string]interface{}{
+							"url": m.URL, "date": certDate, "days": daysLeft,
+						})},
+					})
 					newLastWarned = now
 				}
 				if err := a.DB.UpdateMonitorCert(m.ID, expiresAt, newLastWarned); err != nil {
@@ -326,14 +332,21 @@ func (a *AppService) checkOneMonitor(m *db.Monitor) (string, string) {
 	case downAlertTriggered && current.NotifyDown && !muted:
 		title := "🔴 监控告警：" + m.Name
 		body := m.URL
+		loc := NotifyI18n{Title: []NotifyPart{NotifyKey("ncMonDownTitle", map[string]interface{}{"name": m.Name})}}
+		loc.Body = append(loc.Body, NotifyText(m.URL))
 		if errMsg != "" {
 			body += "\n" + errMsg
+			loc.Body = append(loc.Body, NotifyText("\n"+errMsg))
 		}
 		if threshold > 1 {
 			body += fmt.Sprintf("\n（连续 %d 次失败）", newDownCount)
+			loc.Body = append(loc.Body, NotifyKey("ncMonDownFailures", map[string]interface{}{"n": newDownCount}))
 		}
 		if current.LatencyAlertMs > 0 && latency > current.LatencyAlertMs {
 			body += fmt.Sprintf("\n（延迟 %dms > %dms）", latency, current.LatencyAlertMs)
+			loc.Body = append(loc.Body, NotifyKey("ncMonDownLatency", map[string]interface{}{
+				"ms": latency, "limit": current.LatencyAlertMs,
+			}))
 		}
 		if a.Notifier != nil {
 			_ = a.Notifier.SendNotification(notifications.NotificationOptions{
@@ -345,7 +358,7 @@ func (a *AppService) checkOneMonitor(m *db.Monitor) (string, string) {
 		a.sendWebhookNotify(title, body)
 		// 同一次翻转也进通知中心：气泡弹完就没了，用户离开电脑十分钟回来
 		// 只想知道「刚才是不是炸过」，那张表就是给这个问题的。
-		a.PushNotification("monitor", "error", title, body, "monitor", m.ID)
+		PushNotificationI18n(a, "monitor", "error", title, body, "monitor", m.ID, loc)
 	case status == "up" && prev == "down" && current.NotifyUp && !muted:
 		title := "🟢 已恢复：" + m.Name
 		body := fmt.Sprintf("%s\n响应 %d · %dms", m.URL, code, latency)
@@ -357,7 +370,12 @@ func (a *AppService) checkOneMonitor(m *db.Monitor) (string, string) {
 			})
 		}
 		a.sendWebhookNotify(title, body)
-		a.PushNotification("monitor", "success", title, body, "monitor", m.ID)
+		PushNotificationI18n(a, "monitor", "success", title, body, "monitor", m.ID, NotifyI18n{
+			Title: []NotifyPart{NotifyKey("ncMonRecoverTitle", map[string]interface{}{"name": m.Name})},
+			Body: []NotifyPart{NotifyKey("ncMonRecoverBody", map[string]interface{}{
+				"url": m.URL, "code": code, "ms": latency,
+			})},
+		})
 	}
 
 	// 内容变化是独立事件：不改 last_status、不参与连续失败计数，也不受 NotifyUp 影响。
@@ -367,7 +385,10 @@ func (a *AppService) checkOneMonitor(m *db.Monitor) (string, string) {
 		body := strings.TrimSpace(current.URL) + "\n页面正文与上次检测不同"
 		a.NotifyDesktop("mon-change-"+current.ID+"-"+time.Now().Format("150405"), title, body)
 		a.sendWebhookNotify(title, body)
-		a.PushNotification("monitor", "info", title, body, "monitor", current.ID)
+		PushNotificationI18n(a, "monitor", "info", title, body, "monitor", current.ID, NotifyI18n{
+			Title: []NotifyPart{NotifyKey("ncMonContentTitle", map[string]interface{}{"name": current.Name})},
+			Body:  []NotifyPart{NotifyKey("ncMonContentBody", map[string]interface{}{"url": current.URL})},
+		})
 	}
 
 	// 状态翻转（up↔down）实时广播，给前端角标用。monitorDown 角标原本只靠 60s 轮询

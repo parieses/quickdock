@@ -29,6 +29,7 @@ import EditorDiffTable from './EditorDiffTable.vue'
 import EditorHistoryPane from './EditorHistoryPane.vue'
 import EditorAiDiffPane from './EditorAiDiffPane.vue'
 import EditorAiPane from './EditorAiPane.vue'
+import LocalTerminal from './LocalTerminal.vue'
 import EditorQuickOpen from './EditorQuickOpen.vue'
 import EditorOutlinePane from './EditorOutlinePane.vue'
 import EditorMenuBar from './EditorMenuBar.vue'
@@ -188,7 +189,9 @@ const dropAt = ref(-1)
 const tabsEl = ref<HTMLElement | null>(null)
 
 const sidebarOpen = ref(true)
-const sidebarView = ref<'tree' | 'search' | 'scm' | 'outline' | 'ai'>('tree')
+const sidebarView = ref<'tree' | 'search' | 'scm' | 'outline' | 'ai' | 'terminal'>('tree')
+// 终端视图首次选中后才挂载，之后常驻（v-show 显隐）：切换侧栏视图不该杀掉 shell
+const terminalMounted = ref(false)
 const roots = ref<string[]>([])
 const root = ref('')
 const quickOpen = ref(false)
@@ -835,7 +838,7 @@ function gotoOutline() {
  * 点活动栏图标。点「当前视图」= 收起侧栏，与桌面编辑器一致：
  * 三个入口常驻，多出来的那个「收起」按钮就不必每次都被找到。
  */
-function selectView(v: 'tree' | 'search' | 'scm' | 'outline' | 'ai') {
+function selectView(v: 'tree' | 'search' | 'scm' | 'outline' | 'ai' | 'terminal') {
   if (sidebarOpen.value && sidebarView.value === v) {
     sidebarOpen.value = false
     return
@@ -846,6 +849,8 @@ function selectView(v: 'tree' | 'search' | 'scm' | 'outline' | 'ai') {
   if (v === 'scm') void loadScm()
   // 切到大纲时立刻按当前标签重抽一次：别把上次打开时残留的符号行号拿来点
   if (v === 'outline') scheduleOutline(0)
+  // 终端首次进入才创建本地 shell；之后再切走只是隐藏，不重复开进程
+  if (v === 'terminal') terminalMounted.value = true
 }
 
 function openScmPane() {
@@ -872,6 +877,7 @@ const sideTitle = computed(() => {
   if (sidebarView.value === 'scm') return t('editorScmTitle')
   if (sidebarView.value === 'outline') return t('editorOutlineTitle')
   if (sidebarView.value === 'ai') return t('editorAiTitle')
+  if (sidebarView.value === 'terminal') return t('editorTerminalTitle')
   return t('editorTreeTitle')
 })
 
@@ -2804,6 +2810,9 @@ function switchTab(dir: number) {
 }
 
 function onKeydown(ev: KeyboardEvent) {
+  // 焦点在本地终端里时，Ctrl+W / Ctrl+H / Ctrl+S 等是 shell 自己的控制字符，
+  // 不能被下面的编辑器快捷键截走（否则在终端里按 Ctrl+W 会关标签页、Ctrl+H 变替换）。
+  if (ev.target instanceof Element && ev.target.closest('.lt')) return
   // 编辑器内核已经消费的快捷键（CodeMirror 的 Mod-s 会 preventDefault 后继续冒泡到
   // window）：不再重放一次，否则 Ctrl+S 同时触发 @save 和这里，发出两次保存请求。
   if (ev.defaultPrevented) return
@@ -2995,7 +3004,7 @@ onBeforeUnmount(() => {
       />
 
       <!-- 侧栏：三个视图共用一棵「根」，切换只换视图 -->
-      <aside v-if="sidebarOpen" class="ed-side">
+      <aside v-if="sidebarOpen && sidebarView !== 'terminal'" class="ed-side">
         <div class="ed-side-head">
           <span class="ed-side-title">{{ sideTitle }}</span>
           <span class="ed-side-spacer"></span>
@@ -3077,6 +3086,28 @@ onBeforeUnmount(() => {
           :active-file="aiActiveFile"
         />
         <div v-else class="ed-side-empty">{{ t('editorTreeNoRoot') }}</div>
+      </aside>
+
+      <!-- 终端视图单独一块侧栏容器且常驻（首次选中才挂载）：
+           切去资源管理器/搜索时只是 v-show 隐藏，本地 shell 会话与滚动缓冲都还在 -->
+      <aside
+        v-if="terminalMounted"
+        v-show="sidebarOpen && sidebarView === 'terminal'"
+        class="ed-side"
+      >
+        <div class="ed-side-head">
+          <span class="ed-side-title">{{ sideTitle }}</span>
+          <span class="ed-side-spacer"></span>
+          <button
+            type="button"
+            class="ed-side-tab"
+            :title="t('editorSidebarCollapse')"
+            @click="sidebarOpen = false"
+          >
+            <ChevronsLeft :size="14" />
+          </button>
+        </div>
+        <LocalTerminal :root="root" :active="sidebarOpen && sidebarView === 'terminal'" />
       </aside>
 
       <section class="ed-work">

@@ -14,6 +14,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +25,7 @@ import (
 	"quickdock/internal/db"
 	"quickdock/internal/deeplink"
 	"quickdock/internal/logger"
+	editorsvc "quickdock/services/editor"
 	notesvc "quickdock/services/note"
 	scriptsvc "quickdock/services/script"
 	todosvc "quickdock/services/todo"
@@ -61,7 +64,7 @@ func takePendingDeepLink() string {
 //
 // 白名单而不是「按名字反射调用方法」：外部输入（地址栏链接、模型生成的
 // JSON）能触达的函数集合必须是编译期就写死的一小份，加一个动作要显式改这里。
-func buildActionCatalog(todo *todosvc.TodoService, note *notesvc.NoteService, script *scriptsvc.ScriptService) *action.Catalog {
+func buildActionCatalog(todo *todosvc.TodoService, note *notesvc.NoteService, script *scriptsvc.ScriptService, editor *editorsvc.EditorService) *action.Catalog {
 	c := action.New()
 
 	c.Register(action.Action{
@@ -179,6 +182,37 @@ func buildActionCatalog(todo *todosvc.TodoService, note *notesvc.NoteService, sc
 			// 只预填不自动发送：深链是外部给的文本，自动发出去等于让一个
 			// 链接就能替用户向模型提问（可能带上下文/消耗额度）。看一眼再发。
 			return map[string]string{"page": "ai", "ask": p["q"]}, nil
+		},
+	})
+
+	c.Register(action.Action{
+		ID:      "open_editor",
+		Summary: "用内置编辑器打开一个本地文件",
+		Level:   action.LevelRead,
+		// 不开放给 MCP：这是「拉起窗口给用户看」，模型拿不到界面反馈；
+		// 而且打开动作会顺带写入编辑器授权，只该由用户显式动作触发。
+		MCP: false,
+		Params: []action.Param{
+			{Name: "path", Desc: "文件的绝对路径", Required: true, MaxLen: 4096},
+		},
+		Run: func(_ action.Source, p map[string]string) (any, error) {
+			path := p["path"]
+			if !filepath.IsAbs(path) {
+				return nil, errors.New("编辑器路径必须是绝对路径")
+			}
+			for _, seg := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
+				if seg == ".." {
+					return nil, errors.New("编辑器路径不允许包含 ..")
+				}
+			}
+			res := editor.EditorOpenWindow([]string{path})
+			if res == nil {
+				return nil, errors.New("打开编辑器失败")
+			}
+			if res.Code != 0 {
+				return nil, errors.New(res.Msg)
+			}
+			return map[string]string{"editor": "open", "path": path}, nil
 		},
 	})
 

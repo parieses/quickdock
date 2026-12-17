@@ -652,7 +652,7 @@ export default {
   aiToolShowAll: '展开全部（{n} 字）',
   // 工具摘要行上的「N 处修改」：数 diff 的 hunk（@@ 行），点击展开 diff
   aiToolEdits: '{n} 处修改',
-  // 长会话默认只挂最近 200 条消息（见 AiMessageList 的 aiMsgRenderTail）
+  // 长会话默认只挂最近 120 条消息（见 AiMessageList 的 aiMsgRenderTail）
   aiLoadOlder: '显示更早的 {n} 条',
   // 工具审批（写类与高危工具执行前停下来问人，见后端 ai_approval.go）
   aiToolDenied: '已拒绝',
@@ -971,6 +971,7 @@ export default {
   aiPlanRevise: '改一项',
   aiPlanSkip: '跳过这项',
   aiPlanApproveMsg: '清单已批准，按清单开始执行',
+  aiPlanDecisionQueued: '已排队：当前回答结束后自动发送（也可在输入框上方点「立即发送」）',
   aiPlanReviseMsg: '请修改清单中的这一项',
   aiPlanSkipMsg: '请跳过清单中的这一项',
   aiTaskDone: '已完成',

@@ -14,6 +14,7 @@ import (
 	envengine "quickdock/internal/env"
 	"quickdock/internal/logger"
 	"quickdock/internal/platform"
+	"quickdock/services"
 )
 
 // recordState 把一次状态观察写进 dl_tasks。
@@ -408,7 +409,10 @@ func (s *DownloadService) guardDiskSpace(tasks []aria2.TaskView) {
 	logger.W("[download] 目标盘仅剩 %d 字节，已自动暂停全部任务，避免 aria2 写盘卡死", minFree)
 	title := "磁盘空间不足"
 	body := "目标盘剩余空间不足 1 GiB，已自动暂停全部下载任务。清理磁盘或更换保存目录后可继续。"
-	s.App.PushNotification("system", "error", title, body, "page:download", "disk-guard")
+	services.PushNotificationI18n(s.App, "system", "error", title, body, "page:download", "disk-guard", services.NotifyI18n{
+		Title: []services.NotifyPart{services.NotifyKey("ncDlDiskLowTitle", nil)},
+		Body:  []services.NotifyPart{services.NotifyKey("ncDlDiskLowBody", nil)},
+	})
 	s.App.NotifyDesktop("dl-disk-guard", title, body)
 }
 
@@ -460,22 +464,33 @@ func (s *DownloadService) recoverEngine(lastErr error) {
 		if fails >= engineRecoverMaxFails {
 			logger.E("[download] aria2 连续 %d 次自愈失败，已停止自动重启；最后一次错误: %v", fails, err)
 			s.emitEnginePhase("failed")
-			s.App.PushNotification("system", "error", "下载引擎无法启动",
+			services.PushNotificationI18n(s.App, "system", "error", "下载引擎无法启动",
 				"已停止反复重试。请到「下载设置 - 常规」检查保存目录与端口，保存后会自动重试。",
-				"page:download", "engine")
+				"page:download", "engine", services.NotifyI18n{
+					Title: []services.NotifyPart{services.NotifyKey("ncDlEngineStartFailTitle", nil)},
+					Body:  []services.NotifyPart{services.NotifyKey("ncDlEngineStartFailBody", nil)},
+				})
 			return
 		}
 		logger.E("[download] aria2 自愈重启失败（第 %d/%d 次）: %v", fails, engineRecoverMaxFails, err)
 		s.emitEnginePhase("failed")
-		s.App.PushNotification("system", "error", "下载引擎异常",
-			"引擎无响应且自动重启失败，请在环境管理中手动启动 aria2", "page:download", "engine")
+		services.PushNotificationI18n(s.App, "system", "error", "下载引擎异常",
+			"引擎无响应且自动重启失败，请在环境管理中手动启动 aria2", "page:download", "engine",
+			services.NotifyI18n{
+				Title: []services.NotifyPart{services.NotifyKey("ncDlEngineErrorTitle", nil)},
+				Body:  []services.NotifyPart{services.NotifyKey("ncDlEngineErrorBody", nil)},
+			})
 		return
 	}
 	logger.I("[download] aria2 自愈重启完成，任务将从会话恢复")
 	s.noteRecoverSuccess()
 	s.emitEnginePhase("recovered")
-	s.App.PushNotification("system", "warning", "下载引擎已重启",
-		"引擎曾无响应，已自动恢复；未完成任务从会话继续下载。", "page:download", "engine")
+	services.PushNotificationI18n(s.App, "system", "warning", "下载引擎已重启",
+		"引擎曾无响应，已自动恢复；未完成任务从会话继续下载。", "page:download", "engine",
+		services.NotifyI18n{
+			Title: []services.NotifyPart{services.NotifyKey("ncDlEngineRestartedTitle", nil)},
+			Body:  []services.NotifyPart{services.NotifyKey("ncDlEngineRestartedBody", nil)},
+		})
 	s.invalidate()
 }
 
@@ -528,15 +543,24 @@ func (s *DownloadService) notifyTerminal(t aria2.TaskView, ok bool) {
 		return
 	}
 	level, title := "error", "下载失败"
+	titleKey := "ncDlFailedTitle"
 	if ok {
 		level, title = "success", "下载完成"
+		titleKey = "ncDlDoneTitle"
 	}
 	body := t.Name
+	loc := services.NotifyI18n{
+		Title: []services.NotifyPart{services.NotifyKey(titleKey, nil)},
+		Body:  []services.NotifyPart{services.NotifyText(t.Name)},
+	}
 	if !ok && t.Error != "" {
 		body = t.Name + "：" + t.Error
+		loc.Body = []services.NotifyPart{services.NotifyKey("ncDlErrorBody", map[string]interface{}{
+			"name": t.Name, "error": t.Error,
+		})}
 	}
 	notice := DlNotice{OK: ok, Name: t.Name, Error: t.Error}
-	s.App.PushNotification("system", level, title, body, "page:download", t.GID)
+	services.PushNotificationI18n(s.App, "system", level, title, body, "page:download", t.GID, loc)
 	s.App.NotifyDesktop("dl-"+t.GID, title, body)
 	if app := s.App.App(); app != nil {
 		app.Event.Emit("quickdock:dl:notice", notice)

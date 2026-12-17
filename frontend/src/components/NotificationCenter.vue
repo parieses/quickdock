@@ -25,10 +25,22 @@ interface NotifyItem {
   level: string
   title: string
   body: string
+  /** 结构化 i18n 文案（JSON：{title:[{key,args}|{text}], body:[...]}）；空 = 显示原文 */
+  i18n?: string
   refType: string
   refId: string
   read: boolean
   createdTs: number
+}
+
+interface NotifyPart {
+  text?: string
+  key?: string
+  args?: Record<string, unknown>
+}
+interface NotifyI18nDoc {
+  title?: NotifyPart[]
+  body?: NotifyPart[]
 }
 
 const { t } = useI18n()
@@ -95,12 +107,45 @@ function kindCount(k: string): number {
   return items.value.filter((n) => n.kind === k).length
 }
 
+// 把后端存的结构化文案按当前界面语言渲染出来：key 走字典、text 原样拼。
+// 缺 key/解析失败/旧记录没有 i18n 时一律退回记录里的 title/body 原文。
+function renderParts(fallback: string, parts: NotifyPart[] | undefined): string {
+  if (!parts?.length) return fallback
+  let out = ''
+  for (const p of parts) {
+    if (p && typeof p.key === 'string' && p.key) {
+      out += t(p.key, (p.args || {}) as Record<string, unknown>)
+    } else if (p && p.text != null) {
+      out += String(p.text)
+    }
+  }
+  return out || fallback
+}
+
+function parseI18n(n: NotifyItem): NotifyI18nDoc | null {
+  if (!n.i18n) return null
+  try {
+    const doc = JSON.parse(n.i18n)
+    return doc && typeof doc === 'object' ? (doc as NotifyI18nDoc) : null
+  } catch {
+    return null
+  }
+}
+
+function notifyTitle(n: NotifyItem): string {
+  return renderParts(n.title, parseI18n(n)?.title)
+}
+
+function notifyBody(n: NotifyItem): string {
+  return renderParts(n.body, parseI18n(n)?.body)
+}
+
 const shown = computed(() => {
   const q = search.value.trim().toLowerCase()
   return items.value.filter((n) =>
     (kindFilter.value === 'all' || n.kind === kindFilter.value) &&
     (!unreadOnly.value || !n.read) &&
-    (!q || n.title.toLowerCase().includes(q) || n.body.toLowerCase().includes(q)),
+    (!q || notifyTitle(n).toLowerCase().includes(q) || notifyBody(n).toLowerCase().includes(q)),
   )
 })
 
@@ -423,8 +468,8 @@ watch(open, (v) => { if (v) void nextTick(placePanel) })
                 <span class="nc-time">{{ relTime(n.createdTs) }}</span>
                 <span v-if="!n.read" class="nc-dot" />
               </span>
-              <span class="nc-item-title">{{ n.title }}</span>
-              <span v-if="n.body" class="nc-item-body">{{ n.body }}</span>
+              <span class="nc-item-title">{{ notifyTitle(n) }}</span>
+              <span v-if="notifyBody(n)" class="nc-item-body">{{ notifyBody(n) }}</span>
             </span>
             <button
               class="nc-del"

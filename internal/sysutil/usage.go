@@ -1,5 +1,16 @@
 package sysutil
 
+// ProcessMemory 当前进程的内存读数（诊断页「内存」用）。
+// 字段含义与 Windows PROCESS_MEMORY_COUNTERS 对齐；非 Windows 平台只填能
+// 直接读到的项，其余保持 0（前端显示 0 B 而不是伪造数据）。
+type ProcessMemory struct {
+	WorkingSet     int64
+	PeakWorkingSet int64
+	PrivateBytes   int64
+	PagedPool      int64
+	NonPagedPool   int64
+}
+
 // ProcStat 单个进程的资源快照，供「按进程树聚合服务占用」使用。
 type ProcStat struct {
 	PID       int

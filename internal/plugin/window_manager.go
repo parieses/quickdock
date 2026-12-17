@@ -332,6 +332,22 @@ func (m *PluginWindowManager) Close(pluginID string) {
 	logger.I("[plugin-window] 关闭并销毁插件窗口 %s（不保活，立即释放 WebView2）", pluginID)
 }
 
+// WindowCount 返回插件独立窗口的已创建数与可见数（诊断页「活动窗口」用）。
+func (m *PluginWindowManager) WindowCount() (total, visible int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, win := range m.windows {
+		if win == nil {
+			continue
+		}
+		total++
+		if win.IsVisible() {
+			visible++
+		}
+	}
+	return
+}
+
 // IsWindowVisible 返回指定插件独立窗口当前是否可见（不存在返回 false）。
 // 供 host.window.hide/show 在「临时隐藏后恢复」时判断该窗口原本是否可见，
 // 仅恢复原本可见的，避免从未开独立窗口的插件凭空弹窗。

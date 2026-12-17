@@ -18,6 +18,7 @@ import (
 
 	"quickdock/internal/db"
 	"quickdock/internal/logger"
+	"quickdock/services"
 )
 
 // aiStreamServer 本地 AI 流式服务。
@@ -301,25 +302,35 @@ func (s *aiStreamServer) handle(w http.ResponseWriter, r *http.Request) {
 	// 通知文案按当前界面语言生成（locale 存在 app_state）：英文界面下不让
 	// 通知中心/桌面气泡混进中文。文案集中在这里，避免散落在收尾 switch 里。
 	texts := s.svc.aiNotifyTexts()
+	app := s.svc.App
 	switch {
 	case res.Err == nil && !res.Stopped:
 		s.notifyAIDone(res.ConvID, req.Message, res.Text, texts)
 	case res.Stopped && errors.Is(res.StopCause, errStopByUser):
-		s.svc.App.PushNotification("ai", "info", texts.stoppedTitle, logger.Trunc(strings.TrimSpace(req.Message), 24), "ai", res.ConvID)
+		services.PushNotificationI18n(app, "ai", "info", texts.stoppedTitle,
+			logger.Trunc(strings.TrimSpace(req.Message), 24), "ai", res.ConvID,
+			services.NotifyI18n{Title: []services.NotifyPart{services.NotifyKey("ncAiStoppedTitle", nil)}})
 	case res.Stopped:
 		// 客户端断开：半截内容已经落库（saveSegment 里标了 stopped），这里只留痕。
 		// 之所以还发一条 warn：如果是刷新页面，用户回来会看到半条回答，需要知道
 		// 原因；如果是关掉应用，通知也跟着进程一起没了，不会造成噪音。
 		logger.I("[ai] 客户端断开导致本轮结束 conv=%s cause=%v", res.ConvID, res.StopCause)
-		s.svc.App.PushNotification("ai", "warn", texts.interruptedTitle,
-			fmt.Sprintf(texts.interruptedBody, logger.Trunc(strings.TrimSpace(req.Message), 24)), "ai", res.ConvID)
+		q := logger.Trunc(strings.TrimSpace(req.Message), 24)
+		services.PushNotificationI18n(app, "ai", "warn", texts.interruptedTitle,
+			fmt.Sprintf(texts.interruptedBody, q), "ai", res.ConvID,
+			services.NotifyI18n{
+				Title: []services.NotifyPart{services.NotifyKey("ncAiInterruptedTitle", nil)},
+				Body:  []services.NotifyPart{services.NotifyKey("ncAiInterruptedBody", map[string]interface{}{"q": q})},
+			})
 	case errors.Is(res.Err, errConvBusy):
 		// 并发被拒：这不是「回答失败」，只是同一会话已经在另一处跑着了
 		// （多窗口/插件重复提交）。错误已经通过 event: error 回到发起的那条流，
 		// 不再额外弹一条桌面失败通知，免得误导。
 		logger.I("[ai] 同一会话并发提交被拒 conv=%s", res.ConvID)
 	default:
-		s.svc.App.PushNotification("ai", "error", texts.failedTitle, logger.Trunc(res.Err.Error(), 160), "ai", res.ConvID)
+		services.PushNotificationI18n(app, "ai", "error", texts.failedTitle,
+			logger.Trunc(res.Err.Error(), 160), "ai", res.ConvID,
+			services.NotifyI18n{Title: []services.NotifyPart{services.NotifyKey("ncAiFailedTitle", nil)}})
 	}
 }
 
@@ -784,14 +795,20 @@ func (s *aiStreamServer) notifyAIDone(convID, question, answer string, texts aiN
 	}
 	answer = strings.TrimSpace(answer)
 	title := texts.doneTitle
+	titlePart := services.NotifyKey("ncAiDoneTitle", nil)
+	qShort := ""
 	if q := strings.TrimSpace(question); q != "" {
-		title = fmt.Sprintf(texts.doneNamedTitle, logger.Trunc(strings.ReplaceAll(q, "\n", " "), 24))
+		qShort = logger.Trunc(strings.ReplaceAll(q, "\n", " "), 24)
+		title = fmt.Sprintf(texts.doneNamedTitle, qShort)
+		titlePart = services.NotifyKey("ncAiDoneNamedTitle", map[string]interface{}{"q": qShort})
 	}
 	body := answer
+	loc := services.NotifyI18n{Title: []services.NotifyPart{titlePart}}
 	if body == "" {
 		body = texts.doneEmptyBody
+		loc.Body = []services.NotifyPart{services.NotifyKey("ncAiDoneEmptyBody", nil)}
 	}
-	s.svc.App.PushNotification("ai", "success", title, logger.Trunc(body, 160), "ai", convID)
+	services.PushNotificationI18n(s.svc.App, "ai", "success", title, logger.Trunc(body, 160), "ai", convID, loc)
 	// 桌面气泡：左下角通知中心要用户主动点开才看得见，人切去做别的事时等于没有。
 	// 与待办「发送测试提醒」走同一条系统通知通道（宿主 NotifyDesktop），
 	// 回答越长越需要这一下——用户反馈过"盯着屏幕也会看漏"。

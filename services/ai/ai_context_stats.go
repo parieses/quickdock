@@ -170,7 +170,7 @@ func (a *AIService) AIContextStats(convID string) *services.ApiResult {
 	sum, counted, total, serr := a.App.DB.SumAIMessageEstimatedTokens(convID)
 	if serr == nil && total > 0 && counted == total {
 		msgTokens = sum
-	} else if hist, herr := a.App.DB.ListAIMessages(convID); herr == nil {
+	} else if hist, herr := a.App.DB.ListAIMessagesForContext(convID); herr == nil {
 		for _, m := range hist {
 			msgTokens += estimateMessageTokens(m)
 		}

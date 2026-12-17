@@ -186,7 +186,10 @@ func (a *AppService) checkReminders() {
 		// 进通知中心：桌面通知是一闪而过的，人不在电脑前就彻底丢了。
 		// 放在 MarkReminderSent 之后，与「系统通知发失败就重试」的既有语义一致
 		// （失败时 continue 不会走到这里，所以通知中心也不会被同一提醒刷屏）。
-		a.PushNotification("todo", "warn", "⏰ "+t.Title, body, "todo", t.ID)
+		PushNotificationI18n(a, "todo", "warn", "⏰ "+t.Title, body, "todo", t.ID, NotifyI18n{
+			Title: []NotifyPart{NotifyKey("ncTodoReminderTitle", map[string]interface{}{"title": t.Title})},
+			Body:  reminderI18nBody(t),
+		})
 	}
 }
 
@@ -209,6 +212,33 @@ func buildReminderBody(t db.Todo) string {
 		return "该提醒时间已到"
 	}
 	return joinLines(parts)
+}
+
+// reminderI18nBody 提醒正文的结构化文案（与 buildReminderBody 同顺序/同内容，
+// 设置项标题走字典，备注是用户原文）。
+func reminderI18nBody(t db.Todo) []NotifyPart {
+	parts := []NotifyPart{}
+	if t.StartTime != "" {
+		if t.EndTime != "" {
+			parts = append(parts, NotifyKey("ncTodoTimeRange", map[string]interface{}{
+				"start": t.StartTime, "end": t.EndTime,
+			}))
+		} else {
+			parts = append(parts, NotifyKey("ncTodoStartAt", map[string]interface{}{"start": t.StartTime}))
+		}
+	} else if t.ReminderTime != "" {
+		parts = append(parts, NotifyKey("ncTodoRemindAt", map[string]interface{}{"at": t.ReminderTime}))
+	}
+	if t.Note != "" {
+		if len(parts) > 0 {
+			parts = append(parts, NotifyText("\n"))
+		}
+		parts = append(parts, NotifyText(t.Note))
+	}
+	if len(parts) == 0 {
+		return []NotifyPart{NotifyKey("ncTodoReminderDue", nil)}
+	}
+	return parts
 }
 
 func joinLines(parts []string) string {

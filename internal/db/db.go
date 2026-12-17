@@ -267,7 +267,7 @@ var validColumns = map[string]bool{
 	// notes 笔记树列
 	"is_folder": true, "is_note": true, "format": true,
 	// notifications 通知中心列（kind / title / body / ref_id 已在上文声明）
-	"level": true, "ref_type": true, "read": true,
+	"level": true, "ref_type": true, "read": true, "i18n": true,
 
 	// 知识库列。白名单全局共用、不按表分，漏一个就是写入/恢复时「非法列名」。
 	// err 与 error 是两个不同的列名（错误表用 error，知识库用 err），不要合并。

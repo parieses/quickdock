@@ -29,7 +29,7 @@ const props = defineProps<{
   /** 编辑器配色预设 id（default = 跟随 App） */
   theme: string
   sidebarOpen: boolean
-  sidebarView: 'tree' | 'search' | 'scm' | 'outline' | 'ai'
+  sidebarView: 'tree' | 'search' | 'scm' | 'outline' | 'ai' | 'terminal'
 }>()
 
 const emit = defineEmits<{ (e: 'action', id: string): void }>()
@@ -56,7 +56,7 @@ interface MenuGroup {
 }
 
 const groups = computed<MenuGroup[]>(() => {
-  const viewOn = (v: 'tree' | 'search' | 'scm' | 'outline' | 'ai') => props.sidebarOpen && props.sidebarView === v
+  const viewOn = (v: 'tree' | 'search' | 'scm' | 'outline' | 'ai' | 'terminal') => props.sidebarOpen && props.sidebarView === v
   return [
     {
       id: 'file',

@@ -593,6 +593,13 @@ function moveVertical(dir: 1 | -1) {
   }
 }
 
+function moveResult(dir: 1 | -1) {
+  const len = displayFlat.value.length
+  if (len <= 0) return
+  selectedIndex.value = (selectedIndex.value + dir + len) % len
+  scrollToSelected()
+}
+
 function scrollToSelected() {
   nextTick(() => {
     const list = listRef.value
@@ -653,17 +660,20 @@ function onKeydown(e: KeyboardEvent) {
       e.preventDefault(); moveVertical(1); break
     case 'ArrowUp':
       e.preventDefault(); moveVertical(-1); break
+    case 'Tab':
+      // 输入框持有焦点，左右键必须留给光标（`=15*22` 改一位数字、选中一段文本）；
+      // 网格结果还要能横向走位，改由 Tab / Shift+Tab 承担「下一个 / 上一个结果」，
+      // 避免和文字编辑抢同一组键。焦点不在输入框时左右键仍保留横向导航。
+      e.preventDefault()
+      moveResult(e.shiftKey ? -1 : 1)
+      break
     case 'ArrowRight':
     case 'ArrowLeft':
-      // 输入框持有焦点时左右键归光标（移动插入位置、配合 Shift 选字），
-      // 不再当成「横向切换结果」——`=15*22` 想改一位数字却被结果选择抢占，
-      // 输入体验直接坏掉。结果导航上下键已够用（网格内上下也能到任意项）；
-      // 焦点不在输入框时（如点过结果区后），保留左右键横向导航。
+      // 输入框里左右键永远归光标，不再当成「切换结果」——`=15*22` 想改一位数字
+      // 却被结果选择抢占，输入体验直接坏掉。焦点不在输入框时（如点过结果区后）
+      // 保留左右键横向导航；输入态横向切换请用 Tab / Shift+Tab。
       if (navFocused()) break
-      e.preventDefault(); selectedIndex.value = e.key === 'ArrowRight'
-        ? (selectedIndex.value + 1) % Math.max(list.length, 1)
-        : (selectedIndex.value - 1 + list.length) % Math.max(list.length, 1)
-      scrollToSelected(); break
+      e.preventDefault(); moveResult(e.key === 'ArrowRight' ? 1 : -1); break
     case 'Enter':
       // Ctrl/Cmd+Enter 打开选中项的「动作菜单」；纯 Enter 执行选中项
       // 动作菜单锁定的是「此刻选中的那条」，同样要先把防抖里挂着的输入落成结果
@@ -1203,10 +1213,9 @@ onUnmounted(() => {
 
     <div class="palette-footer" v-if="!inlineQuicklink && !inlineCreateKind">
       <div class="footer-hint">
-        <kbd><ChevronLeft :size="11" /></kbd>
-        <kbd><ChevronRight :size="11" /></kbd>
         <kbd><ChevronUp :size="11" /></kbd>
         <kbd><ChevronDown :size="11" /></kbd>
+        <kbd>Tab</kbd>
         <span>{{ t('cmdNavigate') }}</span>
       </div>
       <div class="footer-hint">

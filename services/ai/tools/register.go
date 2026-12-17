@@ -25,6 +25,20 @@ import (
 	mcpsrv "quickdock/internal/mcp"
 )
 
+// NotifyPayload 后台任务通知的宿主负载。
+//
+// Title/Body 是按当前界面语言生成的兜底原文（桌面气泡/webhook/旧前端用）；
+// TitleKey/BodyKey 给通知中心按前端当前语言渲染（宿主转成 services.NotifyI18n）。
+type NotifyPayload struct {
+	Title     string
+	Body      string
+	ConvID    string
+	TitleKey  string
+	TitleArgs map[string]interface{}
+	BodyKey   string
+	BodyArgs  map[string]interface{}
+}
+
 // Deps agent 工具允许接触的外部状态。
 //
 // 用两个具体依赖而不是 *services.AppService：工具只需要「库里的快捷项」和
@@ -51,7 +65,7 @@ type Deps struct {
 	// 通知中心点这条记录时才能跳回发起任务的那条会话。
 	// 用函数而不是直接持 *services.AppService：services/ai/tools 反向 import
 	// services 会成环（services 已经 import 了这个包）。
-	Notify func(title, body, convID string)
+	Notify func(p NotifyPayload)
 	// Emit 向前端推一条 Wails 事件（宿主实现，未注入时静默跳过）。
 	// 后台任务的结束与对话轮次无关：没有它，前端只能等用户重新开口才知道结果。
 	Emit func(name string, data any)

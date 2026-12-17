@@ -402,14 +402,6 @@ func closeJobLog(f *os.File, exitCode int, errMsg string) {
 //
 // 事件与通知分工：事件负责把结果投回原会话（完成卡 + 一键续跑），
 // 通知负责用户已经在别处时把他叫回来（refID = convID，点开就落到那条会话）。
-// localeOf 取当前界面语言；DB 未就绪时按中文。
-func localeOf(d Deps) string {
-	if db := d.db(); db != nil {
-		return db.Locale()
-	}
-	return "zh-CN"
-}
-
 func notifyJobDone(d Deps, p *jobProc, id, status string, exitCode int, errMsg string) {
 	durationMs := time.Since(p.startedAt).Milliseconds()
 	if d.Emit != nil {
@@ -427,26 +419,37 @@ func notifyJobDone(d Deps, p *jobProc, id, status string, exitCode int, errMsg s
 		return
 	}
 	cmd := logger.Trunc(p.command, 60)
-	// 通知文案按界面语言生成（与 AI 回答收尾通知同一口径，见 services/ai/ai_stream.go）。
-	en := strings.HasPrefix(strings.ToLower(localeOf(d)), "en")
-	title, body := "后台任务已结束", fmt.Sprintf("%s（exit=%d）", cmd, exitCode)
-	if en {
-		title, body = "Background job finished", fmt.Sprintf("%s (exit=%d)", cmd, exitCode)
+	payload := NotifyPayload{ConvID: p.convID}
+	// 兜底原文按当前界面语言（桌面气泡/webhook 直接用）；通知中心按结构化 key 渲染。
+	en := false
+	if database := d.db(); database != nil && strings.HasPrefix(strings.ToLower(database.Locale()), "en") {
+		en = true
 	}
+	if en {
+		payload.Title, payload.Body = "Background job finished", fmt.Sprintf("%s (exit=%d)", cmd, exitCode)
+	} else {
+		payload.Title, payload.Body = "后台任务已结束", fmt.Sprintf("%s（exit=%d）", cmd, exitCode)
+	}
+	payload.TitleKey, payload.TitleArgs = "ncAiJobDoneTitle", map[string]interface{}{"cmd": cmd, "code": exitCode}
+	payload.BodyKey, payload.BodyArgs = "ncAiJobDoneBody", map[string]interface{}{"cmd": cmd, "code": exitCode}
 	if errMsg != "" {
+		errShort := logger.Trunc(errMsg, 120)
 		if en {
-			title, body = "Background job failed", fmt.Sprintf("%s: %s", cmd, logger.Trunc(errMsg, 120))
+			payload.Title, payload.Body = "Background job failed", fmt.Sprintf("%s: %s", cmd, errShort)
 		} else {
-			title, body = "后台任务失败", fmt.Sprintf("%s：%s", cmd, logger.Trunc(errMsg, 120))
+			payload.Title, payload.Body = "后台任务失败", fmt.Sprintf("%s：%s", cmd, errShort)
 		}
+		payload.TitleKey, payload.TitleArgs = "ncAiJobFailedTitle", nil
+		payload.BodyKey, payload.BodyArgs = "ncAiJobFailedBody", map[string]interface{}{"cmd": cmd, "err": errShort}
 	} else if exitCode != 0 {
 		if en {
-			title = "Background job exited (non-zero)"
+			payload.Title = "Background job exited (non-zero)"
 		} else {
-			title = "后台任务已退出（非零）"
+			payload.Title = "后台任务已退出（非零）"
 		}
+		payload.TitleKey, payload.TitleArgs = "ncAiJobExitedTitle", map[string]interface{}{"cmd": cmd, "code": exitCode}
 	}
-	d.Notify(title, body, p.convID)
+	d.Notify(payload)
 }
 
 // jobStatus 查一个后台任务的状态。

@@ -1,19 +1,19 @@
 <script setup lang="ts">
 /**
- * 左侧活动栏：资源管理器 / 搜索 / 源代码管理 / 大纲。
+ * 左侧活动栏：资源管理器 / 搜索 / 源代码管理 / AI / 大纲 / 终端。
  *
- * 为什么要有它：这三个视图是并列的「入口」，之前挤在侧栏标题行里两个小图标
+ * 为什么要有它：这些视图是并列的「入口」，之前挤在侧栏标题行里两个小图标
  * （第三个还没位置），收起侧栏后更是只剩一个箭头。竖排图标条是桌面编辑器的
  * 通行形态——图标常驻，点了就换视图，收起侧栏也不影响找得到。
  *
  * 组件只画按钮并上报意图，谁管 sidebarOpen / sidebarView 由页面决定：
  * 「点当前视图 = 收起侧栏」这类规则属于页面状态机，放这里会变成第二份真值。
  */
-import { ChevronsLeft, ChevronsRight, Files, GitBranch, ListTree, Search, Sparkles } from '@lucide/vue'
+import { ChevronsLeft, ChevronsRight, Files, GitBranch, ListTree, Search, Sparkles, SquareTerminal } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 
 const props = defineProps<{
-  view: 'tree' | 'search' | 'scm' | 'outline' | 'ai'
+  view: 'tree' | 'search' | 'scm' | 'outline' | 'ai' | 'terminal'
   /** 侧栏展开着才算「当前选中的视图高亮」，收起时三个都不高亮 */
   open: boolean
   /** 工作区改动数：> 0 才显示角标（与 VS Code 的源代码管理角标同一语义） */
@@ -21,7 +21,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'select', view: 'tree' | 'search' | 'scm' | 'outline' | 'ai'): void
+  (e: 'select', view: 'tree' | 'search' | 'scm' | 'outline' | 'ai' | 'terminal'): void
   (e: 'toggle'): void
 }>()
 
@@ -81,6 +81,16 @@ const { t } = useI18n()
       @click="emit('select', 'outline')"
     >
       <ListTree :size="19" />
+    </button>
+    <button
+      type="button"
+      class="rail-btn"
+      :class="{ 'is-on': open && view === 'terminal' }"
+      :title="t('editorTerminalTitle')"
+      :aria-pressed="open && view === 'terminal'"
+      @click="emit('select', 'terminal')"
+    >
+      <SquareTerminal :size="19" />
     </button>
 
     <span class="rail-spacer"></span>

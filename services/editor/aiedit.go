@@ -73,7 +73,9 @@ func (s *EditorService) EditorAiEditFile(path, instruction string) *services.Api
 	user.WriteString("【文件内容】\n" + f.Content)
 
 	// 120s：整份文件的重写比补全慢得多，但也不能无限等——超时报错让用户重试
-	text, _, err := s.App.AskAIFn(aiEditSystemPrompt, user.String(), 120)
+	// 整文件改写需要把完整文件内容送到模型（上限 aiEditMaxRunes），显式声明预算；
+	// 不能再依赖默认 4000 字上限，否则大文件会被拒绝或截断。
+	text, _, err := s.App.AskAIFn(aiEditSystemPrompt, user.String(), 120, aiEditMaxRunes+4096)
 	if err != nil {
 		return failAI(err)
 	}

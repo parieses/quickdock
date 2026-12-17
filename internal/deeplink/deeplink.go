@@ -10,6 +10,7 @@
 //	quickdock://new/note?title=            新建笔记
 //	quickdock://script/run/<scriptId>?args= 运行脚本
 //	quickdock://ai/ask?q=                  打开 AI 并预填问题
+//	quickdock://editor/open?path=<abs>     用内置编辑器打开本地文件
 //
 // 安全边界：页面 id 走白名单（与前端 pages/registry.ts 对齐），脚本只认 id，
 // 参数长度与字符由 action.validate 统一收口。协议注册在 HKCU（见
@@ -20,6 +21,7 @@ package deeplink
 import (
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"strings"
 )
 
@@ -163,8 +165,50 @@ func Parse(raw string) (*Request, error) {
 			Params: map[string]string{"q": text},
 			Raw:    raw,
 		}, nil
+
+	case "editor":
+		if len(segs) > 0 && !strings.EqualFold(segs[0], "open") {
+			return nil, fmt.Errorf("编辑器深链格式应为 quickdock://editor/open?path=...")
+		}
+		path, perr := cleanDeepLinkPath(q.Get("path"))
+		if perr != nil {
+			return nil, perr
+		}
+		return &Request{
+			Action: "open_editor",
+			Params: map[string]string{"path": path},
+			Raw:    raw,
+		}, nil
 	}
 	return nil, fmt.Errorf("未知深链类型：%q", host)
+}
+
+// cleanDeepLinkPath 校验并规范化编辑器深链里的 path。
+//
+// 深链来自地址栏/外部程序，路径必须满足两点才放行：绝对路径（相对路径的含义
+// 取决于进程 cwd，同一个链接在不同安装方式下会打开不同文件）且不含显式的
+// `..` 段（filepath.Clean 会把它化简掉，先判后 Clean 才拦得住）。
+func cleanDeepLinkPath(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", fmt.Errorf("缺少文件路径 path")
+	}
+	if len(raw) > 4096 {
+		return "", fmt.Errorf("文件路径过长")
+	}
+	if strings.ContainsRune(raw, 0) {
+		return "", fmt.Errorf("文件路径非法")
+	}
+	for _, seg := range strings.FieldsFunc(raw, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return "", fmt.Errorf("文件路径不允许包含 ..")
+		}
+	}
+	clean := filepath.Clean(raw)
+	if !filepath.IsAbs(clean) {
+		return "", fmt.Errorf("编辑器深链的 path 必须是绝对路径")
+	}
+	return clean, nil
 }
 
 func splitPath(p string) []string {

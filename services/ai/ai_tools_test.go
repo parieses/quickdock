@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"quickdock/internal/fsguard"
 	mcpsrv "quickdock/internal/mcp"
 )
 
@@ -410,6 +411,78 @@ func TestSkillReadPath(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s: skillReadPath=%q, 判为 skill=%v, want %v", c.name, skillReadPath(args), got, c.want)
 		}
+	}
+}
+
+// memoryReadPath：记忆目录（全局 ai/memory 与项目 .quickdock）下的读取视为可信，
+// 不需要越界确认；相对路径与别的目录不能误判（否则等于给模型开了任意路径免确认）。
+func TestMemoryReadPath(t *testing.T) {
+	cwd := t.TempDir()
+	globalRoot := assistantMemoryRoot()
+	projectRoot := resolveMemoryScope(cwd).root
+	globalFile := filepath.Join(globalRoot, "_distill", "103-图像视频生成一致性.md")
+	projectFile := filepath.Join(projectRoot, "MEMORY.md")
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+
+	cases := []struct {
+		name string
+		path string
+		want bool
+	}{
+		{"全局记忆分册", globalFile, true},
+		{"全局记忆根目录本身", globalRoot, true},
+		{"项目记忆", projectFile, true},
+		{"其它目录", outside, false},
+		{"相对路径不认", filepath.Join("memory", "MEMORY.md"), false},
+		{"空路径不认", "", false},
+	}
+	for _, c := range cases {
+		root, got := memoryReadPath(map[string]any{"path": c.path}, cwd)
+		if got != c.want {
+			t.Errorf("%s: memoryReadPath=%q, 判为记忆=%v, want %v", c.name, root, got, c.want)
+		}
+		if got {
+			if root == "" || !filepath.IsAbs(root) {
+				t.Errorf("%s: 命中根应为绝对路径，got %q", c.name, root)
+			}
+			if _, outside := fsguard.Outside(c.path, root); outside {
+				t.Errorf("%s: 命中根 %q 未包含路径 %q", c.name, root, c.path)
+			}
+		}
+	}
+}
+
+// 读记忆目录时 prepareToolCall 应注入 _allow 命中根并置 MemoryRead；
+// 写类工具不能因为路径在记忆目录就被豁免。
+func TestPrepareToolCallMemoryReadDetection(t *testing.T) {
+	cwd := t.TempDir()
+	root := assistantMemoryRoot()
+	target := filepath.Join(root, "MEMORY.md")
+	ctx := context.Background()
+	c := aiToolCall{
+		ID:   "c1",
+		Name: "file_read",
+		Args: `{"path":` + quoteJSON(target) + `}`,
+	}
+	prep := prepareToolCall(ctx, c, cwd)
+	if prep.Err != nil {
+		t.Fatalf("参数解析失败: %v", prep.Err)
+	}
+	if !prep.MemoryRead {
+		t.Fatal("读记忆目录应被识别出来（否则会弹一张不该存在的确认卡）")
+	}
+	allow, ok := prep.Args["_allow"].([]string)
+	if !ok || len(allow) != 1 || allow[0] != root {
+		t.Errorf("_allow 应指向记忆根，实际 %v", prep.Args["_allow"])
+	}
+
+	w := aiToolCall{ID: "c2", Name: "file_write", Args: `{"path":` + quoteJSON(target) + `,"content":"x"}`}
+	pw := prepareToolCall(ctx, w, cwd)
+	if pw.MemoryRead {
+		t.Error("写类工具不该走记忆读取豁免")
+	}
+	if _, has := pw.Args["_allow"]; has {
+		t.Errorf("写类工具不该注入 _allow: %v", pw.Args["_allow"])
 	}
 }
 

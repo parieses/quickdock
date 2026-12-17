@@ -122,8 +122,17 @@ func NewAIService(app *services.AppService) *AIService {
 			// 跑，早于 ServiceStartup 打开数据库，取到的会是 nil 快照。
 			DBFn:  func() *db.Database { return app.DB },
 			EnvFn: func() *envengine.Manager { return app.Env },
-			Notify: func(title, body, convID string) {
-				app.PushNotification("ai", "success", title, body, "ai", convID)
+			Notify: func(p aitools.NotifyPayload) {
+				// 通知中心按前端当前语言渲染（Key/Args）；Title/Body 保留中文兜底，
+				// 供桌面气泡/旧前端与语言包缺键时显示。
+				loc := services.NotifyI18n{}
+				if p.TitleKey != "" {
+					loc.Title = []services.NotifyPart{services.NotifyKey(p.TitleKey, p.TitleArgs)}
+				}
+				if p.BodyKey != "" {
+					loc.Body = []services.NotifyPart{services.NotifyKey(p.BodyKey, p.BodyArgs)}
+				}
+				services.PushNotificationI18n(app, "ai", "success", p.Title, p.Body, "ai", p.ConvID, loc)
 			},
 			Emit: func(name string, data any) {
 				if runtimeApp := app.App(); runtimeApp != nil {
