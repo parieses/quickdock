@@ -25,6 +25,7 @@ import {
   AIApproveToolCall, AICreateSpace, AIGetMessages, AIListConversations, AIListSpaces, AIStreamInfo,
 } from '../../../bindings/quickdock/services/ai/aiservice'
 import { readAiSse } from '../../utils/aiSse'
+import { aiEventText } from '../../utils/aiNotice'
 import { baseName, samePath } from '../../utils/editorPath'
 import { unwrap } from '../../utils/api'
 import { useToast } from '../../composables/useToast'
@@ -202,18 +203,43 @@ watch(
 onBeforeUnmount(() => ctrl?.abort())
 
 // ---- 发送 ----
-async function ensureStreamInfo(): Promise<boolean> {
-  if (port.value && token.value) return true
+async function ensureStreamInfo(force = false): Promise<boolean> {
+  if (port.value && token.value && !force) return true
   try {
     const r = unwrap<{ port: number; token: string }>(await AIStreamInfo())
-    if (!r) throw new Error('empty stream info')
+    if (!r || !r.port || !r.token) throw new Error('empty stream info')
     port.value = r.port
     token.value = r.token
+    notConfigured.value = false
     return true
   } catch {
+    port.value = 0
+    token.value = ''
     notConfigured.value = true
     return false
   }
+}
+
+/**
+ * 调本地流式端点：自动确保已取到端口+令牌，403（服务重启导致令牌失效）
+ * 时刷新一次连接信息再重试。本机 SSE 服务重启后端口与令牌都会变。
+ */
+async function postStream(path: string, payload: unknown, signal?: AbortSignal): Promise<Response> {
+  if (!(await ensureStreamInfo())) throw new Error(t('editorAiNotConfigured'))
+  const body = JSON.stringify(payload)
+  const send = () => fetch(`http://127.0.0.1:${port.value}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Stream-Token': token.value },
+    body,
+    signal,
+  })
+  let resp = await send()
+  if (resp.status === 403) {
+    void resp.body?.cancel()
+    if (!(await ensureStreamInfo(true))) throw new Error(t('editorAiNotConfigured'))
+    resp = await send()
+  }
+  return resp
 }
 
 async function send() {
@@ -239,25 +265,20 @@ async function send() {
   run.value = { text: '', reasoning: '', tools: [], approval: null, error: '' }
   ctrl = new AbortController()
   try {
-    const resp = await fetch(`http://127.0.0.1:${port.value}/ai/stream`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Stream-Token': token.value },
-      body: JSON.stringify({
-        convId: activeId.value || undefined,
-        mode: 'chat',
-        // 归属只在新建时生效（后端忽略已有会话传来的 spaceId）
-        spaceId: activeId.value ? undefined : space.value.id,
-        message: text,
-        cwd: activeId.value ? undefined : props.root,
-        images: [],
-        mentions: [],
-        attachedFiles: file ? [{ path: file.path, name: file.name }] : [],
-        skills: [],
-        // 窄版固定默认权限档：敏感操作逐个确认（审批条内联处理）
-        permission: 'default',
-      }),
-      signal: ctrl.signal,
-    })
+    const resp = await postStream('/ai/stream', {
+      convId: activeId.value || undefined,
+      mode: 'chat',
+      // 归属只在新建时生效（后端忽略已有会话传来的 spaceId）
+      spaceId: activeId.value ? undefined : space.value.id,
+      message: text,
+      cwd: activeId.value ? undefined : props.root,
+      images: [],
+      mentions: [],
+      attachedFiles: file ? [{ path: file.path, name: file.name }] : [],
+      skills: [],
+      // 窄版固定默认权限档：敏感操作逐个确认（审批条内联处理）
+      permission: 'default',
+    }, ctrl.signal)
     if (!resp.ok) {
       let detail = ''
       try { detail = (await resp.text()).trim() } catch { detail = '' }
@@ -308,7 +329,9 @@ async function send() {
           }
           break
         case 'error':
-          r.error = String(data.message || data.error || t('editorAiStreamFail'))
+          // 与 AIPage 同一条流、同一套事件：有 code 就按当前语言渲染，
+          // 否则用后端的中文兜底，最后才是通用文案。
+          r.error = aiEventText(data, t) || t('editorAiStreamFail')
           break
         case 'done': {
           const id = String(data.convId || activeId.value || '')

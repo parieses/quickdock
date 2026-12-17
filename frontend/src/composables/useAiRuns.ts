@@ -23,6 +23,7 @@ import { readAiSse } from '../utils/aiSse'
 import { pickActiveRun } from '../utils/aiRuns'
 import type { AIRun } from '../utils/aiRuns'
 import { getErrorMessage } from '../utils/error'
+import { aiEventText } from '../utils/aiNotice'
 import { countToolRounds, serializeTools } from '../utils/aiTools'
 import { aiFinishedUnread } from './bridge'
 import type { MentionSnapshot } from './useAiMention'
@@ -111,7 +112,7 @@ export interface AiRunsDeps {
   scheduleMermaidScan: () => void
 
   // —— 本地流式服务（端口 + 随机令牌） ——
-  ensureStreamInfo: () => Promise<void>
+  ensureStreamInfo: (refresh?: boolean) => Promise<void>
   aiStreamPort: Ref<number>
   aiStreamToken: Ref<string>
 
@@ -148,6 +149,35 @@ export function useAiRuns(deps: AiRunsDeps) {
   // 上一次发出的插入文件：重试时输入框已清空，从这里沿用（同 lastMentions）。
   // 重试沿用：只需 path/name（发给后端的就是这两个字段），不带前端展示用的 id。
   let lastAttachedFiles: { path: string; name: string; content?: string }[] = []
+
+  /** 本地流式服务未就绪（AIPage.ensureStreamInfo 抛出的标记错误） */
+  function isStreamUnavailable(e: unknown): boolean {
+    return e instanceof Error && e.name === 'AiStreamUnavailable'
+  }
+
+  /**
+   * 调本地流式端点：自动确保已取到端口+令牌；遇到 403（服务重启导致旧令牌失效）
+   * 时刷新一次连接信息再重试。令牌校验失败是唯一可自动恢复的失败，其余状态码
+   * 原样交回调用方按 HTTP 状态报错。
+   */
+  async function postStream(path: string, payload: unknown, signal?: AbortSignal): Promise<Response> {
+    const body = JSON.stringify(payload)
+    const send = () => fetch(`http://127.0.0.1:${aiStreamPort.value}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Stream-Token': aiStreamToken.value },
+      body,
+      signal,
+    })
+    await ensureStreamInfo()
+    let resp = await send()
+    if (resp.status === 403) {
+      // 未消费的 403 正文很小，但显式取消以免占着连接池。
+      void resp.body?.cancel()
+      await ensureStreamInfo(true)
+      resp = await send()
+    }
+    return resp
+  }
 
   function runOf(convId: string): AIRun | undefined {
     if (!convId) return undefined
@@ -352,12 +382,7 @@ export function useAiRuns(deps: AiRunsDeps) {
     // 回执（inject_ack）会把它从横条上移除，按钮不用再变。
     let keeping = false
     try {
-      await ensureStreamInfo()
-      const resp = await fetch(`http://127.0.0.1:${aiStreamPort.value}/ai/inject`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Stream-Token': aiStreamToken.value },
-        body: JSON.stringify({ convId, id: p.id, message: p.text, immediate: true }),
-      })
+      const resp = await postStream('/ai/inject', { convId, id: p.id, message: p.text, immediate: true })
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
       p.sent = true // 后端已收到（哪怕这一刻没打断成功，它仍在后端队列里）
       const body = await resp.json().catch(() => null)
@@ -368,11 +393,15 @@ export function useAiRuns(deps: AiRunsDeps) {
         // 那一步做完就会接走。按钮退回可点状态并说清原因，别一直挂着「正在打断…」。
         toast.success(t('aiInjectRushBusy'))
       }
-    } catch {
+    } catch (e) {
       // 409 = 这一轮刚好结束了：这句话没进上下文，退回输入框（与 injectMessage 同一口径）。
       dropPendingInject(p.id)
       restoreInjectText(p.text)
-      toast.error(t('aiInjectMissed'))
+      if (isStreamUnavailable(e)) {
+        toast.error(t('aiStreamUnavailableHint'), { label: t('aiGoSettings'), run: openSettings })
+      } else {
+        toast.error(t('aiInjectMissed'))
+      }
     } finally {
       // 除「确实打断了」以外一律复位。放在 finally 是因为：接口回空体、204、
       // 非 JSON 时原来没有任何分支复位，按钮会永久卡在「正在打断…」且无法再发
@@ -393,12 +422,7 @@ export function useAiRuns(deps: AiRunsDeps) {
       const convId = run?.convId
       if (convId) {
         try {
-          await ensureStreamInfo()
-          const resp = await fetch(`http://127.0.0.1:${aiStreamPort.value}/ai/inject`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Stream-Token': aiStreamToken.value },
-            body: JSON.stringify({ convId, id: p.id, cancel: true }),
-          })
+          const resp = await postStream('/ai/inject', { convId, id: p.id, cancel: true })
           const body = await resp.json().catch(() => null)
           if (!resp.ok || !body?.removed) {
             toast.error(t('aiInjectCancelGone'))
@@ -659,16 +683,9 @@ export function useAiRuns(deps: AiRunsDeps) {
     // 这一轮是否以失败收尾：只用来决定「切走的那条会话该留绿点还是红点」。
     let runFailed = false
     try {
-      await ensureStreamInfo()
       const ctrl = new AbortController()
       run.ctrl = ctrl
-      const resp = await fetch(`http://127.0.0.1:${aiStreamPort.value}/ai/stream`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Stream-Token': aiStreamToken.value,
-        },
-        body: JSON.stringify({
+      const resp = await postStream('/ai/stream', {
           convId,
           mode: mode.value,
           // 快捷提示词（解释/翻译/总结/审阅）已改成直接填进正文的指令前缀，
@@ -699,9 +716,7 @@ export function useAiRuns(deps: AiRunsDeps) {
           // 没开的才看这两个字段。分支空 = 用当前分支。
           worktree: worktreeEnabled.value || worktreeActive.value,
           worktreeBranch: worktreeBranch.value || undefined,
-        }),
-        signal: ctrl.signal,
-      })
+      }, ctrl.signal)
       if (!resp.ok) {
         // 服务端在进入流式之前就会拒掉一批请求（413 请求体过大 / 403 令牌失效 / 400 JSON 坏了）。
         // 这些响应是纯文本、没有 SSE 帧：不在这里拦，下面按 SSE 解析只会读出「什么都没发生」，
@@ -710,7 +725,7 @@ export function useAiRuns(deps: AiRunsDeps) {
         try { detail = (await resp.text()).trim() } catch { detail = '' }
         throw new Error(`HTTP ${resp.status}${detail ? '：' + detail : ''}`)
       }
-      if (!resp.body) throw new Error('无响应流')
+      if (!resp.body) throw new Error(t('aiNoResponseStream'))
       // 分帧细节（\n\n 分隔、跨 chunk 的半个汉字、多行 data）在 utils/aiSse.ts，
       // 这里只写「收到某个事件该做什么」。
       await readAiSse(resp.body, ({ event, data }) => {
@@ -1028,17 +1043,17 @@ export function useAiRuns(deps: AiRunsDeps) {
             }
             break
           }
-          case 'notice':
+          case 'notice': {
             // 后端主动告知的过程事件（上下文超窗已压缩、引用读取失败等）。
             // 必须让用户看见：多条问题一起消失时，不说一声就像「AI 忽然忘事」。
             // level 决定颜色：引用失败是「没做成」，不该以绿条出现。
             //
             // 现在可能有好几条任务同时跑，后台那条的提示只有一句话会让人一头雾水
             // ——前面挂上它的任务名，才知道是谁在说。
-            // 结构化 code 由 i18n 渲染，避免中文硬编码漏到英文界面。
-            const message = data.code === 'wireTrimmed'
-              ? t('aiNoticeWireTrimmed', { n: Number(data.count) || 0 })
-              : (data.message ? String(data.message) : '')
+            //
+            // 文案一律按 code 取 i18n（见 utils/aiNotice）：后端只给结构化参数，
+            // 不再把中文写死在事件里。
+            const message = aiEventText(data, t)
             if (message) {
               const away = run.convId && run.convId !== activeId.value
               const who = away ? (conversations.value.find((c) => c.id === run.convId)?.title || '').trim() : ''
@@ -1047,6 +1062,7 @@ export function useAiRuns(deps: AiRunsDeps) {
               else toast.success(text)
             }
             break
+          }
           case 'cwd':
             // 后端本轮才定下工作目录（普通任务的专属目录是首次发送时才建的，
             // 空间任务的目录也可能这时才回退到空间的）。不回传的话工具栏那条
@@ -1188,7 +1204,9 @@ export function useAiRuns(deps: AiRunsDeps) {
             // 报错只画给「用户正在看的那条会话」：切走之后把 A 的报错横幅挂到 B 上，
             // 用户会以为是自己刚打开的那条出了问题。后台那条改成红点（见 finally），
             // 报错本身留在它自己的会话上，切回去能看见。
-            const errText = data.message || data.error || '未知错误'
+            // 后端给的 code 优先（本地化），没有 code 才用它的中文兜底；
+            // 两者都空才用通用文案——别把一句英文都没配的空白横幅丢给用户。
+            const errText = aiEventText(data, t) || t('aiUnknownError')
             run.error = String(errText)
             if (run.convId && run.convId !== activeId.value) {
               runFailed = true
@@ -1204,8 +1222,13 @@ export function useAiRuns(deps: AiRunsDeps) {
     } catch (e: any) {
       // 中断（AbortError）不算失败：那是用户自己点的停止。
       if (e && e.name !== 'AbortError') {
-        const msg = getErrorMessage(e)
+        const unavailable = isStreamUnavailable(e)
+        const msg = unavailable ? t('aiStreamUnavailableHint') : getErrorMessage(e)
         run.error = msg
+        const hereNow = !run.convId || run.convId === activeId.value || draftRunId.value === run.rid
+        if (unavailable && hereNow) {
+          toast.error(msg, { label: t('aiGoSettings'), run: openSettings })
+        }
         // 报错横幅同理只给当前会话；后台那条留红点 + 全局提示。
         if (run.convId && run.convId !== activeId.value) {
           runFailed = true
@@ -1309,6 +1332,8 @@ export function useAiRuns(deps: AiRunsDeps) {
       if (here) scheduleMermaidScan()
       // 在别的页面期间回答跑完了：给侧栏一个未读点，否则用户不知道已经能看
       if (!pageActive.value) aiFinishedUnread.value = true
+      // 这一轮的 fetch 已经结束：清掉控制器引用，避免已结束的流还挂着可取消句柄
+      run.ctrl = null
       // run 已从列表摘掉，现在满足 flushReleaseQueue 的「这条会话没在跑」条件
       void flushReleaseQueue()
     }
@@ -1361,12 +1386,7 @@ export function useAiRuns(deps: AiRunsDeps) {
    */
   async function tellStop(convId: string) {
     if (!convId) return
-    await ensureStreamInfo()
-    await fetch(`http://127.0.0.1:${aiStreamPort.value}/ai/stop`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Stream-Token': aiStreamToken.value },
-      body: JSON.stringify({ convId }),
-    })
+    await postStream('/ai/stop', { convId })
   }
 
   /**

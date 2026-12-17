@@ -72,6 +72,13 @@ type AIService struct {
 	// 挂在服务上而不是 agentScope 上：绑定方法只有 nodeID，拿不到那次执行的 scope。
 	nodeCancels sync.Map
 
+	// convID → 这一会话有一轮正在跑（见 acquireConvRun）。
+	//
+	// 键集合就是「当前在跑的顶层轮次」：同一条会话只有一串历史，两轮并行写
+	// 就是互相踩（前端 send 有 busy 判断，但多窗口 / 定时任务 / 插件绕得过前端，
+	// 必须在服务端再兜一道）。子 agent（Fresh）借父会话 id，不参与这把锁。
+	runningConvs sync.Map
+
 	// 外部 MCP server 接入状态（见 ext_mcp.go）。
 	ext *extManager
 
@@ -153,6 +160,9 @@ func NewAIService(app *services.AppService) *AIService {
 		// 不在这里直接起 goroutine：那样每次构造服务都会多一个只跑一次的协程，
 		// 而「启动时扫一遍」本来就有明确的归属地（lifecycle.go）。
 		app.PurgeAICheckpointsFn = func() { purgeAICheckpoints(app.DB) }
+		// 回收站彻底删除任务时清磁盘产物：库行由 db 删，任务目录/工作区/工具结果/
+		// 回滚点在数据目录，只有本包知道它们在哪（见 ai_purge.go）。
+		app.PurgeAIConversationFn = s.purgeConvArtifacts
 		// 后台任务：启动时清过期日志、把上次强杀留下的 running 行改成 killed，
 		// 退出时把还在跑的进程整组杀掉。
 		// 「重启后把遗留的 running 改掉」和「退出时杀进程」是两件事：

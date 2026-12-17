@@ -168,7 +168,7 @@ function onKeydown(e: KeyboardEvent) {
           </div>
 
           <footer class="fp-foot">
-            <button class="btn btn-ghost" :disabled="busy" @click="emit('cancel')">
+            <button class="qd-btn qd-btn-ghost" :disabled="busy" @click="emit('cancel')">
               {{ t('cancel') }}
             </button>
             <button

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { scmRelInRoot, scmRepoRel } from './editorScm'
+import { isScmConflictCode, scmHasConflicts, scmRelInRoot, scmRepoRel } from './editorScm'
 
 describe('editorScm', () => {
   it('改名只取新路径', () => {
@@ -29,5 +29,19 @@ describe('editorScm', () => {
     // 前缀相同但不是子目录（/r/src 与 /r/srca）
     expect(scmRelInRoot('E:/r/src', 'E:/r', 'srca/x.go')).toBe('')
     expect(scmRelInRoot('', 'E:/r', 'src/a.go')).toBe('')
+  })
+
+  it('只认两位冲突码，普通改动不误判', () => {
+    for (const c of ['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']) {
+      expect(isScmConflictCode(c)).toBe(true)
+    }
+    // 单字母（status 两位 TrimSpace 后的结果）与空串都不是冲突
+    for (const c of ['M', 'A', 'D', 'R', '?', 'U', '', ' MU']) {
+      expect(isScmConflictCode(c)).toBe(false)
+    }
+    expect(scmHasConflicts([{ status: 'M' }, { status: 'UU' }])).toBe(true)
+    expect(scmHasConflicts([{ status: 'M' }, { status: '??' }])).toBe(false)
+    expect(scmHasConflicts([])).toBe(false)
+    expect(scmHasConflicts(undefined)).toBe(false)
   })
 })

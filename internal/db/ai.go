@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 
 	"quickdock/internal/aiutil"
@@ -132,8 +133,12 @@ type AIConversation struct {
 // 存到消息上而不是只放 ai_usage，是因为「回答下面那行小字」要能随消息一起
 // 重新加载出来 —— 前端内存里的统计一刷新就没了。
 type AIMessage struct {
-	ID               string `json:"id"`
-	ConvID           string `json:"conv_id"`
+	ID     string `json:"id"`
+	ConvID string `json:"conv_id"`
+	// RowID 是 SQLite 的隐式行号，**只读、不落库**（db:"-"）：分页游标要用它
+	// （比 created_at 精确——同一条会话里两条消息可能落在同一秒）。写入路径不设它，
+	// 排序与翻页一律以库里的真实 rowid 为准。
+	RowID            int64  `json:"row_id,omitempty" db:"-"`
 	Role             string `json:"role"`
 	Content          string `json:"content"`
 	ReasoningContent string `json:"reasoning_content"`
@@ -240,6 +245,7 @@ func mapToAIConversation(m map[string]interface{}) AIConversation {
 func mapToAIMessage(m map[string]interface{}) AIMessage {
 	return AIMessage{
 		ID:               str(m["id"]),
+		RowID:            int64(integer(m["row_id"])),
 		ConvID:           str(m["conv_id"]),
 		Role:             str(m["role"]),
 		Content:          str(m["content"]),
@@ -1120,6 +1126,19 @@ func (d *Database) SetAIConversationWorktree(id, path, branch string) error {
 	)
 }
 
+// UpdateAIConversationTitleIf 仅当标题仍等于 oldTitle 时才改成 newTitle。
+//
+// 给异步起标题用（CAS）：回答结束后后台算出的标题要回来覆盖临时占位，
+// 但这一轮里用户可能已经手动改名、定时任务也可能写入了任务名——
+// 那些更权威，不能被迟到的异步结果顶掉。返回 nil 不代表一定改了（条件不满足
+// 时是 0 行更新），调用方要确认生效需自己回读。
+func (d *Database) UpdateAIConversationTitleIf(id, oldTitle, newTitle string) error {
+	return d.ExecuteParams(
+		`UPDATE ai_conversations SET title = ? WHERE id = ? AND title = ?`,
+		[]interface{}{strings.TrimSpace(newTitle), strings.TrimSpace(id), strings.TrimSpace(oldTitle)},
+	)
+}
+
 // UpdateAIConversationMeta 更新标题/摘要/更新时间（空字段表示不更新）
 func (d *Database) UpdateAIConversationMeta(id, title, summary string) error {
 	sets := []string{}
@@ -1464,7 +1483,7 @@ func (d *Database) ListAIMessagesPage(convID string, limit, beforeRow int) ([]AI
 	if limit <= 0 {
 		limit = 50
 	}
-	q := "SELECT * FROM ai_messages WHERE conv_id = ?"
+	q := "SELECT rowid AS row_id, * FROM ai_messages WHERE conv_id = ?"
 	args := []interface{}{convID}
 	if beforeRow > 0 {
 		q += " AND rowid < ?"
@@ -1480,6 +1499,50 @@ func (d *Database) ListAIMessagesPage(convID string, limit, beforeRow int) ([]AI
 	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
 		msgs[i], msgs[j] = msgs[j], msgs[i]
 	}
+	return msgs, nil
+}
+
+// ListAIMessagesAround 取包含目标消息的一段窗口（按 rowid 正序）。
+//
+// 给「搜索命中跳转」用：原来那条路径会把整个会话全量拉回前端（长会话是几 MB 的
+// JSON），只为了定位到其中一条。现在按目标 rowid 取前后各半页，滚动到目标即可，
+// 更早的历史照常走 ListAIMessagesPage 的游标翻页。
+// 目标消息不存在（被删/被压缩掉）时返回空切片，由调用方决定落点。
+func (d *Database) ListAIMessagesAround(convID, msgID string, limit int) ([]AIMessage, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	target, err := d.QueryOne(
+		"SELECT rowid AS row_id FROM ai_messages WHERE conv_id = ? AND id = ?", convID, msgID)
+	if err != nil {
+		// 目标不在（被压缩掉/被删）不是查询失败：返回空窗口，由前端回落到最新一页。
+		if errors.Is(err, sql.ErrNoRows) {
+			return []AIMessage{}, nil
+		}
+		return nil, err
+	}
+	if target == nil {
+		return []AIMessage{}, nil
+	}
+	targetRow := int64(integer(target["row_id"]))
+	half := limit / 2
+	if half < 1 {
+		half = 1
+	}
+	before, err := d.Query(
+		"SELECT rowid AS row_id, * FROM ai_messages WHERE conv_id = ? AND rowid <= ? ORDER BY rowid DESC LIMIT ?",
+		convID, targetRow, half)
+	if err != nil {
+		return nil, err
+	}
+	after, err := d.Query(
+		"SELECT rowid AS row_id, * FROM ai_messages WHERE conv_id = ? AND rowid > ? ORDER BY rowid ASC LIMIT ?",
+		convID, targetRow, limit-half)
+	if err != nil {
+		return nil, err
+	}
+	msgs := append(mapSlice(before, mapToAIMessage), mapSlice(after, mapToAIMessage)...)
+	sort.SliceStable(msgs, func(i, j int) bool { return msgs[i].RowID < msgs[j].RowID })
 	return msgs, nil
 }
 
@@ -1506,6 +1569,25 @@ func (d *Database) ListAIMessagesTail(convID string, limit int) ([]AIMessage, er
 		msgs[i], msgs[j] = msgs[j], msgs[i]
 	}
 	return msgs, nil
+}
+
+// AllAIMessageImageJSON 取出全部带图片的消息的 images 原始 JSON。
+//
+// 只给「孤儿图片清理」用：ai/images 下的文件是 uuid 命名、与会话没有目录级归属，
+// 想知道一张图还有没有人引用，只能反查这张表。只取 images 一列而不是 SELECT *：
+// 一条消息的 reasoning / tool_calls 可能有几十 KB，而清理只要那一小段路径。
+func (d *Database) AllAIMessageImageJSON() ([]string, error) {
+	rows, err := d.Query(`SELECT images FROM ai_messages WHERE images <> ''`)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		if s, ok := r["images"].(string); ok && s != "" {
+			out = append(out, s)
+		}
+	}
+	return out, nil
 }
 
 // LastAIMessage 取这个会话的最后一条消息（按插入顺序），还没有消息时返回 (nil, nil)。

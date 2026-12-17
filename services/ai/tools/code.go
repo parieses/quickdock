@@ -37,6 +37,7 @@ import (
 	"quickdock/internal/aiutil"
 	envengine "quickdock/internal/env"
 	"quickdock/internal/fsguard"
+	"quickdock/internal/fsutil"
 	"quickdock/internal/logger"
 	mcpsrv "quickdock/internal/mcp"
 	"quickdock/internal/platform"
@@ -612,27 +613,9 @@ func guardWritableFile(path string) error {
 }
 
 // writeFileAtomic 先写临时文件再改名，避免写到一半失败留下半截文件。
-//
-// 直接 os.WriteFile 在进程被杀/磁盘满时会得到一个截断的文件，
-// 而用户当时看到的是「AI 说改好了」——这种损坏最难排查。
+// 写盘实现在 internal/fsutil.WriteFileAtomic（含 Windows rename 失败的重试与兜底）。
 func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".qd-edit-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer func() { _ = os.Remove(tmpName) }() // 成功后这里会失败，无害
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	// Windows 上 Chmod 基本无效，失败不影响结果
-	_ = os.Chmod(tmpName, mode.Perm())
-	return os.Rename(tmpName, path)
+	return fsutil.WriteFileAtomic(path, data, mode.Perm())
 }
 
 // locateOccurrences 列出 old_string 出现的位置，给「多处匹配」的报错用。

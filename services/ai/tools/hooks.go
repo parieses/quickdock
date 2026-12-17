@@ -54,7 +54,8 @@ type HooksInfo struct {
 	AfterEdit []string `json:"afterEdit"`
 	// BeforeCommand 执行命令前要跑的命令。
 	BeforeCommand []string `json:"beforeCommand"`
-	// SessionStart 一轮会话开始时要跑的命令（输出进 system，模型可见）。
+	// SessionStart 会话首轮提问时跑的命令（输出进 system，模型可见）。
+	// 只跑一次：项目常把 go test 这类耗时检查放这里，每轮都跑等于每条消息都阻塞。
 	SessionStart []string `json:"sessionStart"`
 	// BeforeTool 每次工具执行前要跑的命令（输出进工具结果，模型可见）。
 	BeforeTool []string `json:"beforeTool"`

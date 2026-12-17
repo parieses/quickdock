@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import PageHeader from './PageHeader.vue'
-import { ref, computed, onMounted, onUnmounted, inject, type Component } from 'vue'
+import { ref, computed, onMounted, inject, type Component } from 'vue'
+import { usePollScheduler } from '../composables/usePollScheduler'
 import { useI18n } from 'vue-i18n'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
@@ -134,7 +135,8 @@ const visibleTimeline = computed(() => {
 // now 每分钟推进一次：相对时间（「3 分钟前」）不靠定时器刷新的话，
 // 页面开着不动，显示就会一直停在打开那一刻。
 const now = ref(Date.now())
-let ticker: ReturnType<typeof setInterval> | null = null
+// 走统一调度器：窗口隐藏时暂停、切回前台立刻补一拍，卸载自动清理。
+const nowTicker = usePollScheduler(() => { now.value = Date.now() }, { interval: 60_000 })
 
 const KIND_ICON: Record<string, Component> = {
   item: FolderKanban,
@@ -283,10 +285,7 @@ const topCount = computed(() => topUsed.value.length)
 
 onMounted(() => {
   load()
-  ticker = setInterval(() => { now.value = Date.now() }, 60_000)
-})
-onUnmounted(() => {
-  if (ticker) clearInterval(ticker)
+  nowTicker.start()
 })
 </script>
 

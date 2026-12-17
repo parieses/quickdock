@@ -87,53 +87,50 @@ func MergeDatabaseFile(srcPath, importPath string) (MergeStats, error) {
 		return st, err
 	}
 
-	tx, err := conn.Begin()
+	err = withTx(conn, func(tx *sql.Tx) error {
+		for _, name := range names {
+			// 全文索引（items_fts / notes_fts / kb_chunks_fts 与它们的 _data / _idx /
+			// _docsize / _config / _content 影子表）一律不走行级合并：
+			//   - items 插入时 items_ai 触发器已经把同一份内容写进 items_fts，
+			//     再把包里那份整表灌进来就是双份 → 检索重复命中；
+			//   - 而且行数恰好对得上，启动时按行数比对的自愈（schema.go）查不出来，
+			//     这个错误会一直留在库里。
+			// 正确的做法是合并结束后按主表统一重建，见 rebuildSearchIndexes。
+			if isFtsTable(name) {
+				continue
+			}
+			if mergeSkipTables[name] {
+				st.Skipped = append(st.Skipped, name)
+				continue
+			}
+			// 元数据查询必须走 tx，不能走 conn：ATTACH 是连接级的，所以这里限定
+			// SetMaxOpenConns(1)，而事务已经占住那唯一一个连接——此时再 conn.Query
+			// 会去池里等一个永远不会归还的连接，整个合并直接卡死（实测卡满 10 分钟
+			// 被 go test 超时杀掉，栈停在 Tx.awaitDone）。
+			ok, err := tableExists(tx, "main", name)
+			if err != nil || !ok {
+				continue
+			}
+			cols, err := commonColumns(tx, name)
+			if err != nil || len(cols) == 0 {
+				continue
+			}
+			q := buildMergeSQL(name, cols)
+			res, err := tx.Exec(q)
+			if err != nil {
+				// 单表失败不该让整次导入作废：记进 Skipped 继续下一张。
+				// （典型原因：包来自旧版本，某列有本地没有的 NOT NULL 无默认值约束）
+				st.Skipped = append(st.Skipped, name+":"+shortErr(err))
+				continue
+			}
+			if n, err := res.RowsAffected(); err == nil && n > 0 {
+				st.Rows += int(n)
+			}
+			st.Tables++
+		}
+		return nil
+	})
 	if err != nil {
-		return st, fmt.Errorf("开启合并事务失败: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	for _, name := range names {
-		// 全文索引（items_fts / notes_fts / kb_chunks_fts 与它们的 _data / _idx /
-		// _docsize / _config / _content 影子表）一律不走行级合并：
-		//   - items 插入时 items_ai 触发器已经把同一份内容写进 items_fts，
-		//     再把包里那份整表灌进来就是双份 → 检索重复命中；
-		//   - 而且行数恰好对得上，启动时按行数比对的自愈（schema.go）查不出来，
-		//     这个错误会一直留在库里。
-		// 正确的做法是合并结束后按主表统一重建，见 rebuildSearchIndexes。
-		if isFtsTable(name) {
-			continue
-		}
-		if mergeSkipTables[name] {
-			st.Skipped = append(st.Skipped, name)
-			continue
-		}
-		// 元数据查询必须走 tx，不能走 conn：ATTACH 是连接级的，所以这里限定
-		// SetMaxOpenConns(1)，而事务已经占住那唯一一个连接——此时再 conn.Query
-		// 会去池里等一个永远不会归还的连接，整个合并直接卡死（实测卡满 10 分钟
-		// 被 go test 超时杀掉，栈停在 Tx.awaitDone）。
-		ok, err := tableExists(tx, "main", name)
-		if err != nil || !ok {
-			continue
-		}
-		cols, err := commonColumns(tx, name)
-		if err != nil || len(cols) == 0 {
-			continue
-		}
-		q := buildMergeSQL(name, cols)
-		res, err := tx.Exec(q)
-		if err != nil {
-			// 单表失败不该让整次导入作废：记进 Skipped 继续下一张。
-			// （典型原因：包来自旧版本，某列有本地没有的 NOT NULL 无默认值约束）
-			st.Skipped = append(st.Skipped, name+":"+shortErr(err))
-			continue
-		}
-		if n, err := res.RowsAffected(); err == nil && n > 0 {
-			st.Rows += int(n)
-		}
-		st.Tables++
-	}
-	if err := tx.Commit(); err != nil {
 		return st, fmt.Errorf("提交合并失败: %w", err)
 	}
 	// FTS 表没有参与合并（见上面的跳过分支），这里按合并后的主表整表重建一次。

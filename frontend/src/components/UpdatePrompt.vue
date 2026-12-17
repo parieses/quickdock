@@ -122,7 +122,7 @@ const noteItems = computed(() => parseReleaseNotes(props.releaseNotes))
             <button class="btn btn-secondary" @click="emit('later')">
               <Clock :size="13" /> {{ t('updateLater') }}
             </button>
-            <button class="btn btn-ghost" @click="emit('skip')">
+            <button class="qd-btn qd-btn-ghost" @click="emit('skip')">
               <Ban :size="13" /> {{ t('updateSkip') }}
             </button>
           </div>

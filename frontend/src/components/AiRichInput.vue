@@ -728,6 +728,8 @@ function onKeyDown(e: KeyboardEvent) {
 </script>
 
 <template>
+  <!-- minHeight/maxHeight 是调用方按场景传入的数值（落地页 64 / 聊天区 44 / 上限 200），
+       CSS 无法表达任意 px prop，按 R7 运行时计算值例外保留内联绑定 -->
   <div
     ref="el"
     class="ai-rich"

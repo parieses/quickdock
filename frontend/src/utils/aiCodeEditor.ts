@@ -54,7 +54,7 @@ import { expandDollarReplacement } from './regexReplace'
 // Range 只是装饰区间的类型标注（CM 的 Decoration.set 吃 Range<Decoration>[]）；
 // StateEffect/StateField 是状态注入的载体，@codemirror/state 已随 view 静态加载，
 // 显式引入不改变分块。
-import { StateEffect, StateField } from '@codemirror/state'
+import { Annotation, StateEffect, StateField } from '@codemirror/state'
 import type { Range } from '@codemirror/state'
 import type { ChangeMark } from './editorChangeMarks'
 import { getStyleTags, tags as t } from '@lezer/highlight'
@@ -805,6 +805,10 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
     return true
   }
 
+  // 程序化同步正文（setValue）的事务标注：updateListener 见到它就不回调 onChange。
+  // 没有这条时，父组件把内容塞进来（例如 CRLF 文件被 CM 归一成 LF 后的同步）会被
+  // 当成用户编辑回写 modelValue，标签一打开就亮「未保存」圆点。
+  const syncDoc = Annotation.define<boolean>()
   const view = new EditorView({
     doc: opts.value,
     extensions: [
@@ -1005,7 +1009,9 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
           // 全文快照（正则替换取捕获组用）在这一刻就过期了。不清的话，
           // 「改一段 → 替换」会按旧文本算 $1，把上一轮的内容写进去。
           docTextCache = null
-          opts.onChange(view.state.doc.toString())
+          // 纯程序化同步（setValue）不算用户编辑：见 syncDoc 的定义处
+          const synced = u.transactions.length > 0 && u.transactions.every((tr) => tr.annotation(syncDoc))
+          if (!synced) opts.onChange(view.state.doc.toString())
           // 栏开着时用户还能接着改文档，命中数得跟上（防抖：连打不停就别每键跑全文）
           if (barReady && !findBar.hidden) {
             window.clearTimeout(syncTimer)
@@ -1683,7 +1689,7 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
       // 否则 Ctrl+Z 会退回到上一个文件的内容。
       view.dispatch({
         changes: { from: 0, to: cur.length, insert: v },
-        annotations: Transaction.addToHistory.of(false),
+        annotations: [Transaction.addToHistory.of(false), syncDoc.of(true)],
       })
     },
     getValue: () => view.state.doc.toString(),
@@ -1719,8 +1725,16 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
     revealLine: (line: number) => {
       const doc = view.state.doc
       const n = clampLine(doc.lines, line)
-      // 一次事务里同时放光标 + 滚进行视野
-      view.dispatch({ selection: { anchor: doc.line(n).from }, scrollIntoView: true })
+      const pos = doc.line(n).from
+      // 用显式 scrollIntoView effect（与搜索命中跳转同一条路）：只写事务上的
+      // scrollIntoView 标志时，紧接着的 focus/重渲染偶尔会把这次测量吞掉；
+      // 显式 effect 会把目标位置钉进滚动队列，并由 requestMeasure 立刻催一帧。
+      view.dispatch({
+        selection: { anchor: pos },
+        effects: EditorView.scrollIntoView(pos, { y: 'center' }),
+        userEvent: 'select.goto-line',
+      })
+      view.requestMeasure()
     },
     foldAt: (line: number) => {
       const doc = view.state.doc

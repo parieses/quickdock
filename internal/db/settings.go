@@ -143,6 +143,24 @@ func settingKeyRegistered(key string) bool {
 	return IsPublicSettingKey(key) || internalSettingKeys[key]
 }
 
+// Locale 返回当前界面语言（locale 设置，缺省 zh-CN）。
+//
+// 只区分英文（en*）与其它（按中文处理）：后台生成的通知/桌面气泡在写入时
+// 按这个值决定文案语言，与前端 i18n 的当前语言保持一致。
+func (d *Database) Locale() string {
+	if d == nil {
+		return "zh-CN"
+	}
+	raw, err := d.GetSetting("locale")
+	if err != nil {
+		return "zh-CN"
+	}
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw)), "en") {
+		return "en-US"
+	}
+	return "zh-CN"
+}
+
 // GetSetting 从 app_state 读取配置值。
 //
 // 结果走进程内缓存：剪贴板捕获是全应用最热的路径（每次 Ctrl+C 查 2-3 个

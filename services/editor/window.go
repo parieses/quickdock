@@ -23,7 +23,7 @@ type aiDiffRequest struct {
 // 不违反「授权只能来自用户点名」的前提。
 func (s *EditorService) EditorOpenWindow(paths []string) *services.ApiResult {
 	if s.App == nil || s.App.GetEditorWindow == nil {
-		return services.FailMsg("编辑器窗口未就绪")
+		return fail(CodeWindowNotReady, "编辑器窗口未就绪")
 	}
 	opened := make([]string, 0, len(paths))
 	skipped := 0
@@ -56,7 +56,7 @@ func (s *EditorService) EditorOpenWindow(paths []string) *services.ApiResult {
 
 	win := s.App.GetEditorWindow()
 	if win == nil {
-		return services.FailMsg("编辑器窗口创建失败")
+		return fail(CodeWindowNotReady, "编辑器窗口创建失败")
 	}
 	// 与 SSH 窗口同一套唤回顺序：最小化时 SW_SHOW 不生效，必须先还原。
 	win.UnMinimise()
@@ -78,7 +78,7 @@ func (s *EditorService) EditorOpenWindow(paths []string) *services.ApiResult {
 // 授权仍然顺手做在这里——入口是用户点 AI 卡片上的按钮，属于显式点名。
 func (s *EditorService) EditorOpenAiDiff(path, diff string) *services.ApiResult {
 	if s.App == nil || s.App.GetEditorWindow == nil {
-		return services.FailMsg("编辑器窗口未就绪")
+		return fail(CodeWindowNotReady, "编辑器窗口未就绪")
 	}
 	if strings.TrimSpace(diff) == "" {
 		return fail(CodeInvalidInput, "没有可显示的改动")
@@ -100,7 +100,7 @@ func (s *EditorService) EditorOpenAiDiff(path, diff string) *services.ApiResult 
 
 	win := s.App.GetEditorWindow()
 	if win == nil {
-		return services.FailMsg("编辑器窗口创建失败")
+		return fail(CodeWindowNotReady, "编辑器窗口创建失败")
 	}
 	win.UnMinimise()
 	win.Show()

@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"quickdock/internal/fsguard"
+	"quickdock/internal/fsutil"
 	"quickdock/internal/lock"
 	"quickdock/services"
 )
@@ -405,8 +406,12 @@ func (s *EditorService) saveText(path, content, baseDigest, encoding, eol string
 		return nil, newErr(CodeInvalidInput, "当前编码（"+encoding+"）无法表示部分字符，请另存为 UTF-8")
 	}
 
-	if err := atomicWrite(norm, body, perm); err != nil {
-		return nil, wrapErr(CodeWriteFailed, "保存失败", err)
+	if werr := atomicWrite(norm, body, perm); werr != nil {
+		msg := "保存失败"
+		if errors.Is(werr, os.ErrPermission) {
+			msg = "保存失败：文件正被其它程序占用或没有写入权限，请关闭占用它的程序后重试"
+		}
+		return nil, wrapErr(CodeWriteFailed, msg, werr)
 	}
 
 	// 保存成功后留一版旧内容。只在真覆盖了旧文件、且内容确实变了时才留：
@@ -434,40 +439,10 @@ func (s *EditorService) saveText(path, content, baseDigest, encoding, eol string
 	}, nil
 }
 
-// atomicWrite 同目录临时文件 + rename。
-//
-// 直接 O_TRUNC 写原文件的风险不是「写一半断掉」，而是「写到一半用户看到的是半个
-// 文件」并且崩溃后不可恢复。临时文件放在同一目录是为了让 rename 保持原子性
-// （跨卷 rename 会退化成复制）。
+// atomicWrite 同目录临时文件 + 替换目标。实现收在 internal/fsutil.WriteFileAtomic：
+// Windows 上 rename 遇只读目标/短暂占用会报 Access is denied，那里带重试与原地兜底。
 func atomicWrite(path string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".qd-edit-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer func() {
-		// rename 成功后这个 Remove 是空操作；失败时必须清掉，否则目录里会堆积
-		// 一堆 .qd-edit-*，用户看不出它们是什么、也不会去删。
-		_ = os.Remove(tmpName)
-	}()
-
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	// 权限沿用原文件：编辑器顺手把 0644 改成 0600 会破坏共享目录/部署脚本的预期。
-	if err := os.Chmod(tmpName, perm); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, path)
+	return fsutil.WriteFileAtomic(path, data, perm)
 }
 
 // ---- 目录列举 ----

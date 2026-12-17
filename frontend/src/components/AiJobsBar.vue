@@ -16,8 +16,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { usePollScheduler } from '../composables/usePollScheduler'
 import type { AIJobRow } from '../types/ai'
 
 const props = defineProps<{
@@ -38,14 +39,14 @@ const elapsed = computed(() => {
   return formatDuration(Math.max(0, now.value - started))
 })
 
-let timer: ReturnType<typeof setInterval> | undefined
+// 走统一调度器：active 为 false（KeepAlive 切走）时显式 stop，窗口隐藏时调度器自己暂停。
+const ticker = usePollScheduler(() => { now.value = Date.now() }, { interval: 1000 })
 function startTimer() {
-  if (timer) return
   now.value = Date.now()
-  timer = setInterval(() => { now.value = Date.now() }, 1000)
+  ticker.start()
 }
 function stopTimer() {
-  if (timer) { clearInterval(timer); timer = undefined }
+  ticker.stop()
 }
 
 // 只看长度不看数组引用：父页每 3s 会整份替换 jobs，引用变了但任务还在跑，
@@ -55,8 +56,6 @@ watch([() => props.jobs.length, () => props.active], ([n, act]) => {
   if (n > 0 && act) startTimer()
   else stopTimer()
 }, { immediate: true })
-
-onUnmounted(stopTimer)
 
 // 与 AiRoundBar / AIPage 的 formatDuration 同一口径：
 // <1s 精确毫秒，<1min 秒，<1h 分:秒，否则 时:分。

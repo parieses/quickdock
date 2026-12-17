@@ -176,6 +176,7 @@ function drawSpans(ctx: CanvasRenderingContext2D, spans: Span[], g: Geometry, w:
   const cw = w / COLS
   const colors = tokenColors()
   if (!colors) return false
+  const fallback = themeInk()
   ctx.globalAlpha = 0.92
   for (const s of spans) {
     const y = s.line * PITCH - g.windowTop
@@ -183,11 +184,21 @@ function drawSpans(ctx: CanvasRenderingContext2D, spans: Span[], g: Geometry, w:
     const x = Math.min(w - 1, s.c0 * cw)
     const x2 = Math.min(w, s.c1 * cw)
     if (x2 <= x) continue
-    ctx.fillStyle = colors[s.cls] || colors['cm-tok-var'] || '#8a93a5'
+    ctx.fillStyle = colors[s.cls] || colors['cm-tok-var'] || fallback
     ctx.fillRect(x, y, Math.max(1, x2 - x), 2)
   }
   ctx.globalAlpha = 1
   return true
+}
+
+/** Canvas 兜底色：从当前元素的 computed color 取，不写死色值（R4） */
+function themeInk(): string {
+  const el = host.value
+  if (el) {
+    const c = getComputedStyle(el).color
+    if (c) return c
+  }
+  return getComputedStyle(document.body).color || 'CanvasText'
 }
 
 /** 兜底：按行长画横条（纯文本 / 行数过多） */
@@ -197,7 +208,7 @@ function drawBars(ctx: CanvasRenderingContext2D, total: number, g: Geometry, w: 
   }
   const lines = barCache.lines
   const style = getComputedStyle(document.documentElement)
-  const ink = style.getPropertyValue('--color-text-muted').trim() || '#8a93a5'
+  const ink = style.getPropertyValue('--color-text-muted').trim() || themeInk()
   ctx.fillStyle = ink
   ctx.globalAlpha = 0.55
   const cw = w / COLS

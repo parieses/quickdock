@@ -205,11 +205,13 @@ func (a *AppService) checkOneMonitor(m *db.Monitor) (string, string) {
 			if contentChanged {
 				changedAt = checkedTs
 			}
-			_ = a.DB.UpdateMonitorContentHash(m.ID, hash, changedAt)
+			if err := a.DB.UpdateMonitorContentHash(m.ID, hash, changedAt); err != nil {
+				logger.W("QuickDock: 监控内容基线写入失败 monitor=%s: %v", m.ID, err)
+			}
 		}
 	}
 
-	_ = a.DB.AddMonitorLog(&db.MonitorLog{
+	if err := a.DB.AddMonitorLog(&db.MonitorLog{
 		MonitorID:  m.ID,
 		CheckedAt:  checkedAt,
 		CheckedTs:  checkedTs,
@@ -218,8 +220,12 @@ func (a *AppService) checkOneMonitor(m *db.Monitor) (string, string) {
 		LatencyMs:  latency,
 		Error:      errMsg,
 		Changed:    contentChanged,
-	})
-	_ = a.DB.UpdateMonitorStatus(m.ID, status, checkedAt, checkedTs, latency, code, errMsg)
+	}); err != nil {
+		logger.W("QuickDock: 监控日志写入失败 monitor=%s: %v", m.ID, err)
+	}
+	if err := a.DB.UpdateMonitorStatus(m.ID, status, checkedAt, checkedTs, latency, code, errMsg); err != nil {
+		logger.W("QuickDock: 监控状态写入失败 monitor=%s: %v", m.ID, err)
+	}
 
 	// 维护连续失败计数（误报抑制用）：失败 +1，成功清零。
 	threshold := current.DownAlertThreshold
@@ -230,7 +236,9 @@ func (a *AppService) checkOneMonitor(m *db.Monitor) (string, string) {
 	if !up {
 		newDownCount = current.ConsecutiveDown + 1
 	}
-	_ = a.DB.UpdateMonitorConsecutiveDown(m.ID, newDownCount)
+	if err := a.DB.UpdateMonitorConsecutiveDown(m.ID, newDownCount); err != nil {
+		logger.W("QuickDock: 监控连续失败计数写入失败 monitor=%s: %v", m.ID, err)
+	}
 
 	// 摘要按类型给不同口径：tcp/ping 没有状态码，process 的 code 是进程数，
 	// dns 的 code 是解析出的记录数，统一按 "up · %d · %dms" 打出来会出现
@@ -288,7 +296,9 @@ func (a *AppService) checkOneMonitor(m *db.Monitor) (string, string) {
 					a.PushNotification("monitor", "warn", title, body, "monitor", m.ID)
 					newLastWarned = now
 				}
-				_ = a.DB.UpdateMonitorCert(m.ID, expiresAt, newLastWarned)
+				if err := a.DB.UpdateMonitorCert(m.ID, expiresAt, newLastWarned); err != nil {
+					logger.W("QuickDock: 监控证书到期信息写入失败 monitor=%s: %v", m.ID, err)
+				}
 			}
 		}
 	}

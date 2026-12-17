@@ -709,7 +709,7 @@ function onKeydown(e: KeyboardEvent) {
           </div>
 
           <footer class="hd-foot">
-            <button class="btn btn-ghost" :disabled="saving" @click="emit('cancel')">{{ t('cancel') }}</button>
+            <button class="qd-btn qd-btn-ghost" :disabled="saving" @click="emit('cancel')">{{ t('cancel') }}</button>
             <button class="btn btn-outline" :disabled="!canTest" :title="testBlocker" @click="testConn">
               <Loader2 v-if="testing" :size="13" class="spin" />
               <span>{{ testing ? t('sshTesting') : t('sshTest') }}</span>

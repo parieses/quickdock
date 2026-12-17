@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, inject } from 'vue'
+import { ref, computed, onMounted, inject } from 'vue'
+import { usePollScheduler } from '../composables/usePollScheduler'
 import { useI18n } from 'vue-i18n'
 import { Plus, Play, Trash2, Pencil, Check, X, Pause } from '@lucide/vue'
 import {
@@ -51,7 +52,8 @@ const paused = ref(false)
 const pauseUntil = ref(0)  // <0=直到恢复；>0=到期毫秒；0=未暂停
 const pauseMinutes = ref<number | 'forever'>(15)
 const nowTick = ref(Date.now())
-let pauseTicker: number | null = null
+// 暂停剩余分钟自己走：走统一调度器，窗口隐藏时暂停、卸载自动清理。
+const pauseTicker = usePollScheduler(() => { nowTick.value = Date.now() }, { interval: 30_000 })
 
 interface CaptureSettings {
   ignoredApps: string[]
@@ -128,10 +130,7 @@ async function load() {
 }
 onMounted(() => {
   void load()
-  pauseTicker = window.setInterval(() => { nowTick.value = Date.now() }, 30000)
-})
-onUnmounted(() => {
-  if (pauseTicker !== null) clearInterval(pauseTicker)
+  pauseTicker.start()
 })
 
 async function toggleGlobal() {

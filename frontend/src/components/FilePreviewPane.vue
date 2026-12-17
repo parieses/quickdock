@@ -13,6 +13,7 @@ import { PreviewPath } from '../../bindings/quickdock/services/item/itemservice'
 import { unwrap } from '../utils/api'
 import { formatBytes } from '../utils/bytes'
 import { installMathOnce } from '../utils/mathMarkdown'
+import { MARKED_OPTIONS } from '../utils/markdownConfig'
 import '../styles/hljs-theme.css'
 
 import { reportError } from '../utils/reportError'
@@ -173,7 +174,7 @@ const highlighted = computed(() => {
 })
 
 // ---- Markdown ----
-const md = new Marked()
+const md = new Marked(MARKED_OPTIONS)
 installMathOnce(md)
 
 const markdownHtml = computed(() => {

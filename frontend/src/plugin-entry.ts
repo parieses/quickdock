@@ -56,7 +56,7 @@ function applyThemeName(theme: 'dark' | 'light' | 'system') {
 // 镜像缺失时按 system 兜底。
 function applyStoredTheme() {
   let saved = ''
-  try { saved = localStorage.getItem('qd.theme') || '' } catch (e) {}
+  try { saved = localStorage.getItem('qd.theme') || '' } catch (e) { logErr('plugin-entry.theme.read', e) }
   applyThemeName(saved === 'dark' || saved === 'light' || saved === 'system' ? saved : 'system')
 }
 applyStoredTheme()
@@ -65,10 +65,10 @@ GetValue('theme')
     const saved = unwrap<string>(r)
     if (saved === 'dark' || saved === 'light' || saved === 'system') {
       applyThemeName(saved)
-      try { localStorage.setItem('qd.theme', saved) } catch (e) {}
+      try { localStorage.setItem('qd.theme', saved) } catch (e) { logErr('plugin-entry.theme.write', e) }
     }
   })
-  .catch(() => {})
+  .catch((e) => logErr('plugin-entry.theme.load', e))
 
 // 窗口材质：与 App.vue 同一套判断 —— 只有本次启动**真的**套上了系统材质
 // （effective 非 off）才把根背景转透明让材质透出来。窗口建窗时已按同一档位套上
@@ -96,7 +96,7 @@ if (prefersDark.addEventListener) {
         const saved = unwrap<string>(r)
         if (saved === 'system' || !saved) applyThemeName('system')
       })
-      .catch(() => {})
+      .catch((e) => logErr('plugin-entry.theme.change', e))
   })
 }
 

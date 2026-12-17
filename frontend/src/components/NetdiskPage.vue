@@ -43,6 +43,7 @@ import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
 import { logErr } from '../utils/logger'
 import { useToast } from '../composables/useToast'
+import { usePollScheduler } from '../composables/usePollScheduler'
 import { openExternal } from '../utils/externalLinks'
 import { formatBytes } from '../utils/bytes'
 import { RUNTIME_DOCS } from '../utils/runtimeDocs'
@@ -984,7 +985,13 @@ function onEnvProgress(payload: any) {
 let offDownload: (() => void) | null = null
 let offUpload: (() => void) | null = null
 let offEnv: (() => void) | null = null
-let statusTimer: ReturnType<typeof setInterval> | null = null
+// 网关可能在页面停留期间崩溃 / 被外部停掉；30s 轻量轮询状态，
+// 异常时 refreshStatus 会切「已停止」并清旧列表，不用点目录才知道。
+// 纯状态变化不重载目录，用户勾选/搜索不会被轮询无声清掉。
+// 走统一调度器：窗口隐藏时暂停，卸载自动清理（busy 时不打扰）。
+const statusPoller = usePollScheduler(() => {
+  if (!busy.value) return refreshStatus(true)
+}, { interval: 30_000 })
 
 onMounted(async () => {
   // 网盘页不在 KeepAlive：切走即销毁，回来是全新实例。清掉切走前残留的临时
@@ -996,19 +1003,13 @@ onMounted(async () => {
   offEnv = Events.On('quickdock:env:progress', onEnvProgress)
   window.addEventListener('keydown', onKeydown)
   await refreshStatus()
-  // 网关可能在页面停留期间崩溃 / 被外部停掉；30s 轻量轮询状态，
-  // 异常时 refreshStatus 会切「已停止」并清旧列表，不用点目录才知道。
-  // 纯状态变化不重载目录，用户勾选/搜索不会被轮询无声清掉。
-  statusTimer = setInterval(() => {
-    if (!busy.value) void refreshStatus(true)
-  }, 30_000)
+  statusPoller.start()
 })
 
 onUnmounted(() => {
   offDownload?.()
   offUpload?.()
   offEnv?.()
-  if (statusTimer) { clearInterval(statusTimer); statusTimer = null }
   window.removeEventListener('keydown', onKeydown)
 })
 

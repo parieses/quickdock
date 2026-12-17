@@ -41,11 +41,14 @@ import {
   EditorSessionSave, EditorSetDirtyCount, EditorStat, EditorTakeAiDiffRequest, EditorTakeOpenRequest,
 } from '../../../bindings/quickdock/services/editor/editorservice'
 import {
-  GitBranches, GitCheckout, GitCommit, GitCommitMessageAI, GitCreateBranch, GitDiscardChanges, GitFileDiff,
-  GitLog, GitPull, GitPush, GitRepoRoot, GitRepoStatus, GitStage, GitStashApply, GitStashDrop, GitStashList,
-  GitStashPop, GitStashSave, GitUnstage,
+  GitBranches, GitCheckout, GitCommit, GitCommitAmend, GitCommitMessageAI, GitConflictAbort,
+  GitConflictContinue, GitConflictState, GitCreateBranch, GitDeleteBranch, GitDiscardChanges, GitFetch,
+  GitFileDiff, GitLog, GitMerge, GitPull, GitPush, GitRepoRoot, GitRepoStatus, GitStage, GitStashApply,
+  GitStashDrop, GitStashList, GitStashPop, GitStashSave, GitUnstage,
 } from '../../../bindings/quickdock/services/git/gitservice'
-import type { EditorPaneHandle, ScmBranches, ScmCommit, ScmStatus, ScmStash, SessionData, TreeMutation } from './editorTypes'
+import type {
+  EditorPaneHandle, ScmBranches, ScmCommit, ScmConflictState, ScmStatus, ScmStash, SessionData, TreeMutation,
+} from './editorTypes'
 import type { OutlineEntry } from '../../utils/aiCodeEditor'
 import { unwrap, apiErrorCode } from '../../utils/api'
 import { RevealInExplorer } from '../../../bindings/quickdock/services/system/systemservice'
@@ -58,9 +61,10 @@ import { useEditorBlame } from './useEditorBlame'
 import { useEditorViewPrefs } from './useEditorViewPrefs'
 import { isMarkdownPath, previewKindOf } from '../../utils/editorPreview'
 import { bumpIndexVersion, markRecent } from '../../utils/editorIndexCache'
-import { scmRelInRoot } from '../../utils/editorScm'
+import { scmHasConflicts, scmRelInRoot } from '../../utils/editorScm'
 import FileIcon from './FileIcon.vue'
 import { getErrorMessage } from '../../utils/error'
+import { reportError } from '../../utils/reportError'
 import { log } from '../../utils/logger'
 import { useToast } from '../../composables/useToast'
 
@@ -202,6 +206,12 @@ const scmError = ref('')
 const scmRepo = ref(true)
 /** 当前根所属仓库的顶层目录：status 的路径相对它，树根可能只是它的子目录 */
 const scmRepoRoot = ref('')
+/**
+ * 冲突态（merge / rebase / cherry-pick / revert 被打断时非 null）。
+ * 只在 status 出现未合并码、或上一轮已是冲突态（例如冲突都暂存了只剩「继续」）时才查，
+ * 不跟着每次保存都多 spawn 两条 git。
+ */
+const scmConflict = ref<ScmConflictState | null>(null)
 /** 改动数：活动栏角标 */
 const scmCount = computed(() => scm.value?.changes.length ?? 0)
 /**
@@ -433,6 +443,7 @@ function readRecentRoots(): string[] {
     const raw: unknown = JSON.parse(localStorage.getItem(RECENT_ROOTS_KEY) || '[]')
     return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : []
   } catch {
+    // 损坏的 localStorage 当空清单处理：历史记录不是关键数据，不值得打断开窗
     return []
   }
 }
@@ -477,7 +488,7 @@ async function pickRecentRoot(d: string) {
     sidebarOpen.value = true
     sidebarView.value = 'tree'
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.pickRecentRoot')
   }
 }
 
@@ -670,7 +681,7 @@ async function openAiDiff(path: string, diff: string) {
     else tabs.value.push(tab)
     active.value = hit >= 0 ? hit : tabs.value.length - 1
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.openAiDiff')
   }
 }
 
@@ -705,7 +716,7 @@ async function onAiDiffApply(text: string) {
     scheduleScm(300)
     toast.success(t('editorAiDiffApplied'))
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.onAiDiffApply')
   }
 }
 
@@ -786,12 +797,16 @@ function onTreeMutated(p: TreeMutation) {
  */
 async function onReplacedInFiles(paths: string[]) {
   bumpIndexVersion()
+  const targets: Tab[] = []
   for (const tb of [...tabs.value]) {
     if (tb.loading || tb.error) continue
     if (tb.content !== tb.saved) continue
     if (!paths.some((p) => samePath(p, tb.path))) continue
-    await load(tb)
+    targets.push(tb)
   }
+  // 并行重读：一次跨文件替换可能命中几十个已打开标签，串行 await 会让界面
+  // 等 N 次 IPC 往返。每个 load 只改自己那个 tab 的字段，互不依赖。
+  await Promise.all(targets.map((tb) => load(tb)))
 }
 
 // ---- 顶部菜单栏动作（EditorMenuBar 只画一级标题与下拉，动作全在这里）----
@@ -811,7 +826,7 @@ function openSearchPane() {
 function gotoOutline() {
   sidebarOpen.value = true
   sidebarView.value = 'outline'
-  scheduleOutline(50)
+  scheduleOutline(0)
 }
 
 // ---- 左侧活动栏：资源管理器 / 搜索 / 源代码管理 ----
@@ -829,6 +844,8 @@ function selectView(v: 'tree' | 'search' | 'scm' | 'outline' | 'ai') {
   sidebarOpen.value = true
   if (v === 'search') void nextTick(() => searchRef.value?.focus())
   if (v === 'scm') void loadScm()
+  // 切到大纲时立刻按当前标签重抽一次：别把上次打开时残留的符号行号拿来点
+  if (v === 'outline') scheduleOutline(0)
 }
 
 function openScmPane() {
@@ -888,6 +905,19 @@ async function loadScm() {
     const changes = (info?.changes ?? []).filter((c) => scmRelInRoot(r, repoRoot, c.path) !== '')
     scm.value = info ? { ...info, changes } : null
     scmError.value = info?.error ?? ''
+    // 冲突要按整个仓库看（不能只看树根过滤后的 changes）：未合并码出现、或上一轮
+    // 仍在冲突态时，才再问一次详情。冲突详情里的 path 是仓库相对路径。
+    const unmerged = scmHasConflicts(info?.changes)
+    if (info && (unmerged || scmConflict.value?.active)) {
+      try {
+        scmConflict.value = unwrap<ScmConflictState>(await GitConflictState(repoRoot))
+      } catch (e) {
+        scmConflict.value = null
+        log.warn('Editor', 'load conflict state failed', e)
+      }
+    } else {
+      scmConflict.value = null
+    }
     const msg = (info?.error ?? '').toLowerCase()
     if (msg.includes('not a git repository') || msg.includes('not a repository')) {
       scmRepo.value = false
@@ -946,7 +976,7 @@ async function scmCommit(message: string): Promise<boolean> {
     scheduleScm(300)
     return true
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.scmCommit')
     return false
   } finally {
     scmBusy.value = false
@@ -962,7 +992,7 @@ async function scmAiMessage(): Promise<string> {
     const r = unwrap<{ message?: string }>(await GitCommitMessageAI(p))
     return r?.message ?? ''
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.scmAiMessage')
     return ''
   } finally {
     scmBusy.value = false
@@ -976,7 +1006,7 @@ async function scmStageFiles(files: string[], stage: boolean) {
     unwrap(stage ? await GitStage(p, files) : await GitUnstage(p, files))
     scheduleScm(200)
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.scmStageFiles')
   }
 }
 
@@ -986,7 +1016,7 @@ async function scmBranchList(): Promise<ScmBranches | null> {
   try {
     return unwrap<ScmBranches>(await GitBranches(p))
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.scmBranchList')
     return null
   }
 }
@@ -1002,7 +1032,7 @@ async function scmCheckout(name: string): Promise<boolean> {
     scheduleScm(100)
     return true
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.scmCheckout')
     return false
   } finally {
     scmBusy.value = false
@@ -1021,7 +1051,7 @@ async function scmCreateBranch(name: string): Promise<boolean> {
     scheduleScm(100)
     return true
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.scmCreateBranch')
     return false
   } finally {
     scmBusy.value = false
@@ -1038,7 +1068,7 @@ async function scmPull(): Promise<boolean> {
     scheduleScm(100)
     return true
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.scmPull')
     return false
   } finally {
     scmBusy.value = false
@@ -1056,8 +1086,140 @@ async function scmPush(): Promise<boolean> {
     scheduleScm(100)
     return true
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.scmPush')
     return false
+  } finally {
+    scmBusy.value = false
+  }
+}
+
+/** 合并分支到当前分支。冲突时 GitMerge 会失败、仓库停在合并中——重查状态后由冲突横幅接管 */
+async function scmMerge(branch: string) {
+  const p = scmGitPath()
+  if (!p || scmBusy.value) return
+  scmBusy.value = true
+  try {
+    unwrap(await GitMerge(p, branch))
+    toast.success(t('editorScmMerged', { name: branch }))
+    scheduleScm(100)
+  } catch (e) {
+    reportError(e, 'EditorPage.scmMerge')
+    // 冲突也会走这里：下一轮 loadScm 看到未合并码就会拉 GitConflictState
+    scheduleScm(100)
+  } finally {
+    scmBusy.value = false
+  }
+}
+
+/** 抓取远端引用（不改工作区，安全） */
+async function scmFetch() {
+  const p = scmGitPath()
+  if (!p || scmBusy.value) return
+  scmBusy.value = true
+  try {
+    unwrap(await GitFetch(p))
+    toast.success(t('editorScmFetched'))
+    scheduleScm(100)
+  } catch (e) {
+    reportError(e, 'EditorPage.scmFetch')
+  } finally {
+    scmBusy.value = false
+  }
+}
+
+/** 修改上次提交（amend）：message 为空 = 保留原提交信息（--no-edit） */
+async function scmAmend(message: string): Promise<boolean> {
+  const p = scmGitPath()
+  if (!p || scmBusy.value) return false
+  scmBusy.value = true
+  try {
+    unwrap(await GitCommitAmend(p, message))
+    toast.success(t('editorScmAmended'))
+    scheduleScm(300)
+    return true
+  } catch (e) {
+    reportError(e, 'EditorPage.scmAmend')
+    return false
+  } finally {
+    scmBusy.value = false
+  }
+}
+
+/**
+ * 删除本地分支。返回 'unmerged' 时页面不 toast，由面板弹「强制删除」二次确认
+ * （GitPage 同款两段式：-d 被拒先告知有未合并提交，再确认才 -D）。
+ */
+async function scmDeleteBranch(name: string, force: boolean): Promise<'ok' | 'unmerged' | 'fail'> {
+  const p = scmGitPath()
+  if (!p || scmBusy.value) return 'fail'
+  scmBusy.value = true
+  try {
+    unwrap(await GitDeleteBranch(p, name, force))
+    toast.success(t('editorScmBranchDeleted', { name }))
+    scheduleScm(100)
+    return 'ok'
+  } catch (e) {
+    const msg = getErrorMessage(e)
+    if (!force && msg.includes('未合并')) return 'unmerged'
+    reportError(e, 'EditorPage.scmDeleteBranch')
+    return 'fail'
+  } finally {
+    scmBusy.value = false
+  }
+}
+
+/** 把远程分支检出为同名（去掉 remote 前缀）的本地跟踪分支并切过去 */
+async function scmCheckoutRemote(remote: string) {
+  const p = scmGitPath()
+  const slash = remote.indexOf('/')
+  const local = slash > 0 ? remote.slice(slash + 1) : remote
+  if (!p || !local || scmBusy.value) return
+  scmBusy.value = true
+  try {
+    // GitCreateBranch 本身就是 checkout -b name from：起点是远程跟踪分支时 git 会自动建立跟踪
+    unwrap(await GitCreateBranch(p, local, remote))
+    toast.success(t('editorScmCheckedOut', { name: local }))
+    scheduleScm(100)
+  } catch (e) {
+    reportError(e, 'EditorPage.scmCheckoutRemote')
+  } finally {
+    scmBusy.value = false
+  }
+}
+
+/** 冲突全部解决并暂存后，继续被冲突打断的 merge / rebase / cherry-pick / revert */
+async function scmConflictContinue() {
+  const p = scmGitPath()
+  if (!p || scmBusy.value) return
+  const files = (scmConflict.value?.files ?? []).map((f) => scmAbsOfRepoRel(f.path))
+  scmBusy.value = true
+  try {
+    unwrap(await GitConflictContinue(p))
+    toast.success(t('editorScmConflictContinued'))
+    await onReplacedInFiles(files)
+    scheduleScm(150)
+  } catch (e) {
+    reportError(e, 'EditorPage.scmConflictContinue')
+    scheduleScm(100)
+  } finally {
+    scmBusy.value = false
+  }
+}
+
+/** 退出被冲突打断的流程，回到操作前（面板已做二次确认） */
+async function scmConflictAbort() {
+  const p = scmGitPath()
+  if (!p || scmBusy.value) return
+  const files = (scmConflict.value?.files ?? []).map((f) => scmAbsOfRepoRel(f.path))
+  scmBusy.value = true
+  try {
+    unwrap(await GitConflictAbort(p))
+    toast.success(t('editorScmConflictAborted'))
+    await onReplacedInFiles(files)
+    scheduleScm(150)
+  } catch (e) {
+    reportError(e, 'EditorPage.scmConflictAbort')
+    scheduleScm(100)
   } finally {
     scmBusy.value = false
   }
@@ -1090,7 +1252,7 @@ async function scmDiscard(rels: string[], untrackedAbs: string[]) {
     await onReplacedInFiles(restored)
     scheduleScm(100)
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.scmDiscard')
   } finally {
     scmBusy.value = false
   }
@@ -1128,7 +1290,7 @@ async function scmStashSave() {
     toast.success(t('editorScmStashSaved'))
     scheduleScm(200)
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.scmStashSave')
   } finally {
     scmBusy.value = false
   }
@@ -1145,7 +1307,7 @@ async function scmStashApply(ref: string, pop: boolean) {
     toast.success(t(pop ? 'editorScmStashApplied' : 'editorScmStashSaved'))
     scheduleScm(200)
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.scmStashApply')
   } finally {
     scmBusy.value = false
   }
@@ -1160,7 +1322,7 @@ async function scmStashDrop(ref: string) {
     toast.success(t('editorScmStashDropped'))
     scheduleScm(200)
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.scmStashDrop')
   } finally {
     scmBusy.value = false
   }
@@ -1186,17 +1348,25 @@ watch([active, showBlame, scmRepoRoot, scmRepo], () => {
 // 树在编辑器内核里已按文档版本缓存（minimapTree），这里只是消费，不重新解析。
 const outlineItems = ref<OutlineEntry[]>([])
 let outlineTimer = 0
+/** 立即重抽一次大纲（从当前标签的编辑器内核取，解析树有缓存，成本很低） */
+function refreshOutlineNow() {
+  window.clearTimeout(outlineTimer)
+  const inst = current.value ? paneRefs.get(current.value.path) : null
+  outlineItems.value = inst?.getOutline?.() ?? []
+}
 function scheduleOutline(delay = 250) {
   window.clearTimeout(outlineTimer)
-  outlineTimer = window.setTimeout(() => {
-    const inst = current.value ? paneRefs.get(current.value.path) : null
-    outlineItems.value = inst?.getOutline?.() ?? []
-  }, delay)
+  outlineTimer = window.setTimeout(refreshOutlineNow, delay)
 }
 function onOutlineGo(line: number) {
   const tab = current.value
-  const inst = tab ? paneRefs.get(tab.path) : null
-  if (!tab || !inst) return
+  if (!tab || !Number.isFinite(line)) return
+  const inst = paneRefs.get(tab.path)
+  if (!inst) {
+    // 编辑器实例还没挂上（懒挂载 / 正在重读）：先记待跳，onPaneReady 会补上
+    tab.pendingLine = line
+    return
+  }
   inst.revealLine?.(line)
   inst.focus?.()
 }
@@ -1217,7 +1387,7 @@ async function aiCompleteAtCursor() {
     const r = unwrap<{ text?: string }>(await EditorAiComplete(tab.path, prefix, suffix, tab.name))
     if (r?.text) inst.showGhost?.(r.text)
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.aiCompleteAtCursor')
   } finally {
     aiGhostBusy.value = false
   }
@@ -1286,7 +1456,7 @@ async function openFileDialog() {
     for (const p of list) await EditorGrant(p)
     await openPaths(list)
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.openFileDialog')
   }
 }
 
@@ -1305,7 +1475,7 @@ async function openFolderDialog() {
     sidebarOpen.value = true
     sidebarView.value = 'tree'
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.openFolderDialog')
   }
 }
 
@@ -1372,9 +1542,9 @@ async function saveAs(target?: Tab) {
     void refreshChangeMarks(tab)
     void refreshBlame()
     scheduleOutline(300)
-    toast.success(t('editorSaved'))
+    // 保存成功不弹「已保存」：标签上的未保存圆点消失本身就是反馈。
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.saveAs')
   }
 }
 
@@ -1439,23 +1609,31 @@ function onMenuAction(id: string) {
   }
 }
 
+/** 扩展名 → i18n key：语言显示名也走字典（R8），不再把英文名写死在页面里 */
+const LANG_NAME_KEYS: Record<string, string> = {
+  ts: 'editorLangTypeScript', tsx: 'editorLangTypeScript',
+  js: 'editorLangJavaScript', jsx: 'editorLangJavaScript', mjs: 'editorLangJavaScript',
+  vue: 'editorLangVue', go: 'editorLangGo', py: 'editorLangPython', rs: 'editorLangRust',
+  java: 'editorLangJava', c: 'editorLangC', h: 'editorLangC', cpp: 'editorLangCpp',
+  cc: 'editorLangCpp', hpp: 'editorLangCpp', cs: 'editorLangCSharp', json: 'editorLangJson',
+  yml: 'editorLangYaml', yaml: 'editorLangYaml', md: 'editorLangMarkdown',
+  html: 'editorLangHtml', css: 'editorLangCss', scss: 'editorLangScss', less: 'editorLangLess',
+  sh: 'editorLangShell', bash: 'editorLangShell', sql: 'editorLangSql', xml: 'editorLangXml',
+  kt: 'editorLangKotlin', kts: 'editorLangKotlin', php: 'editorLangPhp', rb: 'editorLangRuby',
+  lua: 'editorLangLua', toml: 'editorLangToml', ini: 'editorLangIni', conf: 'editorLangConfig',
+  env: 'editorLangEnv',
+  // go.mod / go.sum 有自己的着色规则（见 aiCodeEditor 的 goModLanguage）
+  mod: 'editorLangGoModule', sum: 'editorLangChecksum',
+}
+
 /** 状态栏的「语言」：按扩展名给个人话名字，认不出就显示大写后缀 */
 function langLabel(p: string): string {
   const n = baseName(p)
   const i = n.lastIndexOf('.')
   if (i <= 0) return t('editorPlainText')
   const ext = n.slice(i + 1).toLowerCase()
-  const names: Record<string, string> = {
-    ts: 'TypeScript', tsx: 'TypeScript', js: 'JavaScript', jsx: 'JavaScript', mjs: 'JavaScript',
-    vue: 'Vue', go: 'Go', py: 'Python', rs: 'Rust', java: 'Java', c: 'C', h: 'C',
-    cpp: 'C++', cc: 'C++', hpp: 'C++', cs: 'C#', json: 'JSON', yml: 'YAML', yaml: 'YAML',
-    md: 'Markdown', html: 'HTML', css: 'CSS', scss: 'SCSS', less: 'Less', sh: 'Shell',
-    bash: 'Shell', sql: 'SQL', xml: 'XML', kt: 'Kotlin', kts: 'Kotlin', php: 'PHP',
-    rb: 'Ruby', lua: 'Lua', toml: 'TOML', ini: 'INI', conf: 'Config', env: 'Env',
-    // go.mod / go.sum 有自己的着色规则（见 aiCodeEditor 的 goModLanguage）
-    mod: 'Go Module', sum: 'Checksum',
-  }
-  return names[ext] ?? ext.toUpperCase()
+  const key = LANG_NAME_KEYS[ext]
+  return key ? t(key) : ext.toUpperCase()
 }
 
 async function load(tab: Tab) {
@@ -1618,9 +1796,9 @@ async function save(tab: Tab, opts?: { silent?: boolean }) {
     void refreshChangeMarks(tab)
     void refreshBlame()
     scheduleOutline(300)
-    // 自动保存不弹「已保存」：打字停顿一次就弹一条，比不提示还吵。
-    // 标签上的未保存圆点消失本身就是反馈。
-    if (!opts?.silent) toast.success(t('editorSaved'))
+    // 保存成功不弹「已保存」：标签上的未保存圆点消失本身就是反馈（静默自动保存同款）。
+    // 失败才打断：自动保存失败不打扰（转速一次就 toast 一次会刷屏），手动保存才报错。
+    // （见下方 catch 的 opts?.silent 判断）
   } catch (e) {
     if (apiErrorCode(e) === 'editor_changed') {
       const data = (e as any)?.data ?? {}
@@ -1638,7 +1816,8 @@ async function save(tab: Tab, opts?: { silent?: boolean }) {
     }
     // 自动保存失败不打扰用户：磁盘满/权限这类问题在手动保存时才值得打断，
     // 而自动保存每停顿一次就 toast 一次，会变成一屏红字。
-    if (!opts?.silent) toast.error(getErrorMessage(e))
+    // 静默只压掉 toast，不是把失败整个吞掉：日志仍要留痕。
+    reportError(e, 'EditorPage.save', { silent: !!opts?.silent })
   } finally {
     savingPaths.delete(tab.path)
     // 写完这一趟，把期间攒下的那次补存掉；静默标记沿用合并后的结果。
@@ -1803,7 +1982,7 @@ async function ctxCopyPath() {
     await copyToClipboard(tab.path)
     toast.success(t('copied'))
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.ctxCopyPath')
   }
 }
 
@@ -1815,7 +1994,7 @@ async function ctxReveal() {
   try {
     unwrap(await RevealInExplorer(tab.path))
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.ctxReveal')
   }
 }
 
@@ -1996,6 +2175,7 @@ async function onConflictOverwrite() {
   conflict.value = null
   if (!c) return
   // 用磁盘上的新摘要重试：这是用户明确选择「以我的内容为准」。
+  // 不等 disk 对比正文读完——覆盖只需要冲突返回的摘要，不需要读盘结果。
   c.tab.digest = c.digest
   await save(c.tab)
 }
@@ -2100,14 +2280,24 @@ async function takePending() {
 /**
  * 窗口是「首次创建」时，Go 侧的事件几乎肯定发在页面 JS 就绪之前，唯一可靠的
  * 通道是 pending 队列。但队列的写入与页面 mount 是两个线程上的事，先后没有
- * 硬保证；这里再兜一次（只一次、只在什么都没打开时），避免出现「第一次打开
- * 是空的、再点一次才出来」。
+ * 硬保证；这里在初始拉取之外再退避兜几次，避免出现「第一次打开是空的、
+ * 再点一次才出来」。
  */
+let pendingRetryTimer = 0
 async function takePendingWithRetry() {
   if (await takePending()) return
-  window.setTimeout(() => {
-    void takePending()
-  }, 800)
+  // 首次加载慢时 800ms 一次兜底仍可能扑空：改为递增等待（400ms → 800ms → 1600ms
+  // → 3000ms），总窗口约 5.8s，拿到即停；定时器在卸载时撤销。
+  const delays = [400, 800, 1600, 3000]
+  let i = 0
+  const again = () => {
+    pendingRetryTimer = window.setTimeout(async () => {
+      if (await takePending()) return
+      i += 1
+      if (i < delays.length) again()
+    }, delays[i])
+  }
+  again()
 }
 
 /**
@@ -2149,7 +2339,11 @@ async function restoreSession() {
   try {
     const ses = unwrap<SessionData>(await EditorSessionLoad())
     if (!ses) return
-    for (const tb of ses.tabs ?? []) await openAt(tb.path, tb.line ?? 0, true)
+    // 并行恢复：openAt 在第一个 await 之前同步 push 标签，map 的调用顺序就是
+    // 标签顺序；每个文件各自读盘，不再串行等 N 次 IPC。restoring 期间
+    // syncRootShell 本来就被挂起，读完统一设 active。
+    const list: Array<{ path: string; line?: number }> = ses.tabs ?? []
+    await Promise.all(list.map((tb) => openAt(tb.path, tb.line ?? 0, true)))
     if (tabs.value.length) {
       active.value = Math.min(Math.max(0, ses.active ?? 0), tabs.value.length - 1)
     }
@@ -2286,7 +2480,7 @@ async function onRecoveryRestore(item: RecoveryItem) {
     await dropRecovery(rec.path)
     if (!recoveries.value.length) recoveryOpen.value = false
   } catch (e) {
-    toast.error(getErrorMessage(e))
+    reportError(e, 'EditorPage.onRecoveryRestore')
   } finally {
     recoveryBusy.value = false
   }
@@ -2537,6 +2731,7 @@ watch(root, () => {
   scm.value = null
   scmError.value = ''
   scmRepoRoot.value = ''
+  scmConflict.value = null
   scheduleScm(0)
 })
 
@@ -2609,6 +2804,9 @@ function switchTab(dir: number) {
 }
 
 function onKeydown(ev: KeyboardEvent) {
+  // 编辑器内核已经消费的快捷键（CodeMirror 的 Mod-s 会 preventDefault 后继续冒泡到
+  // window）：不再重放一次，否则 Ctrl+S 同时触发 @save 和这里，发出两次保存请求。
+  if (ev.defaultPrevented) return
   // Esc 先让历史面板/弹层收起：面板铺满工作区，不关掉它用户没法回到编辑
   if (ev.key === 'Escape' && !ev.ctrlKey && !ev.metaKey) {
     if (historyFor.value) { historyFor.value = ''; return }
@@ -2739,6 +2937,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', onBeforeUnload)
   window.clearInterval(staleTimer)
   window.clearTimeout(scmTimer)
+  window.clearTimeout(pendingRetryTimer)
   offOpen?.()
   offOpen = null
   offQuit?.()
@@ -2840,8 +3039,12 @@ onBeforeUnmount(() => {
           :repo-root="scmRepoRoot"
           :busy="scmBusy"
           :has-staged="scmHasStaged"
+          :conflict="scmConflict"
+          :amend="scmAmend"
+          :delete-branch="scmDeleteBranch"
           @refresh="refreshScm"
           @diff="openDiff"
+          @open-file="(rel) => openAt(scmAbsOfRepoRel(rel))"
           :commit="scmCommit"
           :ai-message="scmAiMessage"
           :load-branches="scmBranchList"
@@ -2849,13 +3052,18 @@ onBeforeUnmount(() => {
           :load-stashes="scmLoadStashes"
           @stage="(f, s) => scmStageFiles(f, s)"
           @checkout="(n) => scmCheckout(n)"
+          @checkout-remote="scmCheckoutRemote"
           @create-branch="(n) => scmCreateBranch(n)"
+          @merge="scmMerge"
           @pull="scmPull"
+          @push="scmPush"
+          @fetch="scmFetch"
+          @conflict-continue="scmConflictContinue"
+          @conflict-abort="scmConflictAbort"
           @discard="(rels, untrackedAbs) => scmDiscard(rels, untrackedAbs)"
           @stash-save="scmStashSave"
           @stash-apply="(ref, pop) => scmStashApply(ref, pop)"
           @stash-drop="(ref) => scmStashDrop(ref)"
-          @push="scmPush"
         />
         <EditorOutlinePane
           v-else-if="sidebarView === 'outline' && root"

@@ -307,7 +307,7 @@ function calcPluginScore(
   return { score: bestScore, matchType: bestType, inlineInput, hitText }
 }
 
-// 命中类型 → i18n key（文案在 i18n/zh-CN.ts 的 命令面板 分组 mt* 键，en-US 同步）
+// 命中类型 → i18n key（文案在 i18n/zh-CN/ 对应分文件的 mt* 键，en-US 同步）
 const matchTypeI18nKeys: Record<string, string> = {
   'exact': 'mtExact', 'keyword': 'mtKeyword', 'alias': 'mtAlias', 'prefix': 'mtPrefix',
   'contains': 'mtContains', 'fuzzy': 'mtFuzzy', 'match pattern': 'mtMatchPattern', 'kw inline': 'mtKwInline',

@@ -36,6 +36,9 @@ export async function readAiSse(
       // 下一块接上再吐——否则中文会出现乱码方块。
       buf += dec.decode(value, { stream: true })
       let sep: number
+      // 负载正文由后端 json.Marshal 包在 data: 行里：模型/工具结果里的换行是
+      // JSON 转义的 \n 而不是物理换行，不会凭空冒出裸的 data: 行或 \n\n 分帧；
+      // 所以按物理空行严格分帧、只在帧内认 event:/data: 前缀是安全的。
       while ((sep = buf.indexOf('\n\n')) >= 0) {
         const rawMsg = buf.slice(0, sep)
         buf = buf.slice(sep + 2)

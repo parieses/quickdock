@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"quickdock/internal/db"
+	"quickdock/internal/logger"
 )
 
 const (
@@ -265,7 +266,9 @@ func (sc *agentScope) ensureRun() (runID, nodeID string, err error) {
 	if err != nil {
 		// 建根节点失败的 run 没有渲染价值（前端拿不到树），标成失败而不是
 		// 留一条永远 running 的记录——后者会让「有没有卡住的 run」这个问题永远查不清。
-		_ = sc.svc.App.DB.UpdateAgentRunStatus(run.ID, db.AgentStatusFailed, err.Error())
+		if err := sc.svc.App.DB.UpdateAgentRunStatus(run.ID, db.AgentStatusFailed, err.Error()); err != nil {
+			logger.W("[ai] 回填 run 失败状态失败 run=%s: %v", run.ID, err)
+		}
 		return "", "", err
 	}
 	sc.runID = run.ID

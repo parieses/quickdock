@@ -26,11 +26,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"quickdock/internal/aiutil"
 	"quickdock/internal/db"
 	ikb "quickdock/internal/kb"
 	"quickdock/internal/logger"
 	"quickdock/internal/platform"
 	"quickdock/services"
+	aisvc "quickdock/services/ai"
 )
 
 const (
@@ -1172,8 +1174,7 @@ const kbAskSystemPrompt = `你是文档问答助手，基于用户提供的资�
 // 编号必须和 Citations 的下标一一对应：前端点 [#2] 时要能定位到
 // 第二个结果并跳到原文档的对应页。
 func buildKBPrompt(question string, hits []SearchHit) (string, []SearchHit) {
-	var b strings.Builder
-	b.WriteString("资料：\n\n")
+	sections := make([]aiutil.Section, 0, len(hits))
 	used := make([]SearchHit, 0, len(hits))
 	for i, h := range hits {
 		label := h.SourceName
@@ -1182,16 +1183,24 @@ func buildKBPrompt(question string, hits []SearchHit) (string, []SearchHit) {
 		} else if h.Heading != "" {
 			label = label + " · " + h.Heading
 		}
-		// 单块送模型时截到 1200 字：5 块 × 1200 = 6000 字，
-		// 加上问题与系统提示仍在常见上下文窗口的安全区。
+		// 单块送模型时截到 1200 字：5 块 × 1200 = 6000 字，仍可能超过
+		// AskMaxUserRune(4000)——所以必须交给 BuildPrompt 按优先级分配预算，
+		// 否则 AIAsk 从头截断会把末尾的「本次问题」直接砍掉。
 		text := h.Text
 		if len([]rune(text)) > 1200 {
 			text = string([]rune(text)[:1200]) + "…"
 		}
-		fmt.Fprintf(&b, "[#%d] %s\n%s\n\n", i+1, label, text)
+		sections = append(sections, aiutil.Section{
+			Title: fmt.Sprintf("[#%d] %s", i+1, label),
+			Body:  text,
+		})
 		used = append(used, h)
 	}
-	b.WriteString("问题：")
-	b.WriteString(question)
-	return b.String(), used
+	prompt := aiutil.BuildPrompt(aiutil.Prompt{
+		Max:       aisvc.AskMaxUserRune,
+		Sections:  sections,
+		Task:      question,
+		TaskTitle: "问题",
+	})
+	return prompt, used
 }

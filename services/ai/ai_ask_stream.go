@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"quickdock/internal/logger"
+	"quickdock/services"
 )
 
 // 面板类「问 AI」的本地流式通道（SSH / 剪贴板 / 笔记）。
@@ -24,11 +25,12 @@ import (
 // 客户端断开后写会失败，但不必处理：sseFlusher 自己会丢弃。
 type AskStreamEmit func(event string, data map[string]any)
 
-// AskStreamFn 一个面板场景的执行函数：解析 body、跑完、返回结构化结果。
+// AskStreamFn 一个面板场景的执行函数：解析 body、跑完、返回统一 ApiResult
+// （与 Wails 门面同一套 R11 口径）。
 //
-// 结果会原样塞进 done 事件的 result 字段，前端拿到的东西与它原来
-// 从绑定方法返回值里拿到的完全一致——这样面板的业务代码不必跟着改。
-type AskStreamFn func(ctx context.Context, body []byte, emit AskStreamEmit) (any, error)
+// 成功时 Data 会原样塞进 done 事件的 result 字段，前端拿到的仍与它原来从绑定
+// 方法返回值里拿到的完全一致——业务代码不必跟着改；失败时取 Msg 作为错误文案。
+type AskStreamFn func(ctx context.Context, body []byte, emit AskStreamEmit) *services.ApiResult
 
 // RegisterAskStream 注册一个 kind 的执行函数。main.go 装配阶段调用。
 //
@@ -99,16 +101,20 @@ func (s *aiStreamServer) handleAskStream(w http.ResponseWriter, r *http.Request)
 	emit := func(event string, data map[string]any) {
 		_ = fl.writeEvent(event, data)
 	}
-	result, err := fn(r.Context(), req.Body, emit)
-	if err != nil {
-		logger.W("[ai] 面板问答失败 kind=%s: %v", req.Kind, err)
-		_ = fl.writeEvent("error", map[string]any{"message": err.Error()})
+	result := fn(r.Context(), req.Body, emit)
+	if result == nil {
+		result = services.FailMsg("AI 问答没有返回结果")
+	}
+	if result.Code != 0 {
+		logger.W("[ai] 面板问答失败 kind=%s: %s", req.Kind, result.Msg)
+		_ = fl.writeEvent("error", map[string]any{"message": result.Msg})
 		return
 	}
-	if emptySSE(result) {
-		result = map[string]any{}
+	data := result.Data
+	if emptySSE(data) {
+		data = map[string]any{}
 	}
-	_ = fl.writeEvent("done", map[string]any{"result": result})
+	_ = fl.writeEvent("done", map[string]any{"result": data})
 }
 
 // emptySSE 判断结果是否为空：encoding/json 对 nil 只会写 null，

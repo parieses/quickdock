@@ -45,22 +45,22 @@ func stripWholeFence(out string) string {
 // 快照全部继承，撤销还有本地历史兜底。
 func (s *EditorService) EditorAiEditFile(path, instruction string) *services.ApiResult {
 	if s.App == nil || s.App.AskAIFn == nil {
-		return services.FailMsg("AI 能力不可用：先在设置里配置一个 AI 档案")
+		return fail(CodeAIUnavailable, "AI 能力不可用：先在设置里配置一个 AI 档案")
 	}
 	if s.App.AIAvailableFn != nil {
 		if ok, reason, _, _ := s.App.AIAvailableFn(); !ok {
-			return services.FailMsg("AI 不可用：" + reason)
+			return fail(CodeAIUnavailable, "AI 不可用："+reason)
 		}
 	}
 	if strings.TrimSpace(instruction) == "" {
-		return services.FailMsg("修改要求是空的，无从改起")
+		return fail(CodeInvalidInput, "修改要求是空的，无从改起")
 	}
 	f, err := s.readText(path)
 	if err != nil {
-		return services.Fail(err)
+		return failErr(err)
 	}
 	if n := utf8.RuneCountInString(f.Content); n > aiEditMaxRunes {
-		return services.FailMsg("文件太大（超过 6 万字符），AI 修改暂不支持，请拆分后修改")
+		return fail(CodeInvalidInput, "文件太大（超过 6 万字符），AI 修改暂不支持，请拆分后修改")
 	}
 	lang := f.Path[strings.LastIndexByte(f.Path, '.')+1:]
 
@@ -75,19 +75,19 @@ func (s *EditorService) EditorAiEditFile(path, instruction string) *services.Api
 	// 120s：整份文件的重写比补全慢得多，但也不能无限等——超时报错让用户重试
 	text, _, err := s.App.AskAIFn(aiEditSystemPrompt, user.String(), 120)
 	if err != nil {
-		return services.Fail(err)
+		return failAI(err)
 	}
 	out := stripWholeFence(text)
 	if strings.TrimSpace(out) == "" {
-		return services.FailMsg("AI 没有给出修改后的内容")
+		return fail(CodeAIFailed, "AI 没有给出修改后的内容")
 	}
 	if out == f.Content {
-		return services.FailMsg("AI 没有做出任何修改")
+		return fail(CodeAIFailed, "AI 没有做出任何修改")
 	}
 	// baseDigest 用刚读到的那份：读与写之间磁盘若被别人动过，saveText 的
 	// 冲突校验会挡住，不会盖掉第三方的修改
 	if _, err := s.saveText(f.Path, out, f.Digest, f.Encoding, f.EOL); err != nil {
-		return services.Fail(err)
+		return failErr(err)
 	}
 	return services.Ok(map[string]any{"content": out})
 }

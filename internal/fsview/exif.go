@@ -2,6 +2,7 @@ package fsview
 
 import (
 	"encoding/binary"
+	"errors"
 	"io"
 	"os"
 )
@@ -25,11 +26,11 @@ func jpegOrientation(f *os.File) int {
 	}
 	buf := make([]byte, exifScanBytes)
 	n, err := io.ReadFull(f, buf)
-	// 文件比缓冲区小是正常的（小图），ReadFull 会返回 ErrUnexpectedEOF，此时 buf 前 n 字节有效。
-	if n < 4 {
+	// 文件比缓冲区小是正常的（小图），ReadFull 会返回 ErrUnexpectedEOF，此时 buf 前 n 字节有效；
+	// 其它读错误按「读不到方向」处理，与不足 4 字节一致返回 1。
+	if n < 4 || (err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF)) {
 		return 1
 	}
-	_ = err
 	buf = buf[:n]
 	if buf[0] != 0xFF || buf[1] != 0xD8 { // 不是 SOI，不是 JPEG
 		return 1

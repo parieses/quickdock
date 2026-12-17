@@ -12,6 +12,10 @@ import {
   Server,
 } from '@lucide/vue'
 import type { AIArtifact, AIMessage, AIRuleFile, AISource, AIToolCall } from '../types/ai'
+import { i18n } from '../i18n'
+
+const tt = (key: string, named?: Record<string, unknown>): string =>
+  (i18n.global.t as (k: string, p?: Record<string, unknown>) => string)(key, named)
 import { compactPastedBlocks } from './aiPaste'
 
 // toolList 把消息里的 tool_calls 解析成数组。
@@ -66,7 +70,7 @@ export function rulesOf(m: Record<string, any>): AIRuleFile[] {
 // rulesTitle 悬停时列出文件名与字节数：截断过的一定要标出来，
 // 否则「我写了 30KB 的规则，AI 只记住一半」这件事永远查不出来。
 export function rulesTitle(files: AIRuleFile[]): string {
-  return files.map((f) => `${f.name} · ${f.bytes} B${f.truncated ? ' · 已截断' : ''}`).join('\n')
+  return files.map((f) => `${f.name} · ${f.bytes} B${f.truncated ? ` · ${tt('aiRuleTruncated')}` : ''}`).join('\n')
 }
 
 // serializeTools 把流式期收集的记录转成落库/展示同构的 JSON。

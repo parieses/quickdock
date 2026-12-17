@@ -8,6 +8,7 @@ import { GitFileBlame } from '../../../bindings/quickdock/services/git/gitservic
 import { unwrap } from '../../utils/api'
 import { blameLabel } from '../../utils/editorBlame'
 import { relUnder } from '../../utils/editorPath'
+import { logDebug } from '../../utils/logger'
 
 /** 页面 Tab 的结构子集：blame 只看这几个字段 */
 export interface BlameTarget {
@@ -106,9 +107,11 @@ export function useEditorBlame(deps: {
       const map = await inflight
       if (seq !== blameSeq) return // 已经切走：别把旧文件的 blame 画到新文件上
       inst.setBlame?.(map)
-    } catch {
+    } catch (e) {
       if (seq === blameSeq) inst.setBlame?.(null)
-      // 非 git 文件 / blame 失败静默：菜单开关还开着，下次保存会再试
+      // 非 git 文件 / 未跟踪文件 / blame 失败是常见预期：不弹 toast 也不报 error，
+      // 只留开发日志；下次保存或切回时会再试。
+      logDebug('Editor', 'blame failed: ' + tab.path, e)
     }
   }
 

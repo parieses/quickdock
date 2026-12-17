@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -234,20 +235,8 @@ type AIMessageView struct {
 	CostUnknown   bool     `json:"costUnknown,omitempty"`
 }
 
-// AIGetMessages 读取某会话的消息（附带每条回复的费用估算）
-//
-// 这里刻意仍取全量：切换会话时前端要重建完整消息列表，改成分页得同时重写消息
-// 列表的增量加载、流式事件订阅和滚动定位，属于独立改动。前端已有的「200 条分批
-// 渲染」只解决了 DOM 数量，传输与 JSON 解析仍是全量——长会话要继续优化得从这里
-// 开刀。其余只读尾部的后端路径已改用 ListAIMessagesTail。
-func (a *AIService) AIGetMessages(convID string) *services.ApiResult {
-	if r := a.dbOK(); r != nil {
-		return r
-	}
-	msgs, err := a.App.DB.ListAIMessages(convID)
-	if err != nil {
-		return services.Fail(err)
-	}
+// aiMessageViewsWithCost 给一批消息补上费用估算（AIMessageView 的构造只此一处）。
+func aiMessageViewsWithCost(msgs []db.AIMessage) []AIMessageView {
 	views := make([]AIMessageView, 0, len(msgs))
 	for _, m := range msgs {
 		v := AIMessageView{AIMessage: m}
@@ -266,7 +255,40 @@ func (a *AIService) AIGetMessages(convID string) *services.ApiResult {
 		}
 		views = append(views, v)
 	}
-	return services.Ok(views)
+	return views
+}
+
+// AIGetMessages 读取某会话的全部消息（附带每条回复的费用估算）。
+//
+// 现状：AIPage 的首屏与「搜索命中跳转」都已改走分页 / 定位接口
+// （AIGetMessagesPage / AIGetMessagesAround，都带 row_id 游标）；这里还剩
+// 编辑器 AI 面板在用——它一次要显示整条对话，自己没做翻页。新调用方不要再
+// 按全量接，长会话的传输量与 JSON 解析随消息数线性涨。
+func (a *AIService) AIGetMessages(convID string) *services.ApiResult {
+	if r := a.dbOK(); r != nil {
+		return r
+	}
+	msgs, err := a.App.DB.ListAIMessages(convID)
+	if err != nil {
+		return services.Fail(err)
+	}
+	return services.Ok(aiMessageViewsWithCost(msgs))
+}
+
+// AIGetMessagesAround 取包含目标消息的一段窗口（搜索命中跳转用，bound）。
+//
+// 窗口以目标消息为中心、前后各半页，每条带 row_id：前端据此定位到目标，
+// 再用最旧一条的 row_id 当「加载更早」的游标，不必把整段会话拉回来。
+// 目标消息已不在（被压缩掉 / 被删）时返回空数组，由前端决定落点。
+func (a *AIService) AIGetMessagesAround(convID, msgID string, limit int) *services.ApiResult {
+	if r := a.dbOK(); r != nil {
+		return r
+	}
+	msgs, err := a.App.DB.ListAIMessagesAround(strings.TrimSpace(convID), strings.TrimSpace(msgID), limit)
+	if err != nil {
+		return services.Fail(err)
+	}
+	return services.Ok(aiMessageViewsWithCost(msgs))
 }
 
 // AISetConversationMode 改任务的模式（bound）。
@@ -408,21 +430,23 @@ func (a *AIService) AIRenameConversation(convID, title string) *services.ApiResu
 	return services.Ok(title)
 }
 
-// AIRegenerateTitle 调用模型，根据对话内容生成短标题
-func (a *AIService) AIRegenerateTitle(convID string) *services.ApiResult {
-	if r := a.dbOK(); r != nil {
-		return r
-	}
-	cfg, ok := a.getActiveAIProfile()
-	if !ok || (cfg.APIKey == "" && profileNeedsKey(cfg)) {
-		return services.FailMsg("missing api key")
-	}
+// errNoAIMessages / errEmptyAITitle 起标题的两类可预期失败，供调用方区分提示。
+var (
+	errNoAIMessages = errors.New("会话暂无消息")
+	errEmptyAITitle = errors.New("标题生成失败")
+)
+
+// generateTitleFor 调一次廉价档模型给会话起标题（不落库、不发事件）。
+//
+// 手动「重新生成标题」与首轮后的自动起标题共用这一份：提示词、只喂尾部、
+// 清洗与截断口径必须一致，否则同一个会话点按钮与自动生成会得到两种风格。
+func (a *AIService) generateTitleFor(cfg AIProfile, convID string) (string, db.TokenUsage, error) {
 	msgs, err := a.App.DB.ListAIMessagesTail(convID, aiTitleMaxMsgs)
 	if err != nil {
-		return services.Fail(err)
+		return "", db.TokenUsage{}, err
 	}
 	if len(msgs) == 0 {
-		return services.FailMsg("会话暂无消息")
+		return "", db.TokenUsage{}, errNoAIMessages
 	}
 	var b strings.Builder
 	b.WriteString("用不超过 15 个汉字给下面的对话起一个简洁标题，只输出标题本身，不要引号、标点或任何解释：\n\n")
@@ -462,7 +486,7 @@ func (a *AIService) AIRegenerateTitle(convID string) *services.ApiResult {
 		{"role": "user", "content": b.String()},
 	})
 	if err != nil {
-		return services.Fail(err)
+		return "", usage, err
 	}
 	// 生成标题也是一次完整计费的调用（输入通常是整段对话），不记就会系统性少算
 	a.recordAIUsage(convID, usageKindTitle, cfg, usage)
@@ -473,13 +497,71 @@ func (a *AIService) AIRegenerateTitle(convID string) *services.ApiResult {
 		title = string([]rune(title)[:30]) + "…"
 	}
 	if title == "" {
-		return services.FailMsg("标题生成失败")
+		return "", usage, errEmptyAITitle
+	}
+	return title, usage, nil
+}
+
+// AIRegenerateTitle 调用模型，根据对话内容生成短标题
+func (a *AIService) AIRegenerateTitle(convID string) *services.ApiResult {
+	if r := a.dbOK(); r != nil {
+		return r
+	}
+	cfg, ok := a.getActiveAIProfile()
+	if !ok || (cfg.APIKey == "" && profileNeedsKey(cfg)) {
+		return services.FailMsg("missing api key")
+	}
+	title, _, gerr := a.generateTitleFor(cfg, convID)
+	if gerr != nil {
+		switch {
+		case errors.Is(gerr, errNoAIMessages):
+			return services.FailMsg("会话暂无消息")
+		case errors.Is(gerr, errEmptyAITitle):
+			return services.FailMsg("标题生成失败")
+		default:
+			return services.Fail(gerr)
+		}
 	}
 	if err := a.App.DB.UpdateAIConversationMeta(convID, title, ""); err != nil {
 		return services.Fail(err)
 	}
 	a.emitAI("ai:conv", map[string]interface{}{"id": convID, "title": title})
 	return services.Ok(title)
+}
+
+// scheduleAutoTitle 首轮回答结束后，用廉价档异步把临时标题换成模型起的标题。
+//
+// 两个边界：
+//   - 占位标题（截断的首句）只在「标题还是它」时才替换（CAS）：这一轮里用户
+//     手动改了名、或定时任务把标题写成了任务名，都不该被异步结果覆盖；
+//   - 失败保持占位不变——标题是派生展示数据，不值得为它弹错或重试。
+func (a *AIService) scheduleAutoTitle(cfg AIProfile, convID, placeholder string) {
+	if a == nil || a.App == nil || a.App.DB == nil || convID == "" || placeholder == "" {
+		return
+	}
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logger.W("[ai] 自动起标题 panic conv=%s: %v", convID, r)
+			}
+		}()
+		title, _, err := a.generateTitleFor(cfg, convID)
+		if err != nil {
+			logger.I("[ai] 自动起标题失败 conv=%s: %v", convID, err)
+			return
+		}
+		if title == placeholder {
+			return
+		}
+		if err := a.App.DB.UpdateAIConversationTitleIf(convID, placeholder, title); err != nil {
+			logger.W("[ai] 自动标题写库失败 conv=%s: %v", convID, err)
+			return
+		}
+		// 只有真的替换成功才通知前端（CAS 未命中时标题仍是别人的，别乱发事件）。
+		if cur, cerr := a.App.DB.GetAIConversation(convID); cerr == nil && cur != nil && cur.Title == title {
+			a.emitAI("ai:conv", map[string]interface{}{"id": convID, "title": title})
+		}
+	}()
 }
 
 // AISetConversationStar 设置/取消星标。

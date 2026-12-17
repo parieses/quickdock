@@ -265,3 +265,51 @@ func TestDoneEventFirstTokenZero(t *testing.T) {
 	_ = strconv.Itoa(0)
 	_ = httptest.NewRecorder
 }
+
+// TestStreamOriginAllowed 守住本地流式服务的 CORS 来源白名单：
+// 只放行本机回环页与 Wails WebView，拒绝 null / 外部站点。
+func TestStreamOriginAllowed(t *testing.T) {
+	cases := map[string]bool{
+		"http://127.0.0.1:9245":     true,
+		"http://localhost:9245":     true,
+		"http://[::1]:9245":         true,
+		"http://wails.localhost":    true,
+		"https://wails.localhost":   true,
+		"wails://wails":             true,
+		"null":                      false,
+		"file:///tmp/a.html":        false,
+		"https://evil.example.com":  false,
+		"http://127.0.0.1.evil.com": false,
+		"":                          false,
+	}
+	for origin, want := range cases {
+		if got := streamOriginAllowed(origin); got != want {
+			t.Errorf("streamOriginAllowed(%q) = %v，期望 %v", origin, got, want)
+		}
+	}
+}
+
+// TestApplyStreamCORS_ReflectsWhitelistedOnly 验证只对白名单来源回显 ACAO。
+func TestApplyStreamCORS_ReflectsWhitelistedOnly(t *testing.T) {
+	cases := []struct {
+		origin string
+		want   string
+	}{
+		{"http://localhost:9245", "http://localhost:9245"},
+		{"wails://wails", "wails://wails"},
+		{"https://evil.example.com", ""},
+		{"null", ""},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodPost, "/ai/stream", nil)
+		if tc.origin != "" {
+			req.Header.Set("Origin", tc.origin)
+		}
+		rec := httptest.NewRecorder()
+		applyStreamCORS(rec, req)
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != tc.want {
+			t.Errorf("Origin %q: ACAO = %q，期望 %q", tc.origin, got, tc.want)
+		}
+	}
+}

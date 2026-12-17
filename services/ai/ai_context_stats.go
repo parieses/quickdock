@@ -257,6 +257,13 @@ func rememberCompaction(convID string, before, after, folded, summarized int, su
 	})
 }
 
+// forgetCompaction 会话被彻底删除时清掉它的压缩统计（理由同 forgetRequestSize）。
+func forgetCompaction(convID string) {
+	if convID = strings.TrimSpace(convID); convID != "" {
+		aiLastCompacts.Delete(convID)
+	}
+}
+
 // lastCompactionOf 取最近一次压缩（没有则 false）。
 func lastCompactionOf(convID string) (aiLastCompact, bool) {
 	v, ok := aiLastCompacts.Load(strings.TrimSpace(convID))

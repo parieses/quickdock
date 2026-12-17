@@ -31,6 +31,7 @@ import type {
   DlImportItem, DlImportPreview, DlImportResult,
 } from '../composables/useDownloadTasks'
 import { useToast } from '../composables/useToast'
+import { usePollScheduler } from '../composables/usePollScheduler'
 import { useSaveAs } from '../composables/useSaveAs'
 import { navigateTo, pendingTarget } from '../composables/bridge'
 import { copyToClipboard } from '../utils/clipboard'
@@ -438,7 +439,10 @@ const taskOpts = ref({ down: '', up: '', seedRatio: '', peers: '' })
 const newUri = ref('')
 // 详情弹框打开期间按页签周期重拉：1s 任务快照只更新 tasks，不更新 peers/servers/uris/files。
 // 关闭弹框 / 组件卸载时清理；silent 刷新保留页签、文件勾选与正在编辑的选项表单。
-let detailTimer: ReturnType<typeof setInterval> | null = null
+// 走统一调度器：窗口隐藏时暂停，慢 RPC 不叠请求。
+const detailPoller = usePollScheduler(() => {
+  if (selectedId.value && !detailLoading.value) return loadDetail(true)
+}, { interval: 2000 })
 
 // ===== 分组 / 搜索 / 排序 / 选择 =====
 type FilterKey = 'all' | 'active' | 'waiting' | 'paused' | 'seeding' | 'complete' | 'stopped'
@@ -1103,19 +1107,17 @@ async function doFetchTrackers() {
 // ===== 详情 =====
 watch(selectedId, async (gid) => {
   ctx.value = null
-  if (detailTimer) { clearInterval(detailTimer); detailTimer = null }
+  detailPoller.stop()
   if (!gid) { detail.value = null; return }
   detailTab.value = 'overview'
   await loadDetail()
   // await 期间用户可能又点了另一个任务：此时新一轮 watch 已经开始跑，
-  // 这里再建定时器就会多出一个永不清理的轮询（句柄还被覆盖掉）。
+  // 这里再起定时器就会多出一个永不清理的轮询（句柄还被覆盖掉）。
   if (selectedId.value !== gid) return
-  if (detailTimer) { clearInterval(detailTimer); detailTimer = null }
+  detailPoller.stop()
   // 打开期间每 2s 静默重拉当前详情：peers / servers / uris / files 都是会变的实时数据，
   // 只在 gid 变化时拉一次会让这些页签永远停在打开那一刻。
-  detailTimer = setInterval(() => {
-    if (selectedId.value && !detailLoading.value) void loadDetail(true)
-  }, 2000)
+  detailPoller.start()
 })
 
 async function loadDetail(silent = false) {
@@ -1361,7 +1363,7 @@ onUnmounted(() => {
   offHostFiles?.()
   offHostFiles = null
   if (diskTimer) clearTimeout(diskTimer)
-  if (detailTimer) { clearInterval(detailTimer); detailTimer = null }
+  detailPoller.stop()
   if (flashGidTimer) { clearTimeout(flashGidTimer); flashGidTimer = null }
 })
 </script>

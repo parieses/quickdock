@@ -420,6 +420,8 @@
   --color-toast-success-bg: #182d18;
   --color-toast-success-text: #6ee7b7;
   --color-toast-success-border: #1a5c1a;
+  /* toast 动作按钮 hover 底色：深色 toast 上叠一层浅色提升可点感 */
+  --color-toast-action-hover: rgba(255, 255, 255, 0.12);
   --color-star: #f59e0b;
   /* 定时任务类型图标分类色：类别身份色（类图表系列色），**不复用状态色 token**。
      蓝=应用/网页（借 accent）、紫=命令/脚本、玫红=Webhook、青=AI、琥珀=目录。
@@ -593,6 +595,8 @@
   --shadow-lg: 0 16px 40px rgba(16, 24, 40, 0.16), 0 2px 8px rgba(16, 24, 40, 0.08);
   --shadow-pop: 0 16px 40px rgba(16, 24, 40, 0.16), 0 2px 8px rgba(16, 24, 40, 0.08);
   --color-toast-error-bg: #fff0f0;
+  /* 浅色 toast 上的动作按钮 hover 用淡黑压一层，白叠层在浅底上看不出来 */
+  --color-toast-action-hover: rgba(0, 0, 0, 0.06);
   --color-toast-error-text: #c62828;
   --color-toast-error-border: #ffcdd2;
   --color-toast-success-bg: #f0fff0;

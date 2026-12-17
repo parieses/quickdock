@@ -68,8 +68,8 @@ func (p *PluginService) DisablePlugin(id string) *services.ApiResult {
 	}
 	// StopPlugin 停止进程但保留在列表中，禁用后仍然能看到并重新启用
 	if err := p.App.PluginMgr.StopPlugin(id); err != nil {
-		// 插件可能不在内存中（初次启动时 DB 禁用但未加载），这不是错误
-		_ = err
+		// 插件可能不在内存中（初次启动时 DB 禁用但未加载），这不是错误；记一条便于排查
+		logger.W("插件 %s 禁用前停止进程失败（可能未加载）: %v", id, err)
 	}
 	// 置内存禁用标记：阻止 EnsureLoaded 把已禁用插件经「惰性复活」静默拉起，
 	// 否则内存 running 与 DB disabled 状态不一致（禁用形同虚设）。

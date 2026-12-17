@@ -279,6 +279,17 @@ func rememberRequestSize(convID string, n int) {
 	requestSizes.Store(convID, n)
 }
 
+// forgetRequestSize 会话被彻底删除时清掉它的实测水位。
+//
+// 这个 map 以会话 id 为键、只增不减：会话 id 不复用，删掉的条目永远不会被
+// 后续写入覆盖。一条只有两三个整数，但「删了几百条任务」之后它就是一个
+// 不再有意义的长尾。
+func forgetRequestSize(convID string) {
+	if convID = strings.TrimSpace(convID); convID != "" {
+		requestSizes.Delete(convID)
+	}
+}
+
 // lastRequestSize 取这条会话上一发的实测大小（0 = 还没测过）。
 func lastRequestSize(convID string) int {
 	if convID == "" {

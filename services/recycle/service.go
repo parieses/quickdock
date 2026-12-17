@@ -10,6 +10,7 @@ import (
 	"sort"
 
 	"quickdock/internal/db"
+	"quickdock/internal/logger"
 	"quickdock/services"
 )
 
@@ -131,6 +132,9 @@ func (s *RecycleService) PurgeRecycle(collection, id string) *services.ApiResult
 		s.App.WakeMonitorChecker()
 		return services.Ok(nil)
 	}
+	// AI 任务的产物在数据目录（任务目录 / 工作区 / 工具结果 / 回滚点），库行这一删
+	// 就再也找不到它们了——必须先清。这里已经是「彻底删除」，不再有恢复的可能。
+	services.PurgeAITombstoneArtifacts(s.App, collection, id)
 	if err := s.App.DB.DeleteTombstone(collection, id); err != nil {
 		return services.Fail(err)
 	}
@@ -141,6 +145,19 @@ func (s *RecycleService) PurgeRecycle(collection, id string) *services.ApiResult
 func (s *RecycleService) ClearRecycle() *services.ApiResult {
 	if r := s.dbOK(); r != nil {
 		return r
+	}
+	// 清空 = 全部彻底删除，所以每一条 AI 任务的磁盘产物都要先清。
+	// 必须在 ClearTombstones 之前：清完连 id 都没了，产物的归属也就无从判断。
+	if list, err := s.App.DB.ListTombstones(); err == nil {
+		for _, t := range list {
+			if t.Collection == db.RecycleAITask || t.Collection == db.RecycleAISpace {
+				services.PurgeAITombstoneArtifacts(s.App, t.Collection, t.ID)
+			}
+		}
+	} else {
+		// 列表读不出来也要继续清空：库行删掉后产物会变成永久孤儿，但卡在这里
+		// 让「清空回收站」直接失败更糟（用户会以为回收站坏了）。
+		logger.W("QuickDock: 清空回收站前列举 AI 任务失败，跳过产物清理: %v", err)
 	}
 	if err := s.App.DB.ClearTombstones(); err != nil {
 		return services.Fail(err)

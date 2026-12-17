@@ -762,7 +762,9 @@ func (a *AIService) executeAgentNode(ctx context.Context, sc *agentScope, meta d
 			defer func() { <-gate }()
 		case <-childCtx.Done():
 			if node.ID != "" {
-				_ = a.App.DB.UpdateAgentNodeResult(node.ID, db.AgentStatusCanceled, "", db.TokenUsage{})
+				if err := a.App.DB.UpdateAgentNodeResult(node.ID, db.AgentStatusCanceled, "", db.TokenUsage{}); err != nil {
+					logger.W("[ai] 回填子任务取消态失败 node=%s: %v", node.ID, err)
+				}
 			}
 			return nil, errors.New("用户已停止，子 agent 未执行")
 		}

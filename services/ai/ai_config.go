@@ -1240,5 +1240,13 @@ func (a *AIService) testConnection(profileID string) (map[string]interface{}, er
 	if len(result.Choices) == 0 {
 		return nil, fmt.Errorf("模型无返回")
 	}
-	return map[string]interface{}{"success": true, "message": "✅ 连接成功，模型回复: " + result.Choices[0].Message.Content}, nil
+	// code + params 让前端按 locale 渲染（英文界面不该冒出一句中文）；
+	// message 保留给日志与不认识 code 的调用方，与以前逐字一致。
+	reply := result.Choices[0].Message.Content
+	return map[string]interface{}{
+		"success": true,
+		"code":    "testOK",
+		"params":  map[string]any{"reply": reply},
+		"message": "✅ 连接成功，模型回复: " + reply,
+	}, nil
 }

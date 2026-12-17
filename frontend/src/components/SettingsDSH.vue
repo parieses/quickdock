@@ -8,6 +8,7 @@ let cachedDshSvc: any = null
 <script setup lang="ts">
 import { downloadBlob } from '../utils/download'
 import { ref, computed, watch, inject, onMounted, onUnmounted, nextTick } from 'vue'
+import { usePollScheduler } from '../composables/usePollScheduler'
 import { useI18n } from 'vue-i18n'
 import { Terminal, Download, ExternalLink, Plug, CheckCircle2, AlertCircle, Copy, FileDown, Trash2, RefreshCw, Loader2 } from '@lucide/vue'
 import ConfirmDialog from './ConfirmDialog.vue'
@@ -479,16 +480,13 @@ let offStarted: (() => void) | null = null
 // 运行状态轮询：dsh 进程可能被任务管理器/崩溃/其它工具的清理脚本结束，
 // 只在「进页 + 操作后」查一次的话，状态会永远停在"运行中"。
 // 仅在页面可见时跑，设置页关着就别占 IPC。
-let statusTimer: number | null = null
+// 走统一调度器：窗口隐藏时自动暂停，卸载时由 stopStatusPolling 收口。
+const statusPoller = usePollScheduler(() => { void loadDSHStatus() }, { interval: 5000 })
 function startStatusPolling() {
-  stopStatusPolling()
-  statusTimer = window.setInterval(() => { void loadDSHStatus() }, 5000)
+  statusPoller.start()
 }
 function stopStatusPolling() {
-  if (statusTimer !== null) {
-    window.clearInterval(statusTimer)
-    statusTimer = null
-  }
+  statusPoller.stop()
 }
 onMounted(() => {
   offProgress = Events.On('quickdock:dsh:progress', (payload: any) => {

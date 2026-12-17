@@ -108,6 +108,10 @@ func (a *AppService) ServiceStartup(ctx context.Context, options application.Ser
 		// 为什么必须在启动时清而不是删除时清：墓碑是唯一会「只增不减」的表
 		// （存整行快照，一条对话的墓碑含它全部消息）。若等用户下次删除才顺便清，
 		// 一个不再删东西的老库就永远不会清，正好是最需要清的那种库。
+		//
+		// 顺序要紧：先把即将过期的 AI 任务产物清掉，再批量删墓碑。反过来做的话，
+		// 墓碑没了就不知道那些任务目录 / 工作区属于谁，产物会变成永久孤儿。
+		PurgeExpiredAITombstoneArtifacts(a, db.TombstoneMaxAgeDays)
 		if purged, perr := a.DB.PurgeExpiredTombstones(db.TombstoneMaxAgeDays); perr != nil {
 			logger.W("QuickDock: 回收站过期清理失败: %v", perr)
 		} else if purged > 0 {

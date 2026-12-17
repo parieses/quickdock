@@ -11,6 +11,11 @@
  */
 import { AIStreamInfo } from '../../bindings/quickdock/services/ai/aiservice'
 import { unwrap } from './api'
+import { i18n } from '../i18n'
+
+// utils 层没有组件里的 useI18n，统一走全局实例（与 utils/reportError、aiDiagnose 同法）。
+const tt = (key: string, named?: Record<string, unknown>): string =>
+  (i18n.global.t as (k: string, p?: Record<string, unknown>) => string)(key, named)
 
 export interface AiAskHandlers {
   /** 正文增量 */
@@ -27,12 +32,17 @@ interface StreamInfo {
 // 端口与令牌是进程级的，取一次就够。缓存起来也避免每个面板各打一次绑定调用。
 let cached: StreamInfo | null = null
 
-async function streamInfo(): Promise<StreamInfo> {
-  if (cached) return cached
-  const info = unwrap<StreamInfo>(await AIStreamInfo())
-  if (!info || !info.port) throw new Error('流式服务不可用')
-  cached = info
-  return info
+async function streamInfo(force = false): Promise<StreamInfo> {
+  if (cached && !force) return cached
+  try {
+    const info = unwrap<StreamInfo>(await AIStreamInfo())
+    if (!info || !info.port || !info.token) throw new Error(tt('aiStreamServiceUnavailable'))
+    cached = info
+    return info
+  } catch (e) {
+    cached = null
+    throw e
+  }
 }
 
 /** 解析一帧（`event: x` + `data: {...}`）。格式不认识就返回 null 跳过。 */
@@ -58,17 +68,25 @@ function parseFrame(frame: string): { event: string; data: Record<string, any> }
  * （绑定方法 / SSE）的失败处理才能是同一段代码。
  */
 export async function askOverStream<T>(kind: string, body: unknown, handlers: AiAskHandlers = {}): Promise<T> {
-  const info = await streamInfo()
-  const resp = await fetch(`http://127.0.0.1:${info.port}/ai/ask-stream`, {
+  const payload = JSON.stringify({ kind, body })
+  const post = (info: StreamInfo) => fetch(`http://127.0.0.1:${info.port}/ai/ask-stream`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Stream-Token': info.token },
-    body: JSON.stringify({ kind, body }),
+    body: payload,
   })
+  let info = await streamInfo()
+  let resp = await post(info)
+  if (resp.status === 403) {
+    // 本地流式服务重启过：端口与令牌都会变，刷新一次缓存再试。
+    void resp.body?.cancel()
+    info = await streamInfo(true)
+    resp = await post(info)
+  }
   if (!resp.ok) {
     // 404 = 后端没注册这个场景（多见于只更新了前端、主程序还是旧版）。
-    throw new Error(resp.status === 404 ? `未注册的问答场景：${kind}` : `HTTP ${resp.status}`)
+    throw new Error(resp.status === 404 ? tt('aiAskScenarioMissing', { kind }) : `HTTP ${resp.status}`)
   }
-  if (!resp.body) throw new Error('流式响应不可读')
+  if (!resp.body) throw new Error(tt('aiAskStreamUnreadable'))
 
   const reader = resp.body.getReader()
   const decoder = new TextDecoder()
@@ -97,13 +115,13 @@ export async function askOverStream<T>(kind: string, body: unknown, handlers: Ai
           result = (frame.data.result ?? null) as T
           break
         case 'error':
-          failure = String(frame.data.message ?? 'AI 调用失败')
+          failure = String(frame.data.message ?? tt('aiAskFailed'))
           break
       }
     }
   }
 
   if (failure) throw new Error(failure)
-  if (result === null) throw new Error('AI 没有返回结果')
+  if (result === null) throw new Error(tt('aiAskNoResult'))
   return result
 }

@@ -9,8 +9,9 @@
  * 被缓存跳过；数据拉回来时父级不会重渲染。组件自己的响应式状态不受这个影响，
  * 该刷新的时候一定刷新。
  */
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { usePollScheduler } from '../composables/usePollScheduler'
 import { ChevronDown, ChevronRight } from '@lucide/vue'
 import { AIAgentRunTree } from '../../bindings/quickdock/services/ai/aiservice'
 import { unwrap } from '../utils/api'
@@ -114,7 +115,7 @@ function avatarTone(i: number): string {
 // 已处理时长：running 成员用 now 滚动，其余用 ended_at。now 只在展开且有
 // running 成员时由定时器推进，收起后立即停，避免常驻每秒重渲染。
 const now = ref(Date.now())
-let tickTimer: ReturnType<typeof setInterval> | null = null
+const ticker = usePollScheduler(() => { now.value = Date.now() }, { interval: 1000 })
 const hasRunning = computed(() => {
   const s = tree.value?.run?.status
   // run 已终态就别再每秒重渲染了——旧数据里 lead 节点仍写着 running。
@@ -122,15 +123,8 @@ const hasRunning = computed(() => {
   return rows.value.some((n) => n.status === 'running' || n.status === 'pending')
 })
 watch([expanded, hasRunning], ([open, running]) => {
-  if (open && running && tickTimer === null) {
-    tickTimer = setInterval(() => { now.value = Date.now() }, 1000)
-  } else if ((!open || !running) && tickTimer !== null) {
-    clearInterval(tickTimer)
-    tickTimer = null
-  }
-})
-onUnmounted(() => {
-  if (tickTimer !== null) clearInterval(tickTimer)
+  if (open && running) ticker.start()
+  else ticker.stop()
 })
 
 function elapsedOf(n: RunNode): string {

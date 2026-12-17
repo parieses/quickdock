@@ -519,6 +519,8 @@ func restoreOneFile(dir string, f db.AICheckpointFile) error {
 //
 // 与剪贴板过期、墓碑过期同一趟做（见 lifecycle.go）：三者都是「启动时扫一遍、
 // 平时不打扰」。不能改成「删会话时顺便清」——一个不再删东西的老库正好是最需要清的。
+// （回收站「彻底删除」是另一条路：那时任务真的没了，由 purgeConvArtifacts 按
+// convID 整目录清掉，不需要等保留期。）
 func purgeAICheckpoints(database *db.Database) {
 	if database == nil {
 		return
@@ -540,6 +542,9 @@ func purgeAICheckpoints(database *db.Database) {
 	purgeAIApprovals(database)
 	purgeAgentRunHistory(database)
 	purgeToolResults()
+	// 孤儿图片同一趟清：删会话后它的附图/截图没人引用，但文件名是 uuid、
+	// 与会话没有目录归属，只能靠「反查引用 + 保留期」来判定（见 ai_purge.go）。
+	purgeOrphanAIImages(database)
 }
 
 // purgeToolResults 清掉过老的「工具结果原文」（WP3）。
@@ -547,7 +552,8 @@ func purgeAICheckpoints(database *db.Database) {
 // 与回滚点同一趟做：都是 AI 自己的本地数据、启动时扫一遍。
 // 刻意不在「删会话」时清：删会话是进回收站（可恢复），把原文一起删掉会让
 // 恢复出来的对话里还挂着已经读不到的 result id。真正兜底的是这里的保留期
-// 与写盘时的「单会话 200 文件 / 100MB」双上限。
+// 与写盘时的「单会话 200 文件 / 100MB」双上限；回收站彻底删除那条路由
+// purgeConvArtifacts 负责（那时已经没有恢复的可能）。
 func purgeToolResults() {
 	n := aitools.PurgeToolResultsBefore(time.Now().AddDate(0, 0, -aitools.ToolResultKeepDays).UnixNano())
 	if n > 0 {

@@ -2159,8 +2159,9 @@ onUnmounted(() => {
   overflow-wrap: anywhere;
   max-height: 104px;
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(180deg, #000 72%, transparent 100%);
-  mask-image: linear-gradient(180deg, #000 72%, transparent 100%);
+  /* 渐隐遮罩只看 alpha 通道：用 currentColor 而不是写死 #000（R4） */
+  -webkit-mask-image: linear-gradient(180deg, currentColor 72%, transparent 100%);
+  mask-image: linear-gradient(180deg, currentColor 72%, transparent 100%);
 }
 .cb-code.is-open {
   max-height: 420px;

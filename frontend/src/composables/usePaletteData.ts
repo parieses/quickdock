@@ -139,7 +139,7 @@ export function usePaletteData(deps: PaletteDataDeps) {
       pluginCmdIndex.value = deps.buildPluginIndex(enabled)
       // 预加载插件真实图标（data URI），结果列表据此展示，无图标的插件回退到 Puzzle
       await loadPluginIcons(forceIcons)
-    } catch (e) { console.error('[CmdPalette] ListPlugins:', getErrorMessage(e)) }
+    } catch (e) { logErr('CommandPalette:ListPlugins', e) }
   }
 
   // 主题切换：图标分档必须立刻换，旧的 TTL 缓存作废
@@ -163,7 +163,7 @@ export function usePaletteData(deps: PaletteDataDeps) {
       installedApps.value = unwrap<InstalledApp[]>(await ScanInstalledApps()) || []
       toast?.success?.(t('appIndexRebuilt'))
     } catch (e) {
-      console.error('[CmdPalette] RebuildAppIndex:', getErrorMessage(e))
+      logErr('CommandPalette:RebuildAppIndex', e)
       toast?.error?.(t('appIndexRebuildFailed') + ': ' + getErrorMessage(e))
     }
   }
@@ -263,7 +263,7 @@ export function usePaletteData(deps: PaletteDataDeps) {
       const result = (!showHidden && exclusions.items) ? [] : (unwrap<CollectionItem[]>(await ListAllItems()) || []).filter(it => showHidden || !(it as any).noSearch)
       if (gen !== itemsLoadGen) return
       items.value = result
-    } catch (e) { console.error('[CmdPalette] ListAllItems:', getErrorMessage(e)) }
+    } catch (e) { logErr('CommandPalette:ListAllItems', e) }
     // 每次 Ctrl+K 唤起都主动刷新一次已安装应用：后端 GetCachedApps 采用「来源目录 mtime
     // 惰性失效」，未装/卸软件时直接命中内存缓存（零磁盘扫描），仅当开始菜单确实变化时才重扫。
     // 因此这里可以无条件请求，确保新装软件无需重启 QuickDock 即可被搜索到。
@@ -272,12 +272,12 @@ export function usePaletteData(deps: PaletteDataDeps) {
         const apps = unwrap<InstalledApp[]>(await ScanInstalledApps()) || []
         if (gen === itemsLoadGen) installedApps.value = apps
       }
-    } catch (e) { console.error('[CmdPalette] ScanInstalledApps:', getErrorMessage(e)) }
+    } catch (e) { logErr('CommandPalette:ScanInstalledApps', e) }
     try {
       const notesData = unwrap<CmdNote[]>(await ListNotesTree())
       if (gen !== itemsLoadGen) return
       notes.value = notesData || []
-    } catch (e) { console.error('[CmdPalette] ListNotesTree:', getErrorMessage(e)) }
+    } catch (e) { logErr('CommandPalette:ListNotesTree', e) }
     await refreshRecentCache(gen)
     if (gen === itemsLoadGen) loading.value = false
   }
@@ -297,7 +297,7 @@ export function usePaletteData(deps: PaletteDataDeps) {
         // 这里顺手滤掉旧版本可能已写入的 file 记录。
         recentCache.value = (unwrap<RecentEntry[]>(raw) || []).filter(e => e.type && e.type !== 'file' && (e.label || e.type === 'plugin'))
       }
-    } catch (e) { console.error('[CmdPalette] GetRecentUsage:', getErrorMessage(e)) }
+    } catch (e) { logErr('CommandPalette:GetRecentUsage', e) }
   }
 
   return { loadPluginIcons, loadPluginIndex, rebuildAppIndex, loadPaletteData, refreshRecentCache }

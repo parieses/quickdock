@@ -465,6 +465,11 @@ func Open(path string) (*Database, error) {
 		conn.Close()
 		return nil, fmt.Errorf("数据库迁移失败: %w", err)
 	}
+	// 迁移可能新建表/索引/回填大量数据，启动时顺手让查询计划器按新分布更新统计
+	// （PRAGMA optimize 内部按需触发 ANALYZE，没有过期统计时是空操作）。
+	if _, err := conn.Exec("PRAGMA optimize"); err != nil {
+		logger.W("QuickDock: 启动时 PRAGMA optimize 失败: %v", err)
+	}
 
 	return db, nil
 }
@@ -473,6 +478,12 @@ func Open(path string) (*Database, error) {
 func (d *Database) Close() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	// SQLite 官方建议在连接关闭前跑一次 PRAGMA optimize：长期运行后表的行数/索引
+	// 选择性早已偏离建库时，统计信息靠它纠偏（通常几毫秒）。失败不影响关闭，
+	// 只是统计信息没更新，因此只记日志、不返回错误。
+	if _, err := d.conn.Exec("PRAGMA optimize"); err != nil {
+		logger.W("QuickDock: 关闭时 PRAGMA optimize 失败: %v", err)
+	}
 	return d.conn.Close()
 }
 
@@ -629,74 +640,69 @@ func (d *Database) BulkInsert(table string, rows []map[string]interface{}) error
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	tx, err := d.conn.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+	return withTx(d.conn, func(tx *sql.Tx) error {
+		// 同构行共用 prepared statement：prepare 一次、逐行 Exec，省掉每行
+		// 重新编译 SQL。键是最终 SQL 串（各行列集可能不同，按串分组天然覆盖）。
+		stmts := map[string]*sql.Stmt{}
+		defer func() {
+			for _, s := range stmts {
+				_ = s.Close()
+			}
+		}()
 
-	// 同构行共用 prepared statement：prepare 一次、逐行 Exec，省掉每行
-	// 重新编译 SQL。键是最终 SQL 串（各行列集可能不同，按串分组天然覆盖）。
-	stmts := map[string]*sql.Stmt{}
-	defer func() {
-		for _, s := range stmts {
-			_ = s.Close()
-		}
-	}()
+		for _, row := range rows {
+			placeholders := make([]string, 0, len(row))
+			values := make([]interface{}, 0, len(row))
 
-	for _, row := range rows {
-		placeholders := make([]string, 0, len(row))
-		values := make([]interface{}, 0, len(row))
+			cols := make([]string, 0, len(row))
+			for col := range row {
+				cols = append(cols, col)
+			}
+			sort.Strings(cols)
+			for _, col := range cols {
+				if err := validateColumn(col); err != nil {
+					return err
+				}
+				placeholders = append(placeholders, "?")
+				values = append(values, row[col])
+			}
 
-		cols := make([]string, 0, len(row))
-		for col := range row {
-			cols = append(cols, col)
-		}
-		sort.Strings(cols)
-		for _, col := range cols {
-			if err := validateColumn(col); err != nil {
+			// 用 ON CONFLICT(id) DO UPDATE SET 替代 INSERT OR REPLACE：
+			// OR REPLACE 会在主键冲突时整行替换，若 row map 未包含全部列（如 workspaces 无 sort），
+			// 缺失列会被置为默认值（sort=0），造成数据被意外清零。改只更新传入的列。
+			colList := strings.Join(cols, ", ")
+			placeholderList := strings.Join(placeholders, ", ")
+			updateParts := make([]string, 0, len(cols))
+			for _, col := range cols {
+				if col == "id" {
+					continue // 不更新主键自身
+				}
+				updateParts = append(updateParts, col+" = excluded."+col)
+			}
+			var query string
+			if len(updateParts) == 0 {
+				query = fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s) ON CONFLICT(id) DO NOTHING",
+					table, colList, placeholderList)
+			} else {
+				query = fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s) ON CONFLICT(id) DO UPDATE SET %s",
+					table, colList, placeholderList, strings.Join(updateParts, ", "))
+			}
+
+			stmt, ok := stmts[query]
+			if !ok {
+				var err error
+				stmt, err = tx.Prepare(query)
+				if err != nil {
+					return err
+				}
+				stmts[query] = stmt
+			}
+			if _, err := stmt.Exec(values...); err != nil {
 				return err
 			}
-			placeholders = append(placeholders, "?")
-			values = append(values, row[col])
 		}
-
-		// 用 ON CONFLICT(id) DO UPDATE SET 替代 INSERT OR REPLACE：
-		// OR REPLACE 会在主键冲突时整行替换，若 row map 未包含全部列（如 workspaces 无 sort），
-		// 缺失列会被置为默认值（sort=0），造成数据被意外清零。改只更新传入的列。
-		colList := strings.Join(cols, ", ")
-		placeholderList := strings.Join(placeholders, ", ")
-		updateParts := make([]string, 0, len(cols))
-		for _, col := range cols {
-			if col == "id" {
-				continue // 不更新主键自身
-			}
-			updateParts = append(updateParts, col+" = excluded."+col)
-		}
-		var query string
-		if len(updateParts) == 0 {
-			query = fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s) ON CONFLICT(id) DO NOTHING",
-				table, colList, placeholderList)
-		} else {
-			query = fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s) ON CONFLICT(id) DO UPDATE SET %s",
-				table, colList, placeholderList, strings.Join(updateParts, ", "))
-		}
-
-		stmt, ok := stmts[query]
-		if !ok {
-			var err error
-			stmt, err = tx.Prepare(query)
-			if err != nil {
-				return err
-			}
-			stmts[query] = stmt
-		}
-		if _, err := stmt.Exec(values...); err != nil {
-			return err
-		}
-	}
-
-	return tx.Commit()
+		return nil
+	})
 }
 
 // QueryOne 返回查询结果的第一行
@@ -783,22 +789,32 @@ func (d *Database) CountWhere(table, where string, params ...interface{}) (int, 
 	return count, err
 }
 
+// txBeginner 是 withTx 需要的最小能力：*sql.DB 与 dbConn 都满足。
+type txBeginner interface {
+	Begin() (*sql.Tx, error)
+}
+
+// withTx 统一事务生命周期：Begin → f → 成功 Commit、失败/提前返回 Rollback。
+// 全库（含独立 conn 的导入合并/裁剪与已持锁的内部方法）都走这里，杜绝裸 Begin
+// 漏 Rollback 留锁。本身不加锁——锁由调用方按需加（见 Transaction）。
+func withTx(conn txBeginner, f func(tx *sql.Tx) error) error {
+	tx, err := conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() // 已提交后是空操作
+	if err := f(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // Transaction 在事务中执行函数 f。如果 f 返回错误，事务回滚；否则提交。
 // 在事务期间，数据库的互斥锁保持锁定。
 func (d *Database) Transaction(f func(tx *sql.Tx) error) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-
-	tx, err := d.conn.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback() // 如果已提交，Rollback 是空操作
-
-	if err := f(tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return withTx(d.conn, f)
 }
 
 // DeleteWhere 删除符合 WHERE 条件的行

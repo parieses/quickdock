@@ -1167,6 +1167,7 @@ export default {
   // Concurrency guard / inline error strings (previously hardcoded Chinese, leaking into English UI)
   aiNoticeConvBusy: 'This task is already running; wait for it to finish or stop it first',
   aiStreamServiceUnavailable: 'Streaming service is unavailable',
+  aiStreamUnavailableHint: 'Streaming service is not ready. Check AI settings or restart the app.',
   aiNoResponseStream: 'No response stream',
   aiAskScenarioMissing: 'Unknown Q&A scenario: {kind}',
   aiAskStreamUnreadable: 'Streaming response is unreadable',

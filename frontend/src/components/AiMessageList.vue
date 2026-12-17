@@ -565,6 +565,8 @@ function skillsOf(m: AIMessage): string[] {
 // 界面上「我 + 技能胶囊 + 这句话」是一体的，复制出去却只剩那句话：粘回输入框
 // 还要再点一次技能。复制时把技能名以 `[技能: xxx]` 追加到末尾，粘贴侧
 // （AiRichInput.onPasteInternal）认出这个标记并还原成胶囊。
+// 注意：这个标记是剪贴板协议的一部分（跨语言、跨版本都要能认回来），**不是展示文案**，
+// 所以刻意不随界面语言翻译——改它就必须同步改粘贴端的解析，且旧剪贴板内容会失效。
 function copyTextOf(m: AIMessage): string {
   const body = m.content || ''
   const names = skillsOf(m)

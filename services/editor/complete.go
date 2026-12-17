@@ -42,15 +42,15 @@ const aiCompleteSystemPrompt = `你是代码编辑器里的行内补全引擎。
 // 多数 provider 不支持，而且后台无声流量与「免打扰的编辑器」相性很差。
 func (s *EditorService) EditorAiComplete(path, prefix, suffix, lang string) *services.ApiResult {
 	if s.App == nil || s.App.AskAIFn == nil {
-		return services.FailMsg("AI 能力不可用：先在设置里配置一个 AI 档案")
+		return fail(CodeAIUnavailable, "AI 能力不可用：先在设置里配置一个 AI 档案")
 	}
 	if s.App.AIAvailableFn != nil {
 		if ok, reason, _, _ := s.App.AIAvailableFn(); !ok {
-			return services.FailMsg("AI 不可用：" + reason)
+			return fail(CodeAIUnavailable, "AI 不可用："+reason)
 		}
 	}
 	if strings.TrimSpace(prefix) == "" && strings.TrimSpace(suffix) == "" {
-		return services.FailMsg("光标前后没有内容，无从续写")
+		return fail(CodeInvalidInput, "光标前后没有内容，无从续写")
 	}
 	lang = strings.TrimSpace(lang)
 	if lang == "" {
@@ -73,7 +73,7 @@ func (s *EditorService) EditorAiComplete(path, prefix, suffix, lang string) *ser
 	// 30s：补全要的是「跟着手感」，比提交信息（60s）更要紧，宁可超时报错让用户重试
 	text, _, err := s.App.AskAIFn(aiCompleteSystemPrompt, user.String(), 30)
 	if err != nil {
-		return services.Fail(err)
+		return failAI(err)
 	}
 	out := strings.TrimSpace(text)
 	// 模型偶尔包一层围栏或复制光标前最后一行——去掉围栏；重复行去不掉就算了，
@@ -81,7 +81,7 @@ func (s *EditorService) EditorAiComplete(path, prefix, suffix, lang string) *ser
 	out = strings.TrimPrefix(out, "```"+lang+"\n")
 	out = strings.TrimSuffix(out, "```")
 	if strings.TrimSpace(out) == "" {
-		return services.FailMsg("AI 没有给出续写建议")
+		return fail(CodeAIFailed, "AI 没有给出续写建议")
 	}
 	return services.Ok(map[string]any{"text": out})
 }

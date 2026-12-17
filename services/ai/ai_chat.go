@@ -690,7 +690,9 @@ func (a *AIService) buildAIMessagesWithin(ctx context.Context, cfg AIProfile, co
 			}
 			if attempt {
 				if summary, serr := a.summarizeAndStore(ctx, cfg, conv, toSum); serr == nil {
-					_ = a.App.DB.DeleteOldAIMessages(convID, keep)
+					if derr := a.App.DB.DeleteOldAIMessages(convID, keep); derr != nil {
+						logger.W("[ai] 清理旧消息失败 conv=%s: %v", convID, derr)
+					}
 					hist = recent
 					conv.Summary = summary
 					summarized = true
@@ -702,11 +704,15 @@ func (a *AIService) buildAIMessagesWithin(ctx context.Context, cfg AIProfile, co
 					// 这点信息损失换来的是对话还能继续，比彻底卡死好。
 					logger.W("[ai] 摘要压缩失败 conv=%s，降级为硬截断: %v", convID, serr)
 					markSummaryFailure(convID)
-					_ = a.App.DB.DeleteOldAIMessages(convID, keep)
+					if derr := a.App.DB.DeleteOldAIMessages(convID, keep); derr != nil {
+						logger.W("[ai] 硬截断清理旧消息失败 conv=%s: %v", convID, derr)
+					}
 					hist = recent
 				}
 			} else {
-				_ = a.App.DB.DeleteOldAIMessages(convID, keep)
+				if derr := a.App.DB.DeleteOldAIMessages(convID, keep); derr != nil {
+					logger.W("[ai] 冷却期清理旧消息失败 conv=%s: %v", convID, derr)
+				}
 				hist = recent
 			}
 			if sink != nil {

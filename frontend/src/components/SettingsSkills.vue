@@ -322,7 +322,7 @@ watch(() => props.visible, (v) => {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-card-bg);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+  box-shadow: var(--shadow-md);
 }
 .skill-add-menu button {
   display: flex;
@@ -377,7 +377,8 @@ watch(() => props.visible, (v) => {
 .skill-card-icon.is-placeholder {
   display: grid;
   place-items: center;
-  color: #fff;
+  /* 占位底色由脚本按技能名生成，字色用「强调底上的浅字」token */
+  color: var(--color-accent-text);
   font-size: var(--text-md);
   font-weight: 600;
 }

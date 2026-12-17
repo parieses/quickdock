@@ -21,6 +21,7 @@ import { apiErrorCode, apiErrorData, unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
 import { logErr } from '../utils/logger'
 import { requestCredential } from '../composables/useCredential'
+import { usePollScheduler } from '../composables/usePollScheduler'
 import { SSH_ERR } from '../utils/ssh'
 import { formatBytes } from '../utils/bytes'
 import { useAIAvailability } from '../composables/useAIAvailability'
@@ -101,8 +102,10 @@ const meta = ref<SshSessionInfo | null>(null)
 const endReason = ref<'user' | 'remote' | 'lost' | ''>('')
 /** 当前秒，用于让「已连接 3m12s」自己走动 */
 const now = ref(Date.now())
-let ticker: ReturnType<typeof setInterval> | null = null
-let metaTimer: ReturnType<typeof setInterval> | null = null
+// 两个节奏分开走统一调度器：窗口隐藏时都暂停（终端看不见时不必每秒重渲染、也不必拉元信息），
+// 切回前台补一拍，卸载/停表由 stopTicker 统一收口。
+const clockTicker = usePollScheduler(() => { now.value = Date.now() }, { interval: 1000 })
+const metaTicker = usePollScheduler(() => { void refreshMeta() }, { interval: 5000 })
 
 const stateText = computed(() => {
   switch (phase.value) {
@@ -674,25 +677,14 @@ const pendingAsk = ref<{ text: string; seq: number } | null>(null)
  * （RTT 保活默认 45s 才出一次值，更密地轮询没有新信息）。
  */
 function startTicker() {
-  stopTicker()
   now.value = Date.now()
-  ticker = setInterval(() => {
-    now.value = Date.now()
-  }, 1000)
-  metaTimer = setInterval(() => {
-    void refreshMeta()
-  }, 5000)
+  clockTicker.start()
+  metaTicker.start()
 }
 
 function stopTicker() {
-  if (ticker !== null) {
-    clearInterval(ticker)
-    ticker = null
-  }
-  if (metaTimer !== null) {
-    clearInterval(metaTimer)
-    metaTimer = null
-  }
+  clockTicker.stop()
+  metaTicker.stop()
 }
 
 // 被切到前台时把焦点交回终端。

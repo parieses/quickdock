@@ -12,7 +12,7 @@ import { ref, onScopeDispose } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { inject } from 'vue'
 import { unwrap } from '../utils/api'
-import { logDebug } from '../utils/logger'
+import { logDebug, logErr } from '../utils/logger'
 import { getErrorMessage } from '../utils/error'
 import {
   EnvList,
@@ -47,7 +47,7 @@ export function useEnvServiceControl() {
       const list = unwrap<EnvRuntimeInfo[]>(await EnvList())
       envRuntimes.value = list || []
     } catch (e) {
-      console.error('[CmdPalette] EnvList:', e)
+      logErr('CommandPalette:EnvList', e)
     }
   }
 

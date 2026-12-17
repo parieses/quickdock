@@ -93,8 +93,8 @@ import {
   AIListConversationsPage,
   AIDeleteConversation,
   AIForkConversation,
-  AIGetMessages,
   AIGetMessagesPage,
+  AIGetMessagesAround,
   AILoadImage,
   AIListSpaces,
   AICreateSpace,
@@ -157,10 +157,11 @@ const CONV_PAGE_SIZE = 50
 const convOffset = ref(0)
 const hasMoreConv = ref(false)
 const loadingMoreConv = ref(false)
-// 消息首屏只取最新 50 条。加载更早用「扩大窗口重取」的降级方案（缺 rowid，
-// 无法按 beforeRow 精确向前翻页，理由见 loadEarlierMessages），因此这里记的是窗口大小。
+// 消息首屏只取最新 50 条。「加载更早」按旧游标（最旧一条的 row_id）向前翻页，
+// 不再扩大窗口重取——每次只传新的一页，长会话不再反复拉越来越长的前缀。
 const MSG_PAGE_SIZE = 50
-const msgWindow = ref(MSG_PAGE_SIZE)
+/** 更早消息的游标：当前列表最旧一条的 row_id；0 表示已无更早。 */
+const olderCursor = ref(0)
 const hasMoreEarlier = ref(false)
 const loadingEarlier = ref(false)
 const spaces = ref<AISpace[]>([])
@@ -808,12 +809,12 @@ async function continueGeneration() {
     toast.error(t('aiSameConvRunning'))
     return
   }
-  // 这是发给后端的续写触发词，不是 UI 展示文案（后端 isResumeCommand 同时识别中英文）。
-  // 用中文固定值而非 t()：确保任何界面语言下都能命中同一条 resume 路径。
+  // 这是发给后端的续写触发词，会作为用户气泡显示。后端 isResumeCommand 同时识别
+  // 中英文（「继续」/「continue」等），所以可以走 t()，不必写死中文。
   // 输入框只是「借」给触发词用一下：send() 组装完消息会清空它。用户正在打的草稿
   // 先收起来，send 取走触发词后立刻还回去——不等流式结束，否则生成期间草稿一直消失。
   const draft = input.value
-  input.value = '继续'
+  input.value = t('aiContinueWord')
   const sending = send()
   input.value = draft
   await sending
@@ -1165,7 +1166,8 @@ async function retryImage(img: AIMsgImage) {
 // —— Markdown 渲染 ——
 // 用独立 Marked 实例（而非全局 marked），避免污染 NoteManagerPage 的全局配置，
 // 同时便于扩展 code renderer：给代码块加语言标签 + 复制按钮。
-const md = new Marked({ breaks: true, gfm: true })
+import { MARKED_OPTIONS } from '../utils/markdownConfig'
+const md = new Marked(MARKED_OPTIONS)
 
 // 流程图工具栏的文案。utils 层是纯函数、没有 i18n 上下文，所以由这里翻好再传下去；
 // 做成函数而不是常量，切语言后新渲染的图能立刻用上新文案。
@@ -1517,24 +1519,24 @@ async function loadMoreConversations() {
 }
 
 let messagesGen = 0
-async function loadMessages(convID: string, full = false) {
+async function loadMessages(convID: string, targetMsgId = '') {
   const gen = ++messagesGen
-  // 每次进入会话都从首屏窗口重新算起（否则上一条会话把窗口顶大后，
-  // 切到新会话又白拉一次更大的窗口）。搜索命中跳转要传 full：目标消息
-  // 可能比首屏 50 条更早，不整段取回来 ensureRendered 就找不到它。
-  msgWindow.value = MSG_PAGE_SIZE
+  // 每次进入会话都从首屏重新开始，游标也归零（旧会话的游标不能带过来）。
+  // 搜索命中跳转传 targetMsgId：按目标 rowid 取前后各半页，不再全量拉整段。
+  olderCursor.value = 0
   hasMoreEarlier.value = false
   try {
-    const msgs = full
-      ? unwrap<AIMessage[]>(await AIGetMessages(convID))
+    const msgs = targetMsgId
+      ? unwrap<AIMessage[]>(await AIGetMessagesAround(convID, targetMsgId, MSG_PAGE_SIZE))
       : unwrap<AIMessage[]>(await AIGetMessagesPage(convID, MSG_PAGE_SIZE, 0))
     if (gen !== messagesGen) return // 已有更新的会话选择，丢弃过期响应
-    // 首屏取满一页才认为「还有更早的」；取不满说明这就是整段会话。
-    // full=true（搜索命中跳转）已经取了整段，不需要再显示这个入口。
-    hasMoreEarlier.value = !full && !!msgs && msgs.length >= MSG_PAGE_SIZE
-    // 解析历史消息图片：file 类从盘上读回 dataUrl（异步），url 类直发链接。
-    // 在赋值 messages.value 之前完成，避免先渲染无图再补图导致的重渲染与闪烁。
     const list = msgs ?? []
+    // 游标 = 当前最旧一条的 row_id（后端按 rowid 正序返回，首条最旧）。
+    // 取满一页才认为「还有更早的」；取不满说明窗口已覆盖到会话开头。
+    olderCursor.value = list.length ? Number(list[0].row_id || 0) : 0
+    // 首屏取满一页才认为「还有更早的」；搜索命中跳转是居中窗口，两侧都可能没取满，
+    // 只要还有更旧的游标就先亮着入口（点一次若为空会自动收起）。
+    hasMoreEarlier.value = olderCursor.value > 0 && (targetMsgId ? list.length > 0 : list.length >= MSG_PAGE_SIZE)
     await resolveMessageImages(list)
     if (gen !== messagesGen) return // 等待图片加载期间用户已切换会话，丢弃过期响应
     // 清单跟着「生成它的回复」走：后端把清单 JSON 落在每条回复上（ai_messages.plan），
@@ -1569,47 +1571,44 @@ async function loadMessages(convID: string, full = false) {
     messages.value = []
     checkpoints.value = []
     pageError.value = getErrorMessage(e)
-    pageErrorRetry.value = () => { void loadMessages(convID, full) }
+    pageErrorRetry.value = () => { void loadMessages(convID, targetMsgId) }
     reportError(e, 'AIPage.loadMessages')
     return
   }
   // 只保留当前会话的消息缓存：按 id 记忆化没有容量上限，
   // 若不清理，反复切换长会话会让缓存无限增长（这是内存问题，不是性能问题）。
   pruneMessageBlocks(messages.value)
+  pruneStatMap(messages.value)
   // 切换会话后强制贴底（用户主动切会话，期望看最新一条）
   scrollToBottom()
   // 历史消息里可能有 ```mermaid（图不是同步渲染的，得在 DOM 挂上后补扫一遍）
   scheduleMermaidScan()
 }
 
-// 「加载更早」——降级方案的说明（重要）：
-// AIGetMessagesPage 的 beforeRow 是 SQLite 的 rowid，但 binding 返回的 AIMessage
-// 没有 rowid 字段（只有 UUID 形式的 id），前端拿不到「当前最旧那条」的 rowid，
-// 无法按 spec 原意精确向前翻一页。这里的替代做法是把窗口从 50 逐步扩大
-// （50→100→150…），每次重取「最新 N 条」，只把不在现有列表里的更旧消息 prepend
-// 进来。效果是能一路翻到最早，代价是传输量随窗口线性增长——这是缺 rowid 的
-// 纯前端兜底，不是真正的游标分页；等 binding 补出 rowid 后可换成 beforeRow 版。
+// 「加载更早」：按游标（当前最旧一条的 row_id）精确向前翻一页。
+// 后端 ListAIMessagesPage 走 `rowid < beforeRow ORDER BY rowid DESC LIMIT n`，
+// 每次只传回新的一页；不再像旧实现那样 50→100→150 重取越来越长的前缀。
 async function loadEarlierMessages() {
   const convID = activeId.value
-  if (!convID || loadingEarlier.value || !hasMoreEarlier.value) return
+  if (!convID || loadingEarlier.value || !hasMoreEarlier.value || olderCursor.value <= 0) return
   loadingEarlier.value = true
   const gen = messagesGen
   try {
-    const nextWindow = msgWindow.value + MSG_PAGE_SIZE
-    const fresh = unwrap<AIMessage[]>(await AIGetMessagesPage(convID, nextWindow, 0)) ?? []
+    const page = unwrap<AIMessage[]>(await AIGetMessagesPage(convID, MSG_PAGE_SIZE, olderCursor.value)) ?? []
     if (gen !== messagesGen || activeId.value !== convID) return // 期间切了会话，丢弃
-    // 只取「还没在列表里」的更旧消息：fresh 是正序（旧→新），新出现的必在头部。
+    // 只取「还没在列表里」的更旧消息：page 是正序（旧→新），新出现的必在头部。
     // 用 existing id 去重而不是整段替换，是为了保住窗口外由流式刚 append 的消息。
     const existing = new Set(messages.value.map((m) => m.id))
-    const older = fresh.filter((m) => !existing.has(m.id))
+    const older = page.filter((m) => !existing.has(m.id))
     if (older.length) {
       await resolveMessageImages(older)
       if (gen !== messagesGen || activeId.value !== convID) return
       messages.value = [...older, ...messages.value]
+      // 游标前移到这一页最旧的一条；没拿到 row_id 就停掉入口（避免点了没反应）。
+      olderCursor.value = Number(older[0].row_id || 0)
     }
-    msgWindow.value = nextWindow
-    // 取满整个窗口才可能还有更早；不足即到头。
-    hasMoreEarlier.value = fresh.length >= nextWindow
+    // 取满一页才可能还有更早；不足即到头。新一页为空同样视为到头。
+    hasMoreEarlier.value = page.length >= MSG_PAGE_SIZE && olderCursor.value > 0
   } catch (e) {
     reportError(e, 'AIPage.loadEarlierMessages')
   } finally {
@@ -1690,8 +1689,8 @@ async function selectConv(id: string, msgId?: string) {
       mentionItems.value = []
     }
     pageError.value = ''
-    // 从搜索命中点进来时取整段历史：目标消息可能不在首屏 50 条里。
-    await loadMessages(id, !!msgId)
+    // 从搜索命中点进来时按目标 rowid 取前后各半页（不再整段全量拉取）。
+    await loadMessages(id, msgId || '')
     // 切回一条「还在跑」的会话时补一次流式渲染。
     //
     // 后台那条 run 的 flush 刻意不画（见 flushStream：只画用户正看着的那条），
@@ -1707,7 +1706,7 @@ async function selectConv(id: string, msgId?: string) {
       followBottom()
     }
     // 回滚点跟着会话走：切回来要能看到这条对话改过哪些文件。
-    // 与消息分开拉而不是塞进 AIGetMessages：回滚点是「另一张表的东西」，
+    // 与消息分开拉而不是塞进消息接口：回滚点是「另一张表的东西」，
     // 混进消息响里会让那个接口为一张很少用到的表付出每次查询的代价。
     void loadCheckpoints(id)
 
@@ -2900,6 +2899,11 @@ async function delSpace(s: AISpace) {
   }
   try {
     unwrap(await AIDeleteSpace(s.id))
+    // 空间下的任务一起进了回收站：它们的清单展示缓存也清掉（否则 Map 里留下
+    // 再也打不开的会话条目）。清单 Map 只在发新消息时删，删空间不会有人顺手清。
+    for (const c of conversations.value) {
+      if ((c.space_id || '') === s.id) planCards.delete(c.id)
+    }
     if (activeInSpace) beginBlankTask()
     await Promise.all([loadConversations(), loadSpaces()])
     toast.success(t('aiMovedToRecycle'))
@@ -3016,6 +3020,10 @@ async function delConv(id: string) {
     unwrap(await AIDeleteConversation(id))
     // 会话没了，它那条 runId 映射也该跟着消失（见 forgetRun 的说明）。
     forgetRun(id)
+    // 会话级展示缓存同样要清：planCards 只在「当前会话发新消息」时删，删会话不清会一直留着；
+    // statMap 按消息 id 索引，顺带按当前消息列表剪一遍（被删会话的条目不在其中）。
+    planCards.delete(id)
+    pruneStatMap(messages.value)
     delete convRunState.value[id]
     if (activeId.value === id) beginBlankTask()
     // 会话进回收站后它的草稿也没有归宿了，别让内存里留着一份永远打不开的输入。
@@ -3343,7 +3351,7 @@ async function continueFromJob(card: AIJobDoneEvent) {
       : card.status === 'killed'
         ? t('aiJobKilled')
         : t('aiJobDone')
-    input.value = `后台任务 ${card.id} 已结束（${status}，exit=${card.exitCode}）：${card.command}。请读取 job_output / 日志，按原任务目标继续处理，并把关键结果告诉我。`
+    input.value = t('aiJobDonePrompt', { id: card.id, status, exit: card.exitCode, command: card.command })
     const sending = send()
     input.value = draft
     await sending
@@ -3513,7 +3521,7 @@ function exportConvMarkdown() {
     const head = [who, m.model, m.created_at].filter(Boolean).join(' · ')
     lines.push(`## ${head}`, '')
     if (m.imgList?.length) lines.push(`*（${t('aiImgCount', { n: m.imgList.length })}）*`, '')
-    lines.push((m.content || '').trim() || '_（空）_', '')
+    lines.push((m.content || '').trim() || `_${t('aiExportEmpty')}_`, '')
     const tools = toolList(m)
     if (tools.length) {
       lines.push(`> ${t('aiToolCallsN', { n: tools.length })}: ${tools.map((x) => x.name).join(', ')}`, '')
@@ -3582,13 +3590,26 @@ async function commitRename(c: AIConversation) {
   }
 }
 
-// 确保已拿到本地流式服务端口+令牌
-async function ensureStreamInfo() {
-  if (aiStreamPort.value) return
-  const info = unwrap<{ port: number; token: string }>(await AIStreamInfo())
-  if (!info) throw new Error('流式服务不可用')
-  aiStreamPort.value = info.port
-  aiStreamToken.value = info.token
+// 确保已拿到本地流式服务端口+令牌。
+//
+// refresh=true 用于服务重启（端口与令牌都会变）：清掉缓存重新取一次。
+// 失败统一包成 name='AiStreamUnavailable' 的 Error，调用方据此提示去设置页，
+// 而不是把「流式服务未启动」显示成通用操作失败。
+async function ensureStreamInfo(refresh = false) {
+  if (aiStreamPort.value && aiStreamToken.value && !refresh) return
+  try {
+    const info = unwrap<{ port: number; token: string }>(await AIStreamInfo())
+    if (!info || !info.port || !info.token) throw new Error('empty stream info')
+    aiStreamPort.value = info.port
+    aiStreamToken.value = info.token
+  } catch (e) {
+    aiStreamPort.value = 0
+    aiStreamToken.value = ''
+    reportError(e, 'AIPage.ensureStreamInfo', { silent: true })
+    const err = new Error(t('aiStreamServiceUnavailable'))
+    err.name = 'AiStreamUnavailable'
+    throw err
+  }
 }
 
 // 单条回复的统计信息（耗时 / 首字延迟 / token 用量）。
@@ -3601,6 +3622,18 @@ interface AIStreamStat {
 }
 // messageId -> 统计。挂在消息对象上随消息一起渲染。
 const statMap = reactive(new Map<string, AIStreamStat>())
+
+// 只保留当前消息列表还在引用的统计缓存。
+// statMap 只在流式收尾时写入（useAiRuns），此前没有任何清理：长驻进程里切换/删除
+// 会话后，那些消息 id 的统计对象会一直留在 Map 里。与 pruneMessageBlocks 同生命周期：
+// 换会话（messages 被整表替换）或删会话后调一次。
+function pruneStatMap(list: { id: string }[]) {
+  if (statMap.size === 0) return
+  const alive = new Set(list.map((m) => m.id))
+  for (const id of Array.from(statMap.keys())) {
+    if (!alive.has(id)) statMap.delete(id)
+  }
+}
 
 // 把统计渲染成一行小字。只展示有意义的项：
 // 全耗时 + 首字延迟（用户能感知的等待）+ token 用量。
@@ -3901,22 +3934,24 @@ function closeHtmlPreview() {
 // services/ai/builtin_skills/visualization/SKILL.md 的 html 段）。
 // 切换主题时按原始源码重拼一次 srcdoc，内嵌页跟着变。
 function embedThemeStyle(): string {
-  const v = (n: string, fb: string) => getComputedStyle(document.documentElement).getPropertyValue(n).trim() || fb
+  // 只从宿主真实计算样式取 token 值：不再写死成对的深/浅色兜底（R4），
+  // style.css 两套主题已保证每个变量都有定义。
+  const v = (n: string) => getComputedStyle(document.documentElement).getPropertyValue(n).trim()
   const dark = document.documentElement.getAttribute('data-theme') !== 'light'
   return (
     '<style>:root{' +
     `color-scheme:${dark ? 'dark' : 'light'};` +
-    `--qd-bg:${v('--color-bg-primary', dark ? '#0c0e13' : '#ffffff')};` +
-    `--qd-card:${v('--color-bg-secondary', dark ? '#14171f' : '#fafbfc')};` +
-    `--qd-raised:${v('--color-bg-tertiary', dark ? '#1b202a' : '#f1f3f6')};` +
-    `--qd-text:${v('--color-text-primary', dark ? '#e8ecf4' : '#232933')};` +
-    `--qd-sub:${v('--color-text-secondary', dark ? '#bfc9d6' : '#5b6270')};` +
-    `--qd-muted:${v('--color-text-muted', dark ? '#a5b0c1' : '#7b8494')};` +
-    `--qd-line:${v('--color-border', dark ? '#232936' : '#dde1e8')};` +
-    `--qd-accent:${v('--color-accent', '#5b8cff')};` +
-    `--qd-success:${v('--color-success', '#22c55e')};` +
-    `--qd-warning:${v('--color-warning', '#f59e0b')};` +
-    `--qd-danger:${v('--color-danger', '#ef4444')};` +
+    `--qd-bg:${v('--color-bg-primary')};` +
+    `--qd-card:${v('--color-bg-secondary')};` +
+    `--qd-raised:${v('--color-bg-tertiary')};` +
+    `--qd-text:${v('--color-text-primary')};` +
+    `--qd-sub:${v('--color-text-secondary')};` +
+    `--qd-muted:${v('--color-text-muted')};` +
+    `--qd-line:${v('--color-border')};` +
+    `--qd-accent:${v('--color-accent')};` +
+    `--qd-success:${v('--color-success')};` +
+    `--qd-warning:${v('--color-warning')};` +
+    `--qd-danger:${v('--color-danger')};` +
     '}' +
     // 页面垫底：这段插在 </head> 之前，即排在模型自己的 <style> 之后，同特异性
     // （body = 0,0,1）时后者胜——模型昨天写的 `body{background:#fff}` 也会被扳回来。

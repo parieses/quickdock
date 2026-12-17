@@ -415,23 +415,20 @@ func (d *Database) backfillClipboardTextType() error {
 	if len(batch) == 0 {
 		return nil
 	}
-	tx, err := d.conn.Begin()
-	if err != nil {
-		return err
-	}
-	stmt, err := tx.Prepare("UPDATE clipboard_entries SET text_type = ? WHERE id = ?")
-	if err != nil {
-		tx.Rollback()
-		return err
-	}
-	defer stmt.Close()
-	for _, p := range batch {
-		if _, err := stmt.Exec(p.t, p.id); err != nil {
-			tx.Rollback()
+	// 调用方 migrate 已持有 d.mu 写锁，这里直接复用 withTx（不再加锁）。
+	return withTx(d.conn, func(tx *sql.Tx) error {
+		stmt, err := tx.Prepare("UPDATE clipboard_entries SET text_type = ? WHERE id = ?")
+		if err != nil {
 			return err
 		}
-	}
-	return tx.Commit()
+		defer stmt.Close()
+		for _, p := range batch {
+			if _, err := stmt.Exec(p.t, p.id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // clipboardPathLike 判断一行是不是「用户复制的文件路径」。
@@ -480,23 +477,20 @@ func (d *Database) backfillClipboardOCRMarker() error {
 		return err
 	}
 	rows.Close()
-	tx, err := d.conn.Begin()
-	if err != nil {
-		return err
-	}
-	stmt, err := tx.Prepare(`UPDATE clipboard_entries SET text_type = ? WHERE id = ?`)
-	if err != nil {
-		tx.Rollback()
-		return err
-	}
-	defer stmt.Close()
-	for _, id := range ids {
-		if _, err := stmt.Exec(ClipboardTextTypeOCR, id); err != nil {
-			tx.Rollback()
+	// 调用方 migrate 已持有 d.mu 写锁，这里直接复用 withTx（不再加锁）。
+	return withTx(d.conn, func(tx *sql.Tx) error {
+		stmt, err := tx.Prepare(`UPDATE clipboard_entries SET text_type = ? WHERE id = ?`)
+		if err != nil {
 			return err
 		}
-	}
-	return tx.Commit()
+		defer stmt.Close()
+		for _, id := range ids {
+			if _, err := stmt.Exec(ClipboardTextTypeOCR, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // TogglePinClipboardEntry 切换剪贴板条目的收藏状态

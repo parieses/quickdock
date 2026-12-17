@@ -197,13 +197,12 @@ func (a *AIService) buildMentionBlock(cwd string, mentions []AIMention, sink Eve
 	}
 	// 被拒的引用要让用户知道，否则「我明明 @ 了它」会变成一场无从解释的争论。
 	// 走 notice 事件而不是塞进上下文：这是给用户看的，模型不需要为它分神。
+	// level=error：引用失败是「你让它做的事没做成」，不是「顺手告知」——
+	// 前端按 error 弹红框，别让它静静消失在一条绿条里。
 	if len(rejected) > 0 && sink != nil {
-		sink.Event("notice", map[string]any{
-			"message": "以下引用没能读到（不在可读范围、文件不存在或属于私钥）：" + strings.Join(rejected, "、"),
-			// 引用失败是「你让它做的事没做成」，不是「顺手告知」——
-			// 前端按 error 弹红框，别让它静静消失在一条绿条里。
-			"level": "error",
-		})
+		sink.Event("notice", aiEvent("error", aiEvtMentionsRejected,
+			map[string]any{"names": rejected},
+			"以下引用没能读到（不在可读范围、文件不存在或属于私钥）："+strings.Join(rejected, "、")))
 	}
 	if applied == 0 {
 		return ""

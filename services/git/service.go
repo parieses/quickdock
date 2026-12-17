@@ -855,7 +855,7 @@ func (s *GitService) GitMerge(path, branch string) *services.ApiResult {
 	if e != nil {
 		text := strings.TrimSpace(out + "\n" + errOut)
 		if strings.Contains(text, "CONFLICT") || strings.Contains(text, "Automatic merge failed") {
-			return services.FailMsg("合并有冲突：在编辑器里解决后提交即可；想放弃这次合并就执行 git merge --abort")
+			return services.FailMsg("合并有冲突：逐个解决并暂存冲突文件后点「继续」，或点「退出」放弃这次合并")
 		}
 		return services.FailMsg("合并失败：" + clip(text, 400))
 	}

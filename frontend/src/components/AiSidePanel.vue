@@ -19,6 +19,7 @@ import { writeStorageDebounced } from '../utils/storageQueue'
 import { unwrap } from '../utils/api'
 import { formatBytes } from '../utils/bytes'
 import { importWithRetry } from '../utils/lazyImport'
+import { MARKED_OPTIONS } from '../utils/markdownConfig'
 import { mathExtension } from '../utils/mathMarkdown'
 import { AIReadPreviewFile, AISavePreviewFile } from '../../bindings/quickdock/services/ai/aiservice'
 import { RevealInExplorer } from '../../bindings/quickdock/services/system/systemservice'
@@ -488,7 +489,7 @@ watch(
 // 与笔记预览同一条渲染链（marked + KaTeX + DOMPurify），只是数据源换成产物文件。
 // 不在 installMathOnce 上偷懒：那个全局 flag 只给第一个实例装扩展，
 // 本组件可能比 FilePreviewPane 先挂载，自己 use 一次才不依赖加载顺序。
-const mdRenderer = new Marked({ breaks: true, gfm: true })
+const mdRenderer = new Marked(MARKED_OPTIONS)
 mdRenderer.use(mathExtension())
 const mdPreviewHtml = computed(() => {
   const d = activeTab.value
@@ -800,7 +801,9 @@ defineExpose({ ensureTab, openArtifact })
 .ai-file-binary { flex: 1; display: flex; align-items: center; justify-content: center; padding: var(--space-8); color: var(--color-text-secondary); font-size: var(--text-md); }
 
 /* PDF / office 渲染区：整块滚动。文档内容（docx 转出的 HTML、PDF 的白底页面）
-   用白底渲染——文档本身是白纸黑字的印刷品，跟随深色主题反而看不清。 */
+   用白底渲染——文档本身是白纸黑字的印刷品，跟随深色主题反而看不清。
+   这里的 #fff / #1f2328 / #d0d7de / #f6f8fa 是「纸张」色，与宿主 UI 主题解耦，
+   刻意不走 style.css 的 --color-* token（R4/R5 的有意例外）：深色主题下也必须保持白纸。 */
 .ai-office-wrap { flex: 1; min-height: 0; overflow-y: auto; background: var(--color-bg-secondary); }
 .ai-office-host { min-height: 100%; padding: var(--space-3); }
 .ai-office-host :deep(canvas.ai-office-page) {

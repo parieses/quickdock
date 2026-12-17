@@ -724,9 +724,13 @@ func (a *AppService) checkScheduledTasks() {
 				nextRun = ""
 				enabled = false
 			}
-			_ = a.DB.SetTaskRunResult(t.ID, now, status, result, nextRun, enabled)
+			if err := a.DB.SetTaskRunResult(t.ID, now, status, result, nextRun, enabled); err != nil {
+				logger.W("QuickDock: 定时任务结果写入失败 (id=%s): %v", t.ID, err)
+			}
 			// 追加一条执行历史（含耗时），供「运行历史」回看逐次执行情况
-			_ = a.DB.InsertScheduleRun(t.ID, t.Name, status, result, durationMs)
+			if err := a.DB.InsertScheduleRun(t.ID, t.Name, status, result, durationMs); err != nil {
+				logger.W("QuickDock: 定时任务运行历史写入失败 (id=%s): %v", t.ID, err)
+			}
 			a.emitScheduleRunUpdated(t, status, result, now)
 
 			// 执行结果按 t.Notify 推送给系统通知 + 已配置机器人（结果/耗时统一拼进消息体）
@@ -781,7 +785,9 @@ func (a *AppService) handleSkippedTask(t *db.ScheduledTask, now, note string, st
 	}
 	// status 用 skipped 而不是 fail：历史里它能和「跑了但失败」区分开，
 	// 否则用户会以为任务出错，其实是电脑关机。
-	_ = a.DB.InsertScheduleRun(t.ID, t.Name, "skipped", note, 0)
+	if err := a.DB.InsertScheduleRun(t.ID, t.Name, "skipped", note, 0); err != nil {
+		logger.W("QuickDock: 跳过记录写入失败 (id=%s): %v", t.ID, err)
+	}
 	a.emitScheduleRunUpdated(t, "skipped", note, now)
 	logger.I("[schedule] 任务「%s」跳过：%s", t.Name, note)
 }

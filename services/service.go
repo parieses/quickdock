@@ -148,6 +148,16 @@ type AppService struct {
 	// 与快照同因：日志目录的布局只有 services/ai 知道。
 	PurgeAIJobsFn func()
 
+	// PurgeAIConversationFn 彻底删除一条 AI 任务时清掉它在磁盘上的产物
+	// （任务目录 / 隔离工作区 / 外置工具结果 / 回滚点快照）。
+	//
+	// 挂在「真删」的三条路径上（回收站单条彻底删除、清空回收站、墓碑过期），
+	// 不挂软删除：软删是进回收站，那一刻还能恢复，产物先删掉会让恢复出来的
+	// 对话里图片与回滚点全是残的。
+	// 与上面几个 Fn 同因：这些目录怎么布局只有 services/ai 知道，宿主只负责
+	// 「什么时候该清」（见 recycle_ai.go 的 PurgeAITombstoneArtifacts）。
+	PurgeAIConversationFn func(convID string)
+
 	// StopAIJobsFn 终止所有还在跑的 AI 后台任务，退出时调一次。
 	//
 	// 必须主动杀：它们是独立进程组（为了能整组杀掉 npm→node 这样的孙子进程），

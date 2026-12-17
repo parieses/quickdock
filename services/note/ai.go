@@ -142,13 +142,13 @@ func (s *NoteService) AskAI(req NoteAiAskRequest) *services.ApiResult {
 // AskAIOverStream 同 AskAI，但增量交给 emit（本地 SSE 端点调用）。
 //
 //wails:ignore
-func (s *NoteService) AskAIOverStream(ctx context.Context, body []byte, emit aisvc.AskStreamEmit) (any, error) {
+func (s *NoteService) AskAIOverStream(ctx context.Context, body []byte, emit aisvc.AskStreamEmit) *services.ApiResult {
 	var req NoteAiAskRequest
 	if err := json.Unmarshal(body, &req); err != nil {
-		return nil, err
+		return services.Fail(err)
 	}
 	if ctx != nil && ctx.Err() != nil {
-		return nil, ctx.Err()
+		return services.Fail(ctx.Err())
 	}
 
 	var deltaBuf, reasonBuf strings.Builder
@@ -176,9 +176,9 @@ func (s *NoteService) AskAIOverStream(ctx context.Context, body []byte, emit ais
 	flush(&deltaBuf, "delta")
 	flush(&reasonBuf, "reason")
 	if err != nil {
-		return nil, err
+		return services.Fail(err)
 	}
-	return res, nil
+	return services.Ok(*res)
 }
 
 // askOnce 是 AskAI 与 AskAIOverStream 的共同主体。

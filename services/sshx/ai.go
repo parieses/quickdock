@@ -364,13 +364,13 @@ func (s *SshService) Ask(req SshAiAskRequest) *services.ApiResult {
 // 攒到方法返回后才投递，逐字流在面板上表现为「等半天、整段蹦出来」。
 //
 //wails:ignore
-func (s *SshService) AskOverStream(ctx context.Context, body []byte, emit ai.AskStreamEmit) (any, error) {
+func (s *SshService) AskOverStream(ctx context.Context, body []byte, emit ai.AskStreamEmit) *services.ApiResult {
 	var req SshAiAskRequest
 	if err := json.Unmarshal(body, &req); err != nil {
-		return nil, errInvalidInput
+		return failSsh(errInvalidInput)
 	}
 	if ctx != nil && ctx.Err() != nil {
-		return nil, ctx.Err()
+		return services.Fail(ctx.Err())
 	}
 
 	// 思考流与正文一样按 ~40 字一批推：逐 token 走 IPC 会把主线程压住，
@@ -400,9 +400,16 @@ func (s *SshService) AskOverStream(ctx context.Context, body []byte, emit ai.Ask
 	flush(&deltaBuf, "delta")
 	flush(&reasonBuf, "reason")
 	if err != nil {
-		return nil, err
+		// 与 Ask 同一套错误码映射（没配 AI / 会话没了 / 上游报错）
+		if errors.Is(err, errAIDisabled) {
+			return failCode(CodeInternal, err.Error())
+		}
+		if errors.Is(err, errInvalidInput) || errors.Is(err, sshcore.ErrSessionNotFound) {
+			return failSsh(err)
+		}
+		return services.Fail(err)
 	}
-	return res, nil
+	return services.Ok(*res)
 }
 
 // askOnce 是 Ask 与 AskOverStream 的共同主体：校验 → 组装提示词 → 调用 → 解析。

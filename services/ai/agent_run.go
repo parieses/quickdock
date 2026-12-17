@@ -42,6 +42,7 @@ var (
 	errEmptyMessage = errors.New("消息为空")
 	errDBNotReady   = errors.New("数据库尚未就绪")
 	errConvNotFound = errors.New("会话不存在或已被删除")
+	errConvBusy     = errors.New("这个任务正在执行中")
 )
 
 // EventSink 执行期事件的唯一出口。
@@ -495,13 +496,13 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	if !okp || (cfg.APIKey == "" && profileNeedsKey(cfg)) {
 		// 用户报「AI 不回话」时，最常见原因就是没配 Key；这条必须留痕。
 		logger.W("[ai] 请求被拒：未配置 API Key（conv=%s mode=%s provider=%s base=%s）", res.ConvID, mode, cfg.Provider, cfg.BaseURL)
-		sink.Event("error", map[string]any{"message": "请在设置中配置 API Key"})
+		sink.Event("error", aiEvent("", aiEvtKeyMissing, nil, "请在设置中配置 API Key"))
 		res.Err = errNoAPIKey
 		return res
 	}
 	// 纯图片提问（“这张图里有什么”）是合法场景：文字为空但有图片时放行。
 	if message == "" && len(req.Images) == 0 {
-		sink.Event("error", map[string]any{"message": "消息为空"})
+		sink.Event("error", aiEvent("", aiEvtEmptyMessage, nil, "消息为空"))
 		res.Err = errEmptyMessage
 		return res
 	}
@@ -523,8 +524,11 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	}
 
 	var conv *db.AIConversation
+	// createdConv 标记这个会话是本轮刚建出来的：用户消息落库失败时要回滚，
+	// 否则库里留下一条没有任何消息的空会话（与「历史不会出现空会话」承诺冲突）。
+	createdConv := false
 	if a.App.DB == nil {
-		sink.Event("error", map[string]any{"message": "数据库尚未就绪，请稍后重试"})
+		sink.Event("error", aiEvent("", aiEvtDBNotReady, nil, "数据库尚未就绪，请稍后重试"))
 		res.Err = errDBNotReady
 		return res
 	}
@@ -549,6 +553,7 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 				return res
 			}
 			conv = created
+			createdConv = true
 			res.ConvID = conv.ID
 			if cs, ok := sink.(convIDSetter); ok {
 				cs.SetConvID(res.ConvID)
@@ -592,9 +597,37 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	// 会话可能被用户在流式进行中删除：此时继续写入会产生孤儿消息，直接终止并提示。
 	if !req.Fresh && conv == nil {
 		logger.E("[ai-stream] 会话不存在或已被删除，终止流式 convID=%s", res.ConvID)
-		sink.Event("error", map[string]any{"message": "会话不存在或已被删除"})
+		sink.Event("error", aiEvent("", aiEvtConvGone, nil, "会话不存在或已被删除"))
 		res.Err = errConvNotFound
 		return res
+	}
+
+	// 同一会话同一时刻只允许一轮（子 agent 借父会话 id，不参与）。
+	// 放在任何写库之前：两轮并行会把同一串历史写乱，且 stops/injects 两个
+	// 按会话索引的通道也只有一个位置（后注册的会顶掉前一轮的停止入口）。
+	if !req.Fresh {
+		if !a.acquireConvRun(res.ConvID) {
+			logger.W("[ai] 会话已有轮次在跑，拒绝并发进入 conv=%s", res.ConvID)
+			sink.Event("error", aiEvent("", aiEvtConvBusy, nil, "这个任务正在执行中，请等它跑完或先点停止"))
+			res.Err = errConvBusy
+			return res
+		}
+		defer a.releaseConvRun(res.ConvID)
+	}
+	// 上下文水位的实测值：循环里每轮只记在内存（下一轮预判靠它），轮末统一落一次库。
+	// 以前每轮调一次模型就写一次 UPDATE，十几轮工具就是十几次无谓写入。
+	// 子 agent（Fresh）不写：它借的是父会话 id，但它那发请求的 prompt 只有
+	// 「角色提示 + 一条 task」，写进父会话的水位会把父会话的上下文量测小一截。
+	lastMeasured := 0
+	if !req.Fresh {
+		defer func() {
+			if lastMeasured <= 0 {
+				return
+			}
+			if err := a.App.DB.SetAIConversationMeasuredTokens(res.ConvID, lastMeasured); err != nil {
+				logger.W("[ai] 记录实测输入 token 失败 conv=%s: %v", res.ConvID, err)
+			}
+		}()
 	}
 
 	// 三档权限取一个生效值：请求里带了就以请求为准（前端每次发消息都带输入框里
@@ -862,6 +895,13 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 		// 取的就是提示词那份 conv.Skills（上面刚回填过），两边不会对不上。
 		if err := a.saveUserTurnAttached(res.ConvID, message, imagesJSON, convSkillNamesJSON(conv.Skills), attachedFilesHistoryJSON(req.AttachedFiles)); err != nil {
 			logger.W("[ai] 保存用户消息失败 conv=%s: %v", res.ConvID, err)
+			// 新建会话还没写入任何消息就失败了：硬删掉这条空会话，别让用户刷新后
+			// 在列表里看到一条点进去空白的任务（旧会话有历史，保留即可）。
+			if createdConv {
+				if derr := a.App.DB.DeleteAIConversation(res.ConvID); derr != nil {
+					logger.W("[ai] 回滚新建会话失败 conv=%s: %v", res.ConvID, derr)
+				}
+			}
 			sink.Event("error", map[string]any{"message": err.Error()})
 			res.Err = err
 			return res
@@ -921,8 +961,14 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 		applyMentionBlock(messages, mentionBlock)
 	}
 
-	// 首次消息自动生成标题（子 agent 不参与：它没有会话行）
-	if !req.Fresh && conv != nil && conv.Title == "" {
+	// 是否本会话的首条提问：标题为空即首轮（首条消息后必写入标题，见下）。
+	// 两个「每会话一次」的动作都以它为准：sessionStart 钩子、AI 自动起标题。
+	firstTurn := !req.Fresh && conv != nil && conv.Title == ""
+	// autoTitleFrom 非空表示首轮刚落了临时标题（截断的首句），回答结束后
+	// 用廉价档异步换成模型起的标题（见 scheduleAutoTitle；CAS 保证不覆盖手动改名）。
+	autoTitleFrom := ""
+	// 首次消息先落一个临时标题，让侧栏立刻有名字，不必等模型回答完。
+	if firstTurn {
 		title := message
 		if title == "" {
 			// 纯图片提问：用固定词兜底，否则标题为空、列表里显示“新对话”
@@ -935,6 +981,7 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 		if err := a.App.DB.UpdateAIConversationMeta(res.ConvID, title, ""); err != nil {
 			logger.W("[ai] 自动生成标题写库失败 conv=%s: %v", res.ConvID, err)
 		}
+		autoTitleFrom = title
 		sink.Event("conv", map[string]any{"id": res.ConvID, "title": title})
 	}
 
@@ -976,9 +1023,9 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 			}
 			// 明说一句：模型看不到的工具会表现为「它说它没有这个能力」，
 			// 而用户刚才明明看见技能里写着能改文件——没有这条提示就无从解释。
-			sink.Event("notice", map[string]any{
-				"message": fmt.Sprintf("已按技能「%s」的 allowed-tools 收窄可用工具（%d 个）。", skillName, len(allow)),
-			})
+			sink.Event("notice", aiEvent("", aiEvtSkillNarrowed,
+				map[string]any{"skill": skillName, "count": len(allow)},
+				fmt.Sprintf("已按技能「%s」的 allowed-tools 收窄可用工具（%d 个）。", skillName, len(allow))))
 			logger.I("[ai] 技能 %s 收窄工具面: %d 个", skillName, len(allow))
 		}
 	}
@@ -1009,8 +1056,11 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	// 它是本轮的稳定上下文，压缩后重建 baseSystem 时随同一份变量复用，
 	// 不会每轮重跑钩子。子 agent 跳过：它的上下文是自包含 task，注入项目
 	// 钩子的产出只会稀释角色指令。
+	//
+	// 只在会话首轮跑（见 firstTurn）：单条钩子上限 10s，而这里放的往往是
+	// go test 这类耗时检查；以前每发一句都跑一遍，等于每条消息都白等几秒。
 	hookStartNote := ""
-	if !req.Fresh && cwd != "" {
+	if firstTurn && cwd != "" {
 		hookStartNote = aitools.RunPhaseHooks(a.aiHookDeps(), cwd, "sessionStart", nil)
 	}
 	baseSystem := composeBaseSystem(firstSystem(messages), rules, tools, cwd, extTrimmed)
@@ -1078,10 +1128,9 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 				if pct > 99 {
 					pct = 99
 				}
-				sink.Event("notice", map[string]any{
-					"level":   "warn",
-					"message": compactWarningText(pct, aiHistoryLinePercent),
-				})
+				sink.Event("notice", aiEvent("warn", aiEvtContextPressure,
+					map[string]any{"pct": pct, "line": aiHistoryLinePercent},
+					compactWarningText(pct, aiHistoryLinePercent)))
 			}
 			// 上一轮压完体积几乎没降：说明大头不在历史里（超大的工具定义、
 			// 超长 @ 引用，或者窗口本身就小于固定开销）。再压一次只是白付
@@ -1303,11 +1352,10 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 			logger.W("[ai] 裁剪会话 wire 超量失败 conv=%s: %v", res.ConvID, err)
 		} else if dropped > 0 {
 			// 清掉的 wire 只影响缓存前缀的复用，不影响对话正文；但用户有权知道。
-			// 用结构化 code 下发，前端按 i18n 渲染，避免中文硬编码漏到英文界面。
-			sink.Event("notice", map[string]any{
-				"code":  "wireTrimmed",
-				"count": dropped,
-			})
+			// 统一走 aiEvent：params 是新口径，count 留着给不认识 params 的老前端。
+			ev := aiEvent("", aiEvtWireTrimmed, map[string]any{"n": dropped}, "")
+			ev["count"] = dropped
+			sink.Event("notice", ev)
 		}
 	}
 
@@ -1519,23 +1567,28 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	// 挂在 ctx 上而不是加参数：只有对话这一条路径有 sink，其余调用方
 	// （问答、测试）不需要这条提示，也不该被迫多传一个 nil。
 	ctx = withRetryNotice(ctx, func(attempt int, wait time.Duration, status int) {
+		// reason 不再由后端拼成「网络错误」这种中文串：网络层失败不带 status，
+		// 前端按「有没有 status」决定是取本地化的「网络错误」还是直接显示 HTTP 500。
+		params := map[string]any{
+			"wait":    int(wait.Seconds()),
+			"attempt": attempt,
+			"max":     aiRetryMax,
+		}
 		reason := "网络错误"
 		if status > 0 {
+			params["status"] = status
 			reason = fmt.Sprintf("HTTP %d", status)
 		}
-		sink.Event("notice", map[string]any{
-			"level": "warn",
-			"message": fmt.Sprintf("上游暂时不可用（%s），%.0f 秒后重试（第 %d/%d 次）。这是可恢复的，不用点停止。",
-				reason, wait.Seconds(), attempt, aiRetryMax),
-		})
+		sink.Event("notice", aiEvent("warn", aiEvtUpstreamRetry, params,
+			fmt.Sprintf("上游暂时不可用（%s），%.0f 秒后重试（第 %d/%d 次）。这是可恢复的，不用点停止。",
+				reason, wait.Seconds(), attempt, aiRetryMax)))
 	})
 	// 模型 fallback（见 ai_fallback.go）：主模型不可用时自动切下一个继续，
 	// 界面必须交代「换了谁」，否则回答风格突然变了用户会以为出了 bug。
 	ctx = withFallbackNotice(ctx, func(from, to string) {
-		sink.Event("notice", map[string]any{
-			"level":   "warn",
-			"message": fmt.Sprintf("模型 %s 暂时不可用，已切换到 %s 继续本次回答。", from, to),
-		})
+		sink.Event("notice", aiEvent("warn", aiEvtModelFallback,
+			map[string]any{"from": from, "to": to},
+			fmt.Sprintf("模型 %s 暂时不可用，已切换到 %s 继续本次回答。", from, to)))
 	})
 
 	for turnIdx := 1; turnIdx <= limit+1; turnIdx++ {
@@ -1579,9 +1632,11 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 				if hasTools {
 					toolsClosed = true
 				}
+				code := aiEvtBudgetWrapUp
 				msg := fmt.Sprintf("本次提问已消耗约 %d token，接近单次预算，先收尾；没做完说一声「接着做」就行", budgetUsed())
 				if req.Fresh {
 					// 子 agent 的收尾话术不能提用户：它看不到对话，也没人能回它一句。
+					code = aiEvtBudgetWrapUpSub
 					msg = fmt.Sprintf("这个子任务已消耗约 %d token，接近上限：请立即用已经查到的信息给出结论，"+
 						"不要再检索；没查完的部分在结论里写明「未覆盖」。", budgetUsed())
 					// 光撤 tools 还不够。实测（2026-11-19）四个 review 子任务各跑 8 轮、
@@ -1606,7 +1661,7 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 							"请直接用文字给出结论：做了什么、结论是什么、没做完的部分说明一声。",
 					})
 				}
-				sink.Event("notice", map[string]any{"message": msg})
+				sink.Event("notice", aiEvent("", code, map[string]any{"used": budgetUsed()}, msg))
 				logger.I("[ai] 主循环接近 token 预算 conv=%s 已用=%d 预算=%d 收尾线=%d 轮次=%d depth=%d",
 					res.ConvID, budgetUsed(), chatBudget, softStop, turnIdx, sc.Depth())
 			}
@@ -1627,9 +1682,9 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 							"，工具已收回。请立即停止检索，用**已经查到的信息**输出结论，" +
 							"并注明哪些部分没有覆盖到。",
 					})
-					sink.Event("notice", map[string]any{
-						"message": fmt.Sprintf("子任务剩余时间不足 %s，已要求它收尾", fmtRemain(remain)),
-					})
+					sink.Event("notice", aiEvent("", aiEvtDeadlineWrapUp,
+						map[string]any{"remain": fmtRemain(remain)},
+						fmt.Sprintf("子任务剩余时间不足 %s，已要求它收尾", fmtRemain(remain))))
 					logger.I("[ai] 子 agent 接近硬超时，提前收尾 conv=%s node=%s 剩余=%s",
 						res.ConvID, sc.CurrentNodeID(), fmtRemain(remain))
 				}
@@ -1851,9 +1906,8 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 			// 否则下一轮打标会把 system + 全部历史 + 本轮用户消息一起打成当前轮，
 			// 循环内折叠在本次运行剩余轮次里彻底失效（P0 修复）。
 			retagMessagesByStructure(messages)
-			sink.Event("notice", map[string]any{
-				"message": "上下文超出模型窗口，已自动压缩历史并重试",
-			})
+			sink.Event("notice", aiEvent("", aiEvtOverflowCompact, nil,
+				"上下文超出模型窗口，已自动压缩历史并重试"))
 		}
 		totalUsage = addTokenUsage(totalUsage, turn.Usage)
 		// 记下这一发的实测开销：下一轮用「已用 + 它」预判再来一发会不会越过全额，
@@ -1862,11 +1916,12 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 		// 记下这一发的实测输入大小：下一轮判断要不要压时，它比我们的估算可信
 		// （上游自己分的词）。多轮循环里上下文是逐轮长出来的，这个数字每轮刷新，
 		// 于是「已经用了九成、再塞一轮工具结果就会超」这件事终于判得准了。
-		rememberRequestSize(res.ConvID, turn.Usage.Prompt)
-		// 同一份实测值落库：进程内 requestSizes 重启即丢，重启后上下文水位
-		// 会退回估算——用户看到百分比无缘无故跳变，以为是压缩把历史吃了。
-		if err := a.App.DB.SetAIConversationMeasuredTokens(res.ConvID, turn.Usage.Prompt); err != nil {
-			logger.W("[ai] 记录实测输入 token 失败 conv=%s: %v", res.ConvID, err)
+		// 只记顶层：子 agent 的上下文与父会话无关，写进来会把父会话的水位测小。
+		if !req.Fresh {
+			rememberRequestSize(res.ConvID, turn.Usage.Prompt)
+			// 同一份值轮末落库（见上面的 defer）：进程内缓存重启即丢，重启后
+			// 上下文水位会退回估算——用户看到百分比无缘无故跳变，以为压缩把历史吃了。
+			lastMeasured = turn.Usage.Prompt
 		}
 		// 段落用量单独累：落库是分段落的，每条回复只该记自己那几次调用的 token，
 		// 否则插话后的第二段会把第一段的花费再算一遍。
@@ -1936,10 +1991,8 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 					// 只重试一次（上限 2），避免网关持续异常时无限烧钱。
 					logger.W("[ai] 模型只思考未作答，重试 conv=%s turn=%d 思考=%d字 finish=%s max_tokens=%d",
 						res.ConvID, turnIdx, reasoningBuf.Len(), turn.FinishReason, cfg.MaxTokens)
-					sink.Event("notice", map[string]any{
-						"level":   "warn",
-						"message": "模型刚才只思考、没有给出答复，正在重试一次。如果反复出现，建议关闭深度思考或换个模型。",
-					})
+					sink.Event("notice", aiEvent("warn", aiEvtReasoningOnly, nil,
+						"模型刚才只思考、没有给出答复，正在重试一次。如果反复出现，建议关闭深度思考或换个模型。"))
 					// 补一轮预算：否则 continue 出去可能直接撞上 for 上界。
 					if turnIdx >= limit && !budgetClosed {
 						limit++
@@ -2183,9 +2236,9 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 			if !madeProgress(recs) {
 				// 一整批都没有新动作：再给多少批也是同一个结果，早停省下来的
 				// 是十几次全额计费。要说一声——不然界面上的答案是凭空结束的。
-				sink.Event("notice", map[string]any{
-					"message": fmt.Sprintf("连续 %d 轮工具调用没有新进展（在重复或未获授权），先收尾", batchRounds),
-				})
+				sink.Event("notice", aiEvent("", aiEvtNoProgress,
+					map[string]any{"rounds": batchRounds},
+					fmt.Sprintf("连续 %d 轮工具调用没有新进展（在重复或未获授权），先收尾", batchRounds)))
 				toolsClosed = true
 				messages = append(messages, map[string]interface{}{
 					"role": "user",
@@ -2193,9 +2246,9 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 						"请直接用文字给出结论，并说明为什么停在这里。",
 				})
 			} else if limit >= maxRounds {
-				sink.Event("notice", map[string]any{
-					"message": fmt.Sprintf("本次提问已连续执行 %d 轮工具，达到单次预算，先收尾；没做完的部分说一声「接着做」就行", turnIdx),
-				})
+				sink.Event("notice", aiEvent("", aiEvtRoundLimit,
+					map[string]any{"rounds": turnIdx},
+					fmt.Sprintf("本次提问已连续执行 %d 轮工具，达到单次预算，先收尾；没做完的部分说一声「接着做」就行", turnIdx)))
 				toolsClosed = true
 				messages = append(messages, map[string]interface{}{
 					"role": "user",
@@ -2321,6 +2374,11 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	logger.I("[ai] 流式结束 conv=%s 首字=%dms 轮次=%d 工具=%d in=%d out=%d cached=%d",
 		res.ConvID, firstTokenAt.Milliseconds(), rounds, len(records), totalUsage.Prompt, totalUsage.Completion, totalUsage.Cached)
 	sink.Event("done", withReasoningRounds(withRunID(doneEvent(res.ConvID, firstTokenAt, totalUsage, cfg.Model, rounds, len(records), reasonRounds, reasonChars), res.RunID), finalReasoningRounds))
+	// 首轮回答正常结束后，用廉价档异步把临时标题换成模型起的标题。
+	// 放回答之后：标题不该让用户多等一秒；失败也不影响这轮结果（占位照旧）。
+	if autoTitleFrom != "" {
+		a.scheduleAutoTitle(cfg, res.ConvID, autoTitleFrom)
+	}
 
 	// 自动写项目每日记忆：确定性提取「用户要了什么、改了哪些文件、跑了几轮」，
 	// 不调模型所以一定存在，让下一轮/下一会话不必重读整个项目。

@@ -289,7 +289,8 @@ onBeforeUnmount(hide)
   width: 22px;
   height: 22px;
   border-radius: var(--radius-sm);
-  color: #fff;
+  /* 头像底色由脚本按项目名生成，字色统一用「强调底上的浅字」token */
+  color: var(--color-accent-text);
   font-size: var(--text-xs);
   font-weight: 600;
 }

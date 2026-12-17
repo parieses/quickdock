@@ -164,13 +164,13 @@ func (a *ClipboardService) AskAI(req ClipboardAiAskRequest) *services.ApiResult 
 // 才投递，面板上表现为「等半天、整段蹦出来」。
 //
 //wails:ignore
-func (a *ClipboardService) AskAIOverStream(ctx context.Context, body []byte, emit ai.AskStreamEmit) (any, error) {
+func (a *ClipboardService) AskAIOverStream(ctx context.Context, body []byte, emit ai.AskStreamEmit) *services.ApiResult {
 	var req ClipboardAiAskRequest
 	if err := json.Unmarshal(body, &req); err != nil {
-		return nil, err
+		return services.Fail(err)
 	}
 	if ctx != nil && ctx.Err() != nil {
-		return nil, ctx.Err()
+		return services.Fail(ctx.Err())
 	}
 
 	// 与 SSH 面板同一套节流：逐 token 走 IPC 反而比整段更卡。
@@ -199,9 +199,9 @@ func (a *ClipboardService) AskAIOverStream(ctx context.Context, body []byte, emi
 	flush(&deltaBuf, "delta")
 	flush(&reasonBuf, "reason")
 	if err != nil {
-		return nil, err
+		return services.Fail(err)
 	}
-	return res, nil
+	return services.Ok(*res)
 }
 
 // askOnce 是 AskAI 与 AskAIOverStream 的共同主体：校验 → 组装 → 调用 → 解析。

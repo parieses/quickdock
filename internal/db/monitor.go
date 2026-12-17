@@ -403,22 +403,21 @@ func (d *Database) DeleteMonitor(id string) error {
 func (d *Database) PurgeDeletedMonitors() (int, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	tx, err := d.conn.Begin()
+	var n int64
+	err := withTx(d.conn, func(tx *sql.Tx) error {
+		if _, err := tx.Exec("DELETE FROM monitor_logs WHERE monitor_id IN (SELECT id FROM monitors WHERE deleted_at <> '')"); err != nil {
+			return err
+		}
+		res, err := tx.Exec("DELETE FROM monitors WHERE deleted_at <> ''")
+		if err != nil {
+			return err
+		}
+		n, _ = res.RowsAffected()
+		return nil
+	})
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
-	if _, err = tx.Exec("DELETE FROM monitor_logs WHERE monitor_id IN (SELECT id FROM monitors WHERE deleted_at <> '')"); err != nil {
-		return 0, err
-	}
-	res, err := tx.Exec("DELETE FROM monitors WHERE deleted_at <> ''")
-	if err != nil {
-		return 0, err
-	}
-	if err = tx.Commit(); err != nil {
-		return 0, err
-	}
-	n, _ := res.RowsAffected()
 	return int(n), nil
 }
 
@@ -431,23 +430,22 @@ func (d *Database) PurgeExpiredDeletedMonitors(maxAgeDays int) (int, error) {
 	cutoff := time.Now().AddDate(0, 0, -maxAgeDays).Format(time.RFC3339)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	tx, err := d.conn.Begin()
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
 	where := "deleted_at <> '' AND julianday(deleted_at) < julianday(?)"
-	if _, err = tx.Exec("DELETE FROM monitor_logs WHERE monitor_id IN (SELECT id FROM monitors WHERE "+where+")", cutoff); err != nil {
-		return 0, err
-	}
-	res, err := tx.Exec("DELETE FROM monitors WHERE "+where, cutoff)
+	var n int64
+	err := withTx(d.conn, func(tx *sql.Tx) error {
+		if _, err := tx.Exec("DELETE FROM monitor_logs WHERE monitor_id IN (SELECT id FROM monitors WHERE "+where+")", cutoff); err != nil {
+			return err
+		}
+		res, err := tx.Exec("DELETE FROM monitors WHERE "+where, cutoff)
+		if err != nil {
+			return err
+		}
+		n, _ = res.RowsAffected()
+		return nil
+	})
 	if err != nil {
 		return 0, err
 	}
-	if err = tx.Commit(); err != nil {
-		return 0, err
-	}
-	n, _ := res.RowsAffected()
 	return int(n), nil
 }
 

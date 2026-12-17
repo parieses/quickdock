@@ -11,8 +11,9 @@
 </template>
 
 <script setup lang="ts">
-import { onUnmounted, ref } from 'vue'
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { usePollScheduler } from '../composables/usePollScheduler'
 
 const props = defineProps<{
   /**
@@ -32,8 +33,8 @@ function tick() {
 }
 tick()
 // 200ms 一跳：肉眼够顺滑，又不会把主线程占满（数字本身只有两位变化）。
-const timer = setInterval(tick, 200)
-onUnmounted(() => clearInterval(timer))
+// 走统一调度器而不是裸 setInterval：窗口最小化/切走时不再白跑，卸载自动清理。
+usePollScheduler(tick, { interval: 200 }).start()
 
 function formatDuration(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000))

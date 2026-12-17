@@ -47,12 +47,16 @@ type InjectMessage struct {
 type injectQueue struct {
 	mu    sync.Mutex
 	items []InjectMessage
-	// handed 最近被接走（drain 出去）的 ID。
+	// handed 最近被接走（drain 出去）的 ID 及接走时间。
 	//
 	// 只为一件事：用户在横条上点「立即发送」时，前端用同一个 id 又请求一次。
 	// 若那条已经在这一瞬间被接走（回执还在路上），这次请求只能当「催」看，
 	// 绝不能再入队——否则循环会把它当新的一句话再接一次。
-	handed []string
+	//
+	// 用 TTL + 较大上限而不是固定 32 条：连续插 33 句后最早那句会被挤掉，
+	// 迟到的重试又会被当成新消息入队。按时间窗口保留（2 分钟，足够覆盖
+	// 本机回执延迟；上限 1024 只作内存兜底），旧 id 失效就不再出现。
+	handed []injectHanded
 
 	// turnCancel 当前这一轮「正在跑的那次模型调用」的取消函数（nil = 不在模型调用里）。
 	//
@@ -67,9 +71,35 @@ type injectQueue struct {
 	interrupted bool
 }
 
-// injectHandedMax 记住多少个「已接走」的 ID。重复的窗口就在回执发出到前端
-// 收到之间（本机几毫秒），留最近一小段足够，不必无限增长。
-const injectHandedMax = 32
+// injectHandedTTL 记住「已接走」ID 的时间窗口。
+//
+// 重复的窗口就在回执发出到前端收到之间（本机几毫秒），2 分钟远大于实际需要，
+// 又能在长期运行的进程里自然过期，不必无限增长。
+const (
+	injectHandedTTL = 2 * time.Minute
+	injectHandedMax = 1024
+)
+
+// injectHanded 一个已接走 ID 及接走时间。
+type injectHanded struct {
+	id string
+	at time.Time
+}
+
+// pruneHandedLocked 清掉超时 / 超上限的已接走记录（调用方须持有 q.mu）。
+func (q *injectQueue) pruneHandedLocked(now time.Time) {
+	cutoff := now.Add(-injectHandedTTL)
+	drop := 0
+	for drop < len(q.handed) && q.handed[drop].at.Before(cutoff) {
+		drop++
+	}
+	if n := len(q.handed) - drop - injectHandedMax; n > 0 {
+		drop += n
+	}
+	if drop > 0 {
+		q.handed = append([]injectHanded(nil), q.handed[drop:]...)
+	}
+}
 
 // push 入队，返回 false = 这一句已经在队里或已经接走过（重复提交，不再入队）。
 //
@@ -80,14 +110,16 @@ const injectHandedMax = 32
 func (q *injectQueue) push(m InjectMessage) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	now := time.Now()
+	q.pruneHandedLocked(now)
 	for i := range q.items {
 		if q.items[i].ID == m.ID {
 			q.items[i].Text = m.Text
 			return false
 		}
 	}
-	for _, id := range q.handed {
-		if id == m.ID {
+	for _, h := range q.handed {
+		if h.id == m.ID {
 			return false
 		}
 	}
@@ -146,14 +178,13 @@ func (q *injectQueue) drain() []InjectMessage {
 	q.items = nil
 	// 记下接走过的 id（见 push 与 handed 的说明）：迟到的「立即发送」据此
 	// 被认成催，而不是又插一句。空 id 不记——它匹配不上任何一次请求。
+	now := time.Now()
 	for _, it := range out {
 		if it.ID != "" {
-			q.handed = append(q.handed, it.ID)
+			q.handed = append(q.handed, injectHanded{id: it.ID, at: now})
 		}
 	}
-	if n := len(q.handed) - injectHandedMax; n > 0 {
-		q.handed = append([]string(nil), q.handed[n:]...)
-	}
+	q.pruneHandedLocked(now)
 	return out
 }
 

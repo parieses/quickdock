@@ -15,6 +15,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { usePollScheduler } from '../composables/usePollScheduler'
 import { Events } from '@wailsio/runtime'
 import { Network, X, Plus, RefreshCw, Pencil, Trash2, Play, Square } from '@lucide/vue'
 import {
@@ -145,15 +146,14 @@ function handleErr(e: unknown): string {
 }
 
 // —— 轮询 & 请求序号 ——
-let pollTimer: ReturnType<typeof setInterval> | undefined
+// 走统一调度器：面板打开期间每 3s 拉一次，窗口隐藏时自动暂停、慢响应不叠加；
+// stopPoll 在面板关闭/卸载时收口。reqSeq 防止快速开关时旧响应覆盖新响应。
+const poller = usePollScheduler(() => load(), { interval: 3000 })
 /** 单调递增：快速开关时旧响应不能覆盖新列表。 */
 let reqSeq = 0
 
 function stopPoll() {
-  if (pollTimer) {
-    clearInterval(pollTimer)
-    pollTimer = undefined
-  }
+  poller.stop()
 }
 
 async function load() {
@@ -324,9 +324,9 @@ watch(
   () => props.open,
   (open) => {
     if (open) {
-      void load()
       stopPoll()
-      pollTimer = setInterval(() => void load(), 3000)
+      void load()
+      poller.start()
       // 抽屉不是模态：只把焦点移进来，不做 Tab 陷阱，用户仍能 Tab 回主页面。
       requestAnimationFrame(() => {
         const root = panelEl.value

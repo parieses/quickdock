@@ -87,7 +87,7 @@ function runAction(msg: ToastMessage) {
   background: transparent; color: inherit; font-size: var(--text-xs);
   cursor: pointer; opacity: 0.85;
 }
-.toast-action:hover { opacity: 1; background: rgba(255, 255, 255, 0.12); }
+.toast-action:hover { opacity: 1; background: var(--color-toast-action-hover); }
 
 /* transition */
 .toast-enter-active { transition: opacity 0.3s cubic-bezier(0.16, 1, 0.3, 1), transform 0.3s cubic-bezier(0.16, 1, 0.3, 1); }

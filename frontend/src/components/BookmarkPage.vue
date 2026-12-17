@@ -25,6 +25,7 @@ import QdSearchBox from './QdSearchBox.vue'
 import QdTabs from './QdTabs.vue'
 import EmptyState from './EmptyState.vue'
 import { useToast } from '../composables/useToast'
+import { usePollScheduler } from '../composables/usePollScheduler'
 import { pendingTarget } from '../composables/bridge'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
@@ -133,7 +134,26 @@ const sceneName = ref('')
 // 所以单独记一个可见错误态并给重试入口。
 const checking = ref<CheckStatus | null>(null)
 const checkFailed = ref(false)
-let pollTimer: number | null = null
+// 死链检查进度轮询：走统一调度器（窗口隐藏暂停、慢响应不叠加、卸载自动清理）。
+const checkPoller = usePollScheduler(async () => {
+  try {
+    const st = unwrap<CheckStatus>(await LinkCheckStatus())
+    if (!st) return
+    checking.value = st
+    if (!st.running) {
+      stopPoll()
+      await load(true)
+      toast.success(t('bmCheckDone'))
+    }
+  } catch (e) {
+    stopPoll()
+    logErr('bookmark.linkCheckStatus', e)
+    // 关键：running 不复位，checkInfo 会一直转、按钮会一直灰。
+    // 这里显式落地失败态，让用户看到原因并能一键重试。
+    checking.value = checking.value ? { ...checking.value, running: false } : null
+    checkFailed.value = true
+  }
+}, { interval: 1000 })
 
 const dupGroups = ref<DupGroup[]>([])
 const dupExtra = ref(0)
@@ -814,32 +834,11 @@ async function startCheck() {
 
 function poll() {
   stopPoll()
-  pollTimer = window.setInterval(async () => {
-    try {
-      const st = unwrap<CheckStatus>(await LinkCheckStatus())
-      if (!st) return
-      checking.value = st
-      if (!st.running) {
-        stopPoll()
-        await load(true)
-        toast.success(t('bmCheckDone'))
-      }
-    } catch (e) {
-      stopPoll()
-      logErr('bookmark.linkCheckStatus', e)
-      // 关键：running 不复位，checkInfo 会一直转、按钮会一直灰。
-      // 这里显式落地失败态，让用户看到原因并能一键重试。
-      checking.value = checking.value ? { ...checking.value, running: false } : null
-      checkFailed.value = true
-    }
-  }, 1000)
+  checkPoller.start()
 }
 
 function stopPoll() {
-  if (pollTimer !== null) {
-    window.clearInterval(pollTimer)
-    pollTimer = null
-  }
+  checkPoller.stop()
 }
 
 onScopeDispose(stopPoll)

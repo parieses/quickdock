@@ -263,6 +263,8 @@ export interface AIAttachedMsgFile { name: string; path?: string }
 
 export interface AIMessage {
   id: string; conv_id: string; role: string; content: string; created_at: string
+  /** SQLite rowid（只读，后端分页查询才带）：前端拿它当「加载更早」的游标。 */
+  row_id?: number
   reasoning_content?: string; images?: string; imgList?: AIMsgImage[]
   // 这条用户消息插入过的文件：库里存 JSON 原文（name/path），解析后的数组放 attachedList。
   // 与 skills 同样的口径——前端展示用，原文不解析成对象避免每条消息都多一份副本。

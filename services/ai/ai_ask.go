@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"quickdock/internal/logger"
 	"quickdock/services"
 )
 
@@ -167,6 +168,9 @@ func (a *AIService) prepareAsk(req AIAskRequest) (*askPrepared, *services.ApiRes
 		system = string([]rune(system)[:askMaxSystemRune])
 	}
 	if n := len([]rune(question)); n > askMaxUserRune {
+		// 截断是从头保留：说明调用方没按 AskMaxUserRune 做预算，末尾（往往
+		// 就是用户本次的问题）会被砍掉。这里留一行日志便于定位，不静默发生。
+		logger.W("[ai] 一次性问答 question 超过 %d rune，末尾被截断（原长 %d）", askMaxUserRune, n)
 		question = string([]rune(question)[:askMaxUserRune])
 	}
 

@@ -24,6 +24,22 @@ import (
 // 落点是 <数据目录>/ai/tasks/<短码>，路径本身由 platform.AITaskDir 定义
 // （AI 相关目录统一收在 ai/ 下，别在这里再拼一次）。
 
+// taskDirOf 系统分配给某个任务的专属目录（还没有就返回路径，不创建）。
+//
+// 抽出来是因为「彻底删除」也要用它：清理时只能删这个由 convID 推出来的目录，
+// 不能按会话行里的 cwd 删——那个值可能是用户自己的项目目录。
+func taskDirOf(convID string) string {
+	convID = strings.TrimSpace(convID)
+	if convID == "" {
+		return ""
+	}
+	short := convID
+	if len(short) > 8 {
+		short = short[:8]
+	}
+	return filepath.Join(platform.AITaskDir(), short)
+}
+
 // ensureTaskDir 给「既没有自己目录、也不属于任何空间」的任务分配并创建专属目录。
 //
 // 只在确实需要时调用（调用方已确认 conv.Cwd 与空间目录都为空）：不建多余目录，
@@ -34,11 +50,10 @@ func (a *AIService) ensureTaskDir(convID string) string {
 	if convID == "" || a.App.DB == nil {
 		return ""
 	}
-	short := convID
-	if len(short) > 8 {
-		short = short[:8]
+	dir := taskDirOf(convID)
+	if dir == "" {
+		return ""
 	}
-	dir := filepath.Join(platform.AITaskDir(), short)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		logger.W("[ai] 创建任务目录失败 conv=%s dir=%s: %v", convID, dir, err)
 		return ""

@@ -23,6 +23,7 @@ import { AlignLeft, Brain, Check, Copy, Loader2, Send, Sparkles, Square, Trash2,
 import { Marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { splitAiSegments } from '../utils/aiSegments'
+import { MARKED_OPTIONS } from '../utils/markdownConfig'
 import { mathExtension } from '../utils/mathMarkdown'
 import { useAiStreamPreference } from '../composables/useAiStreamPreference'
 import { useToast } from '../composables/useToast'
@@ -177,7 +178,7 @@ const { streamEnabled } = useAiStreamPreference()
  * 代码块不走 marked 的 renderer：代码块由后端分段后单独渲染成可复制卡片，
  * 若这里也渲染一次，同一条内容会在界面上出现两遍。
  */
-const md = new Marked({ breaks: true, gfm: true })
+const md = new Marked(MARKED_OPTIONS)
 // 公式渲染：SSH 面板里的 AI 回答同样会有 LaTeX，规则与主对话页共用一套。
 md.use(mathExtension())
 // 任务清单：- [ ] / - [x] 渲染成带样式勾选框（见主对话页同名 renderer 的说明）。

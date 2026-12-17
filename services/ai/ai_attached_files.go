@@ -124,10 +124,9 @@ func buildAttachedFilesBlock(files []AIAttachedFile, sink EventSink) string {
 		applied++
 	}
 	if len(rejected) > 0 && sink != nil {
-		sink.Event("notice", map[string]any{
-			"message": "以下插入文件没能读取（格式不支持 / 文件过大 / 是私钥文件）：" + strings.Join(rejected, "、"),
-			"level":   "error",
-		})
+		sink.Event("notice", aiEvent("error", aiEvtAttachRejected,
+			map[string]any{"names": rejected},
+			"以下插入文件没能读取（格式不支持 / 文件过大 / 是私钥文件）："+strings.Join(rejected, "、")))
 	}
 	if applied == 0 {
 		return ""

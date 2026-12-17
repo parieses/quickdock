@@ -38,30 +38,37 @@ type stopSlot struct {
 }
 
 // registerStop 把这一轮的停止入口挂到会话上，供 /ai/stop 找到。
+//
+// 已有在跑的一轮时不覆盖（返回 nil）：并发进来的第二个请求会在 runAgent 的
+// 运行位锁那里被拒，若这里先把停止入口换成它的，原来那一轮的「停止」就失效了。
 func (a *AIService) registerStop(convID string, cancel context.CancelCauseFunc) *stopSlot {
 	convID = strings.TrimSpace(convID)
 	if a == nil || convID == "" || cancel == nil {
 		return nil
 	}
-	slot := &stopSlot{cancel: cancel}
 	a.stopsMu.Lock()
 	defer a.stopsMu.Unlock()
 	if a.stops == nil {
 		a.stops = make(map[string]*stopSlot)
 	}
+	if _, exists := a.stops[convID]; exists {
+		return nil
+	}
+	slot := &stopSlot{cancel: cancel}
 	a.stops[convID] = slot
 	return slot
 }
 
 // unregisterStop 比对指针再删，理由见 stopSlot 的说明。
+// slot 为 nil（当初就没挂上，比如并发被拒的那个请求）时什么都不做。
 func (a *AIService) unregisterStop(convID string, slot *stopSlot) {
 	convID = strings.TrimSpace(convID)
-	if a == nil || convID == "" {
+	if a == nil || convID == "" || slot == nil {
 		return
 	}
 	a.stopsMu.Lock()
 	defer a.stopsMu.Unlock()
-	if cur, ok := a.stops[convID]; ok && (slot == nil || cur == slot) {
+	if cur, ok := a.stops[convID]; ok && cur == slot {
 		delete(a.stops, convID)
 	}
 }
@@ -82,4 +89,26 @@ func (a *AIService) requestStop(convID string) bool {
 	slot.cancel(errStopByUser)
 	logger.I("[ai] 用户请求停止 conv=%s", convID)
 	return true
+}
+
+// acquireConvRun 占用一条会话的运行位：占不到说明这条会话已经有一轮在跑。
+//
+// 空 convID 放行（新会话还没 id，本来就没法撞）。调用方成功占用后必须
+// defer releaseConvRun；子 agent（Fresh）借父会话 id，不能进来抢同一把锁。
+func (a *AIService) acquireConvRun(convID string) bool {
+	convID = strings.TrimSpace(convID)
+	if a == nil || convID == "" {
+		return true
+	}
+	_, loaded := a.runningConvs.LoadOrStore(convID, struct{}{})
+	return !loaded
+}
+
+func (a *AIService) releaseConvRun(convID string) {
+	if a == nil {
+		return
+	}
+	if convID = strings.TrimSpace(convID); convID != "" {
+		a.runningConvs.Delete(convID)
+	}
 }

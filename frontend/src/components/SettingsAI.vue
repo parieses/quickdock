@@ -15,6 +15,7 @@ import { unwrap } from '../utils/api'
 import { profileNeedsKey } from '../utils/aiKey'
 import { copyToClipboard } from '../utils/clipboard'
 import { getErrorMessage } from '../utils/error'
+import { aiEventText } from '../utils/aiNotice'
 import { fmtCost, fmtTokens } from '../utils/format'
 import { logErr } from '../utils/logger'
 import { localISO } from '../utils/lunar'
@@ -673,9 +674,10 @@ async function testAIConnection() {
   await saveAIProfiles()
   aiTesting.value = true; showAIMsg(t('aiTesting'))
   try {
-    const res = unwrap<{ success?: boolean; message?: string }>(await AITestConnection(cur.id))
+    // 成功文案由 code 走 i18n（后端只给模型回复原文），message 是兜底。
+    const res = unwrap<{ success?: boolean; message?: string; code?: string; params?: { reply?: string } }>(await AITestConnection(cur.id))
     if (!res) throw new Error(t('aiNoResponse'))
-    showAIMsg(res.message || t('aiUnknown'), res.success !== true)
+    showAIMsg(aiEventText(res, (k, p) => t(k, p ?? {})) || t('aiUnknown'), res.success !== true)
   } catch (e: any) {
     showAIMsg(t('testFailed') + ': ' + (e?.message || String(e)), true)
   } finally { aiTesting.value = false }

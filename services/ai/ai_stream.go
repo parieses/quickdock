@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -77,6 +78,13 @@ func (a *AIService) StartAIStreamServer() {
 		defer recoverPanic("ai stream server")
 		if err := s.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.W("QuickDock: AI 流式服务异常退出: %v", err)
+			// 异常退出后清掉单例引用：否则下次 StartAIStreamServer 会因
+			// a.aiStream != nil 直接返回，服务再也起不来，端口与令牌也无法轮换。
+			a.aiStreamMu.Lock()
+			if a.aiStream == s {
+				a.aiStream = nil
+			}
+			a.aiStreamMu.Unlock()
 		}
 	}()
 	logger.I("QuickDock: AI 流式服务已启动 http://127.0.0.1:%d/ai/stream", s.port)
@@ -110,14 +118,10 @@ func (s *aiStreamServer) handle(w http.ResponseWriter, r *http.Request) {
 	// net/http 自己会为连接 recover 一次，但那样日志里什么都不留、前端也收不到提示。
 	defer recoverPanic("ai stream handler")
 
-	// CORS: 限制为请求来源或默认 127.0.0.1（不设通配符，防止本机其他页面随意访问）
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		origin = "http://127.0.0.1"
-	}
-	w.Header().Set("Access-Control-Allow-Origin", origin)
-	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Stream-Token")
+	// CORS：只允许本机页面与 Wails 内部 origin，不反射任意 Origin（含 null / file://）。
+	// 本地服务虽只绑 127.0.0.1，但回显任意来源等于让任意本地网页都能读响应；
+	// 令牌仍是主防线，这里收窄来源，减少令牌泄露后的可利用面。
+	applyStreamCORS(w, r)
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -294,20 +298,63 @@ func (s *aiStreamServer) handle(w http.ResponseWriter, r *http.Request) {
 	//
 	// 但「中断」要分两种：用户按的停止配得上一条通知；页面自己断了（刷新、
 	// 关窗、网络断）也弹「AI 回答已停止」就是在骗人——他根本没按过。
+	// 通知文案按当前界面语言生成（locale 存在 app_state）：英文界面下不让
+	// 通知中心/桌面气泡混进中文。文案集中在这里，避免散落在收尾 switch 里。
+	texts := s.svc.aiNotifyTexts()
 	switch {
 	case res.Err == nil && !res.Stopped:
-		s.notifyAIDone(res.ConvID, req.Message, res.Text)
+		s.notifyAIDone(res.ConvID, req.Message, res.Text, texts)
 	case res.Stopped && errors.Is(res.StopCause, errStopByUser):
-		s.svc.App.PushNotification("ai", "info", "AI 回答已停止", logger.Trunc(strings.TrimSpace(req.Message), 24), "ai", res.ConvID)
+		s.svc.App.PushNotification("ai", "info", texts.stoppedTitle, logger.Trunc(strings.TrimSpace(req.Message), 24), "ai", res.ConvID)
 	case res.Stopped:
 		// 客户端断开：半截内容已经落库（saveSegment 里标了 stopped），这里只留痕。
 		// 之所以还发一条 warn：如果是刷新页面，用户回来会看到半条回答，需要知道
 		// 原因；如果是关掉应用，通知也跟着进程一起没了，不会造成噪音。
 		logger.I("[ai] 客户端断开导致本轮结束 conv=%s cause=%v", res.ConvID, res.StopCause)
-		s.svc.App.PushNotification("ai", "warn", "AI 回答被中断",
-			"页面连接断开了，只保存了已生成的部分（"+logger.Trunc(strings.TrimSpace(req.Message), 24)+"）", "ai", res.ConvID)
+		s.svc.App.PushNotification("ai", "warn", texts.interruptedTitle,
+			fmt.Sprintf(texts.interruptedBody, logger.Trunc(strings.TrimSpace(req.Message), 24)), "ai", res.ConvID)
+	case errors.Is(res.Err, errConvBusy):
+		// 并发被拒：这不是「回答失败」，只是同一会话已经在另一处跑着了
+		// （多窗口/插件重复提交）。错误已经通过 event: error 回到发起的那条流，
+		// 不再额外弹一条桌面失败通知，免得误导。
+		logger.I("[ai] 同一会话并发提交被拒 conv=%s", res.ConvID)
 	default:
-		s.svc.App.PushNotification("ai", "error", "AI 回答失败", logger.Trunc(res.Err.Error(), 160), "ai", res.ConvID)
+		s.svc.App.PushNotification("ai", "error", texts.failedTitle, logger.Trunc(res.Err.Error(), 160), "ai", res.ConvID)
+	}
+}
+
+// streamOriginAllowed 判断请求 Origin 是否属于可信的本机来源。
+//
+// 允许：本机回环页（localhost / 127.0.0.1 / [::1]，含 dev vite 端口）、
+// Wails WebView 的 wails://wails 与 http(s)://wails.localhost；
+// 拒绝 null（sandbox/file:// 页面）、任意远端域名与其它自定义 scheme。
+func streamOriginAllowed(origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "wails":
+		return strings.EqualFold(u.Host, "wails")
+	case "http", "https":
+		h := strings.ToLower(u.Hostname())
+		return h == "wails.localhost" || h == "localhost" || h == "127.0.0.1" || h == "::1"
+	}
+	return false
+}
+
+// applyStreamCORS 统一写 CORS 头（四个流式端点共用）。
+//
+// 只有白名单里的 Origin 才回显 Access-Control-Allow-Origin；空 Origin（本地脚本、
+// 非浏览器客户端）不回显——它不需要 CORS，靠令牌把关即可。非白名单来源照样
+// 返回 403（浏览器侧则因缺少 ACAO 头直接拦截响应）。
+func applyStreamCORS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Add("Vary", "Origin")
+	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Stream-Token")
+	origin := r.Header.Get("Origin")
+	if origin != "" && streamOriginAllowed(origin) {
+		w.Header().Set("Access-Control-Allow-Origin", origin)
 	}
 }
 
@@ -317,13 +364,7 @@ func (s *aiStreamServer) handle(w http.ResponseWriter, r *http.Request) {
 // 抽出来不是为了少写几行：三处各写一遍时，改其中一处的校验（比如令牌头名）
 // 必然漏掉另外两处，而漏掉的表现是「某个面板突然 403」，很难联想到是这里。
 func (s *aiStreamServer) prepareStream(w http.ResponseWriter, r *http.Request) bool {
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		origin = "http://127.0.0.1"
-	}
-	w.Header().Set("Access-Control-Allow-Origin", origin)
-	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Stream-Token")
+	applyStreamCORS(w, r)
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
 		return false
@@ -693,23 +734,62 @@ func (s *sseFlusher) loop() {
 	}
 }
 
+// aiNotifyTexts 一次回答收尾相关的通知文案（zh-CN / en-US）。
+type aiNotifyTexts struct {
+	doneTitle        string
+	doneNamedTitle   string // 带问题摘要：%s
+	doneEmptyBody    string
+	stoppedTitle     string
+	interruptedTitle string
+	interruptedBody  string // 带问题摘要：%s
+	failedTitle      string
+}
+
+// aiNotifyTexts 取当前界面语言对应的通知文案。
+func (a *AIService) aiNotifyTexts() aiNotifyTexts {
+	locale := "zh-CN"
+	if a != nil && a.App != nil && a.App.DB != nil {
+		locale = a.App.DB.Locale()
+	}
+	if strings.HasPrefix(strings.ToLower(locale), "en") {
+		return aiNotifyTexts{
+			doneTitle:        "AI reply completed",
+			doneNamedTitle:   "AI reply completed: %s",
+			doneEmptyBody:    "(no text output)",
+			stoppedTitle:     "AI reply stopped",
+			interruptedTitle: "AI reply interrupted",
+			interruptedBody:  "Connection dropped; only the generated part was saved (%s)",
+			failedTitle:      "AI reply failed",
+		}
+	}
+	return aiNotifyTexts{
+		doneTitle:        "AI 回答已完成",
+		doneNamedTitle:   "AI 回答已完成：%s",
+		doneEmptyBody:    "（无文本输出）",
+		stoppedTitle:     "AI 回答已停止",
+		interruptedTitle: "AI 回答被中断",
+		interruptedBody:  "页面连接断开了，只保存了已生成的部分（%s）",
+		failedTitle:      "AI 回答失败",
+	}
+}
+
 // notifyAIDone 在回答正常完成时把结果落到通知中心，并弹一条桌面气泡。
 //
 // 这里不再判断「窗口有没有盯着」——用户明确反馈过：盯着屏幕时也常常注意不到
 // AI 已经答完（尤其回答较长、他中途切去干别的），所以一律通知。
 // 中断与失败由调用方用不同的标题单独通知（且只进通知中心，不弹气泡）。
-func (s *aiStreamServer) notifyAIDone(convID, question, answer string) {
+func (s *aiStreamServer) notifyAIDone(convID, question, answer string, texts aiNotifyTexts) {
 	if s.svc == nil || s.svc.App == nil || s.svc.App.DB == nil {
 		return
 	}
 	answer = strings.TrimSpace(answer)
-	title := "AI 回答已完成"
+	title := texts.doneTitle
 	if q := strings.TrimSpace(question); q != "" {
-		title = "AI 回答已完成：" + logger.Trunc(strings.ReplaceAll(q, "\n", " "), 24)
+		title = fmt.Sprintf(texts.doneNamedTitle, logger.Trunc(strings.ReplaceAll(q, "\n", " "), 24))
 	}
 	body := answer
 	if body == "" {
-		body = "（无文本输出）"
+		body = texts.doneEmptyBody
 	}
 	s.svc.App.PushNotification("ai", "success", title, logger.Trunc(body, 160), "ai", convID)
 	// 桌面气泡：左下角通知中心要用户主动点开才看得见，人切去做别的事时等于没有。

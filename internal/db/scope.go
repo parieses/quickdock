@@ -47,47 +47,39 @@ func PruneDatabaseForScope(dbPath string, keep map[string]bool) error {
 	defer conn.Close()
 	conn.SetMaxOpenConns(1)
 
-	tx, err := conn.Begin()
-	if err != nil {
-		return fmt.Errorf("开启裁剪事务失败: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
+	return withTx(conn, func(tx *sql.Tx) error {
+		names, err := tableNames(tx, "main")
+		if err != nil {
+			return err
+		}
+		for _, name := range names {
+			if !scopePrunableTables[name] || (keep != nil && keep[name]) {
+				continue
+			}
+			if _, err := tx.Exec("DELETE FROM " + quoteIdent(name)); err != nil {
+				return fmt.Errorf("清空表 %s 失败: %w", name, err)
+			}
+		}
 
-	names, err := tableNames(tx, "main")
-	if err != nil {
-		return err
-	}
-	for _, name := range names {
-		if !scopePrunableTables[name] || (keep != nil && keep[name]) {
-			continue
+		// FTS 索引：items_fts 是 external content，直接 DELETE 会破坏索引一致性，
+		// 必须在 items 表裁剪后 rebuild；另外两张是普通 FTS 表，源表被清空时一并清空。
+		if hasTable(names, "items_fts") {
+			if _, err := tx.Exec("INSERT INTO items_fts(items_fts) VALUES('rebuild')"); err != nil {
+				return fmt.Errorf("重建 items_fts 失败: %w", err)
+			}
 		}
-		if _, err := tx.Exec("DELETE FROM " + quoteIdent(name)); err != nil {
-			return fmt.Errorf("清空表 %s 失败: %w", name, err)
+		if (keep == nil || !keep["notes"]) && hasTable(names, "notes_fts") {
+			if _, err := tx.Exec("DELETE FROM notes_fts"); err != nil {
+				return fmt.Errorf("清空 notes_fts 失败: %w", err)
+			}
 		}
-	}
-
-	// FTS 索引：items_fts 是 external content，直接 DELETE 会破坏索引一致性，
-	// 必须在 items 表裁剪后 rebuild；另外两张是普通 FTS 表，源表被清空时一并清空。
-	if hasTable(names, "items_fts") {
-		if _, err := tx.Exec("INSERT INTO items_fts(items_fts) VALUES('rebuild')"); err != nil {
-			return fmt.Errorf("重建 items_fts 失败: %w", err)
+		if (keep == nil || !keep["kb_chunks"]) && hasTable(names, "kb_chunks_fts") {
+			if _, err := tx.Exec("DELETE FROM kb_chunks_fts"); err != nil {
+				return fmt.Errorf("清空 kb_chunks_fts 失败: %w", err)
+			}
 		}
-	}
-	if (keep == nil || !keep["notes"]) && hasTable(names, "notes_fts") {
-		if _, err := tx.Exec("DELETE FROM notes_fts"); err != nil {
-			return fmt.Errorf("清空 notes_fts 失败: %w", err)
-		}
-	}
-	if (keep == nil || !keep["kb_chunks"]) && hasTable(names, "kb_chunks_fts") {
-		if _, err := tx.Exec("DELETE FROM kb_chunks_fts"); err != nil {
-			return fmt.Errorf("清空 kb_chunks_fts 失败: %w", err)
-		}
-	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("提交裁剪失败: %w", err)
-	}
-	return nil
+		return nil
+	})
 }
 
 func hasTable(names []string, want string) bool {

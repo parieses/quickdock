@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"sync"
 	"testing"
 	"time"
@@ -101,21 +102,18 @@ func TestActivityTrim(t *testing.T) {
 	// 必须走一个事务：805 条单条 Exec 各自 fsync，在普通磁盘上要跑一分多钟，
 	// 单测慢到这个量级就没人愿意跑了。
 	total := maxActivityRows + 5
-	tx, err := d.conn.Begin()
-	if err != nil {
-		t.Fatalf("开启事务失败: %v", err)
-	}
-	for i := 0; i < total; i++ {
-		if _, err := tx.Exec(
-			`INSERT INTO activity (id, kind, ref_id, text, created_at, created_ts) VALUES (?, 'item', ?, ?, '', ?)`,
-			newID(), "r", "旧记录", int64(1_600_000_000_000+i),
-		); err != nil {
-			_ = tx.Rollback()
-			t.Fatalf("灌数据失败: %v", err)
+	if err := withTx(d.conn, func(tx *sql.Tx) error {
+		for i := 0; i < total; i++ {
+			if _, err := tx.Exec(
+				`INSERT INTO activity (id, kind, ref_id, text, created_at, created_ts) VALUES (?, 'item', ?, ?, '', ?)`,
+				newID(), "r", "旧记录", int64(1_600_000_000_000+i),
+			); err != nil {
+				return err
+			}
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("提交失败: %v", err)
+		return nil
+	}); err != nil {
+		t.Fatalf("灌数据事务失败: %v", err)
 	}
 
 	// 把计数器推到「下一次写入即触发裁剪」

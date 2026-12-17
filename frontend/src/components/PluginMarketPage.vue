@@ -17,6 +17,7 @@ import { pickDownload } from '../utils/platform'
 import { setPluginUpdateBadge } from '../composables/usePluginUpdateBadge'
 import { confirmPermissions, permissionsToLines } from '../composables/usePluginPermissions'
 import { setMarketOffline, marketRefreshSignal } from '../composables/usePluginMarketSources'
+import { usePollScheduler } from '../composables/usePollScheduler'
 import { logWarn } from '../utils/logger'
 import type { ToastAPI } from '../types'
 import QdModal from './QdModal.vue'
@@ -329,15 +330,15 @@ onMounted(() => {
     if (d?.url) progressMap.value[d.url] = d
   })
   // 后台定时拉取市场索引（每 5 分钟），刷新「可更新」角标与按钮状态；
-  // 仅在页面挂载期间运行，卸载即清理。
-  autoTimer = setInterval(() => { loadMarket(true) }, 5 * 60 * 1000)
+  // 走统一调度器：窗口隐藏时暂停、卸载自动清理。
+  autoPoller.start()
   onUnmounted(() => {
     offProgress()
-    if (autoTimer) { clearInterval(autoTimer); autoTimer = null }
+    autoPoller.stop()
   })
 })
-// 后台自动检查定时器的句柄（onUnmounted 中清理）
-let autoTimer: ReturnType<typeof setInterval> | null = null
+// 后台自动检查（走统一调度器，见上）
+const autoPoller = usePollScheduler(() => { loadMarket(true) }, { interval: 5 * 60 * 1000 })
 </script>
 
 <template>

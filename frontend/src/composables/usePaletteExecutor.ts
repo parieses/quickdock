@@ -16,6 +16,7 @@ import { useI18n } from 'vue-i18n'
 import { Browser, Events } from '@wailsio/runtime'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
+import { logErr } from '../utils/logger'
 import { commandTitle } from '../utils/localize'
 import { getPluginLastResult, savePluginLastResult, pluginCmdKey } from '../utils/pluginLastResult'
 import { resolvePluginInput } from './palettePluginInput'
@@ -105,7 +106,7 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
       unwrap(await RevealInExplorer(r.filePath))
       return true
     } catch (e) {
-      console.error('[CmdPalette] RevealInExplorer:', e)
+      logErr('CmdPalette.RevealInExplorer', e)
       toast?.error?.(getErrorMessage(e))
       return false
     }
@@ -126,7 +127,7 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
         await OpenItemWithQuery(item.id, q)
         return true
       } catch (e) {
-        console.error('[CmdPalette] OpenItem:', e)
+        logErr('CmdPalette.OpenItem', e)
         toast?.error?.(getErrorMessage(e))
         return false
       }
@@ -137,7 +138,7 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
         await OpenItem(r.item.id)
         return true
       } catch (e) {
-        console.error('[CmdPalette] OpenItem:', e)
+        logErr('CmdPalette.OpenItem', e)
         toast?.error?.(getErrorMessage(e))
         return false
       }
@@ -147,7 +148,7 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
         await Browser.OpenURL(r.url)
         return true
       } catch (e) {
-        console.error('[CmdPalette] OpenURL:', e)
+        logErr('CmdPalette.OpenURL', e)
         toast?.error?.(getErrorMessage(e))
         return false
       }
@@ -158,7 +159,7 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
         await LaunchInstalledApp(r.appPath)
         return true
       } catch (e) {
-        console.error('[CmdPalette] LaunchInstalledApp:', e)
+        logErr('CmdPalette.LaunchInstalledApp', e)
         toast?.error?.(getErrorMessage(e))
         return false
       }
@@ -206,7 +207,7 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
       try {
         await OpenItemWithQuery(item.id, q)
       } catch (e) {
-        console.error('[CmdPalette] OpenItem:', e)
+        logErr('CmdPalette.OpenItem', e)
       }
       void deps.closePalette()
     } else if (result.type === 'quicklink' && result.item) {
@@ -216,14 +217,14 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
       try {
         await OpenItem(result.item.id)
       } catch (e) {
-        console.error('[CmdPalette] OpenItem:', e)
+        logErr('CmdPalette.OpenItem', e)
       }
       void deps.closePalette()
     } else if (result.type === 'url' && result.url) {
       try {
         await Browser.OpenURL(result.url)
       } catch (e) {
-        console.error('[CmdPalette] OpenURL:', e)
+        logErr('CmdPalette.OpenURL', e)
       }
       void deps.closePalette()
     } else if (result.type === 'calculator' && result.calcResult) {
@@ -237,7 +238,7 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
       try {
         await OpenNoteFromPalette(result.note.id)
       } catch (e) {
-        console.error('[CmdPalette] OpenNoteFromPalette:', e)
+        logErr('CmdPalette.OpenNoteFromPalette', e)
       }
       void deps.closePalette()
     } else if (result.type === 'todo' && result.todo) {
@@ -246,7 +247,7 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
       try {
         await OpenTodoFromPalette(result.todo.id)
       } catch (e) {
-        console.error('[CmdPalette] OpenTodoFromPalette:', e)
+        logErr('CmdPalette.OpenTodoFromPalette', e)
       }
       void deps.closePalette()
     } else if (result.type === 'app' && result.appPath) {
@@ -254,7 +255,7 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
       try {
         await LaunchInstalledApp(result.appPath)
       } catch (e) {
-        console.error('[CmdPalette] LaunchInstalledApp:', e)
+        logErr('CmdPalette.LaunchInstalledApp', e)
       }
       void deps.closePalette()
     } else if (result.type === 'file' && result.filePath) {
@@ -269,7 +270,7 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
       try {
         await OpenSshHost(result.sshHostId)
       } catch (e) {
-        console.error('[CmdPalette] OpenSshHost:', e)
+        logErr('CmdPalette.OpenSshHost', e)
       }
       void deps.closePalette()
     } else if (result.type === 'repo' && result.repoPath) {
@@ -285,12 +286,12 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
           id: result.repoPath,
         })
       } catch (e) {
-        console.error('[CmdPalette] palette:locate:', e)
+        logErr('CmdPalette.palette:locate', e)
       }
       try {
         await NavigateMainWindow('git')
       } catch (e) {
-        console.error('[CmdPalette] NavigateMainWindow:', e)
+        logErr('CmdPalette.NavigateMainWindow', e)
       }
       void deps.closePalette()
     } else if (result.type === 'nav' && result.navPage) {
@@ -299,7 +300,7 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
       try {
         await NavigateMainWindow(result.navPage)
       } catch (e) {
-        console.error('[CmdPalette] NavigateMainWindow:', e)
+        logErr('CmdPalette.NavigateMainWindow', e)
       }
       void deps.closePalette()
     } else if ((result.type === 'scene' || result.type === 'collection') && result.navTarget) {
@@ -323,12 +324,12 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
           sceneId: result.collection?.sceneId || '',
         })
       } catch (e) {
-        console.error('[CmdPalette] palette:locate:', e)
+        logErr('CmdPalette.palette:locate', e)
       }
       try {
         await NavigateMainWindow(page)
       } catch (e) {
-        console.error('[CmdPalette] NavigateMainWindow:', e)
+        logErr('CmdPalette.NavigateMainWindow', e)
       }
       void deps.closePalette()
     } else if (result.type === 'create' && result.createKind) {
@@ -359,12 +360,12 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
         try {
           Events.Emit('ai:ask', { text, autoSend: true })
         } catch (e) {
-          console.error('[CmdPalette] ai:ask:', e)
+          logErr('CmdPalette.ai:ask', e)
         }
         try {
           await NavigateMainWindow('ai')
         } catch (e) {
-          console.error('[CmdPalette] NavigateMainWindow:', e)
+          logErr('CmdPalette.NavigateMainWindow', e)
         }
       }
       void deps.closePalette()
@@ -468,7 +469,7 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
         unwrap(await CopyClipboardEntry(result.clipboardId))
         toast?.success?.(t('copied'))
       } catch (e) {
-        console.error('[CmdPalette] CopyClipboardEntry:', e)
+        logErr('CmdPalette.CopyClipboardEntry', e)
         toast?.error?.(getErrorMessage(e))
       }
       void deps.closePalette()
@@ -485,12 +486,12 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
           id: result.kbQuery,
         })
       } catch (e) {
-        console.error('[CmdPalette] palette:locate:', e)
+        logErr('CmdPalette.palette:locate', e)
       }
       try {
         await NavigateMainWindow('knowledge')
       } catch (e) {
-        console.error('[CmdPalette] NavigateMainWindow:', e)
+        logErr('CmdPalette.NavigateMainWindow', e)
       }
       void deps.closePalette()
     } else if (result.type === 'clipboard-action' && result.clipAction) {
@@ -498,7 +499,7 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
         try {
           await Browser.OpenURL(result.url)
         } catch (e) {
-          console.error('[CmdPalette] OpenURL:', e)
+          logErr('CmdPalette.OpenURL', e)
         }
         void deps.closePalette()
       } else if (result.clipAction === 'save-url' && result.url) {
@@ -539,7 +540,7 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
         try {
           Events.Emit('nav:goto', 'download')
         } catch (e) {
-          console.error('[CmdPalette] nav:goto:', e)
+          logErr('CmdPalette.nav:goto', e)
         }
         void deps.closePalette()
       }

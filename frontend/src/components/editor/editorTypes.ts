@@ -222,6 +222,30 @@ export interface ScmStash {
   ts: number
 }
 
+/** 一条未解决的冲突文件（GitConflictState.files 的行） */
+export interface ScmConflictFile {
+  path: string
+  status: string
+  base: string
+  ours: string
+  theirs: string
+  work: string
+}
+
+/**
+ * 仓库是否卡在被冲突打断的操作里（GitConflictState 的 data）。
+ * op: none / merge / rebase / cherry-pick / revert；后端另有中文 opLabel，
+ * 面板按 op 自己取 i18n 文案，英文界面才不会冒出中文。
+ */
+export interface ScmConflictState {
+  active: boolean
+  op: string
+  opLabel: string
+  files: ScmConflictFile[]
+  canAbort: boolean
+  canContinue: boolean
+}
+
 /**
  * 树里发生了一次文件系统变动。
  *

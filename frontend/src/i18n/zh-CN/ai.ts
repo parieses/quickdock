@@ -1190,6 +1190,7 @@ export default {
   // 并发守卫 / 前端内联错误文案（原先写死中文，英文界面会漏出中文）
   aiNoticeConvBusy: '这个任务正在执行中，请等它跑完或先点停止',
   aiStreamServiceUnavailable: '流式服务不可用',
+  aiStreamUnavailableHint: '流式服务未就绪，请到设置检查 AI 配置或重启应用',
   aiNoResponseStream: '无响应流',
   aiAskScenarioMissing: '未注册的问答场景：{kind}',
   aiAskStreamUnreadable: '流式响应不可读',

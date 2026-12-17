@@ -12,6 +12,7 @@
  */
 import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { usePollScheduler } from '../composables/usePollScheduler'
 import { Brain, Check, ChevronDown, ChevronRight, Loader2 } from '@lucide/vue'
 import { fmtElapsed, eventsToSteps, type RunStep, type RunTree } from '../utils/aiRunTree'
 import { agentRoleLabel, spawnArgs, spawnPartial, spawnResultText, spawnTaskBrief, toolIcon, toolVerb as aiToolVerb } from '../utils/aiTools'
@@ -79,8 +80,8 @@ const members = computed(() => props.calls.map((tc, i) => {
 const elapsedBase = ref(0)
 const baseAt = ref(performance.now())
 const tickNow = ref(performance.now())
-const timer = window.setInterval(() => { tickNow.value = performance.now() }, 250)
-onUnmounted(() => clearInterval(timer))
+// 走统一调度器：窗口隐藏时暂停（省掉看不见的 4Hz 重渲染），卸载自动清理。
+usePollScheduler(() => { tickNow.value = performance.now() }, { interval: 250 }).start()
 watch(() => props.calls[props.calls.length - 1]?.groupElapsedMs || 0, (v) => {
   elapsedBase.value = v
   baseAt.value = performance.now()
@@ -167,6 +168,8 @@ function toggleSteps(m: { tc: AIToolCall }, ev: Event) {
         stopPoll(tc.id)
         return
       }
+      // 窗口隐藏时不拉（成员步骤没人看），切回前台等下一拍即可
+      if (document.hidden) return
       void loadSteps(tc)
     }, 3000))
   }

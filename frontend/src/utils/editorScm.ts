@@ -38,3 +38,19 @@ export function scmRelInRoot(root: string, repoRoot: string, statusPath: string)
   if (!pathCovers(root, abs)) return ''
   return relUnder(root, abs)
 }
+
+/**
+ * porcelain v1 的冲突码（未合并路径）：DD / AU / UD / UA / DU / AA / UU。
+ * 更新记录（status 两位都被 TrimSpace 过）里两字符且在此集合内才算冲突——
+ * 普通改动是一位字母，不能拿 `includes('U')` 之类的子串判断。
+ */
+const SCM_CONFLICT_CODES = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'])
+
+export function isScmConflictCode(code: string): boolean {
+  return SCM_CONFLICT_CODES.has((code || '').trim())
+}
+
+/** status 里有未合并路径？调用方据此决定要不要再问一次 GitConflictState */
+export function scmHasConflicts(changes: { status: string }[] | undefined): boolean {
+  return !!changes?.some((c) => isScmConflictCode(c.status))
+}

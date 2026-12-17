@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"quickdock/services"
 	aisvc "quickdock/services/ai"
 )
 
@@ -68,16 +69,16 @@ func (s *KBService) askKBOnce(req AskKBRequest, onDelta func(string)) (AskKBResu
 // AskOverStream 同 AskKB，但增量交给 emit（本地 SSE 端点调用）。
 //
 //wails:ignore
-func (s *KBService) AskOverStream(ctx context.Context, body []byte, emit aisvc.AskStreamEmit) (any, error) {
+func (s *KBService) AskOverStream(ctx context.Context, body []byte, emit aisvc.AskStreamEmit) *services.ApiResult {
 	if r := s.dbOK(); r != nil {
-		return nil, errors.New(r.Msg)
+		return r
 	}
 	var req AskKBRequest
 	if err := json.Unmarshal(body, &req); err != nil {
-		return nil, err
+		return services.Fail(err)
 	}
 	if ctx != nil && ctx.Err() != nil {
-		return nil, ctx.Err()
+		return services.Fail(ctx.Err())
 	}
 
 	var deltaBuf strings.Builder
@@ -99,7 +100,7 @@ func (s *KBService) AskOverStream(ctx context.Context, body []byte, emit aisvc.A
 	})
 	flush()
 	if err != nil {
-		return nil, err
+		return services.Fail(err)
 	}
-	return res, nil
+	return services.Ok(res)
 }

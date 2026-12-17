@@ -3,27 +3,31 @@ package editor
 import (
 	"errors"
 
+	"quickdock/internal/logger"
 	"quickdock/services"
 )
 
 // 错误码。前端按 code 决定弹哪个对话框、显示哪类文案，不要匹配 msg 文本——
 // msg 是给人看的中文，随时会改；code 是唯一的稳定契约。
 const (
-	CodeInvalidInput  = "editor_invalid_input"
-	CodeNotGranted    = "editor_not_granted"
-	CodeNotFound      = "editor_not_exist"
-	CodeIsDir         = "editor_is_dir"
-	CodeNotRegular    = "editor_not_regular"
-	CodeBinary        = "editor_binary"
-	CodeChanged       = "editor_changed"
-	CodeLocked        = "editor_locked"
-	CodeReadFailed    = "editor_read_failed"
-	CodeWriteFailed   = "editor_write_failed"
-	CodeExists        = "editor_exists"
-	CodeMoveFailed    = "editor_move_failed"
-	CodeDeleteFailed  = "editor_delete_failed"
-	CodeDBUnavailable = "editor_db_unavailable"
-	CodeInternal      = "editor_internal"
+	CodeInvalidInput   = "editor_invalid_input"
+	CodeNotGranted     = "editor_not_granted"
+	CodeNotFound       = "editor_not_exist"
+	CodeIsDir          = "editor_is_dir"
+	CodeNotRegular     = "editor_not_regular"
+	CodeBinary         = "editor_binary"
+	CodeChanged        = "editor_changed"
+	CodeLocked         = "editor_locked"
+	CodeReadFailed     = "editor_read_failed"
+	CodeWriteFailed    = "editor_write_failed"
+	CodeExists         = "editor_exists"
+	CodeMoveFailed     = "editor_move_failed"
+	CodeDeleteFailed   = "editor_delete_failed"
+	CodeDBUnavailable  = "editor_db_unavailable"
+	CodeAIFailed       = "editor_ai_failed"
+	CodeAIUnavailable  = "editor_ai_unavailable"
+	CodeWindowNotReady = "editor_window_not_ready"
+	CodeInternal       = "editor_internal"
 )
 
 // Error 带错误码的业务错误。
@@ -76,4 +80,11 @@ func failErr(err error) *services.ApiResult {
 		return failWith(e.Code, e.Msg, e.Data)
 	}
 	return fail(CodeInternal, err.Error())
+}
+
+// failAI 把 AI 上游失败收敛成稳定错误码：底层报文（HTTP 状态、网关返回、超时）
+// 只写日志，不往前端透传——用户看到的是一句能行动的话，排查靠日志里的记录。
+func failAI(err error) *services.ApiResult {
+	logger.E("[editor] AI 调用失败: %v", err)
+	return fail(CodeAIFailed, "AI 调用失败，请稍后重试")
 }

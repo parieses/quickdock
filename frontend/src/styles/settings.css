@@ -532,9 +532,11 @@
 .action-row { margin-top: var(--space-5); }
 .result-hint { font-size: var(--text-sm); color: var(--color-accent-ink); margin: var(--space-4) 0 0; }
 
-/* 弹窗内部元素 / 表单输入（统一，供各组件复用，避免每处重复定义） */
-.modal h3 { margin: 0 0 var(--space-3); font-size: var(--text-lg); color: var(--color-text-primary); }
-.modal label { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--color-text-muted); margin: var(--space-3) 0 var(--space-1); }
+/* 弹窗内部元素 / 表单输入（统一，供各组件复用，避免每处重复定义）
+   .modal h3 / .modal label 两条规则已删：全站没有裸 class="modal" 的使用，
+   弹窗外壳统一走 QdModal（.qd-modal-*）。
+   .modal-input 仍有 5 个页面在用（FeedPage / GitDialogs / MonitorPage / SchedulePage / TodoPage），
+   样式与 .field-input 不等价（34px 定高 + radius-md），未等价替换前不要删。 */
 .modal-input {
   width: 100%; box-sizing: border-box; height: 34px; padding: 0 10px; background: var(--color-bg-tertiary);
   border: 1px solid var(--color-border); border-radius: var(--radius-md);

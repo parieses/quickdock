@@ -105,7 +105,7 @@ export type CollectionType = '目录集合' | '标签页' | '列表' | string
 
 // Toast 消息注入类型
 export interface ToastFunc {
-  (text: string): void
+  (text: string, action?: { label: string; run: () => void }): void
 }
 export interface ToastAPI {
   error: ToastFunc
