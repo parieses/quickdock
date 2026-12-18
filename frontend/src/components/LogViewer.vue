@@ -661,17 +661,15 @@ function onTailLine(ev: any) {
   }
 }
 
-// 卸载必须逐个 LogTailStop：设置面板反复开关，每留一个会话就多一个常驻轮询，
-// 而会话只有 ServiceShutdown 才统一收——那是几小时以后的事。
 async function stopAllTails() {
   if (offTail) { offTail(); offTail = null }
-  for (const tab of tailTabs.value) {
-    // 卸载路径不弹窗；逐个上报，失败的那个 id 才追得到。
-    try { unwrap(await LogTailStop(tab.id)) } catch (e) { logErr('LogViewer:stopAllTails.stop', e) }
-  }
+  // 先清空本地 tail 引用，让后续 update 不影响处理；再并行终止后端会话。
+  // 串行调 LogTailStop 会阻塞 1-2s（原「关设置卡住」的根因），并行只取单轮最长 IPC。
+  const ids = [...tailTabs.value]
   tailTabs.value = []
   tailId.value = ''
   if (source.value === 'tail') source.value = 'log'
+  await Promise.allSettled(ids.map((id) => LogTailStop(id)))
 }
 
 const copied = ref(false)
@@ -699,9 +697,10 @@ onMounted(async () => {
   await Promise.all([loadStorage(), loadContent(), loadCPUProfileStatus()])
 })
 onUnmounted(() => {
-  // 不用 stopAllTails：followPoll/tailStatsPoll 已先关，阻止新请求；
-  // 旧的 tail 请求会自行完成，后端幂等处理。stopAllTails 内部串行调 LogTailStop，
-  // 会阻塞卸载达 1-2 秒（这就是「从日志页关设置卡住」的根因）。
+  // 停止所有 tail 会话：后端每 500ms 轮询每个 tail 推 logtail:line 事件，
+  // 推送走 Wails Event Hub → 消息泵逐条过。即使前端未订阅，事件序列化后
+  // 也要经管道过一遍——这就是「关设置卡住」的根因。并行使总耗时只取单轮最大 IPC。
+  stopAllTails()
   followPoll.stop()
   tailStatsPoll.stop()
   // 清理 Wails 事件订阅：offTail 仅在 onMounted 里挂一次，卸载后不再调用 LogTailStart，
