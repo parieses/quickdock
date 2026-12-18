@@ -271,7 +271,7 @@ func registerCode(d Deps) {
 // -------- file_edit --------
 
 func fileEdit(ctx context.Context, d Deps, args map[string]any) (any, error) {
-	path, err := fsguard.ResolveWrite(d.db(), mcpsrv.PathArg(args, "path"), mcpsrv.Cwd(args))
+	path, err := fsguard.ResolveWriteExtra(d.db(), mcpsrv.PathArg(args, "path"), mcpsrv.Cwd(args), mcpsrv.Allowed(args)...)
 	if err != nil {
 		return nil, err
 	}
@@ -458,7 +458,7 @@ func filePatch(ctx context.Context, d Deps, args map[string]any) (any, error) {
 
 	for i, e := range edits {
 		label := fmt.Sprintf("edits[%d]", i)
-		abs, err := fsguard.ResolveWrite(d.db(), mcpsrv.PathArg(e, "path"), mcpsrv.Cwd(args))
+		abs, err := fsguard.ResolveWriteExtra(d.db(), mcpsrv.PathArg(e, "path"), mcpsrv.Cwd(args), mcpsrv.Allowed(args)...)
 		if err != nil {
 			return nil, fmt.Errorf("%s：%v（未写入任何文件）", label, err)
 		}
@@ -705,7 +705,7 @@ func lineAt(content string, n int) string {
 //   - 内容与现有文件完全一致时直接返回「无改动」，不发一次无意义的写盘
 //     （模型的重复调用会被上层拦截，但换个顺序/空格再发一次仍会走到这里）。
 func fileWrite(ctx context.Context, d Deps, args map[string]any) (any, error) {
-	path, err := fsguard.ResolveWrite(d.db(), mcpsrv.PathArg(args, "path"), mcpsrv.Cwd(args))
+	path, err := fsguard.ResolveWriteExtra(d.db(), mcpsrv.PathArg(args, "path"), mcpsrv.Cwd(args), mcpsrv.Allowed(args)...)
 	if err != nil {
 		return nil, err
 	}
@@ -813,7 +813,7 @@ func runCommand(ctx context.Context, d Deps, args map[string]any) (any, error) {
 	if command == "" {
 		return nil, errors.New("缺少参数 command（要执行的命令）")
 	}
-	dir, err := fsguard.ResolveWrite(d.db(), mcpsrv.Arg(args, "cwd"), mcpsrv.Cwd(args))
+	dir, err := fsguard.ResolveWriteExtra(d.db(), mcpsrv.Arg(args, "cwd"), mcpsrv.Cwd(args), mcpsrv.Allowed(args)...)
 	if err != nil {
 		return nil, err
 	}

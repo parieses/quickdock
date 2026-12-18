@@ -99,6 +99,48 @@ func TestPrepareToolCallSkillReadDetection(t *testing.T) {
 	}
 }
 
+// 写技能目录只在 skill_creator 生效时开例外：ctx 没标或目标不在技能根，
+// 都不能给 _allow，否则提示注入就能把「让模型读 SKILL.md」升级成「让它落盘新技能」。
+func TestPrepareToolCallSkillWriteRequiresCreator(t *testing.T) {
+	root := skillsRoot()
+	cwd := t.TempDir()
+	target := filepath.Join(root, "demo", "SKILL.md")
+	c := aiToolCall{
+		ID:   "c1",
+		Name: "file_write",
+		Args: `{"path":` + quoteJSON(target) + `,"content":"---\nname: demo\n---\n"}`,
+	}
+
+	// 没有 skill_creator：路径虽然在技能根，也不放行。
+	plain := prepareToolCall(context.Background(), c, cwd)
+	if plain.SkillWrite {
+		t.Error("未启用 skill_creator 时不该识别为技能写入")
+	}
+	if _, has := plain.Args["_allow"]; has {
+		t.Errorf("未启用 skill_creator 时不该注入 _allow: %v", plain.Args["_allow"])
+	}
+
+	// 启用了 skill_creator：放行且只放行技能根。
+	enabled := prepareToolCall(withSkillWriteAllowed(context.Background(), true), c, cwd)
+	if !enabled.SkillWrite {
+		t.Fatal("skill_creator 生效时应识别技能写入")
+	}
+	allow, ok := enabled.Args["_allow"].([]string)
+	if !ok || len(allow) != 1 || allow[0] != root {
+		t.Errorf("_allow 应指向技能根，实际 %v", enabled.Args["_allow"])
+	}
+
+	// 同一个 ctx 下写普通文件仍不能拿到额外根目录。
+	local := aiToolCall{ID: "c2", Name: "file_write", Args: `{"path":` + quoteJSON(filepath.Join(cwd, "x.txt")) + `,"content":"x"}`}
+	p2 := prepareToolCall(withSkillWriteAllowed(context.Background(), true), local, cwd)
+	if p2.SkillWrite {
+		t.Error("工作目录内的普通文件不该被当成技能写入")
+	}
+	if _, has := p2.Args["_allow"]; has {
+		t.Errorf("普通写入不该注入 _allow: %v", p2.Args["_allow"])
+	}
+}
+
 // quoteJSON 把一个路径变成合法的 JSON 字符串字面量（Windows 反斜杠要转义）。
 func quoteJSON(s string) string {
 	out := make([]rune, 0, len(s)+2)

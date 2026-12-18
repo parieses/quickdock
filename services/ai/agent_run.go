@@ -1048,6 +1048,10 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	// 提示词按「这次真的挂上了哪些域」生成，不再有三份手写常量跟着代码漂。
 	toolHint := buildToolHint(sf)
 	ctx = withToolSurface(ctx, sf)
+	// 技能目录写入只在 skill_creator 生效时放行：写边界比读边界敏感，不能因为
+	// 模型读过一份 SKILL.md 就默认它能往技能目录落盘。conv 为 nil 的子 agent
+	// 不吃父会话的技能声明，这里自然得到 false。
+	ctx = withSkillWriteAllowed(ctx, conv != nil && skillWriteActive(conv.Skills))
 	// 这个模式本来有没有工具可用。收尾轮靠它区分「本来就没有工具」和
 	// 「有工具但轮次用完了」——后者必须给模型一句明确交代，否则它会把调用写成正文。
 	modeHasTools := len(tools) > 0

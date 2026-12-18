@@ -135,7 +135,7 @@ func zipPack(ctx context.Context, d Deps, args map[string]any) (any, error) {
 	if !strings.EqualFold(filepath.Ext(outputRaw), ".zip") {
 		return nil, fmt.Errorf("输出文件必须是 .zip 后缀，收到 %q", filepath.Ext(outputRaw))
 	}
-	output, err := fsguard.ResolveWrite(d.db(), mcpsrv.PathArg(args, "output"), cwd)
+	output, err := fsguard.ResolveWriteExtra(d.db(), mcpsrv.PathArg(args, "output"), cwd, mcpsrv.Allowed(args)...)
 	if err != nil {
 		return nil, err
 	}

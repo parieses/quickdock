@@ -303,6 +303,18 @@ func samePath(a, b string) bool {
 // 有工作目录时只允许写在其中；cwd 为空才退回 WriteRoots 那套「快捷项授权目录」。
 // 写与读用同一套边界：只收窄读会让模型改得动一个它读不到的项目。
 func ResolveWrite(database *db.Database, raw, cwd string) (string, error) {
+	return ResolveWriteExtra(database, raw, cwd)
+}
+
+// ResolveWriteExtra 在 ResolveWrite 之上接受本次调用临时放行的额外根目录。
+//
+// extra 只能是宿主按本次调用注入的可信根（见 services/ai 的 _allow），不是模型
+// 自己填的路径参数——模型给的 _allow 会在参数准备阶段被无条件清掉。用途目前只有
+// 一个：skill_creator 激活时允许写技能目录，而它天然位于任务工作目录之外。
+//
+// 额外根与工作目录是「或」的关系，且都走 clean/within 同一套判定，不会因为多传
+// 一个根就放宽 .. 穿越或符号链接逃逸的检查。
+func ResolveWriteExtra(database *db.Database, raw, cwd string, extra ...string) (string, error) {
 	if strings.TrimSpace(raw) == "" {
 		raw = cwd
 	}
@@ -325,6 +337,14 @@ func ResolveWrite(database *db.Database, raw, cwd string) (string, error) {
 		if within(abs, root) {
 			return abs, nil
 		}
+		for _, e := range extra {
+			if strings.TrimSpace(e) == "" {
+				continue
+			}
+			if r, cerr := clean(e, ""); cerr == nil && within(abs, r) {
+				return abs, nil
+			}
+		}
 		return "", fmt.Errorf("路径 %s 不在本次对话的工作目录 %s 之内，不能写入。"+
 			"要改其他项目，请先把那个目录设为工作目录——AI 不会跨目录改文件", abs, root)
 	}
@@ -334,7 +354,15 @@ func ResolveWrite(database *db.Database, raw, cwd string) (string, error) {
 			return abs, nil
 		}
 	}
-	if len(roots) == 0 {
+	for _, e := range extra {
+		if strings.TrimSpace(e) == "" {
+			continue
+		}
+		if r, cerr := clean(e, ""); cerr == nil && within(abs, r) {
+			return abs, nil
+		}
+	}
+	if len(roots) == 0 && len(extra) == 0 {
 		return "", fmt.Errorf("当前没有可写的目录。写操作只允许用户显式授权的位置："+
 			"在对话里选一个工作目录，或把项目目录添加为快捷项。请求的路径是 %s", abs)
 	}

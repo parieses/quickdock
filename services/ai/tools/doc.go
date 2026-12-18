@@ -103,7 +103,7 @@ func docRead(ctx context.Context, d Deps, args map[string]any) (any, error) {
 }
 
 func docWrite(ctx context.Context, d Deps, args map[string]any) (any, error) {
-	path, err := fsguard.ResolveWrite(d.db(), mcpsrv.PathArg(args, "path"), mcpsrv.Cwd(args))
+	path, err := fsguard.ResolveWriteExtra(d.db(), mcpsrv.PathArg(args, "path"), mcpsrv.Cwd(args), mcpsrv.Allowed(args)...)
 	if err != nil {
 		return nil, err
 	}

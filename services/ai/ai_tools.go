@@ -471,19 +471,52 @@ var pathReadTools = map[string]bool{
 // 判定复用 fsguard.Outside，与执行层 ResolveReadScopedExtra 是同一套 clean/within，
 // 保证「跳过弹卡」和「执行层放行」口径一致；否则会出现不弹卡却静默读取失败的错配。
 // 只认绝对路径：相对路径在工具执行时按 scope 解析，拿 skills 根当基准会误判。
-func skillReadPath(args map[string]any) string {
-	p := mcpsrv.Arg(args, "path")
+func pathInSkillsRoot(p string) bool {
 	if p == "" || !filepath.IsAbs(p) {
-		return ""
+		return false
 	}
 	root := skillsRoot()
 	if root == "" {
-		return ""
+		return false
 	}
-	if _, outside := fsguard.Outside(p, root); outside {
+	_, outside := fsguard.Outside(p, root)
+	return !outside
+}
+
+func skillReadPath(args map[string]any) string {
+	p := mcpsrv.Arg(args, "path")
+	if !pathInSkillsRoot(p) {
 		return ""
 	}
 	return filepath.Clean(p)
+}
+
+// skillWritePath 判断本次写工具的目标是否落在技能目录下。
+//
+// 与读取不同，写只在 skill_creator 生效时由 prepareToolCall 注入 _allow；这里
+// 只做路径判定，不决定是否放行。file_patch 的 edits 是数组，逐条看，只要有一
+// 条命中就够整次调用开例外——否则会出现「多文件里混了一份 SKILL.md，却因为
+// 第一条在别处而被拒」的错配。
+func skillWritePath(args map[string]any) string {
+	for _, key := range []string{"path", "output"} {
+		if p := mcpsrv.Arg(args, key); pathInSkillsRoot(p) {
+			return filepath.Clean(p)
+		}
+	}
+	raw, ok := args["edits"].([]any)
+	if !ok {
+		return ""
+	}
+	for _, item := range raw {
+		e, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if p := mcpsrv.Arg(e, "path"); pathInSkillsRoot(p) {
+			return filepath.Clean(p)
+		}
+	}
+	return ""
 }
 
 // memoryReadPath 判断本次读工具的目标是否落在记忆目录下，是则返回命中的记忆根。
@@ -937,6 +970,8 @@ type toolCallPrep struct {
 	ArgsText string
 	// SkillRead 这次读的是技能目录：不需要越界确认（内容由提示词点名要求）。
 	SkillRead bool
+	// SkillWrite 这次写的是技能目录，且本次对话启用了 skill_creator。
+	SkillWrite bool
 	// MemoryRead 这次读的是记忆目录：不需要越界确认（宿主维护、提示词要求先读）。
 	MemoryRead bool
 	// Err 参数解析失败；此时 Args 不可用。
@@ -989,6 +1024,13 @@ func prepareToolCall(ctx context.Context, c aiToolCall, cwd string) toolCallPrep
 	// 工具生效；模型伪造的 _allow 已在上面 delete，这里重新按真实目标决定。
 	prep.SkillRead = pathReadTools[c.Name] && skillReadPath(args) != ""
 	if prep.SkillRead {
+		args["_allow"] = []string{skillsRoot()}
+	}
+	// 写技能目录是更敏感的例外：只有本次对话确实启用了 skill_creator 才注入，
+	// 而且仍只认绝对路径 + skillsRoot() 之内。没有这道闸，任何对话只要知道数据
+	// 目录位置就能让模型把一份提示词持久化成技能。
+	prep.SkillWrite = !pathReadTools[c.Name] && skillWriteAllowed(ctx) && skillWritePath(args) != ""
+	if prep.SkillWrite {
 		args["_allow"] = []string{skillsRoot()}
 	}
 	// 记忆目录（全局 ai/memory 与项目 .quickdock）同理：位于任务目录之外，但也是

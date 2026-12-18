@@ -16,6 +16,7 @@ package ai
 // 都按它走，所以这份文件仍然有意义，只是不再是唯一口径。
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -490,6 +491,37 @@ func convSkillList(raw string) (picked []aiSkill, global bool) {
 		}
 	}
 	return list, false
+}
+
+// skillWriteActive 判断本次会话是否启用了 skill_creator。
+//
+// 技能目录写入不是常规写权限：它是内置创建流程的专用例外，只在 skill_creator
+// 真正生效时开放。别名 skill-creator 在输入框就已归一化成真名，但这里仍兼容
+// 两种写法，免得手工改过会话技能列的用户被无声挡住。
+func skillWriteActive(raw string) bool {
+	picked, _ := convSkillList(raw)
+	for _, sk := range picked {
+		if strings.EqualFold(strings.ReplaceAll(sk.Name, "_", "-"), "skill-creator") {
+			return true
+		}
+	}
+	return false
+}
+
+// ---- 技能目录写入许可随 ctx 走 ----
+//
+// 与工具面同理：服务是单例，同时可能有多条对话在跑，不能把「这次能不能写技能」
+// 放到 AIService 字段上。宿主在装配 run 时按会话技能写入，工具执行再从 ctx 读。
+
+type skillWriteCtxKey struct{}
+
+func withSkillWriteAllowed(ctx context.Context, ok bool) context.Context {
+	return context.WithValue(ctx, skillWriteCtxKey{}, ok)
+}
+
+func skillWriteAllowed(ctx context.Context) bool {
+	ok, _ := ctx.Value(skillWriteCtxKey{}).(bool)
+	return ok
 }
 
 // convSkillsPrompt 按会话选择组装技能注入块。

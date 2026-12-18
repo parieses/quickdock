@@ -86,6 +86,34 @@ func TestResolveWriteWithoutCwdFallsBackToRoots(t *testing.T) {
 	}
 }
 
+// 本次调用临时放行的额外根只放行它自己：技能目录写入走这条路，但不能因此
+// 顺手开放它的兄弟目录。
+func TestResolveWriteExtraAllowsOnlyNamedRoot(t *testing.T) {
+	base := t.TempDir()
+	cwd := filepath.Join(base, "proj")
+	extra := filepath.Join(base, "skills")
+	for _, d := range []string{cwd, extra} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatalf("建目录失败: %v", err)
+		}
+	}
+
+	target := filepath.Join(extra, "demo", "SKILL.md")
+	got, err := ResolveWriteExtra(nil, target, cwd, extra)
+	if err != nil {
+		t.Fatalf("额外根内的路径应放行: %v", err)
+	}
+	if got != target {
+		t.Errorf("路径未规范化: got %q, want %q", got, target)
+	}
+
+	// 兄弟目录不在放行名单里，仍然要被工作目录边界挡住。
+	outside := filepath.Join(base, "other", "x.txt")
+	if _, err := ResolveWriteExtra(nil, outside, cwd, extra); err == nil {
+		t.Fatal("额外根之外的路径必须被拒")
+	}
+}
+
 // 大小写：Windows 上 `C:\Proj` 与 `c:\proj` 是同一个目录，判定必须一致。
 // 这条只在 Windows 有意义，其它平台上跑也应当通过（区分大小写时本来就不相等）。
 func TestResolveWriteCaseHandling(t *testing.T) {
