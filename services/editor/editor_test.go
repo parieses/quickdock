@@ -455,3 +455,24 @@ func TestListDirSortsAndSkips(t *testing.T) {
 		t.Fatal("includeHidden=true 时应包含隐藏项")
 	}
 }
+
+// 打开文件夹的授权只记目录本身：不能顺手把父目录放行（否则右键打开一个目录
+// 等于开放了它所在的一整层兄弟项目）。
+func TestGrantForOpenRootsOnlyGrantsItself(t *testing.T) {
+	s := newTestService(t)
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "proj")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.grantForOpenRoots([]string{dir}); err != nil {
+		t.Fatalf("授权目录失败: %v", err)
+	}
+	grants, err := s.loadGrants()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(grants) != 1 || !samePath(grants[0], dir) {
+		t.Fatalf("应只授权目录本身，got %v", grants)
+	}
+}

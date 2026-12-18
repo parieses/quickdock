@@ -37,6 +37,15 @@ func ParseInDir(args []string, dir string) string {
 	if len(args) == 0 {
 		return ""
 	}
+	// 资源管理器右键菜单直接以选中路径作为唯一参数调用本程序（`"exe" "%1"` /
+	// `"exe" "%V"`）：没有子命令时把绝对路径翻译成编辑器打开深链。
+	// 只认绝对路径——避免把 `qd unknown` 这类拼错的子命令误当成相对文件路径。
+	if len(args) == 1 {
+		raw := strings.TrimSpace(args[0])
+		if raw != "" && filepath.IsAbs(raw) && !strings.HasPrefix(raw, "-") {
+			return editorURL(raw, dir)
+		}
+	}
 	switch args[0] {
 	case "open":
 		return parseOpen(args[1:])
@@ -73,7 +82,12 @@ func parseEditor(args []string, dir string) string {
 	if len(args) != 1 {
 		return ""
 	}
-	raw := strings.TrimSpace(args[0])
+	return editorURL(args[0], dir)
+}
+
+// editorURL 把文件/目录参数翻译成编辑器打开深链（相对路径按 dir 解析）。
+func editorURL(rawArg, dir string) string {
+	raw := strings.TrimSpace(rawArg)
 	if raw == "" || strings.ContainsRune(raw, 0) || hasTraversalSegment(raw) {
 		return ""
 	}

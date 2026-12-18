@@ -238,7 +238,9 @@ RequestExecutionLevel "${REQUEST_EXECUTION_LEVEL}"
 
 !macro wails.unassociateFiles
     ; Delete app associations
-    
+    ; QuickDock 资源管理器右键菜单（与 internal/platform/contextmenu_windows.go 对应）
+    DeleteRegKey HKCU "Software\Classes\*\shell\QuickDockEditor"
+    DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\QuickDockEditor"
 !macroend
 
 !macro CUSTOM_PROTOCOL_ASSOCIATE PROTOCOL DESCRIPTION ICON COMMAND

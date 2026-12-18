@@ -69,3 +69,37 @@ func (a *AppService) SetURLProtocol(enabled bool) *ApiResult {
 	}
 	return a.URLProtocolStatus()
 }
+
+// ContextMenuStatus 查询 Windows 资源管理器右键菜单在本机的注册状态。
+//
+// data: {registered:bool, supported:bool, exe:string}
+func (a *AppService) ContextMenuStatus() *ApiResult {
+	exe, err := os.Executable()
+	if err != nil {
+		return Fail(err)
+	}
+	return Ok(map[string]any{
+		"registered": platform.ContextMenuRegistered(exe),
+		"supported":  runtime.GOOS == "windows",
+		"exe":        exe,
+	})
+}
+
+// SetContextMenu 开启/关闭资源管理器右键菜单（HKCU，用户态免管理员）。
+//
+// 返回最新状态而不是 nil：开关显示必须来自注册表真实值。
+func (a *AppService) SetContextMenu(enabled bool) *ApiResult {
+	exe, err := os.Executable()
+	if err != nil {
+		return Fail(err)
+	}
+	if enabled {
+		err = platform.RegisterContextMenu(exe)
+	} else {
+		err = platform.UnregisterContextMenu()
+	}
+	if err != nil {
+		return Fail(err)
+	}
+	return a.ContextMenuStatus()
+}

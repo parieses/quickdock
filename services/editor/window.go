@@ -26,6 +26,7 @@ func (s *EditorService) EditorOpenWindow(paths []string) *services.ApiResult {
 		return fail(CodeWindowNotReady, "编辑器窗口未就绪")
 	}
 	opened := make([]string, 0, len(paths))
+	roots := make([]string, 0, len(paths))
 	skipped := 0
 	for _, raw := range paths {
 		norm, err := normalizePath(raw)
@@ -38,21 +39,29 @@ func (s *EditorService) EditorOpenWindow(paths []string) *services.ApiResult {
 			skipped++
 			continue
 		}
-		// 目录不是可编辑对象：拖进来的文件夹、用打开方式点中的目录都按跳过处理，
-		// 否则会开出一个「读取失败」的错误标签，看着像编辑器坏了。
+		// 目录不是可编辑文件，但可能是「用编辑器打开文件夹」：当作工作区根交给
+		// 前端（资源管理器文件夹右键走这条），不再静默跳过。
 		if st.IsDir() {
-			skipped++
+			roots = append(roots, norm)
 			continue
 		}
 		opened = append(opened, norm)
 	}
-	if len(opened) == 0 {
+	if len(opened) == 0 && len(roots) == 0 {
 		return fail(CodeInvalidInput, "没有可打开的路径（可能已被移动或删除）")
 	}
-	if err := s.grantForOpen(opened); err != nil {
-		return failErr(err)
+	if len(opened) > 0 {
+		if err := s.grantForOpen(opened); err != nil {
+			return failErr(err)
+		}
+	}
+	if len(roots) > 0 {
+		if err := s.grantForOpenRoots(roots); err != nil {
+			return failErr(err)
+		}
 	}
 	s.pushPending(opened)
+	s.pushPendingRoots(roots)
 
 	win := s.App.GetEditorWindow()
 	if win == nil {
@@ -64,11 +73,12 @@ func (s *EditorService) EditorOpenWindow(paths []string) *services.ApiResult {
 	win.Focus()
 
 	// 窗口是懒创建 + Hide/Show 复用的，Vue 只在首次加载 mount。已加载时靠这条事件
-	// 追加标签；未加载时事件会丢，前端 mount 后还会调 EditorTakeOpenRequest 兜一次。
+	// 追加标签 / 根；未加载时事件会丢，前端 mount 后还会调 EditorTakeOpenRequest /
+	// EditorTakeOpenFolderRequest 兜一次。
 	if app := s.App.App(); app != nil {
-		app.Event.Emit("editor:open", map[string]interface{}{"paths": opened})
+		app.Event.Emit("editor:open", map[string]interface{}{"paths": opened, "roots": roots})
 	}
-	return services.Ok(map[string]interface{}{"opened": opened, "skipped": skipped})
+	return services.Ok(map[string]interface{}{"opened": opened, "roots": roots, "skipped": skipped})
 }
 
 // EditorOpenAiDiff 把 AI 写文件时的 diff 送进编辑器，并唤起窗口。
@@ -144,10 +154,54 @@ func (s *EditorService) EditorTakeOpenRequest() *services.ApiResult {
 	return services.Ok(out)
 }
 
+// EditorTakeOpenFolderRequest 取走「窗口还没就绪时攒下的待打开文件夹」，取完即清空。
+// 与 EditorTakeOpenRequest 同一套懒加载兜底，只是目录要加进工作区根而不是标签。
+func (s *EditorService) EditorTakeOpenFolderRequest() *services.ApiResult {
+	s.pendingMu.Lock()
+	out := s.pendingRoots
+	s.pendingRoots = nil
+	s.pendingMu.Unlock()
+	if out == nil {
+		out = []string{}
+	}
+	return services.Ok(out)
+}
+
 func (s *EditorService) pushPending(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
 	s.pendingMu.Lock()
 	s.pending = append(s.pending, paths...)
 	s.pendingMu.Unlock()
+}
+
+func (s *EditorService) pushPendingRoots(roots []string) {
+	if len(roots) == 0 {
+		return
+	}
+	s.pendingMu.Lock()
+	s.pendingRoots = append(s.pendingRoots, roots...)
+	s.pendingMu.Unlock()
+}
+
+// grantForOpenRoots 只授权目录本身（不连带父目录）：用户右键的是「用编辑器打开这个
+// 文件夹」，覆盖整个父目录等于顺手放行了兄弟项目。
+func (s *EditorService) grantForOpenRoots(roots []string) error {
+	grants, err := s.loadGrants()
+	if err != nil {
+		return err
+	}
+	changed := false
+	for _, p := range roots {
+		var ch bool
+		grants, ch = pushGrant(grants, p)
+		changed = changed || ch
+	}
+	if !changed {
+		return nil
+	}
+	return s.saveGrants(grants)
 }
 
 // grantForOpen 授权打开的文件，并且把它们所在的目录也授权一层。

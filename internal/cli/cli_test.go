@@ -95,3 +95,20 @@ func TestParseRejectsInvalidInput(t *testing.T) {
 		t.Fatal("test setup: traversal path should contain ..")
 	}
 }
+
+// 资源管理器右键菜单以绝对路径作为唯一参数调用本程序：没有子命令也要
+// 翻译成编辑器打开深链；相对路径/选项形态不认。
+func TestParseBareAbsolutePath(t *testing.T) {
+	abs := filepath.Join(t.TempDir(), "demo.txt")
+	got := Parse([]string{abs})
+	want := "quickdock://editor/open?" + url.Values{"path": {abs}}.Encode()
+	if got != want {
+		t.Fatalf("Parse([%q]) = %q, want %q", abs, got, want)
+	}
+	if got := Parse([]string{"relative/demo.txt"}); got != "" {
+		t.Fatalf("相对路径不应被当成裸路径打开，got %q", got)
+	}
+	if got := Parse([]string{"-flag"}); got != "" {
+		t.Fatalf("选项形态不应被当成路径打开，got %q", got)
+	}
+}

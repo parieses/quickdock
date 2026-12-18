@@ -53,8 +53,11 @@ type EditorService struct {
 	App *services.AppService
 
 	// pendingMu / pending：窗口尚未加载完时攒下的待打开路径（见 EditorTakeOpenRequest）。
-	pendingMu sync.Mutex
-	pending   []string
+	// pendingRoots：同一批里以「打开文件夹」传入的目录（资源管理器文件夹右键）；
+	// 与文件分开存，前端据此把目录加进工作区根而不是试图当文件标签打开。
+	pendingMu    sync.Mutex
+	pending      []string
+	pendingRoots []string
 
 	// aiDiffMu / aiDiffPending：AI 写文件后的 diff 队列，窗口没加载完时攒在这里
 	// （与 paths 同一套理由，见 EditorTakeAiDiffRequest）。

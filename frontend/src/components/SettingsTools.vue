@@ -5,7 +5,7 @@ import { Plus, Pen, Trash2, Check, Flame } from '@lucide/vue'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
 import { logErr } from '../utils/logger'
-import { ListTools, CreateTool, UpdateTool, DeleteTool, URLProtocolStatus, SetURLProtocol } from '../../bindings/quickdock/services/appservice'
+import { ListTools, CreateTool, UpdateTool, DeleteTool, URLProtocolStatus, SetURLProtocol, ContextMenuStatus, SetContextMenu } from '../../bindings/quickdock/services/appservice'
 import { GetTopUsage, ClearUsage } from '../../bindings/quickdock/services/frecency/frecencyservice'
 import type { OpenTool } from '../types'
 import type { ToastAPI } from '../types'
@@ -76,6 +76,7 @@ watch(() => props.visible, (v) => {
   void load()
   void loadUsage()
   void loadDeepLink()
+  void loadContextMenu()
 }, { immediate: true })
 
 // ---- 深链协议（quickdock://）----
@@ -105,6 +106,36 @@ async function toggleDeepLink(v: boolean) {
     logErr('SettingsTools.deepLink', e)
   } finally {
     deepLinkBusy.value = false
+  }
+}
+
+// ---- 资源管理器右键菜单（Windows）----
+// 与深链协议同一套模式：状态以后端读注册表为准，开关失败不骗人。
+interface ContextMenuInfo { registered: boolean; supported: boolean; exe: string }
+const ctxMenu = ref<ContextMenuInfo>({ registered: false, supported: true, exe: '' })
+const ctxMenuBusy = ref(false)
+
+async function loadContextMenu() {
+  try {
+    const r = unwrap<ContextMenuInfo>(await ContextMenuStatus())
+    if (r) ctxMenu.value = r
+  } catch (e) {
+    logErr('SettingsTools.contextMenu', e)
+  }
+}
+
+async function toggleContextMenu(v: boolean) {
+  if (ctxMenuBusy.value) return
+  ctxMenuBusy.value = true
+  try {
+    const r = unwrap<ContextMenuInfo>(await SetContextMenu(v))
+    if (r) ctxMenu.value = r
+    toast.success(v ? t('contextMenuOnToast') : t('contextMenuOffToast'))
+  } catch (e) {
+    toast.error(getErrorMessage(e))
+    logErr('SettingsTools.contextMenu', e)
+  } finally {
+    ctxMenuBusy.value = false
   }
 }
 
@@ -342,6 +373,28 @@ function usageAgo(ts: number): string {
         <!-- 显示实际 exe：dev 模式下指向临时目录，用户能一眼看出「注册的是哪个程序」 -->
         <p v-if="deepLink.exe" class="tool-desc mono deep-link-exe">{{ deepLink.exe }}</p>
         <p class="tool-desc">{{ t('deepLinkUsage') }}</p>
+      </template>
+    </section>
+
+    <!-- 资源管理器右键菜单：Windows 下给文件 / 文件夹空白处注册「使用 QuickDock 编辑器打开」，
+         写入 HKCU；卸载时由安装器清掉这两个键。 -->
+    <section class="usage-block">
+      <div class="usage-header">
+        <div>
+          <h3 class="tool-title">{{ t('contextMenuTitle') }}</h3>
+          <p class="tool-desc">{{ t('contextMenuDesc') }}</p>
+        </div>
+        <QdSwitch
+          v-if="ctxMenu.supported"
+          :model-value="ctxMenu.registered"
+          :disabled="ctxMenuBusy"
+          @update:model-value="toggleContextMenu"
+        />
+      </div>
+      <p v-if="!ctxMenu.supported" class="tool-desc">{{ t('contextMenuUnsupported') }}</p>
+      <template v-else>
+        <p class="tool-desc">{{ ctxMenu.registered ? t('contextMenuOn') : t('contextMenuOff') }}</p>
+        <p v-if="ctxMenu.exe" class="tool-desc mono deep-link-exe">{{ ctxMenu.exe }}</p>
       </template>
     </section>
 
