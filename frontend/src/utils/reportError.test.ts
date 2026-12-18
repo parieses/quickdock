@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-// useToast 是模块级单例，这里 spy 它的 error 方法
+// useToast 是模块级单例，这里用 vi.hoisted 建 spy：mock 工厂会在 import 之前
+// 被提升执行，普通 const 在那个时机会踩 TDZ / 闭包拿到未初始化值。
+const { errorSpy } = vi.hoisted(() => ({ errorSpy: vi.fn() }))
 vi.mock('../composables/useToast', () => ({
   useToast: () => ({ error: errorSpy }),
 }))
-const errorSpy = vi.fn()
 
 describe('reportError', () => {
   afterEach(() => errorSpy.mockClear())
