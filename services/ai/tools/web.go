@@ -16,7 +16,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -25,6 +24,7 @@ import (
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
 
+	"quickdock/internal/dnscache"
 	mcpsrv "quickdock/internal/mcp"
 	"quickdock/internal/websearch"
 )
@@ -226,7 +226,7 @@ func checkFetchHost(host string) error {
 	if h == "" {
 		return errors.New("网址缺少主机名")
 	}
-	ips, err := net.LookupIP(h)
+	ips, err := dnscache.LookupIP(context.Background(), h)
 	if err != nil {
 		// 解析不了就交给 HTTP 客户端去报——这里报「DNS 失败」会掩盖真正的错误
 		// （比如域名拼错 vs 网络不通，客户端给的提示更准）。

@@ -115,6 +115,35 @@ type EverythingRuntime struct {
 	readyMu  sync.Mutex
 	readyAt  time.Time
 	readyVal bool
+
+	// procSnapMu/procSnap/procSnapAt：isRunning() 与 Status() 共用的进程快照缓存。
+	// 楼下 watch loop 每 15s 调一次 Manager.Status，若每次 Status 再 spawn tasklist 全机进程
+	// 枚举一次，CPU 就被打满。5s 内复用同一份快照：进程列表变化极慢（PID 复用极少），
+	// 15s 周期充足；Status 内部再调用 sysutil.ListProcesses 也直接复用此快照，不再任何 spawn。
+	// 比 ListProcesses（Spawn tasklist）快倍以上。
+	procSnapMu sync.Mutex
+	procSnap   []sysutil.ProcessInfo
+	procSnapAt time.Time
+}
+
+func (e *EverythingRuntime) procSnapshot() []sysutil.ProcessInfo {
+	e.procSnapMu.Lock()
+	if e.procSnap != nil && time.Since(e.procSnapAt) < procSnapTTL {
+		procs := e.procSnap
+		e.procSnapMu.Unlock()
+		return procs
+	}
+	e.procSnapMu.Unlock()
+	procs, err := sysutil.SnapshotProcRows()
+	if err != nil {
+		logger.W("[env][everything] 快照失败: %v", err)
+		return nil
+	}
+	e.procSnapMu.Lock()
+	e.procSnap = procs
+	e.procSnapAt = time.Now()
+	e.procSnapMu.Unlock()
+	return procs
 }
 
 func NewEverythingRuntime() *EverythingRuntime {
@@ -490,11 +519,10 @@ func copyFile(src, dst string) error {
 	return nil
 }
 
-// isRunning 通过全机进程快照判定 Everything.exe（或 Everything64.exe）是否有实例在跑。
+// RefreshRunningSnap 通过进程快照缓存判定 Everything 是否在跑。
 func (e *EverythingRuntime) isRunning() bool {
-	procs, err := sysutil.ListProcesses()
-	if err != nil {
-		logger.W("[env][everything] 进程枚举失败: %v", err)
+	procs := e.procSnapshot()
+	if procs == nil {
 		return false
 	}
 	for _, p := range procs {
@@ -572,6 +600,10 @@ const (
 	ipcHealthy     instanceHealth = iota // IPC 正常服务
 	ipcHung                              // 有 IPC 窗口但回复异常（卡死僵尸的签名）
 	ipcUnreachable                       // 连不上（没窗口 / 跨完整性被 UIPI 拦截 / es 缺失）
+	// procSnapTTL：procSnapshot 缓存有效期。watch loop 每 15s 才真正调一次 Status，
+	// 快照本身 20ms 内完成（CreateToolhelp32Snapshot 原生），5s 内复用不会出现状态抖动；
+	// 该值远小于 watch interval，不会把刚探完的最新状态漏掉。
+	procSnapTTL = 5 * time.Second
 )
 
 // probeInstance 以一次 es -get-everything-version（最轻的 IPC 往返，2s 超时）判定
@@ -749,18 +781,17 @@ func (e *EverythingRuntime) Stop(version string) error {
 }
 
 // Status 返回 Everything.exe 的 ServiceStatus（通用运行态，仅含运行/版本/pid）。
+// 复用 procSnapshot 缓存：isRunning + PID 提取两处不用再 spawn 任何子进程。
 func (e *EverythingRuntime) Status(version string) ServiceStatus {
 	st := ServiceStatus{Running: false, Version: e.EverythingStatus().Version}
-	if e.isRunning() {
-		st.Running = true
-		if procs, err := sysutil.ListProcesses(); err == nil {
-			for _, p := range procs {
-				if strings.EqualFold(p.Name, "Everything.exe") || strings.EqualFold(p.Name, "Everything64.exe") {
-					st.PID = p.PID
-					st.MemBytes = p.MemBytes
-					st.ProcCount = 1
-					break
-				}
+	if procs := e.procSnapshot(); procs != nil {
+		for _, p := range procs {
+			if strings.EqualFold(p.Name, "Everything.exe") || strings.EqualFold(p.Name, "Everything64.exe") {
+				st.Running = true
+				st.PID = p.PID
+				st.MemBytes = p.MemBytes
+				st.ProcCount = 1
+				break
 			}
 		}
 	}

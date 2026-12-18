@@ -348,7 +348,8 @@ watch(
 
 onMounted(() => {
   offForward = Events.On('quickdock:ssh:forward', (ev: unknown) => {
-    const v = (ev as { data?: SshForwardView })?.data
+    // Wails runtime 把 data 直接传给回调，去掉 .data 包裹
+    const v = (ev as SshForwardView)
     if (!v || !v.id) return
     const i = forwards.value.findIndex((x) => x.id === v.id)
     if (i >= 0) forwards.value[i] = { ...forwards.value[i], ...v }

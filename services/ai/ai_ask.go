@@ -97,6 +97,11 @@ type AIAskRequest struct {
 	// Task 只是一个 header 标签，不建会话、不写历史、不记到任何会话下。
 	// 增强提示词这类一次性调用没有 convId，但网关看板仍要能看出来源。
 	Task string `json:"task"`
+	// Model 可选的模型名。留空则用档案配置的默认 modelId。
+	// 一次性问答（SSH/剪贴板/笔记/插件/增强提示词）允许调用方显式指定模型，
+	// 上层知道当前会话选了什么，能显式覆盖。前端已做过模型可用性校验（不在 cfg.Models 里会被 AiModelSelect 挡掉），
+	// 这里直接覆盖，不过滤。
+	Model string `json:"model,omitempty"`
 }
 
 // AIAskResult 一次性问答的返回。
@@ -162,6 +167,15 @@ func (a *AIService) prepareAsk(req AIAskRequest) (*askPrepared, *services.ApiRes
 	cfg, ok := a.askProfile()
 	if !ok {
 		return nil, services.FailMsg("未配置可用的 AI 档案")
+	}
+
+	// req.Model 是「调用方指定的模型」，而不是档案里的 modelId：
+	// 一次性问答（SSH/剪贴板/笔记/插件/增强提示词）用不上会话级 modelId，
+	// 但上层知道当前会话选了什么，能显式覆盖——于是 enhancement 走对了模型。
+	// 前端已经做过模型可用性校验（不在 cfg.Models 里会被 AiModelSelect 挡掉），
+	// 这里直接覆盖，不过滤。
+	if strings.TrimSpace(req.Model) != "" {
+		cfg.Model = req.Model
 	}
 
 	system := strings.TrimSpace(req.System)

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"quickdock/internal/dnscache"
 )
 
 // 共享 HTTP 客户端：favicon 抓取复用连接（连接级 Timeout 仍生效）
@@ -109,7 +111,7 @@ func safeFaviconURL(ctx context.Context, u *url.URL) bool {
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	addrs, err := net.DefaultResolver.LookupIPAddr(lookupCtx, host)
+	addrs, err := dnscache.LookupIPAddr(lookupCtx, host)
 	if err != nil || len(addrs) == 0 {
 		return false
 	}

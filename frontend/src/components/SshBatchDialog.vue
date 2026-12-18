@@ -679,7 +679,8 @@ watch(visible, v => {
 
 onMounted(() => {
   offHost = Events.On(EVENT_BATCH_HOST, (ev: unknown) => {
-    const res = (ev as { data?: SshBatchHostResult })?.data
+    // Wails runtime 把 data 直接传给回调（不是 { data: ... } 包裹），这里去掉 .data
+    const res = (ev as SshBatchHostResult)
     // 只认自己这一批：同一时刻可能有另一批在跑（另一个窗口/另一个标签）。
     if (!res || !res.hostId || res.batchId !== batchId.value) return
     // 整体替换而不是原地改属性：results 是 ref 里的普通对象，
@@ -687,7 +688,8 @@ onMounted(() => {
     results.value = { ...results.value, [res.hostId]: res }
   })
   offDone = Events.On(EVENT_BATCH_DONE, (ev: unknown) => {
-    const sum = (ev as { data?: SshBatchSummary })?.data
+    // Wails runtime 把 data 直接传给回调，去掉 .data 包裹
+    const sum = (ev as SshBatchSummary)
     if (!sum || sum.batchId !== batchId.value) return
     summary.value = sum
     running.value = false

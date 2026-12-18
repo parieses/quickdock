@@ -529,7 +529,8 @@ let offChallenge: (() => void) | null = null
 
 onMounted(() => {
   offChallenge = Events.On(EVENT_SSH_CHALLENGE, (ev: unknown) => {
-    const payload = (ev as { data?: ChallengeEvent })?.data
+    // Wails runtime 把 data 直接传给回调，去掉 .data 包裹
+    const payload = (ev as ChallengeEvent)
     if (!payload?.id) return
     // 全局事件每个标签都会收到：按 hostId 放行本会话，避免 A 标签弹出 B 主机的验证框。
     if (payload.hostId && payload.hostId !== props.host.id) return
@@ -790,7 +791,7 @@ defineExpose({
 
         <!-- 连接中：盖住终端，避免用户对着空白屏以为连上了 -->
         <div v-if="phase === 'connecting'" class="sess-overlay">
-          <Loader2 :size="18" class="spin" />
+          <Loader2 :size="18" :spin="true" />
           <span>{{ t('sshConnecting') }}</span>
         </div>
 

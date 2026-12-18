@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"quickdock/internal/db"
+	"quickdock/internal/dnscache"
 	"quickdock/internal/logger"
 	"quickdock/internal/module"
 	"quickdock/internal/netlog"
@@ -624,7 +625,6 @@ func probeDNS(m *db.Monitor) (up bool, code int, latencyMs int, errMsg string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Second)
 	defer cancel()
-	resolver := &net.Resolver{PreferGo: true}
 
 	start := time.Now()
 	var count int
@@ -632,25 +632,25 @@ func probeDNS(m *db.Monitor) (up bool, code int, latencyMs int, errMsg string) {
 	switch record {
 	case "a":
 		var ips []net.IP
-		ips, err = resolver.LookupIP(ctx, "ip4", host)
+		ips, err = dnscache.LookupIP(ctx, host)
 		count = len(ips)
 	case "aaaa":
 		var ips []net.IP
-		ips, err = resolver.LookupIP(ctx, "ip6", host)
+		ips, err = dnscache.LookupIPv6(ctx, host)
 		count = len(ips)
 	case "mx":
 		var recs []*net.MX
-		recs, err = resolver.LookupMX(ctx, host)
+		recs, err = dnscache.LookupMX(ctx, host)
 		count = len(recs)
 	case "cname":
 		var cname string
-		cname, err = resolver.LookupCNAME(ctx, host)
+		cname, err = dnscache.LookupCNAME(ctx, host)
 		if cname != "" {
 			count = 1
 		}
 	default: // 空：A/AAAA 都查
 		var addrs []string
-		addrs, err = resolver.LookupHost(ctx, host)
+		addrs, err = dnscache.LookupHost(ctx, host)
 		count = len(addrs)
 	}
 	latency := int(time.Since(start).Milliseconds())

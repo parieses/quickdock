@@ -158,6 +158,7 @@ const { enhancing, enhancePrompt } = useAiPromptEnhance({
   getText: () => props.input,
   apply: (v) => emit('update:input', v),
   canRun: () => !props.streaming,
+  getModel: () => props.activeModel ?? '',
 })
 defineExpose({
   focus: () => inputEl.value?.focus(),

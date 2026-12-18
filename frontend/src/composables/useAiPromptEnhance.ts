@@ -18,6 +18,7 @@ export function useAiPromptEnhance(opts: {
   getText: () => string
   apply: (text: string) => void
   canRun?: () => boolean
+  getModel?: () => string
 }) {
   const { t } = useI18n()
   const enhancing = ref(false)
@@ -36,6 +37,8 @@ export function useAiPromptEnhance(opts: {
         convId: '',
         // 一次性调用没有会话 id，给网关一个可辨认的来源标签（header 值只能用 ASCII）。
         task: 'prompt-enhance',
+        // 用当前会话选中的模型：增强提示词不该走默认档，要跟着用户切的模型走。
+        model: opts.getModel?.() ?? '',
       }))
       const out = (r?.text ?? '').trim()
       // 空结果不动原输入：用户点了个寂寞总比被清空了强。

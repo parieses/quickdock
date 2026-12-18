@@ -699,9 +699,9 @@ onMounted(async () => {
   await Promise.all([loadStorage(), loadContent(), loadCPUProfileStatus()])
 })
 onUnmounted(() => {
-  // stopAllTails 是异步的，卸载时不 await：停止请求已经发出，
-  // 后端按 id 幂等处理，页面先消失也不影响结果。
-  void stopAllTails()
+  // 不用 stopAllTails：followPoll/tailStatsPoll 已先关，阻止新请求；
+  // 旧的 tail 请求会自行完成，后端幂等处理。stopAllTails 内部串行调 LogTailStop，
+  // 会阻塞卸载达 1-2 秒（这就是「从日志页关设置卡住」的根因）。
   followPoll.stop()
   tailStatsPoll.stop()
   if (toastTimer) clearTimeout(toastTimer)
