@@ -8,6 +8,14 @@ export default {
   deepLinkUsage: '示例：quickdock://open/todo?id=… 打开待办 · quickdock://new/todo?title=买牛奶 新建待办 · quickdock://ai/ask?q=… 打开 AI 预填问题',
   deepLinkOnToast: '已注册 quickdock:// 协议',
   deepLinkOffToast: '已取消 quickdock:// 协议注册',
+  // 资源管理器右键菜单（Windows）
+  contextMenuTitle: '资源管理器右键菜单',
+  contextMenuDesc: '注册后，在资源管理器里右键文件或文件夹空白处，可以直接选择「使用 QuickDock 编辑器打开」。写入当前用户注册表，不需要管理员权限。',
+  contextMenuUnsupported: '当前平台不支持注册资源管理器右键菜单（仅 Windows）。',
+  contextMenuOn: '已注册：右键菜单会出现「使用 QuickDock 编辑器打开」',
+  contextMenuOff: '未注册：资源管理器右键里没有 QuickDock 选项',
+  contextMenuOnToast: '已注册资源管理器右键菜单',
+  contextMenuOffToast: '已取消资源管理器右键菜单',
 
   // ---- 启动锁（锁层 + 设置 → 安全 + 锁定热键） ----
   lockTitle: '快启坞 QuickDock 已被锁定',

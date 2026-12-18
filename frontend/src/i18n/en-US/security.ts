@@ -8,6 +8,14 @@ export default {
   deepLinkUsage: 'Examples: quickdock://open/todo?id=… opens a todo · quickdock://new/todo?title=Buy milk creates one · quickdock://ai/ask?q=… pre-fills an AI question',
   deepLinkOnToast: 'quickdock:// protocol registered',
   deepLinkOffToast: 'quickdock:// protocol unregistered',
+  // Explorer context menu (Windows)
+  contextMenuTitle: 'Explorer context menu',
+  contextMenuDesc: 'Once registered, right-clicking a file or the empty area in a folder in Explorer offers "Open with QuickDock Editor". Written to the current user hive — no admin rights needed.',
+  contextMenuUnsupported: 'This platform does not support registering an Explorer context menu (Windows only).',
+  contextMenuOn: 'Registered: Explorer right-click menu shows "Open with QuickDock Editor"',
+  contextMenuOff: 'Not registered: no QuickDock entry in the Explorer context menu',
+  contextMenuOnToast: 'Explorer context menu registered',
+  contextMenuOffToast: 'Explorer context menu unregistered',
 
   // ---- Startup lock (lock screen + Settings → Security + lock hotkey) ----
   lockTitle: '快启坞 QuickDock is locked',
