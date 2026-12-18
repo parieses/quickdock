@@ -39,16 +39,10 @@ import EditorRail from './EditorRail.vue'
 import {
   EditorGrant, EditorAiComplete, EditorQuitDecision, EditorRead, EditorRecoveryDrop, EditorRecoveryDropAll,
   EditorRecoveryList, EditorRecoverySave, EditorRecoveryTake, EditorSave, EditorSessionLoad,
-  EditorSessionSave, EditorSetDirtyCount, EditorStat, EditorTakeAiDiffRequest, EditorTakeOpenRequest,
+  EditorSessionSave, EditorSetDirtyCount, EditorStat, EditorTakeAiDiffRequest, EditorTakeOpenFolderRequest, EditorTakeOpenRequest,
 } from '../../../bindings/quickdock/services/editor/editorservice'
-import {
-  GitBranches, GitCheckout, GitCommit, GitCommitAmend, GitCommitMessageAI, GitConflictAbort,
-  GitConflictContinue, GitConflictState, GitCreateBranch, GitDeleteBranch, GitDiscardChanges, GitFetch,
-  GitFileDiff, GitLog, GitMerge, GitPull, GitPush, GitRepoRoot, GitRepoStatus, GitStage, GitStashApply,
-  GitStashDrop, GitStashList, GitStashPop, GitStashSave, GitUnstage,
-} from '../../../bindings/quickdock/services/git/gitservice'
 import type {
-  EditorPaneHandle, ScmBranches, ScmCommit, ScmConflictState, ScmStatus, ScmStash, SessionData, TreeMutation,
+  EditorPaneHandle, EditorTab, ScmBranches, ScmCommit, ScmConflictState, ScmStatus, ScmStash, SessionData, TreeMutation,
 } from './editorTypes'
 import type { OutlineEntry } from '../../utils/aiCodeEditor'
 import { unwrap, apiErrorCode } from '../../utils/api'
@@ -60,6 +54,10 @@ import { historyUnifiedDiff } from '../../utils/editorHistory'
 import { useEditorChangeMarks } from './useEditorChangeMarks'
 import { useEditorBlame } from './useEditorBlame'
 import { useEditorViewPrefs } from './useEditorViewPrefs'
+import { useEditorScm } from './useEditorScm'
+import { useEditorShortcuts } from './useEditorShortcuts'
+import { useEditorSession } from './useEditorSession'
+import { useEditorTabs } from './useEditorTabs'
 import { isMarkdownPath, previewKindOf } from '../../utils/editorPreview'
 import { bumpIndexVersion, markRecent } from '../../utils/editorIndexCache'
 import { scmHasConflicts, scmRelInRoot } from '../../utils/editorScm'
@@ -93,57 +91,7 @@ interface EditorSaveResult {
   eol: string
 }
 
-interface Tab {
-  path: string
-  name: string
-  content: string
-  /** 上次读/存时的正文。与 content 不同即未保存——不用单独一个 dirty 标记，避免两处不同步 */
-  saved: string
-  encoding: string
-  eol: string
-  digest: string
-  readOnly: boolean
-  note: string
-  loading: boolean
-  error: string
-  caret: { line: number; col: number }
-  /** 打开后要跳到的行（搜索结果/会话恢复）。0 = 不跳 */
-  pendingLine: number
-  /** 待写入的格式变更（用户从状态栏切了编码/EOL）。空 = 无 */
-  conv: string
-  /** 打开/保存时磁盘上的大小与修改时间。恢复副本靠它判断「磁盘上那份还是不是我开始编辑的那份」 */
-  size: number
-  modTime: string
-  /** 磁盘上那份在我打开/保存之后被改过。只影响提示（黄点），不拦保存 */
-  stale: boolean
-  /**
-   * 预览标签：图片 / PDF / 音视频 / Markdown 不走文本编辑器，直接用 FilePreviewPane 渲染。
-   *
-   * 用「一个布尔」而不是存 kind：渲染归 fsview 判定（.svg 可能坏、.pdf 可能缺页），
-   * 这里只需要回答「要不要在正文区放编辑器」。预览标签**永远不脏**（content 与
-   * saved 都是空串），所以 save / 退出握手 / 恢复副本全都自动跳过它。
-   */
-  preview: boolean
-  /**
-   * 差异标签：正文是「更改前 / 更改后」对比，不是文件内容。
-   *
-   * 用独立字段而不是把 diff 塞进 preview：预览 tab 的语义是「这个文件不该被当文本编辑」，
-   * 差异 tab 则来自 git、有额外的维度状态。两者都不脏、都不参与保存，但渲染完全不同。
-   */
-  diff: { repoRoot: string; file: string; status: string } | null
-  /**
-   * AI 写文件后的逐 hunk 视图：base 是 AI 写完时读到的正文，diff 是那次改动的
-   * unified 文本。与 git diff 标签互斥——两者都不是可编辑正文，但渲染完全不同。
-   */
-  aiDiff: { path: string; diff: string; base: string } | null
-  /**
-   * 尚未落盘的「未命名」标签：Ctrl+N 只建这样的标签，第一次 Ctrl+S 才问路径。
-   *
-   * path 是本地唯一的伪路径，绝不能拿它去读盘/保存/统计——所有写盘路径都要
-   * 先经过 saveAs 换成真实路径。它不进会话、不参与磁盘变化检测，关掉就没有了。
-   */
-  untitled: boolean
-}
+type Tab = EditorTab
 
 const { t } = useI18n()
 const toast = useToast()
@@ -172,21 +120,6 @@ const conflictDiff = computed(() => {
 const historyFor = ref<string>('')
 /** 关闭脏标签的确认。批量关闭（关闭其它/右侧/全部）时这里会有一组 */
 const closingTabs = ref<Tab[]>([])
-/**
- * 「最近关闭」栈，Ctrl+Shift+T 从这里取。
- *
- * 存快照而不是路径：关掉那一刻还没保存的内容必须一起回来，否则「恢复关闭的标签」
- * 只恢复出一个文件名，用户会以为内容丢了。栈深 10 与 VS Code 一致，再多就是内存
- * 里长期压着十份正文。
- */
-const closedStack = ref<Tab[]>([])
-/** 标签右键菜单：位置是屏幕坐标，idx 是右键时那一条 */
-const tabCtx = ref<{ idx: number; x: number; y: number } | null>(null)
-/** 拖拽重排：dragging 是源下标，dropAt 是插入位（0..len，len 表示落到最后） */
-const dragging = ref(-1)
-const dropAt = ref(-1)
-/** 标签栏容器：滚轮横滚与「活动标签滚进视野」都要它 */
-const tabsEl = ref<HTMLElement | null>(null)
 
 const sidebarOpen = ref(true)
 const sidebarView = ref<'tree' | 'search' | 'scm' | 'outline' | 'ai' | 'terminal'>('tree')
@@ -198,38 +131,21 @@ const quickOpen = ref(false)
 
 const searchRef = ref<InstanceType<typeof EditorSearchPane> | null>(null)
 
-/**
- * 当前目录的 git 状态。放在页面而不是 SCM 面板里：活动栏角标要显示改动数，
- * 而面板只在切到那个视图时才挂载——请求跟着页面走，角标和列表才共用一次查询。
- */
-const scm = ref<ScmStatus | null>(null)
-const scmLoading = ref(false)
-const scmError = ref('')
-/** 当前根不是 git 仓库（或没装 git）时置 false：之后不再为它反复 spawn git */
-const scmRepo = ref(true)
-/** 当前根所属仓库的顶层目录：status 的路径相对它，树根可能只是它的子目录 */
-const scmRepoRoot = ref('')
-/**
- * 冲突态（merge / rebase / cherry-pick / revert 被打断时非 null）。
- * 只在 status 出现未合并码、或上一轮已是冲突态（例如冲突都暂存了只剩「继续」）时才查，
- * 不跟着每次保存都多 spawn 两条 git。
- */
-const scmConflict = ref<ScmConflictState | null>(null)
-/** 改动数：活动栏角标 */
-const scmCount = computed(() => scm.value?.changes.length ?? 0)
-/**
- * 状态栏的分支读数：`main ↑2 ↓1`（ahead/behind 为 0 时不显示）。
- * 数据就在 scm 里（每次 loadScm 一起拿到），状态栏常显不必等切到 SCM 面板。
- */
-const branchLabel = computed(() => {
-  const s = scm.value
-  if (!s?.branch) return ''
-  let out = s.branch
-  if (s.ahead > 0) out += ` ↑${s.ahead}`
-  if (s.behind > 0) out += ` ↓${s.behind}`
-  return out
+// —— SCM（源代码管理）状态与全部 Git 动作：已抽到 useEditorScm ——
+const {
+  scm, scmLoading, scmError, scmRepo, scmRepoRoot, scmConflict,
+  scmCount, branchLabel, scmErrorText, scmBusy, scmHasStaged,
+  scmAbsOfRepoRel, loadScm, scheduleScm, clearScmTimer, refreshScm,
+  scmCommit, scmAiMessage, scmStageFiles, scmBranchList, scmCheckout, scmCreateBranch,
+  scmPull, scmPush, scmMerge, scmFetch, scmAmend, scmDeleteBranch, scmCheckoutRemote,
+  scmConflictContinue, scmConflictAbort, scmDiscard, scmLoadLog, scmLoadStashes,
+  scmStashSave, scmStashApply, scmStashDrop,
+} = useEditorScm({
+  root, t, toast,
+  onReplacedInFiles: (paths) => onReplacedInFiles(paths),
+  onTreeMutated: (p) => onTreeMutated(p),
 })
-let scmTimer = 0
+
 
 /**
  * 预览内搜索的开关状态。编辑器里暂不启用（Esc 归页面），只保证组件受控。
@@ -278,8 +194,20 @@ const visitedTabs = reactive(new Set<Tab>())
 const current = computed<Tab | undefined>(() => tabs.value[active.value])
 const currentPath = computed(() => current.value?.path ?? '')
 const currentDirty = computed(() => !!current.value && current.value.content !== current.value.saved)
-/** 所有未保存的标签。退出确认要用它，顺序即标签顺序（列表展示不会跳动）。 */
-const dirtyTabs = computed(() => tabs.value.filter((t) => isDirtyTab(t)))
+
+// —— 标签栏交互（右键菜单 / 最近关闭 / 拖拽 / 滚轮）：已抽到 useEditorTabs ——
+const {
+  closedStack, tabCtx, dragging, dropAt, tabsEl,
+  closeTab, closeNow, reopenClosed,
+  onTabCtx, closeCtx, ctxClose, ctxCloseOthers, ctxCloseRight, ctxCloseAll,
+  ctxCopyPath, ctxReveal, ctxSaveAs, ctxTogglePreview,
+  onTabDragStart, onTabDragOver, onTabDrop, resetTabDrag,
+  onTabsWheel, onTabsDragOver, revealTab,
+} = useEditorTabs({
+  tabs, active, current, requestClose, removeTab, openAt, load, saveAs, revealOn,
+  focusPane: (path) => paneRefs.get(path)?.focus?.(),
+  toast, t,
+})
 /**
  * 交给搜索面板的「未保存路径」名单。
  *
@@ -338,6 +266,20 @@ const crumbs = computed<Crumb[]>(() => {
  * 一律不切，等循环结束后只定一次根、只展开当前标签那一条链。
  */
 const restoring = ref(false)
+
+// —— 会话恢复 / 恢复副本 / 退出确认 / 会话保存：已抽到 useEditorSession ——
+const {
+  isDirtyTab, dirtyTabs, recoveryOpen, recoveryBusy, recoveries, recoveryTime, sizeLabel,
+  scheduleRecovery, flushRecovery, flushRecoveryNow, dropRecovery, loadRecoveries,
+  onRecoveryRestore, onRecoveryDiscard, onRecoveryDiscardAll,
+  quitAsk, quitAskBusy, quitSaveProgress,
+  syncDirtyCount, onQuitRequest, onQuitCancel, onQuitDiscard, onQuitSaveAll,
+  restoreSession, scheduleSessionSave, flushSession, onBeforeUnload,
+  clearRecoveryTimer, clearSessionTimer,
+} = useEditorSession({
+  tabs, active, current, currentPath, roots, root, restoring,
+  openAt, pushRoot, load, save, toast, t,
+})
 
 /** 面包屑点了目录之后，让树展开到那一层（清空时树跟随当前文件） */
 const treeFocus = ref('')
@@ -727,6 +669,17 @@ async function openPaths(paths: string[]) {
   for (const p of paths) await openAt(p)
 }
 
+/** 打开一组目录作为工作区根（资源管理器「用 QuickDock 编辑器打开文件夹」）。 */
+async function openRoots(roots: string[]) {
+  for (const r of roots) {
+    await EditorGrant(r)
+    pushRoot(r)
+    root.value = r
+    sidebarOpen.value = true
+    sidebarView.value = 'tree'
+  }
+}
+
 /**
  * 树里完成了一次文件系统变动（新建 / 改名 / 移动 / 删除），同步标签与树根。
  *
@@ -880,459 +833,6 @@ const sideTitle = computed(() => {
   if (sidebarView.value === 'terminal') return t('editorTerminalTitle')
   return t('editorTreeTitle')
 })
-
-/**
- * 读一次当前根的 git 状态。
- *
- * GitRepoStatus 在「不是仓库 / 没装 git」时也返回成功：错误写在 data.error 里。
- * 所以「不是仓库」要按文案归类后关掉 scmRepo，否则在普通目录里每存一次文件
- * 都会 spawn 一次 git 再拿一遍同样的错。手动刷新会把 scmRepo 打开（用户可能
- * 刚 git init 过）。
- *
- * 同时要一次仓库顶层：status 里的路径是**相对仓库顶层**的，而树根可能只是仓库的
- * 一个子目录（打开某个文件时树根就是它所在目录）。映射与越界过滤见 utils/editorScm。
- */
-async function loadScm() {
-  const r = root.value
-  if (!r) {
-    scm.value = null
-    scmError.value = ''
-    return
-  }
-  if (!scmRepo.value) return
-  scmLoading.value = true
-  try {
-    const [st, rr] = await Promise.all([GitRepoStatus(r), GitRepoRoot(r)])
-    const info = unwrap<ScmStatus>(st)
-    const top = unwrap<{ root?: string }>(rr)
-    const repoRoot = top?.root || r
-    scmRepoRoot.value = repoRoot
-    // 只留树根之下的改动：别的目录点开必然「未授权」，列出来只是噪音
-    const changes = (info?.changes ?? []).filter((c) => scmRelInRoot(r, repoRoot, c.path) !== '')
-    scm.value = info ? { ...info, changes } : null
-    scmError.value = info?.error ?? ''
-    // 冲突要按整个仓库看（不能只看树根过滤后的 changes）：未合并码出现、或上一轮
-    // 仍在冲突态时，才再问一次详情。冲突详情里的 path 是仓库相对路径。
-    const unmerged = scmHasConflicts(info?.changes)
-    if (info && (unmerged || scmConflict.value?.active)) {
-      try {
-        scmConflict.value = unwrap<ScmConflictState>(await GitConflictState(repoRoot))
-      } catch (e) {
-        scmConflict.value = null
-        log.warn('Editor', 'load conflict state failed', e)
-      }
-    } else {
-      scmConflict.value = null
-    }
-    const msg = (info?.error ?? '').toLowerCase()
-    if (msg.includes('not a git repository') || msg.includes('not a repository')) {
-      scmRepo.value = false
-    }
-  } catch (e) {
-    scmError.value = getErrorMessage(e)
-  } finally {
-    scmLoading.value = false
-  }
-}
-
-/** 改动是「按需重查」：保存/新建/删除后 delay 一次，连续操作只跑最后一趟 */
-function scheduleScm(delay = 400) {
-  window.clearTimeout(scmTimer)
-  scmTimer = window.setTimeout(() => void loadScm(), delay)
-}
-
-/** 面板上的刷新按钮：重开一次探测，非仓库目录在 git init 之后也能立刻看到变化 */
-function refreshScm() {
-  scmRepo.value = true
-  scm.value = null
-  void loadScm()
-}
-
-const scmErrorText = computed(() => (scmRepo.value ? scmError.value : t('editorScmNotRepo')))
-
-/**
- * —— 源代码管理的动作面：提交 / 暂存 / 分支 / 推拉，全部在编辑器窗口闭环 ——
- *
- * 全部复用主窗口 Git 页同一条 GitService 绑定（不画第二套口径），path 一律传
- * 仓库顶层：status 的 porcelain 路径相对顶层，stage/commit 在顶层执行才能命中
- * 子目录树根下的文件。
- */
-const scmBusy = ref(false)
-
-function scmGitPath(): string {
-  return scmRepoRoot.value || root.value || ''
-}
-
-/** 有没有进过暂存区的改动：决定「提交」按钮是只提交暂存区还是整包提交 */
-const scmHasStaged = computed(() =>
-  (scm.value?.changes ?? []).some((c) => {
-    const f = c.status.charAt(0)
-    return f !== ' ' && f !== '?' && f !== '!'
-  }),
-)
-
-async function scmCommit(message: string): Promise<boolean> {
-  const p = scmGitPath()
-  const msg = message.trim()
-  if (!p || !msg || scmBusy.value) return false
-  scmBusy.value = true
-  try {
-    unwrap(await GitCommit(p, msg, !scmHasStaged.value))
-    toast.success(t('editorScmCommitted'))
-    scheduleScm(300)
-    return true
-  } catch (e) {
-    reportError(e, 'EditorPage.scmCommit')
-    return false
-  } finally {
-    scmBusy.value = false
-  }
-}
-
-/** AI 生成提交信息（GitCommitMessageAI 自己选暂存区/全部改动）。失败静默返回空串，弹层留在面板输入框不动 */
-async function scmAiMessage(): Promise<string> {
-  const p = scmGitPath()
-  if (!p) return ''
-  scmBusy.value = true
-  try {
-    const r = unwrap<{ message?: string }>(await GitCommitMessageAI(p))
-    return r?.message ?? ''
-  } catch (e) {
-    reportError(e, 'EditorPage.scmAiMessage')
-    return ''
-  } finally {
-    scmBusy.value = false
-  }
-}
-
-async function scmStageFiles(files: string[], stage: boolean) {
-  const p = scmGitPath()
-  if (!p || !files.length) return
-  try {
-    unwrap(stage ? await GitStage(p, files) : await GitUnstage(p, files))
-    scheduleScm(200)
-  } catch (e) {
-    reportError(e, 'EditorPage.scmStageFiles')
-  }
-}
-
-async function scmBranchList(): Promise<ScmBranches | null> {
-  const p = scmGitPath()
-  if (!p) return null
-  try {
-    return unwrap<ScmBranches>(await GitBranches(p))
-  } catch (e) {
-    reportError(e, 'EditorPage.scmBranchList')
-    return null
-  }
-}
-
-async function scmCheckout(name: string): Promise<boolean> {
-  const p = scmGitPath()
-  if (!p || scmBusy.value) return false
-  scmBusy.value = true
-  try {
-    unwrap(await GitCheckout(p, name))
-    toast.success(t('editorScmCheckedOut', { name }))
-    // 切分支会成片改磁盘：SCM 立刻重查；树与标签交给 4s 磁盘轮询与 stat 检测
-    scheduleScm(100)
-    return true
-  } catch (e) {
-    reportError(e, 'EditorPage.scmCheckout')
-    return false
-  } finally {
-    scmBusy.value = false
-  }
-}
-
-/** 新建分支 = create + checkout（与 Git 页/主流面板一致：建完就切过去） */
-async function scmCreateBranch(name: string): Promise<boolean> {
-  const p = scmGitPath()
-  if (!p || scmBusy.value) return false
-  scmBusy.value = true
-  try {
-    unwrap(await GitCreateBranch(p, name, ''))
-    unwrap(await GitCheckout(p, name))
-    toast.success(t('editorScmCheckedOut', { name }))
-    scheduleScm(100)
-    return true
-  } catch (e) {
-    reportError(e, 'EditorPage.scmCreateBranch')
-    return false
-  } finally {
-    scmBusy.value = false
-  }
-}
-
-async function scmPull(): Promise<boolean> {
-  const p = scmGitPath()
-  if (!p || scmBusy.value) return false
-  scmBusy.value = true
-  try {
-    unwrap(await GitPull(p))
-    toast.success(t('editorScmPulled'))
-    scheduleScm(100)
-    return true
-  } catch (e) {
-    reportError(e, 'EditorPage.scmPull')
-    return false
-  } finally {
-    scmBusy.value = false
-  }
-}
-
-async function scmPush(): Promise<boolean> {
-  const p = scmGitPath()
-  if (!p || scmBusy.value) return false
-  scmBusy.value = true
-  try {
-    // GitPush 自己兜底无上游的情况（自动 -u origin <branch>）
-    unwrap(await GitPush(p))
-    toast.success(t('editorScmPushed'))
-    scheduleScm(100)
-    return true
-  } catch (e) {
-    reportError(e, 'EditorPage.scmPush')
-    return false
-  } finally {
-    scmBusy.value = false
-  }
-}
-
-/** 合并分支到当前分支。冲突时 GitMerge 会失败、仓库停在合并中——重查状态后由冲突横幅接管 */
-async function scmMerge(branch: string) {
-  const p = scmGitPath()
-  if (!p || scmBusy.value) return
-  scmBusy.value = true
-  try {
-    unwrap(await GitMerge(p, branch))
-    toast.success(t('editorScmMerged', { name: branch }))
-    scheduleScm(100)
-  } catch (e) {
-    reportError(e, 'EditorPage.scmMerge')
-    // 冲突也会走这里：下一轮 loadScm 看到未合并码就会拉 GitConflictState
-    scheduleScm(100)
-  } finally {
-    scmBusy.value = false
-  }
-}
-
-/** 抓取远端引用（不改工作区，安全） */
-async function scmFetch() {
-  const p = scmGitPath()
-  if (!p || scmBusy.value) return
-  scmBusy.value = true
-  try {
-    unwrap(await GitFetch(p))
-    toast.success(t('editorScmFetched'))
-    scheduleScm(100)
-  } catch (e) {
-    reportError(e, 'EditorPage.scmFetch')
-  } finally {
-    scmBusy.value = false
-  }
-}
-
-/** 修改上次提交（amend）：message 为空 = 保留原提交信息（--no-edit） */
-async function scmAmend(message: string): Promise<boolean> {
-  const p = scmGitPath()
-  if (!p || scmBusy.value) return false
-  scmBusy.value = true
-  try {
-    unwrap(await GitCommitAmend(p, message))
-    toast.success(t('editorScmAmended'))
-    scheduleScm(300)
-    return true
-  } catch (e) {
-    reportError(e, 'EditorPage.scmAmend')
-    return false
-  } finally {
-    scmBusy.value = false
-  }
-}
-
-/**
- * 删除本地分支。返回 'unmerged' 时页面不 toast，由面板弹「强制删除」二次确认
- * （GitPage 同款两段式：-d 被拒先告知有未合并提交，再确认才 -D）。
- */
-async function scmDeleteBranch(name: string, force: boolean): Promise<'ok' | 'unmerged' | 'fail'> {
-  const p = scmGitPath()
-  if (!p || scmBusy.value) return 'fail'
-  scmBusy.value = true
-  try {
-    unwrap(await GitDeleteBranch(p, name, force))
-    toast.success(t('editorScmBranchDeleted', { name }))
-    scheduleScm(100)
-    return 'ok'
-  } catch (e) {
-    const msg = getErrorMessage(e)
-    if (!force && msg.includes('未合并')) return 'unmerged'
-    reportError(e, 'EditorPage.scmDeleteBranch')
-    return 'fail'
-  } finally {
-    scmBusy.value = false
-  }
-}
-
-/** 把远程分支检出为同名（去掉 remote 前缀）的本地跟踪分支并切过去 */
-async function scmCheckoutRemote(remote: string) {
-  const p = scmGitPath()
-  const slash = remote.indexOf('/')
-  const local = slash > 0 ? remote.slice(slash + 1) : remote
-  if (!p || !local || scmBusy.value) return
-  scmBusy.value = true
-  try {
-    // GitCreateBranch 本身就是 checkout -b name from：起点是远程跟踪分支时 git 会自动建立跟踪
-    unwrap(await GitCreateBranch(p, local, remote))
-    toast.success(t('editorScmCheckedOut', { name: local }))
-    scheduleScm(100)
-  } catch (e) {
-    reportError(e, 'EditorPage.scmCheckoutRemote')
-  } finally {
-    scmBusy.value = false
-  }
-}
-
-/** 冲突全部解决并暂存后，继续被冲突打断的 merge / rebase / cherry-pick / revert */
-async function scmConflictContinue() {
-  const p = scmGitPath()
-  if (!p || scmBusy.value) return
-  const files = (scmConflict.value?.files ?? []).map((f) => scmAbsOfRepoRel(f.path))
-  scmBusy.value = true
-  try {
-    unwrap(await GitConflictContinue(p))
-    toast.success(t('editorScmConflictContinued'))
-    await onReplacedInFiles(files)
-    scheduleScm(150)
-  } catch (e) {
-    reportError(e, 'EditorPage.scmConflictContinue')
-    scheduleScm(100)
-  } finally {
-    scmBusy.value = false
-  }
-}
-
-/** 退出被冲突打断的流程，回到操作前（面板已做二次确认） */
-async function scmConflictAbort() {
-  const p = scmGitPath()
-  if (!p || scmBusy.value) return
-  const files = (scmConflict.value?.files ?? []).map((f) => scmAbsOfRepoRel(f.path))
-  scmBusy.value = true
-  try {
-    unwrap(await GitConflictAbort(p))
-    toast.success(t('editorScmConflictAborted'))
-    await onReplacedInFiles(files)
-    scheduleScm(150)
-  } catch (e) {
-    reportError(e, 'EditorPage.scmConflictAbort')
-    scheduleScm(100)
-  } finally {
-    scmBusy.value = false
-  }
-}
-
-/** 仓库相对路径 → 绝对路径。分隔符跟 scmRepoRoot 走（Windows 下是反斜杠）。 */
-function scmAbsOfRepoRel(rel: string): string {
-  const rp = scmRepoRoot.value || root.value || ''
-  const sep = rp.includes('\\') ? '\\' : '/'
-  return rp.replace(/[\\/]+$/, '') + sep + rel.replace(/\//g, sep)
-}
-
-/**
- * 放弃更改（GitDiscardChanges）：后端自己分未跟踪（git clean -f -d）/已跟踪
- * （git restore），includeStaged 固定 false——面板只对未暂存行提供放弃，已暂存的
- * 要先取消暂存再放弃，语义才干净。动作分两路收尾：被删的未跟踪文件按树删除口径
- * 关标签（脏标签保留标黄点），被还原的文件重读干净标签。
- */
-async function scmDiscard(rels: string[], untrackedAbs: string[]) {
-  const p = scmGitPath()
-  if (!p || !rels.length || scmBusy.value) return
-  scmBusy.value = true
-  try {
-    unwrap(await GitDiscardChanges(p, rels, false))
-    toast.success(t('editorScmDiscarded'))
-    for (const abs of untrackedAbs) onTreeMutated({ deleted: abs })
-    const restored = rels
-      .map((r) => scmAbsOfRepoRel(r))
-      .filter((abs) => !untrackedAbs.some((u) => samePath(u, abs)))
-    await onReplacedInFiles(restored)
-    scheduleScm(100)
-  } catch (e) {
-    reportError(e, 'EditorPage.scmDiscard')
-  } finally {
-    scmBusy.value = false
-  }
-}
-
-/** 提交历史（面板折叠区展开时才请求）。null = 失败，面板显示自己的错误态 */
-async function scmLoadLog(): Promise<ScmCommit[] | null> {
-  const p = scmGitPath()
-  if (!p) return null
-  try {
-    return unwrap<ScmCommit[]>(await GitLog(p, 30))
-  } catch {
-    return null
-  }
-}
-
-/** 贮藏清单。失败返回 null，面板显示错误态 */
-async function scmLoadStashes(): Promise<ScmStash[] | null> {
-  const p = scmGitPath()
-  if (!p) return null
-  try {
-    return unwrap<ScmStash[]>(await GitStashList(p))
-  } catch {
-    return null
-  }
-}
-
-/** 贮藏当前全部改动（含未跟踪）。message 留空 = git 自动生成 WIP 文案 */
-async function scmStashSave() {
-  const p = scmGitPath()
-  if (!p || scmBusy.value) return
-  scmBusy.value = true
-  try {
-    unwrap(await GitStashSave(p, '', true))
-    toast.success(t('editorScmStashSaved'))
-    scheduleScm(200)
-  } catch (e) {
-    reportError(e, 'EditorPage.scmStashSave')
-  } finally {
-    scmBusy.value = false
-  }
-}
-
-/** 恢复贮藏：pop = 同时删掉条目。恢复会改磁盘，但改了哪些文件拿不到——
- *  打开的标签靠 stale 黄点提示，不强行重读（脏标签重读会丢内容） */
-async function scmStashApply(ref: string, pop: boolean) {
-  const p = scmGitPath()
-  if (!p || scmBusy.value) return
-  scmBusy.value = true
-  try {
-    unwrap(await (pop ? GitStashPop(p, ref) : GitStashApply(p, ref)))
-    toast.success(t(pop ? 'editorScmStashApplied' : 'editorScmStashSaved'))
-    scheduleScm(200)
-  } catch (e) {
-    reportError(e, 'EditorPage.scmStashApply')
-  } finally {
-    scmBusy.value = false
-  }
-}
-
-async function scmStashDrop(ref: string) {
-  const p = scmGitPath()
-  if (!p || scmBusy.value) return
-  scmBusy.value = true
-  try {
-    unwrap(await GitStashDrop(p, ref))
-    toast.success(t('editorScmStashDropped'))
-    scheduleScm(200)
-  } catch (e) {
-    reportError(e, 'EditorPage.scmStashDrop')
-  } finally {
-    scmBusy.value = false
-  }
-}
 
 // —— 行内 blame：行尾「作者 · 时间」。 ——
 // 只画当前激活且干净的标签：blame 按行号归属，dirty 后行号会漂，宁可不画也不
@@ -1872,16 +1372,6 @@ watch(autoSave, (on) => {
   autoSaveTimers.clear()
 })
 
-function closeTab(tab: Tab) {
-  requestClose([tab])
-}
-
-/**
- * 关闭请求的唯一入口。单关、中键、Ctrl+W、右键的「关闭其它/右侧/全部」都走这里。
- *
- * 批量关时只问一次：逐个弹框会让用户连着点三次「丢弃」，而第三次点下去之前
- * 他已经不看内容了——那正是误丢最容易发生的位置。
- */
 function requestClose(list: Tab[]) {
   const uniq = [...new Set(list)].filter((t) => tabs.value.includes(t))
   if (!uniq.length) return
@@ -1890,216 +1380,6 @@ function requestClose(list: Tab[]) {
     return
   }
   closeNow(uniq)
-}
-
-function closeNow(list: Tab[]) {
-  // 先记快照再删标签：removeTab 会把恢复副本一起清掉，顺序反了 Ctrl+Shift+T 就只剩名字
-  for (const t of list) pushClosed(t)
-  for (const t of list) removeTab(t)
-}
-
-function pushClosed(tab: Tab) {
-  if (tab.diff || tab.aiDiff) return
-  closedStack.value = [{ ...tab, caret: { ...tab.caret } }, ...closedStack.value].slice(0, 10)
-}
-
-/** 恢复最近关闭的标签（Ctrl+Shift+T）。只取一个：连按才继续往前翻 */
-async function reopenClosed() {
-  const snap = closedStack.value[0]
-  // 没有可恢复的标签就静默：VS Code 也是什么都不做，这里弹一条提示反而像出了错
-  if (!snap) return
-  closedStack.value = closedStack.value.slice(1)
-  if (snap.untitled) {
-    // 不能走 openAt：那条路会拿伪路径去读盘，把「恢复未命名标签」变成一张红标签。
-    // 快照里已经有全部内容，直接放回一个新标签即可（结构相同，但不要复用同一个代理）。
-    const tab = reactive<Tab>({ ...snap, caret: { ...snap.caret } })
-    tabs.value.push(tab)
-    active.value = tabs.value.length - 1
-    void nextTick(() => paneRefs.get(tab.path)?.focus?.())
-    toast.success(t('editorReopened'))
-    return
-  }
-  await openAt(snap.path)
-  const tab = tabs.value.find((x) => samePath(x.path, snap.path))
-  if (!tab) return
-  active.value = tabs.value.indexOf(tab)
-  if (tab.error) return
-  if (snap.content !== snap.saved) {
-    tab.content = snap.content
-    tab.conv = snap.conv
-  }
-  // 光标也放回去：恢复一个文件却跳回第 1 行，等于让用户自己再找一遍
-  if (snap.caret?.line) revealOn(tab, snap.caret.line)
-  toast.success(t('editorReopened'))
-}
-
-// ---- 标签右键菜单 ----
-function onTabCtx(i: number, ev: MouseEvent) {
-  ev.preventDefault()
-  active.value = i
-  // 先按屏幕边缘 clamp：菜单高度约 286px（Markdown 标签会多出一条「预览/源码」），
-  // 贴着底部右键时直接翻到上面去
-  const w = 200
-  const h = 286
-  tabCtx.value = {
-    idx: i,
-    x: Math.min(ev.clientX, window.innerWidth - w - 8),
-    y: Math.min(ev.clientY, window.innerHeight - h - 8),
-  }
-}
-
-function closeCtx() {
-  tabCtx.value = null
-}
-
-function ctxClose() {
-  const i = tabCtx.value?.idx ?? -1
-  closeCtx()
-  const tab = tabs.value[i]
-  if (tab) requestClose([tab])
-}
-
-function ctxCloseOthers() {
-  const i = tabCtx.value?.idx ?? -1
-  closeCtx()
-  const keep = tabs.value[i]
-  if (!keep) return
-  requestClose(tabs.value.filter((t) => t !== keep))
-}
-
-function ctxCloseRight() {
-  const i = tabCtx.value?.idx ?? -1
-  closeCtx()
-  if (i < 0) return
-  requestClose(tabs.value.slice(i + 1))
-}
-
-function ctxCloseAll() {
-  closeCtx()
-  requestClose([...tabs.value])
-}
-
-async function ctxCopyPath() {
-  const i = tabCtx.value?.idx ?? -1
-  const tab = tabs.value[i]
-  closeCtx()
-  if (!tab) return
-  try {
-    await copyToClipboard(tab.path)
-    toast.success(t('copied'))
-  } catch (e) {
-    reportError(e, 'EditorPage.ctxCopyPath')
-  }
-}
-
-async function ctxReveal() {
-  const i = tabCtx.value?.idx ?? -1
-  const tab = tabs.value[i]
-  closeCtx()
-  if (!tab) return
-  try {
-    unwrap(await RevealInExplorer(tab.path))
-  } catch (e) {
-    reportError(e, 'EditorPage.ctxReveal')
-  }
-}
-
-async function ctxSaveAs() {
-  closeCtx()
-  if (current.value) await saveAs()
-}
-
-/**
- * Markdown 标签在「预览 / 源码」之间切换。
- *
- * 只给 Markdown：图片、PDF、音视频没有源码可看，切过去只是一片乱码。
- * 有未保存改动时不许切到预览——load 的预览分支会把 content/saved 一起清空，
- * 那等于静默丢掉刚敲的内容（磁盘上那份根本没有这些字）。
- */
-function ctxTogglePreview() {
-  const i = tabCtx.value?.idx ?? -1
-  closeCtx()
-  const tab = tabs.value[i]
-  if (!tab || !isMarkdownPath(tab.path)) return
-  if (tab.content !== tab.saved) {
-    toast.error(t('editorPreviewNeedsSave'))
-    return
-  }
-  tab.preview = !tab.preview
-  void load(tab)
-}
-
-// ---- 拖拽重排 ----
-//
-// 只写自定义 MIME，不写 text/plain：左侧树靠 text/plain 传源路径来移动文件，
-// 标签拖拽若也写一份，把它拖到树上就会变成「移动这个文件」——一个动作两种后果。
-function onTabDragStart(i: number, ev: DragEvent) {
-  dragging.value = i
-  dropAt.value = -1
-  ev.dataTransfer?.setData('application/x-qd-tab', String(i))
-  if (ev.dataTransfer) ev.dataTransfer.effectAllowed = 'move'
-}
-
-function onTabDragOver(i: number, ev: DragEvent) {
-  if (dragging.value < 0) return
-  ev.preventDefault()
-  if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move'
-  const el = ev.currentTarget as HTMLElement
-  const r = el.getBoundingClientRect()
-  // 落在左半区 = 插到这一条前面，右半区 = 插到它后面
-  dropAt.value = ev.clientX < r.left + r.width / 2 ? i : i + 1
-}
-
-function onTabDrop() {
-  const from = dragging.value
-  const rawTo = dropAt.value
-  resetTabDrag()
-  if (from < 0 || rawTo < 0) return
-  const arr = tabs.value.slice()
-  const [moved] = arr.splice(from, 1)
-  if (!moved) return
-  const to = from < rawTo ? rawTo - 1 : rawTo
-  if (to === from) return
-  arr.splice(to, 0, moved)
-  tabs.value = arr
-  active.value = to
-}
-
-function resetTabDrag() {
-  dragging.value = -1
-  dropAt.value = -1
-}
-
-/** 竖直滚轮横滚标签栏。标签多到溢出时没有这个就只能去拖那条几乎看不见的滚动条 */
-function onTabsWheel(ev: WheelEvent) {
-  const el = tabsEl.value
-  if (!el || el.scrollWidth <= el.clientWidth) return
-  if (Math.abs(ev.deltaY) <= Math.abs(ev.deltaX)) return
-  ev.preventDefault()
-  el.scrollLeft += ev.deltaY
-}
-
-/**
- * 落在标签栏空白处（最后一个标签右边）时的兜底。
- *
- * 每个标签自己处理 dragover，但空白区不属于任何标签元素，那里 drop 不会触发
- * 任何 Handler，表现是「拖到最右侧松手，什么都没发生」。
- */
-function onTabsDragOver(ev: DragEvent) {
-  if (dragging.value < 0) return
-  ev.preventDefault()
-  const el = tabsEl.value
-  if (!el) return
-  const last = el.children[el.children.length - 1] as HTMLElement | undefined
-  if (last && ev.clientX > last.getBoundingClientRect().right) dropAt.value = tabs.value.length
-}
-
-/** 把第 i 个标签滚进可见区。block:'nearest' 保证不会连纵向一起跳 */
-function revealTab(i: number) {
-  const el = tabsEl.value
-  if (!el) return
-  const node = el.children[i] as HTMLElement | undefined
-  node?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
 function removeTab(tab: Tab) {
@@ -2272,11 +1552,12 @@ function onPaneReady(tab: Tab) {
 // ---- 打开请求：窗口首次加载期间发的事件收不到，mount 后主动取一次队列 ----
 async function takePending() {
   try {
-    const paths = unwrap<string[]>(await EditorTakeOpenRequest()) ?? []
-    if (paths.length) {
-      await openPaths(paths)
-      return true
-    }
+    const [pathsRes, rootsRes] = await Promise.all([EditorTakeOpenRequest(), EditorTakeOpenFolderRequest()])
+    const paths = unwrap<string[]>(pathsRes) ?? []
+    const roots = unwrap<string[]>(rootsRes) ?? []
+    if (roots.length) await openRoots(roots)
+    if (paths.length) await openPaths(paths)
+    if (paths.length || roots.length) return true
   } catch (e) {
     log.warn('Editor', 'take open request failed', e)
   }
@@ -2313,7 +1594,7 @@ async function takePendingWithRetry() {
  */
 async function drainPending() {
   try {
-    await EditorTakeOpenRequest()
+    await Promise.all([EditorTakeOpenRequest(), EditorTakeOpenFolderRequest()])
   } catch (e) {
     log.warn('Editor', 'drain open request failed', e)
   }
@@ -2339,305 +1620,6 @@ async function drainPendingAiDiff() {
   }
 }
 
-// ---- 会话恢复 ----
-async function restoreSession() {
-  restoring.value = true
-  try {
-    const ses = unwrap<SessionData>(await EditorSessionLoad())
-    if (!ses) return
-    // 并行恢复：openAt 在第一个 await 之前同步 push 标签，map 的调用顺序就是
-    // 标签顺序；每个文件各自读盘，不再串行等 N 次 IPC。restoring 期间
-    // syncRootShell 本来就被挂起，读完统一设 active。
-    const list: Array<{ path: string; line?: number }> = ses.tabs ?? []
-    await Promise.all(list.map((tb) => openAt(tb.path, tb.line ?? 0, true)))
-    if (tabs.value.length) {
-      active.value = Math.min(Math.max(0, ses.active ?? 0), tabs.value.length - 1)
-    }
-    // 树的落点只在这里定一次（恢复期间 syncRootShell 全程挂起）：
-    //  1. 会话里存的根（roots[0]，保存时把当前根排在第一位）
-    //  2. 退一步用当前标签所在目录——roots 可能整体失效（目录被删/授权被撤销）
-    //  3. 再退一步用第一个还活着的根
-    // 只有这里改 root，树就只会 ListDir 一次。
-    const wanted = ses.roots?.length ? [...ses.roots] : []
-    if (wanted.length) roots.value = wanted
-    const activeDir = currentPath.value ? dirOf(currentPath.value) : ''
-    const pickOne = wanted[0] || activeDir || ses.roots?.[0] || ''
-    if (pickOne) {
-      pushRoot(activeDir || pickOne)
-      root.value = pickOne
-    }
-  } catch (e) {
-    log.warn('Editor', 'restore session failed', e)
-  } finally {
-    restoring.value = false
-  }
-}
-
-// ---- 脏内容的热退出恢复 ----
-//
-// 关窗只是 hide（windows.go 的 WindowClosing 取消了关闭），正文还在 WebView 里；
-// 但托盘退出、更新重启、dev 下的 Ctrl+R 刷新都不走任何前端收尾，脏标签直接丢。
-// 这里只做一件事：有未保存改动时把正文另存一份到应用数据目录，下次启动用弹层还回去。
-// 副本由「保存成功」（后端删）或「用户丢弃」（这里删）清理。
-const RECOVERY_DELAY = 2000
-let recoveryTimer = 0
-/** 已写过的内容：切标签会重复触发落盘，正文没变就不必再走一次 IPC */
-const recoveryWritten = new Map<string, string>()
-
-interface RecoveryItem {
-  path: string
-  name: string
-  savedAt: string
-  size: number
-  baseSize: number
-  baseModTime: string
-  encoding: string
-  eol: string
-  /** same / changed / missing / unknown */
-  diskState: string
-}
-
-interface RecoveryRecord extends RecoveryItem {
-  baseDigest: string
-  content: string
-}
-
-const recoveries = ref<RecoveryItem[]>([])
-const recoveryOpen = ref(false)
-const recoveryBusy = ref(false)
-
-/**
- * 纯布尔脏检查：只回答「这个标签有没有未保存的修改」，不做类型收窄。
- * 用于 filter / if 等布尔上下文，避免类型守卫在 || 取反时把 tab 收窄成 never。
- */
-function isDirtyTab(tab: Tab | undefined): boolean {
-  return !!tab && !tab.diff && !tab.aiDiff && !tab.error && !tab.loading && !tab.readOnly && tab.content !== tab.saved
-}
-
-/** 类型守卫版：需要把 tab 收窄成 Tab 时用（如 scheduleRecovery 的入参） */
-function isDirty(tab: Tab | undefined): tab is Tab {
-  return isDirtyTab(tab)
-}
-
-function scheduleRecovery(tab: Tab | undefined) {
-  window.clearTimeout(recoveryTimer)
-  // 这里用类型守卫版（isDirty 内部就是 isDirtyTab）：下面要拿收窄后的 tab 去闭包，
-  // 布尔版不会让 TS 摘掉 undefined。
-  if (!isDirty(tab)) return
-  const target = tab
-  recoveryTimer = window.setTimeout(() => void flushRecovery(target), RECOVERY_DELAY)
-}
-
-async function flushRecovery(tab: Tab) {
-  // 未命名标签没有真实路径：恢复副本记在伪路径上，重启后也打不开，
-  // 白白占一个槽位。它本来就是「关掉即消失」的临时标签。
-  if (!isDirtyTab(tab) || tab.untitled) return
-  if (recoveryWritten.get(tab.path) === tab.content) return
-  try {
-    await EditorRecoverySave(tab.path, tab.content, tab.digest, tab.size, tab.modTime, tab.encoding, tab.eol)
-    recoveryWritten.set(tab.path, tab.content)
-  } catch (e) {
-    // 写副本失败不弹提示：它只是兜底，真正的保存路径一直是好的。
-    // 为「兜底失败」打断用户，等于用保护动作制造新的焦虑。
-    log.warn('Editor', 'recovery save failed: ' + tab.path, e)
-  }
-}
-
-/** 切标签 / 窗口失焦 / 卸载时立刻落一次，不等 debounce */
-async function flushRecoveryNow() {
-  window.clearTimeout(recoveryTimer)
-  await flushRecovery(current.value as Tab)
-}
-
-async function dropRecovery(path: string) {
-  recoveryWritten.delete(path)
-  try {
-    await EditorRecoveryDrop(path)
-  } catch (e) {
-    log.warn('Editor', 'recovery drop failed: ' + path, e)
-  }
-}
-
-async function loadRecoveries() {
-  try {
-    const r = unwrap<{ dir: string; items: RecoveryItem[] }>(await EditorRecoveryList())
-    const items = r?.items ?? []
-    if (!items.length) return
-    recoveries.value = items
-    recoveryOpen.value = true
-  } catch (e) {
-    log.warn('Editor', 'recovery list failed', e)
-  }
-}
-
-/**
- * 恢复一条。磁盘上那份还在时直接塞回标签；不在了只能另存为——
- * 凭空在原文位置重建一个文件会把「文件被删」伪装成「恢复成功」。
- */
-async function onRecoveryRestore(item: RecoveryItem) {
-  if (recoveryBusy.value) return
-  recoveryBusy.value = true
-  try {
-    const rec = unwrap<RecoveryRecord>(await EditorRecoveryTake(item.path))
-    if (!rec) throw new Error('empty result')
-    const applied = item.diskState === 'missing' ? await restoreAs(rec) : await restoreInto(rec)
-    if (!applied) return
-    recoveries.value = recoveries.value.filter((x) => !samePath(x.path, item.path))
-    await dropRecovery(rec.path)
-    if (!recoveries.value.length) recoveryOpen.value = false
-  } catch (e) {
-    reportError(e, 'EditorPage.onRecoveryRestore')
-  } finally {
-    recoveryBusy.value = false
-  }
-}
-
-async function restoreInto(rec: RecoveryRecord): Promise<boolean> {
-  await openAt(rec.path)
-  const tab = tabs.value.find((x) => samePath(x.path, rec.path))
-  if (!tab) return false
-  // 标签可能是会话恢复失败的「红标签」（文件当时被权限拦了/正在被占用）：再试一次，
-  // 还失败就把原因摆出来——点「恢复」毫无反应是最让人摸不着头脑的失败。
-  if (tab.error) await load(tab)
-  if (tab.error) {
-    toast.error(tab.error)
-    return false
-  }
-  tab.content = rec.content
-  // digest 用副本记的基线而不是刷新成磁盘现状：编辑期间磁盘若被别处改过，
-  // 下次保存会撞上冲突弹层，而不是静默把别人的改动盖掉。
-  if (rec.baseDigest) tab.digest = rec.baseDigest
-  if (rec.encoding) tab.encoding = rec.encoding
-  if (rec.eol) tab.eol = rec.eol
-  active.value = tabs.value.indexOf(tab)
-  // 副本内容已经在磁盘外了，不必再写一遍同样的字节
-  recoveryWritten.set(tab.path, tab.content)
-  toast.success(t('editorRecoveryRestored', { file: tab.name }))
-  return true
-}
-
-async function restoreAs(rec: RecoveryRecord): Promise<boolean> {
-  const raw = await Dialogs.SaveFile({
-    Title: t('editorRecoverySaveAs'),
-    Filename: rec.name,
-    CanCreateDirectories: true,
-  })
-  const target = String(raw ?? '').trim()
-  if (!target) return false
-  await EditorGrant(target)
-  await EditorSave(target, rec.content, '', rec.encoding || 'utf-8', rec.eol || 'lf')
-  await openAt(target)
-  toast.success(t('editorRecoveryRestored', { file: baseName(target) }))
-  return true
-}
-
-async function onRecoveryDiscard(item: RecoveryItem) {
-  recoveries.value = recoveries.value.filter((x) => !samePath(x.path, item.path))
-  await dropRecovery(item.path)
-  if (!recoveries.value.length) recoveryOpen.value = false
-}
-
-async function onRecoveryDiscardAll() {
-  try {
-    await EditorRecoveryDropAll()
-  } catch (e) {
-    log.warn('Editor', 'recovery drop all failed', e)
-  }
-  recoveryWritten.clear()
-  recoveries.value = []
-  recoveryOpen.value = false
-}
-
-function recoveryTime(iso: string): string {
-  if (!iso) return ''
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleString()
-}
-
-function sizeLabel(n: number): string {
-  if (!n) return '0 B'
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
-  return `${(n / 1024 / 1024).toFixed(1)} MB`
-}
-
-// ---- 退出确认 ----
-
-/**
- * 托盘「退出 / 重启」前由 Go 侧发起（requestQuit → Emit + 阻塞等待）。
- *
- * 为什么由前端决定去留而不是后端只查一个计数：后端只知道「有几个脏标签」，
- * 不知道用户想拿这几个标签怎么办。把它做成三选一，是让「保存 → 退出」走完；
- * 只做「有脏内容就拦一道」，用户还是得先关弹层、自己回去一个个存。
- */
-const quitAsk = ref(false)
-const quitAskBusy = ref(false)
-/** 「保存全部并退出」的进度：null = 没在保存。批量存多个文件时用户要知道卡在哪一步 */
-const quitSaveProgress = ref<{ done: number; total: number } | null>(null)
-
-function syncDirtyCount(n: number) {
-  // 同步失败不打扰用户：它只影响「退出时会不会多问一句」，不影响内容本身
-  // （恢复文件照旧在写）。为一次内部计数上报弹错误，属于用噪声换安全感。
-  void EditorSetDirtyCount(n).catch((e) => log.warn('Editor', 'sync dirty count failed', e))
-}
-
-function onQuitRequest(ev: any) {
-  const n = Number(ev?.data?.dirty ?? ev?.dirty ?? dirtyTabs.value.length)
-  if (n <= 0) {
-    // Go 侧只在计数 >0 时才发这条事件；走到这里说明计数已经过期（比如刚存完）。
-    // 立刻回话，别让用户对着一个空确认框点。
-    void EditorQuitDecision('quit')
-    return
-  }
-  quitAsk.value = true
-}
-
-async function answerQuit(choice: 'quit' | 'cancel') {
-  quitAsk.value = false
-  try {
-    await EditorQuitDecision(choice)
-  } catch (e) {
-    // 回话失败也无解：Go 侧会等到超时按「不保存退出」处理，内容在恢复文件里。
-    log.warn('Editor', 'quit decision failed', e)
-  }
-}
-
-function onQuitCancel() {
-  void answerQuit('cancel')
-}
-
-function onQuitDiscard() {
-  void answerQuit('quit')
-}
-
-/**
- * 保存全部脏标签再退出。任一标签没存成功就中止退出——
- * 冲突会弹冲突框、只读会弹提示，这时候放行退出等于把冲突框和退出倒计时一起甩给用户。
- */
-async function onQuitSaveAll() {
-  if (quitAskBusy.value) return
-  quitAskBusy.value = true
-  const list = [...dirtyTabs.value]
-  quitSaveProgress.value = { done: 0, total: list.length }
-  try {
-    for (const tab of list) {
-      await save(tab)
-      if (isDirtyTab(tab)) {
-        // 没存上：冲突弹层已经弹出来了（或错误已 toast），退出先停下
-        quitAsk.value = false
-        await answerQuit('cancel')
-        return
-      }
-      quitSaveProgress.value = { done: quitSaveProgress.value.done + 1, total: list.length }
-    }
-  } finally {
-    quitAskBusy.value = false
-    quitSaveProgress.value = null
-  }
-  await answerQuit('quit')
-}
-
 // ---- 外部改动提示 ----
 
 /** 正在问「重新加载还是保留我的」的标签。null = 没有弹层 */
@@ -2660,51 +1642,6 @@ function onStaleKeep() {
   // 只清提示，不动 digest/基线：用户真按 Ctrl+S 时摘要校验照样会撞冲突弹层，
   // 「以谁的为准」这个决定留给真正要写盘的那一刻，比现在猜更准。
   if (tab) tab.stale = false
-}
-
-let saveTimer = 0
-let saving = false
-/** 保存进行中又来了新状态：结束后补存一次，否则最后一次改动会丢 */
-let saveDirty = false
-
-function scheduleSessionSave(delay = 600) {
-  window.clearTimeout(saveTimer)
-  saveTimer = window.setTimeout(() => void flushSession(), delay)
-}
-
-async function flushSession() {
-  if (saving) {
-    saveDirty = true
-    return
-  }
-  saving = true
-  try {
-    // 当前根排在第一位：会话里只有当得下一个字段（roots[]），恢复时要靠顺序判断
-    // 「上次看的是哪棵树」。不排的话 roots[0] 永远是最早打开的那个目录，刷新之后
-    // 树会跳回很久以前那个根，而当前文件在另一个目录里。
-    const ordered = root.value
-      ? [root.value, ...roots.value.filter((r) => !samePath(r, root.value))]
-      : roots.value
-    // 差异标签不进会话：它依赖 git 状态与仓库顶层，重启后那次对比早就过期了。
-    // 未命名标签也不进：它没有真实路径，恢复时会变成一个读不到文件的红标签。
-    // 过滤掉之后必须重算 active——直接存 active.value 会让恢复时选中错误的标签。
-    const savedTabs = tabs.value.filter((x) => !x.error && !x.diff && !x.aiDiff && !x.untitled)
-    const savedActive = savedTabs.indexOf(current.value as Tab)
-    const data: SessionData = {
-      tabs: savedTabs.map((x) => ({ path: x.path, line: x.caret.line, col: x.caret.col })),
-      active: savedActive >= 0 ? savedActive : 0,
-      roots: ordered,
-    }
-    await EditorSessionSave(JSON.stringify(data))
-  } catch (e) {
-    log.warn('Editor', 'session save failed', e)
-  } finally {
-    saving = false
-    if (saveDirty) {
-      saveDirty = false
-      scheduleSessionSave(200)
-    }
-  }
 }
 
 watch(
@@ -2749,20 +1686,6 @@ function onWindowBlur() {
   void flushSession()
 }
 
-/**
- * 页面卸载（Ctrl+R 刷新）时把脏计数归零。
- *
- * 不归零的后果：刷新后若页面没能重新挂载（JS 报错、dev 下 vite 挂了），后端会一直
- * 认为「有 N 个文件没保存」，此后每次点退出都要空等 8 秒超时——用户看到的是
- * 「点了退出没反应」。归零的代价只是刷新那两秒里点退出不会多问一句，而这段时间
- * 的内容本来就在恢复文件里。
- */
-function onBeforeUnload() {
-  // 卸载在即，日志可能已经写不出去，但仍然不用空 catch：R9 之外还有一层原因——
-  // 这里失败的唯一可能是桥已经断了，那时连 warn 也是噪音，记一次足够。
-  void EditorSetDirtyCount(0).catch((e) => log.warn('Editor', 'reset dirty count failed', e))
-}
-
 // ---- 外部改动检测的时机 ----
 
 /** 轮询间隔。4s 与文件树的磁盘检测同频（见 EditorTree 的 TREE_WATCH_INTERVAL）：
@@ -2791,124 +1714,45 @@ function startStaleWatch() {
   }, STALE_INTERVAL)
 }
 
-// ---- 快捷键 ----
-function toggleQuickOpen() {
-  if (!root.value) return
-  quickOpen.value = !quickOpen.value
-}
-
-function onQuickOpen(path: string) {
-  quickOpen.value = false
-  void openAt(path)
-}
-
-/** 循环切换标签。dir=1 下一个，-1 上一个。菜单里的「下一个/上一个标签」共用同一实现 */
-function switchTab(dir: number) {
-  const n = tabs.value.length
-  if (n < 2) return
-  active.value = (active.value + dir + n) % n
-}
-
-function onKeydown(ev: KeyboardEvent) {
-  // 焦点在本地终端里时，Ctrl+W / Ctrl+H / Ctrl+S 等是 shell 自己的控制字符，
-  // 不能被下面的编辑器快捷键截走（否则在终端里按 Ctrl+W 会关标签页、Ctrl+H 变替换）。
-  if (ev.target instanceof Element && ev.target.closest('.lt')) return
-  // 编辑器内核已经消费的快捷键（CodeMirror 的 Mod-s 会 preventDefault 后继续冒泡到
-  // window）：不再重放一次，否则 Ctrl+S 同时触发 @save 和这里，发出两次保存请求。
-  if (ev.defaultPrevented) return
-  // Esc 先让历史面板/弹层收起：面板铺满工作区，不关掉它用户没法回到编辑
-  if (ev.key === 'Escape' && !ev.ctrlKey && !ev.metaKey) {
-    if (historyFor.value) { historyFor.value = ''; return }
-  }
-  const mod = ev.ctrlKey || ev.metaKey
-  if (!mod) return
-  const k = (ev.key || '').toLowerCase()
-  if (k === 's') {
-    ev.preventDefault()
-    // Ctrl+Shift+S = 另存为。必须排在 Ctrl+S 前面，否则会被后面的分支吃掉
-    if (ev.shiftKey) void saveAs()
-    else if (current.value) void save(current.value)
-    return
-  }
-  if (k === 'n' && !ev.shiftKey) {
-    ev.preventDefault()
-    newUntitled()
-    return
-  }
-  if (k === 'o') {
-    ev.preventDefault()
-    // Ctrl+Alt+O 打开文件夹；Ctrl+Shift+O 让给「转到符号」（VS Code 同键位）。
-    // 打开文件夹本来就有菜单入口、用得也少，而 O=outline 是代码编辑器的肌肉记忆。
-    if (ev.altKey) void openFolderDialog()
-    else if (ev.shiftKey) gotoOutline()
-    else void openFileDialog()
-    return
-  }
-  if (k === 'w' && !ev.shiftKey) {
-    ev.preventDefault()
-    if (current.value) closeTab(current.value)
-    return
-  }
-  if (k === 't' && ev.shiftKey) {
-    // Ctrl+Shift+T：恢复最近关闭的标签。必须排在 Ctrl+T 之前，更不会被浏览器
-    // 「重新打开上次关闭的页签」抢走——WebView2 里那条是前台窗口的快捷键
-    ev.preventDefault()
-    void reopenClosed()
-    return
-  }
-  if (/^[1-9]$/.test(k) && !ev.shiftKey && !ev.altKey) {
-    // Ctrl+1..8 是第 n 个标签，Ctrl+9 是最后一个（浏览器与 VS Code 都是这个约定）
-    ev.preventDefault()
-    const i = k === '9' ? tabs.value.length - 1 : Number(k) - 1
-    if (i >= 0 && i < tabs.value.length) active.value = i
-    return
-  }
-  if (k === 'p' && !ev.shiftKey) {
-    ev.preventDefault()
-    toggleQuickOpen()
-    return
-  }
-  if (k === 'b') {
-    ev.preventDefault()
-    sidebarOpen.value = !sidebarOpen.value
-    return
-  }
-  if (k === 'f' && ev.shiftKey) {
-    ev.preventDefault()
-    openSearchPane()
-    return
-  }
-  if (k === 'g' && ev.shiftKey) {
-    // Ctrl+Shift+G：源代码管理。与 VS Code 同键；WebView2 没有占用这条
-    ev.preventDefault()
-    openScmPane()
-    return
-  }
-  if (k === 'h' && !ev.shiftKey) {
-    // WebView2 默认把 Ctrl+H 当「历史」，不拦会整个页面跳走
-    ev.preventDefault()
-    currentPane()?.openReplace?.()
-    return
-  }
-  if (k === 'tab') {
-    ev.preventDefault()
-    switchTab(ev.shiftKey ? -1 : 1)
-    return
-  }
-}
+// ---- 快捷键：分发逻辑已抽到 useEditorShortcuts ----
+const { toggleQuickOpen, onQuickOpen, switchTab } = useEditorShortcuts({
+  hasRoot: () => !!root.value,
+  quickOpen,
+  openAt,
+  historyFor,
+  tabs,
+  active,
+  current,
+  saveAs,
+  save,
+  newUntitled,
+  openFolderDialog,
+  openFileDialog,
+  gotoOutline,
+  closeTab,
+  reopenClosed,
+  sidebarOpen,
+  openSearchPane,
+  openScmPane,
+  openReplace: () => currentPane()?.openReplace?.(),
+})
 
 let offOpen: (() => void) | null = null
 let offQuit: (() => void) | null = null
 let offAiDiff: (() => void) | null = null
 
 onMounted(async () => {
-  window.addEventListener('keydown', onKeydown)
   window.addEventListener('blur', onWindowBlur)
   window.addEventListener('focus', onWindowFocus)
   offOpen = Events.On('editor:open', (ev: any) => {
     const data = ev?.data ?? ev
     const paths: string[] = Array.isArray(data?.paths) ? data.paths : []
-    if (paths.length) void openPaths(paths).finally(() => void drainPending())
+    const roots: string[] = Array.isArray(data?.roots) ? data.roots : []
+    if (!paths.length && !roots.length) return
+    void (async () => {
+      if (roots.length) await openRoots(roots)
+      if (paths.length) await openPaths(paths)
+    })().finally(() => void drainPending())
   })
   offAiDiff = Events.On('editor:open-ai-diff', (ev: any) => {
     const data = ev?.data ?? ev
@@ -2940,12 +1784,11 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('blur', onWindowBlur)
   window.removeEventListener('focus', onWindowFocus)
   window.removeEventListener('beforeunload', onBeforeUnload)
   window.clearInterval(staleTimer)
-  window.clearTimeout(scmTimer)
+  clearScmTimer()
   window.clearTimeout(pendingRetryTimer)
   offOpen?.()
   offOpen = null
@@ -2953,8 +1796,8 @@ onBeforeUnmount(() => {
   offQuit = null
   offAiDiff?.()
   offAiDiff = null
-  window.clearTimeout(saveTimer)
-  window.clearTimeout(recoveryTimer)
+  clearSessionTimer()
+  clearRecoveryTimer()
   for (const t of autoSaveTimers.values()) window.clearTimeout(t)
   autoSaveTimers.clear()
   void flushRecoveryNow()

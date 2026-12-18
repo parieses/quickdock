@@ -14,7 +14,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } f
 import { useI18n } from 'vue-i18n'
 import { Check, ChevronDown, Eye, EyeOff, Folder, Loader, RefreshCw, X } from '@lucide/vue'
 import {
-  EditorDelete, EditorListDir, EditorMkdir, EditorMove, EditorSave,
+  EditorDelete, EditorListDir, EditorMkdir, EditorMove, EditorSave, EditorStat,
 } from '../../../bindings/quickdock/services/editor/editorservice'
 import { RevealInExplorer } from '../../../bindings/quickdock/services/system/systemservice'
 import { unwrap } from '../../utils/api'
@@ -131,11 +131,19 @@ async function afterMutate() {
  * 「删除+新建」三件事，而这里要的只是「几秒内跟上外部改动」。项目里脚本监听
  * 走的是同一套 stat 轮询（见 services/script/watch.go 的注释），保持口径一致。
  *
- * 签名用一层条目的 path/isDir/size/mtime 拼成，只在真的变了时才重取那一层；
- * 「同一秒里等长改写」这类极端情况会漏，保存时的摘要校验仍是最后一道防线。
+ * 两段式：先批量 stat 目录 mtime，没变的沿用旧签名；mtime 变的才重拉该层清单
+ * （签名用一层条目的 path/isDir/size/mtime 拼成）。「同一秒里等长改写」这类极端
+ * 情况由每 5 轮一次的全量清单兜底，保存时的摘要校验仍是最后一道防线。
  */
 const TREE_WATCH_INTERVAL = 4000
 const treeSignatures = new Map<string, string>()
+// 两段式探测：绝大多数轮次只做一次批量 stat（1 次 IPC、N 次 syscall），
+// 目录 mtime 没变的沿用旧签名、不再逐个拉清单（每层清单 = readdir + 每条 stat）。
+// 目录 mtime 不随文件内容变化，所以每 FULL_SWEEP_EVERY 轮强制全量清单兜底 size 变化；
+// stat 精度也是秒级，「同一秒内两次外部改动」由下一次全量清单收敛。
+const FULL_SWEEP_EVERY = 5
+const dirMtimes = new Map<string, string>()
+let fullSweepCounter = 0
 let treeWatchTimer = 0
 let watchBusy = false
 let watchSeq = 0
@@ -153,9 +161,37 @@ async function detectDiskChanges() {
   const seq = ++watchSeq
   const paths = [props.root, ...treeDirRegistry.paths().filter((p) => pathCovers(props.root, p))]
   watchBusy = true
+  fullSweepCounter++
+  const fullSweep = fullSweepCounter >= FULL_SWEEP_EVERY
+  if (fullSweep) fullSweepCounter = 0
   try {
+    // 快层：批量 stat 判哪些目录需要重新拉清单。stat 没回 / 报错的目录（被删、
+    // 权限变化）也进清单层，否则这类变化永远发现不了。
+    const needList = new Set<string>()
+    if (!fullSweep) {
+      try {
+        const stats = unwrap<Array<{ path: string; modTime: string }>>(
+          await EditorStat(paths.map((p) => ({ path: p, modTime: '', size: 0 }))),
+        ) ?? []
+        for (const st of stats) {
+          if (st.modTime !== dirMtimes.get(st.path)) needList.add(st.path)
+          dirMtimes.set(st.path, st.modTime)
+        }
+        for (const p of paths) if (!stats.some((s) => s.path === p)) needList.add(p)
+      } catch {
+        paths.forEach((p) => needList.add(p))
+      }
+    } else {
+      paths.forEach((p) => needList.add(p))
+    }
+
     const next = new Map<string, string>()
     await Promise.all(paths.map(async (p) => {
+      if (!needList.has(p) && treeSignatures.has(p)) {
+        // 快层判定没变：沿用旧签名，省掉整层清单的 readdir + 逐条 stat
+        next.set(p, treeSignatures.get(p)!)
+        return
+      }
       let sig: string
       try {
         sig = dirSignature(unwrap<TreeEntry[]>(await EditorListDir(p, includeHidden.value)) ?? [])

@@ -257,3 +257,37 @@ export interface TreeMutation {
   to?: string
   deleted?: string
 }
+
+/** 编辑器里的一个标签（页面、标签管理与恢复逻辑共用同一份结构）。 */
+export interface EditorTab {
+  path: string
+  name: string
+  content: string
+  /** 上次读/存时的正文。与 content 不同即未保存——不用单独一个 dirty 标记，避免两处不同步 */
+  saved: string
+  encoding: string
+  eol: string
+  digest: string
+  readOnly: boolean
+  note: string
+  loading: boolean
+  error: string
+  caret: { line: number; col: number }
+  /** 打开后要跳到的行（搜索结果/会话恢复）。0 = 不跳 */
+  pendingLine: number
+  /** 待写入的格式变更（用户从状态栏切了编码/EOL）。空 = 无 */
+  conv: string
+  /** 打开/保存时磁盘上的大小与修改时间。恢复副本靠它判断「磁盘上那份还是不是我开始编辑的那份」 */
+  size: number
+  modTime: string
+  /** 磁盘上那份在我打开/保存之后被改过。只影响提示（黄点），不拦保存 */
+  stale: boolean
+  /** 预览标签：图片 / PDF / 音视频 / Markdown 不走文本编辑器 */
+  preview: boolean
+  /** 差异标签：正文是「更改前 / 更改后」对比，不是文件内容 */
+  diff: { repoRoot: string; file: string; status: string } | null
+  /** AI 写文件后的逐 hunk 视图 */
+  aiDiff: { path: string; diff: string; base: string } | null
+  /** 尚未落盘的「未命名」标签：Ctrl+N 只建这样的标签，第一次 Ctrl+S 才问路径 */
+  untitled: boolean
+}
