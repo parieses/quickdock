@@ -25,6 +25,7 @@
  */
 import katex from 'katex'
 import type { MarkedExtension, Tokens } from 'marked'
+import { escapeHtml } from './html'
 import 'katex/dist/katex.min.css'
 
 /** 围栏代码块的语言标注命中这些时，按公式渲染而不是代码卡片 */
@@ -35,15 +36,6 @@ const MAX_MATH_LEN = 4000
 
 export function isMathFenceLang(lang: string): boolean {
   return MATH_FENCE_LANGS.has(String(lang || '').trim().toLowerCase())
-}
-
-function escapeHtml(s: string): string {
-  return String(s ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
 }
 
 /**

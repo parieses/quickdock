@@ -15,10 +15,10 @@ import (
 	"errors"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"quickdock/internal/db"
 	"quickdock/internal/logger"
+	"quickdock/internal/textutil"
 )
 
 const (
@@ -379,9 +379,4 @@ func (sc *agentScope) cwdGate(cwd string) chan struct{} {
 // 「该怎么继续」的话，而不是把 err.Error() 直接丢给模型。
 var errAgentNodeLimit = errors.New("本次编排的子任务数量已达上限")
 
-func clipRunes(s string, max int) string {
-	if max <= 0 || utf8.RuneCountInString(s) <= max {
-		return s
-	}
-	return string([]rune(s)[:max]) + "…"
-}
+func clipRunes(s string, max int) string { return textutil.TruncateRunes(s, max) }

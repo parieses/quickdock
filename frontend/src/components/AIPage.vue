@@ -9,6 +9,7 @@ import {
 } from '@lucide/vue'
 import { Marked } from 'marked'
 import { unwrap } from '../utils/api'
+import { escapeHtml } from '../utils/html'
 import { registerAiCacheProbe } from '../utils/memoryDiag'
 import AiSidePanel from './AiSidePanel.vue'
 import AiConversationSidebar from './AiConversationSidebar.vue'
@@ -1359,15 +1360,6 @@ md.use({
     },
   },
 })
-
-function escapeHtml(s: string): string {
-  return String(s ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-}
 
 // markdown 分块渲染内核（缓存/切块/增量）已抽到 composables/useAiMarkdownBlocks。
 // 必须放在 md 装配之后：md 是 const，提前引用会命中 TDZ。

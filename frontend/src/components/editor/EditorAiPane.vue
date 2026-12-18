@@ -28,6 +28,7 @@ import { readAiSse } from '../../utils/aiSse'
 import { aiEventText } from '../../utils/aiNotice'
 import { baseName, samePath } from '../../utils/editorPath'
 import { unwrap } from '../../utils/api'
+import { escapeHtml } from '../../utils/html'
 import { useToast } from '../../composables/useToast'
 
 export interface AiChatFile {
@@ -100,16 +101,12 @@ const otherConvs = computed(() => convs.value.filter((c) => !space.value || c.sp
 const streaming = computed(() => !!run.value)
 
 // ---- 渲染 ----
-function escapeHtml(s: string): string {
-  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-}
-
 /** 回复正文 marked + DOMPurify：与主窗口同一白名单口径 */
 function mdHtml(src: string): string {
   try {
     return DOMPurify.sanitize(marked.parse(src, { async: false }) as string)
   } catch {
-    return escapeHtml(src)
+    return escapeHtml(src, 'double')
   }
 }
 

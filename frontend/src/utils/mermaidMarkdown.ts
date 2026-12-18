@@ -28,6 +28,9 @@
  */
 
 /** 围栏语言标注命中这些时按图渲染（`mmd` 是 Mermaid 圈的常用缩写） */
+import { escapeHtml } from './html'
+
+
 const MERMAID_FENCE_LANGS = new Set(['mermaid', 'mmd'])
 
 /** 待渲染容器的选择器：没标 done 的都算没画出来 */
@@ -35,15 +38,6 @@ const PENDING_SELECTOR = '.md-mermaid:not([data-mermaid-done])'
 
 export function isMermaidFenceLang(lang: string): boolean {
   return MERMAID_FENCE_LANGS.has(String(lang || '').trim().toLowerCase())
-}
-
-function escapeHtml(s: string): string {
-  return String(s ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
 }
 
 /** djb2。只需要「同源码 → 同值」，不需要抗碰撞 */

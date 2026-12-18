@@ -11,6 +11,7 @@ import { Marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { PreviewPath } from '../../bindings/quickdock/services/item/itemservice'
 import { unwrap } from '../utils/api'
+import { escapeHtml } from '../utils/html'
 import { formatBytes } from '../utils/bytes'
 import { installMathOnce } from '../utils/mathMarkdown'
 import { MARKED_OPTIONS } from '../utils/markdownConfig'
@@ -155,12 +156,6 @@ watch(
 // 同步高亮大文件会卡住首帧（与 AIPage 的只读视图同一个坑），超过阈值直接退纯文本。
 const HLJS_MAX_BYTES = 64 * 1024
 const HLJS_MAX_LINES = 800
-
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) =>
-    c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : '&#39;',
-  )
-}
 
 const highlighted = computed(() => {
   const r = res.value

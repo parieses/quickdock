@@ -10,19 +10,11 @@
  * 点击事件由预览容器做事件委托（见 NoteManagerPage 的 onPreviewClick）。
  */
 import type { MarkedExtension, Tokens } from 'marked'
+import { escapeHtml } from './html'
 
 export interface CodeCopyLabels {
   /** 按钮 title / aria-label 文案（跟随当前语言） */
   copy: string
-}
-
-function escapeHtml(s: string): string {
-  return String(s ?? '')
-    .replace(/&/g, '&' + 'amp;')
-    .replace(/</g, '&' + 'lt;')
-    .replace(/>/g, '&' + 'gt;')
-    .replace(/"/g, '&' + 'quot;')
-    .replace(/'/g, '&' + '#39;')
 }
 
 let installed = false

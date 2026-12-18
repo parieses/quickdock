@@ -13,15 +13,7 @@
  * 既能被 sanitize 保留，又能承载点击事件（预览区用事件委托接）。
  */
 import type { MarkedExtension, Tokens } from 'marked'
-
-function escapeHtml(s: string): string {
-  return String(s ?? '')
-    .replace(/&/g, '&' + 'amp;')
-    .replace(/</g, '&' + 'lt;')
-    .replace(/>/g, '&' + 'gt;')
-    .replace(/"/g, '&' + 'quot;')
-    .replace(/'/g, '&' + '#39;')
-}
+import { escapeHtml } from './html'
 
 /** 每次调用返回新对象，避免多个 marked 实例共享内部状态（与 mathExtension 一致）。 */
 export function wikiExtension(): MarkedExtension {

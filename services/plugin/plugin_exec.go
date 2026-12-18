@@ -12,6 +12,7 @@ import (
 	"quickdock/internal/db"
 	"quickdock/internal/logger"
 	"quickdock/internal/plugin"
+	"quickdock/internal/textutil"
 )
 
 // 插件命令的执行来源，落 plugin_exec_logs.trigger 与操作流水。
@@ -297,9 +298,4 @@ func (p *PluginService) PluginExecLogs(pluginID string, limit int) *services.Api
 }
 
 // truncateRunes 按字符（非字节）截断，避免把中文/emoji 从中间切断成乱码。
-func truncateRunes(s string, max int) string {
-	if max <= 0 || utf8.RuneCountInString(s) <= max {
-		return s
-	}
-	return string([]rune(s)[:max]) + "…"
-}
+func truncateRunes(s string, max int) string { return textutil.TruncateRunes(s, max) }

@@ -10,6 +10,7 @@ import { SelectLocalFile } from '../../bindings/quickdock/services/appservice'
 import { LogTailOpen, LogTailStop, LogTailPause, LogTailStats } from '../../bindings/quickdock/services/logtail/logtailservice'
 import { Events } from '@wailsio/runtime'
 import { unwrap } from '../utils/api'
+import { escapeHtml } from '../utils/html'
 import { getErrorMessage } from '../utils/error'
 import { logErr } from '../utils/logger'
 import { copyToClipboard } from '../utils/clipboard'
@@ -207,13 +208,9 @@ const renderedLines = computed<LogRow[]>(() => {
 })
 const isRenderCapped = computed(() => displayLines.value.length > RENDER_CAP)
 
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c] as string))
-}
-
 function highlight(line: string): string {
   const kw = keyword.value.trim()
-  const html = escapeHtml(line)
+  const html = escapeHtml(line, 'none')
   if (!kw) return html
   const re = new RegExp(`(${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi')
   return html.replace(re, '<mark>$1</mark>')

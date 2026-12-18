@@ -22,6 +22,8 @@ import {
 import { CanvasRenderer } from 'echarts/renderers'
 import type { EChartsType, EChartsInitOpts } from 'echarts/core'
 
+export { escapeHtml } from './html'
+
 use([
   BarChart, LineChart,
   GridComponent, TooltipComponent, LegendComponent,
@@ -39,13 +41,4 @@ export type { EChartsType }
  */
 export function createChart(el: HTMLElement, opts?: EChartsInitOpts): EChartsType {
   return init(el, undefined, { renderer: 'canvas', ...opts })
-}
-
-const ESC_MAP: Record<string, string> = {
-  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-}
-
-/** tooltip formatter 返回 HTML，日期/状态/错误等动态文本必须先转义再拼。 */
-export function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => ESC_MAP[c] ?? c)
 }

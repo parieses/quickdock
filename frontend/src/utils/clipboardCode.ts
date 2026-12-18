@@ -14,6 +14,7 @@ import phpLang from 'highlight.js/lib/languages/php'
 import sqlLang from 'highlight.js/lib/languages/sql'
 import bashLang from 'highlight.js/lib/languages/bash'
 import { classifyTextType } from './clipboardFilter'
+import { escapeHtml } from './html'
 
 hljs.registerLanguage('json', jsonLang)
 hljs.registerLanguage('javascript', jsLang)
@@ -44,14 +45,6 @@ export interface ClipboardCodeView {
 // 键用条目 id：同一 id 的正文不会变（同内容重复复制走的是 copy_count 自增）。
 // 缓存是为了让滚动 / 勾选 / 每 30s 轮询刷新这些重渲染不再重跑高亮。
 const cache = new Map<string, ClipboardCodeView>()
-
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
 
 /**
  * 该条目是否按代码块渲染，返回可直接塞进 <pre> 的高亮结果；普通文本返回 null。
@@ -90,7 +83,7 @@ export function clipboardCodeView(
       html = hljs.highlight(source, { language: lang }).value
     } else if (source.length > AUTO_MAX_CHARS) {
       lang = 'text'
-      html = escapeHtml(source)
+      html = escapeHtml(source, 'double')
     } else {
       const r = hljs.highlightAuto(source, AUTO_LANGS)
       lang = r.language || 'text'
@@ -105,6 +98,6 @@ export function clipboardCodeView(
     return view
   } catch {
     // 高亮器内部异常（极少见）不该让整条记录消失：退回纯文本渲染。
-    return { html: escapeHtml(text), lang: 'text' }
+    return { html: escapeHtml(text, 'double'), lang: 'text' }
   }
 }
