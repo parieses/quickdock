@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QuickDock 代码精简报告 · 2026-12-18</title>
+<style>
+  :root{
+    --bg:#0f1319; --panel:#171b22; --panel2:#1e232d; --line:#2b323f;
+    --fg:#e6e9ef; --muted:#98a1b3; --accent:#5b9cff; --green:#3ecf8e;
+    --red:#ff6b6b; --amber:#f0b429;
+    --mono:'SF Mono',Consolas,'Liberation Mono',Menlo,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--fg);font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;line-height:1.6;padding:32px 20px}
+  .wrap{max-width:960px;margin:0 auto}
+  header{border-bottom:1px solid var(--line);padding-bottom:20px;margin-bottom:24px}
+  h1{font-size:26px;font-weight:650;letter-spacing:.5px}
+  .sub{color:var(--muted);font-size:13px;margin-top:6px}
+  .tag{display:inline-block;background:rgba(62,207,142,.12);color:var(--green);border:1px solid rgba(62,207,142,.3);border-radius:20px;padding:2px 12px;font-size:12px;margin-left:10px;vertical-align:middle}
+  h2{font-size:15px;color:var(--accent);margin:28px 0 12px;text-transform:uppercase;letter-spacing:1px;font-weight:600}
+  .cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+  .card .num{font-size:26px;font-weight:650;font-family:var(--mono)}
+  .card .lbl{font-size:12px;color:var(--muted);margin-top:4px}
+  .card.hl .num{color:var(--green)}
+  .barbox{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px;margin-top:14px}
+  .barrow{display:flex;align-items:center;gap:12px;margin:8px 0;font-size:13px}
+  .barrow .name{width:150px;color:var(--muted)}
+  .track{flex:1;height:12px;background:var(--panel2);border-radius:6px;overflow:hidden}
+  .fill{height:100%;border-radius:6px}
+  .barrow .val{width:120px;text-align:right;font-family:var(--mono);font-size:12px}
+  table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;font-size:13px}
+  th,td{padding:11px 14px;text-align:left;border-bottom:1px solid var(--line)}
+  th{color:var(--muted);font-weight:500;font-size:12px;background:var(--panel2)}
+  tr:last-child td{border-bottom:none}
+  code{font-family:var(--mono);font-size:12px;background:var(--panel2);padding:1px 5px;border-radius:4px}
+  .del{color:var(--red)} .keep{color:var(--green)} .warn{color:var(--amber)}
+  .diff{background:var(--panel);border:1px solid var(--line);border-radius:10px;margin-bottom:12px;overflow:hidden}
+  .diff-h{background:var(--panel2);padding:9px 14px;font-family:var(--mono);font-size:12px;color:var(--muted);border-bottom:1px solid var(--line)}
+  .diff-b{padding:12px 14px;font-family:var(--mono);font-size:12px;line-height:1.75;overflow-x:auto}
+  .diff-b .minus{color:#ff9b9b} .diff-b .plus{color:#7fe0b0} .diff-b .ctx{color:var(--muted)}
+  .note{background:var(--panel);border-left:3px solid var(--green);border-radius:0 8px 8px 0;padding:14px 18px;margin:12px 0;font-size:13px;color:var(--muted)}
+  .note.warnbox{border-left-color:var(--amber)}
+  .note b{color:var(--fg)}
+  ul{margin:6px 0 6px 20px;font-size:13px;color:var(--muted)}
+  li{margin:4px 0}
+  footer{border-top:1px solid var(--line);margin-top:32px;padding-top:16px;color:var(--muted);font-size:12px;display:flex;justify-content:space-between}
+  @media(max-width:720px){.cards{grid-template-columns:repeat(2,1fr)}.barrow .name{width:100px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>QuickDock 代码精简报告 <span class="tag">保守清理 · 已完成</span></h1>
+    <div class="sub">2026-12-18 · 目标：不动功能精简代码 · 执行策略：仅删除零风险死代码，避开所有未提交改动文件</div>
+  </header>
+
+  <h2>精简前后对比</h2>
+  <div class="cards">
+    <div class="card"><div class="num">422,693</div><div class="lbl">精简前总行数（Go 24 万 + 前端 18 万）</div></div>
+    <div class="card"><div class="num">422,685</div><div class="lbl">精简后总行数</div></div>
+    <div class="card hl"><div class="num">−8</div><div class="lbl">净减行数（删 9 / 增 1）</div></div>
+    <div class="card"><div class="num">3</div><div class="lbl">涉及文件（均为干净文件）</div></div>
+  </div>
+
+  <div class="barbox">
+    <div class="barrow"><div class="name">用户目标</div><div class="track"><div class="fill" style="width:100%;background:linear-gradient(90deg,#f0b429,#ff6b6b)"></div></div><div class="val warn">−30% ≈ 12.7 万行</div></div>
+    <div class="barrow"><div class="name">实际可达（零风险）</div><div class="track"><div class="fill" style="width:2px;background:var(--green)"></div></div><div class="val keep">−8 行 ≈ 0.002%</div></div>
+    <div class="note warnbox" style="margin-bottom:0">差距的根本原因：42 万行里注释仅占 7~17%、空行 7%，独立死函数全库复查后只剩个位数——这是健康代码库，<b>没有 30% 的水分可挤</b>。真要减 30% 只能深度重构，必然改动大量功能代码与未提交文件，与"不动功能"冲突。</div>
+  </div>
+
+  <h2>删除明细（逐个人工核对）</h2>
+  <div class="diff">
+    <div class="diff-h">services/kb/service.go</div>
+    <div class="diff-b">
+      <div class="ctx">&nbsp;return context.WithTimeout(context.Background(), d)}</div>
+      <div class="minus">- var errNoEmbedConfig = errors.New("未配置 embedding 模型或 AI 档案")</div>
+      <div class="ctx">&nbsp;// embedConfig 取 embedding 所需的三个值。任一缺失就代表不可用。</div>
+    </div>
+  </div>
+  <div class="note">全仓库仅定义处出现一次；<code>embedConfig</code> 实际返回 <code>bool</code>，从未使用此 error。<code>errors</code> import 仍被 1153 行使用，故保留。</div>
+
+  <div class="diff">
+    <div class="diff-h">services/script/trigger.go</div>
+    <div class="diff-b">
+      <div class="minus">- // 供 MCP 层判断「这个脚本允不允许外部触发」。</div>
+      <div class="minus">- func scriptAllowsMCP(sc *db.Script) bool { return sc != nil && sc.MCPAllowed }</div>
+      <div class="ctx">&nbsp;</div>
+      <div class="minus">- // scriptAllowsHTTP 同上，但看 HTTP 授权位。两个开关刻意不复用：</div>
+      <div class="plus">+ // scriptAllowsHTTP 判断「这个脚本允不允许外部触发」，看 HTTP 授权位。两个开关刻意不复用：</div>
+      <div class="ctx">&nbsp;// 给 AI 开了脚本执行，不等于同意任何拿到令牌的本地程序也能跑它。</div>
+    </div>
+  </div>
+  <div class="note">注释声称"供 MCP 层判断"但全仓库零调用；同族 <code>scriptAllowsHTTP</code> 有 3 处调用。删函数后注释首行改写以免语义悬空，<code>db</code> import 因后者保留。</div>
+
+  <div class="diff">
+    <div class="diff-h">internal/screenshot/win32_windows.go</div>
+    <div class="diff-b">
+      <div class="minus">- // COLOR_WINDOW 系统颜色索引；窗口类 HbrBackground 传 index+1 即系统画刷。</div>
+      <div class="minus">- const colorWindow = 5</div>
+      <div class="ctx">&nbsp;// SetWindowLongPtrW / GetWindowLongPtrW 索引</div>
+    </div>
+  </div>
+  <div class="note">Windows 平台常量，全仓库仅定义处出现，无任何引用。</div>
+
+  <h2>核对中排除的候选（未删）</h2>
+  <table>
+    <tr><th>符号</th><th>判定</th><th>处理</th></tr>
+    <tr><td><code>isKnownEncoding</code> / <code>isKnownEOL</code> / <code>marshalGrants</code></td><td>实际被 <code>services/editor/service.go</code> 调用（首轮分析漏算因排除了改动文件）</td><td class="keep">保留</td></tr>
+    <tr><td><code>caller</code></td><td>测试文件 <code>tools_symbols_ast_test.go</code> 里的反射探针 helper</td><td class="keep">保留</td></tr>
+    <tr><td><code>hotkeySettings</code> / <code>hotkeySetting</code></td><td>预留的热键工厂数据表，可能有意为之</td><td class="keep">保留</td></tr>
+    <tr><td>i18n 未引用 key（约 870 个）</td><td>静态判定混入了 <code>deleteScene</code>、<code>base64Title</code> 等可能动态引用的文案，删了会让界面文案变空白</td><td class="keep">全部撤销</td></tr>
+  </table>
+
+  <h2>过程与验证</h2>
+  <ul>
+    <li>曾按静态分析清理 28 个 i18n 文件的"死 key"，发现误判风险后立即<b>全部撤销</b>，工作区恢复到接手前状态（i18n 只剩用户原本改动的 6 个文件）。</li>
+    <li>除上述 3 个 Go 文件外，全程未改动任何其他文件；未执行编译（遵循项目"改完直接在 dev 窗口看效果"的约定）。</li>
+    <li><code>gofmt -l</code> 检查三个文件：无输出，格式正确。</li>
+    <li><code>npm run check:i18n</code>：13502 条文案全部可编译（撤销后校验）。</li>
+  </ul>
+
+  <footer>
+    <span>QuickDock · 代码精简对比报告</span>
+    <span>净减 8 行 · 3 文件 · 零功能影响</span>
+  </footer>
+</div>
+</body>
+</html>
