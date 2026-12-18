@@ -2297,8 +2297,7 @@ function selectFile(f: FileStat) {
 // 为什么不引第三方树组件：这里要的不是可拖拽的真树，只是「同一目录的文件挨在一起」，
 // 自己构造一遍行列表比装一个带虚拟滚动 / 拖放的库小两个数量级。
 //
-// 压缩单链目录（a/b/c 只有一条子目录且没有文件时合成一行）：后端代码动辄
-// services/git/xxx.go，不压缩会为每个文件排出一串只有一个子项的空目录。
+// 每一级目录都保留独立行，用户可以沿目录分支逐层展开；不把单子目录链合并成路径标签。
 
 interface TreeRow<T> {
   key: string
@@ -2338,16 +2337,9 @@ function buildTree<T extends { path: string }>(files: T[], prefix: string): Tree
   const walk = (node: DirNode<T>, depth: number) => {
     const dirs = [...node.dirs.values()].sort((a, b) => a.name.localeCompare(b.name))
     for (const d of dirs) {
-      // 单链压缩：d 只有一个子目录且自己没有文件 → 显示成 a/b/c 一行
-      let label = d.name
-      let tail = d
-      while (tail.dirs.size === 1 && tail.files.length === 0) {
-        const next = [...tail.dirs.values()][0]
-        label += '/' + next.name
-        tail = next
-      }
-      rows.push({ key: prefix + 'd:' + tail.path, name: label, depth, dir: true })
-      if (!closedDirs.value.has(prefix + 'd:' + tail.path)) walk(tail, depth + 1)
+      const key = prefix + 'd:' + d.path
+      rows.push({ key, name: d.name, depth, dir: true })
+      if (!closedDirs.value.has(key)) walk(d, depth + 1)
     }
     const fs = [...node.files].sort((a, b) => a.path.localeCompare(b.path))
     for (const f of fs) {

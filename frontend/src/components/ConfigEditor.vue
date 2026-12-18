@@ -114,8 +114,13 @@ function markSaved() {
 }
 
 // ---- 光标行列（CM 的 selection 回调推过来；纯文本兜底时按 textarea 选区算）----
+// 用标量指纹 watch：deep watch 会为每个嵌套字段变化做遍历，而这里只有两个平面字段；
+// 拼成字符串比对，任一变化只 emit 一次（比两个独立 watch 少一次重复 emit）。
 const caret = ref({ line: 1, col: 1 })
-watch(caret, (v) => emit('caret', v.line, v.col), { deep: true })
+watch(
+  () => `${caret.value.line}:${caret.value.col}`,
+  () => emit('caret', caret.value.line, caret.value.col),
+)
 
 /**
  * 编辑器内核状态。

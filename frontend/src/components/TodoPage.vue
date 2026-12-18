@@ -432,13 +432,20 @@ function hasTime(todo: Todo): boolean {
 
 // ---- 4.2 标签 ----
 // 脏 JSON 属历史数据，解析失败退回空标签即可；弹错会把每次打开编辑框都变成报错。
+// 模板 v-for 与筛选会对同一条 tags 反复 parse（列表渲染 + 列表/卡片两处视图），
+// 用字符串缓存去重：同一段 tags 只解析一次，脏 JSON 的结果也缓存为空数组。
+const parseTagsCache = new Map<string, string[]>()
 function parseTags(jsonStr: string): string[] {
   if (!jsonStr) return []
+  const hit = parseTagsCache.get(jsonStr)
+  if (hit) return hit
+  let list: string[] = []
   try {
     const arr = JSON.parse(jsonStr)
-    if (Array.isArray(arr)) return arr.filter((x: unknown) => typeof x === 'string')
+    if (Array.isArray(arr)) list = arr.filter((x: unknown) => typeof x === 'string')
   } catch { /* ignore */ }
-  return []
+  parseTagsCache.set(jsonStr, list)
+  return list
 }
 // 逗号/空格/分号分隔的文本 -> JSON 数组字符串
 function tagsTextToJSON(text: string): string {

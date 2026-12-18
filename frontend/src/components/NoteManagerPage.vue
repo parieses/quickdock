@@ -833,13 +833,35 @@ function onDocInput() {
  * 中英混排按「中文字数 + 英文单词数」算，这是中文写作工具的统一口径
  * （Word / 石墨 / 飞书都一样）：一个汉字算一个词，一串英文算一个词。
  * 字符数另算，用码点而不是 UTF-16 长度——否则 emoji 和生僻字会被算成 2 个。
+ *
+ * 单遍扫描：原来三条全文档正则（CJK / 英文词 / 换行 split）在每次输入时各跑一遍，
+ * 长文档会放大成多次 O(n) + 三份匹配数组；现在一次遍历同时数完四项。
  */
 const docStats = computed(() => {
   const s = docContent.value || ''
-  const chars = [...s].length
-  const cjk = (s.match(/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g) || []).length
-  const en = (s.match(/[A-Za-z0-9_'-]+/g) || []).length
-  const lines = s ? s.split('\n').length : 0
+  let chars = 0
+  let cjk = 0
+  let en = 0
+  let lines = s ? 1 : 0
+  let inWord = false
+  for (const ch of s) {
+    chars++
+    const c = ch.codePointAt(0) ?? 0
+    if (c === 0x0a) { lines++; inWord = false; continue }
+    if ((c >= 0x3400 && c <= 0x4dbf) || (c >= 0x4e00 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff)) {
+      cjk++
+      inWord = false
+      continue
+    }
+    const word = (c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a)
+      || c === 0x5f || c === 0x27 || c === 0x2d
+    if (word) {
+      if (!inWord) en++
+      inWord = true
+    } else {
+      inWord = false
+    }
+  }
   return { chars, words: cjk + en, lines }
 })
 
@@ -951,15 +973,18 @@ async function onImportFile(e: Event) {
 
 // 目录：从 markdown 源里抽 #/##/### 三级标题，纯前端、不依赖渲染结果。
 // 长文档没有目录就得靠肉眼翻，对照着改结构时尤其难受。
-const tocItems = computed(() => {
+// 目录与大纲共用这一次全文扫描（原来各扫一遍，输入时双倍开销）；大纲只多带行号。
+const headings = computed<OutlineHeading[]>(() => {
   if (selectedDoc.value?.format === 'text') return []
-  const out: { level: number; text: string }[] = []
-  for (const line of (docContent.value || '').split('\n')) {
-    const m = /^(#{1,3})\s+(.+?)\s*#*\s*$/.exec(line)
-    if (m) out.push({ level: m[1].length, text: m[2].trim() })
+  const out: OutlineHeading[] = []
+  const lines = (docContent.value || '').split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(#{1,3})\s+(.+?)\s*#*\s*$/.exec(lines[i])
+    if (m) out.push({ level: m[1].length, text: m[2].trim(), line: i + 1 })
   }
   return out
 })
+const tocItems = computed(() => headings.value.map(({ level, text }) => ({ level, text })))
 const tocOpen = ref(false)
 
 // ---- 关系图谱 / 块级大纲 ----
@@ -971,17 +996,8 @@ const outlineOpen = ref(false)
 const outlineActiveLine = ref(0)
 interface OutlineHeading { level: number; text: string; line: number }
 // 比 tocItems 多一个 1-based 行号：大纲要能把编辑器滚到该行并折叠该区段，
-// 光有标题文本做不到（同名标题会跳错）。
-const outlineHeadings = computed<OutlineHeading[]>(() => {
-  if (selectedDoc.value?.format === 'text') return []
-  const out: OutlineHeading[] = []
-  const lines = (docContent.value || '').split('\n')
-  for (let i = 0; i < lines.length; i++) {
-    const m = /^(#{1,3})\s+(.+?)\s*#*\s*$/.exec(lines[i])
-    if (m) out.push({ level: m[1].length, text: m[2].trim(), line: i + 1 })
-  }
-  return out
-})
+// 光有标题文本做不到（同名标题会跳错）。扫描与目录共用上面的 headings。
+const outlineHeadings = computed<OutlineHeading[]>(() => headings.value)
 function onOutlineJump(line: number) {
   docEditor?.revealLine(line)
   const h = outlineHeadings.value.find(x => x.line === line)

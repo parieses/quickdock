@@ -53,17 +53,30 @@ type editorSearchResult struct {
 // 落在词尾后面——中文行里这个错误尤其明显。
 type textMatcher struct {
 	re *regexp.Regexp
+	// 普通的区分大小写字面搜索走 strings.Index，避免把整份文件拆行并为每行调用 regexp。
+	literal     string
+	fastLiteral bool
 	// multiPerLine 正则模式下同一行的多次命中都要记：`(\w+)\.` 在一行里出现两次时
 	// 只记第一条，界面上就少一个可点的跳转目标，而用户会以为搜索漏了。
 	multiPerLine bool
 }
 
 func newTextMatcher(q string, opts editorSearchOptions) (*textMatcher, error) {
-	re, err := compileText(q, opts, false)
-	if err != nil {
-		return nil, err
+	fastLiteral := !opts.Regex && opts.CaseSensitive && !opts.WholeWord
+	var re *regexp.Regexp
+	if !fastLiteral {
+		var err error
+		re, err = compileText(q, opts, false)
+		if err != nil {
+			return nil, err
+		}
 	}
-	return &textMatcher{re: re, multiPerLine: opts.Regex}, nil
+	return &textMatcher{
+		re:           re,
+		literal:      q,
+		fastLiteral:  fastLiteral,
+		multiPerLine: opts.Regex,
+	}, nil
 }
 
 // compileText 组装最终正则。
@@ -183,34 +196,55 @@ func (s *EditorService) EditorSearch(root string, opts editorSearchOptions) *ser
 // 字面量模式一行只记第一次出现：搜索结果里同一行重复四五条，用户还得自己挑，
 // 而跳转目标其实完全一样。正则模式例外，见 multiPerLine 的注释。
 func matchLines(text string, m *textMatcher) []editorSearchHit {
-	// 先统一 CRLF：不解的话行尾会带一个 \r，preview 里看不出但复制出去有。
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	lines := strings.Split(text, "\n")
 	out := make([]editorSearchHit, 0, 4)
-	for i, line := range lines {
-		limit := 1
-		if m.multiPerLine {
-			limit = -1
+	lineNo, start := 1, 0
+	for start <= len(text) {
+		next := strings.IndexByte(text[start:], '\n')
+		end := len(text)
+		if next >= 0 {
+			end = start + next
 		}
-		for _, loc := range m.re.FindAllStringIndex(line, limit) {
-			// 空匹配（`a*`、`^`、`\b`）会在每行每个位置命中一次，收进来就是一屏
-			// 没有内容的「0 列命中」。跳过，计数也不加。
-			if loc[0] == loc[1] {
-				continue
-			}
-			out = append(out, editorSearchHit{
-				Line: i + 1,
-				// 列按 rune 算：中文行里按字节偏移得到的是「第 7 列」实际却只有 3 个字，
-				// 跳过去光标会落在词尾后面。
-				Col:  utf8.RuneCountInString(line[:loc[0]]) + 1,
-				Text: previewLine(line),
-			})
-			if len(out) >= maxFileHits {
-				return out
-			}
+		line := text[start:end]
+		// 先统一 CRLF：不解的话行尾会带一个 \r，preview 里看不出但复制出去有。
+		if strings.HasSuffix(line, "\r") {
+			line = line[:len(line)-1]
 		}
+		if m.fastLiteral {
+			if at := strings.Index(line, m.literal); at >= 0 {
+				out = appendLineHit(out, line, lineNo, at)
+			}
+		} else if m.multiPerLine {
+			for _, loc := range m.re.FindAllStringIndex(line, -1) {
+				// 空匹配会在每行每个位置出现，跳过没有内容的命中。
+				if loc[0] != loc[1] {
+					out = appendLineHit(out, line, lineNo, loc[0])
+					if len(out) >= maxFileHits {
+						return out
+					}
+				}
+			}
+		} else if loc := m.re.FindStringIndex(line); loc != nil && loc[0] != loc[1] {
+			// 搜索模式每行只保留一个命中；FindStringIndex 不创建命中切片。
+			out = appendLineHit(out, line, lineNo, loc[0])
+		}
+		if len(out) >= maxFileHits {
+			return out
+		}
+		if next < 0 {
+			break
+		}
+		start = end + 1
+		lineNo++
 	}
 	return out
+}
+
+func appendLineHit(out []editorSearchHit, line string, lineNo, byteCol int) []editorSearchHit {
+	return append(out, editorSearchHit{
+		Line: lineNo,
+		Col:  utf8.RuneCountInString(line[:byteCol]) + 1,
+		Text: previewLine(line),
+	})
 }
 
 // previewLine 去掉缩进与行尾，过长的行截断并加省略号。
