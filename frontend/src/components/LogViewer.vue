@@ -704,6 +704,10 @@ onUnmounted(() => {
   // 会阻塞卸载达 1-2 秒（这就是「从日志页关设置卡住」的根因）。
   followPoll.stop()
   tailStatsPoll.stop()
+  // 清理 Wails 事件订阅：offTail 仅在 onMounted 里挂一次，卸载后不再调用 LogTailStart，
+  // 不再收到 logtail:line，但订阅没关会持续收事件（防御性清理）。
+  offTail?.()
+  offTail = null
   if (toastTimer) clearTimeout(toastTimer)
   if (cpuProfileRefreshTimer) clearTimeout(cpuProfileRefreshTimer)
 })
