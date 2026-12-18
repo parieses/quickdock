@@ -587,7 +587,7 @@ onMounted(() => { load(); loadCert() })
       <p v-if="!loadFailed && !sites.length && !serverAvailable" class="block-hint warn">{{ t('siteNeedServer') }}</p>
       <!-- 加载失败必须和「还没有站点」区分开：给出错误与重试，别让用户以为数据丢了。 -->
       <div v-if="loadFailed && (listFailed || !sites.length)" class="empty-state qd-empty site-load-error">
-        <div class="empty-icon">!</div>
+        <div class="empty-icon qd-empty-box">!</div>
         <div class="empty-text">{{ t('loadFailed') }}</div>
         <button class="op-btn qd-btn" type="button" @click="retryLoad">{{ t('retry') }}</button>
       </div>
@@ -609,7 +609,7 @@ onMounted(() => { load(); loadCert() })
         </div>
       </div>
       <div v-else class="empty-state qd-empty">
-        <div class="empty-icon">∅</div>
+        <div class="empty-icon qd-empty-box">∅</div>
         <div class="empty-text">{{ t('siteNoSite') }}</div>
       </div>
     </section>
@@ -842,18 +842,7 @@ onMounted(() => { load(); loadCert() })
 .empty-state { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); padding: var(--space-8) 0; }
 /* 空态图标（∅ 符号）：44 方底 + 细边，与各页空状态同一套语汇 */
 .empty-icon {
-  width: 44px;
-  height: 44px;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   font-size: var(--text-xl);
-  color: var(--color-text-muted);
-  background: var(--color-bg-tertiary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  box-shadow: inset 0 1px 0 var(--color-hairline);
 }
 .empty-text { font-size: var(--text-sm); color: var(--color-text-muted); }
 

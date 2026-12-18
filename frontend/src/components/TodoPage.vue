@@ -1803,7 +1803,7 @@ onUnmounted(() => {
               </template>
               <template v-else-if="searching">
                 <div class="empty-hero">
-                  <CalendarDays :size="20" class="empty-icon" />
+                  <CalendarDays :size="20" class="empty-icon qd-empty-box" />
                   <p>{{ t('noMatchItems') }}</p>
                   <p class="empty-hint">{{ t('tryOtherKeywords') }}</p>
                 </div>
@@ -2643,17 +2643,6 @@ onUnmounted(() => {
 /* 搜索无结果时的空态图标：同 .qd-empty-icon 的 44 方底。
    原先只有 opacity .4——把细线图标洗成一片灰雾，看不出是日历还是加载中。 */
 .empty-icon {
-  width: 44px;
-  height: 44px;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--color-text-muted);
-  background: var(--color-bg-tertiary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  box-shadow: inset 0 1px 0 var(--color-hairline);
   margin-bottom: var(--space-2);
 }
 .empty-art { width: 118px; height: 96px; }

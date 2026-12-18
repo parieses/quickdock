@@ -1395,24 +1395,6 @@ onUnmounted(() => {
 }
 .plugin-reload-fail svg { flex-shrink: 0; }
 .plugin-reload-fail span { flex: 1; min-width: 0; }
-/* 空状态图标：一根细线图标直接浮在深底上，容易被读成「没加载出来」。
-   给一层方底 + 细边，它才是一个完整的标识。
-   盒子固定 44（= .qd-empty-icon），图标一律 20：早先靠 padding + content-box
-   "适配任意尺寸"，结果 28/30/36/48 各自撑成 48~68，同屏不同页的图标底托大小不一。 */
-.empty-icon {
-  width: 44px;
-  height: 44px;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--color-text-muted);
-  background: var(--color-bg-tertiary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  box-shadow: inset 0 1px 0 var(--color-hairline);
-  margin-bottom: var(--space-5);
-}
 .empty-title { font-size: var(--text-md); font-weight: 600; color: var(--color-text-secondary); margin: 0; }
 .empty-desc { font-size: var(--text-sm); margin: var(--space-3) 0 0; color: var(--color-text-muted); }
 

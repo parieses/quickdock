@@ -2838,7 +2838,7 @@ const dialogCtx = reactive({
               </div>
             </div>
             <div v-else class="empty-state">
-              <div class="empty-icon"><Inbox :size="20" /></div>
+              <div class="empty-icon qd-empty-box"><Inbox :size="20" /></div>
               <div class="empty-text">{{ t('httpNoServer') }}</div>
             </div>
           </section>
@@ -3388,13 +3388,13 @@ const dialogCtx = reactive({
 
           <!-- 首次 EnvList 失败：给出持久的错误说明与重试入口，别让详情区一片空白 -->
           <div v-if="loadFailed" class="empty-state env-load-error">
-            <div class="empty-icon"><AlertCircle :size="20" /></div>
+            <div class="empty-icon qd-empty-box"><AlertCircle :size="20" /></div>
             <div class="empty-text">{{ t('envLoadFailed') }}</div>
             <button class="op-btn" @click="load()">{{ t('retry') }}</button>
           </div>
 
           <div v-else-if="loadedOnce && !selected.installed.length" class="empty-state">
-            <div class="empty-icon"><Inbox :size="20" /></div>
+            <div class="empty-icon qd-empty-box"><Inbox :size="20" /></div>
             <div class="empty-text">{{ t('noInstalledVersion') }}</div>
             <div class="empty-hint">{{ t('installHint') }}</div>
           </div>
@@ -4009,7 +4009,7 @@ const dialogCtx = reactive({
         </template>
 
         <div v-else class="empty-state">
-          <div class="empty-icon"><Inbox :size="20" /></div>
+          <div class="empty-icon qd-empty-box"><Inbox :size="20" /></div>
           <div class="empty-text">{{ t('noInstalledVersion') }}</div>
         </div>
         </template>
@@ -4601,18 +4601,7 @@ const dialogCtx = reactive({
 .empty-actions { margin-top: 10px; }
 /* 空态图标：44 方底 + 细边，与 .qd-empty-icon 一致；图标本身只用 20 */
 .empty-icon {
-  width: 44px;
-  height: 44px;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   margin-bottom: var(--space-3);
-  color: var(--color-text-muted);
-  background: var(--color-bg-tertiary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  box-shadow: inset 0 1px 0 var(--color-hairline);
 }
 .empty-text { font-size: var(--text-md); color: var(--color-text-muted); }
 .empty-hint { font-size: var(--text-caption); color: var(--color-text-caption); }

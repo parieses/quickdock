@@ -1974,24 +1974,6 @@ onUnmounted(() => {
 .mon-check { flex-shrink: 0; cursor: pointer; }
 .field-hint { margin: var(--space-2) 0 0; font-size: var(--text-caption); color: var(--color-text-caption); }
 .mon-empty { text-align: center; padding: 72px var(--space-4); color: var(--color-text-muted); }
-/* 空状态图标：一根细线图标直接浮在深底上，容易被读成「没加载出来」。
-   给一层方底 + 细边，它才是一个完整的标识。
-   盒子固定 44（= .qd-empty-icon），图标一律 20：早先靠 padding + content-box
-   "适配任意尺寸"，结果 28/30/36/48 各自撑成 48~68，同屏不同页的图标底托大小不一。 */
-.empty-icon {
-  width: 44px;
-  height: 44px;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--color-text-muted);
-  background: var(--color-bg-tertiary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  box-shadow: inset 0 1px 0 var(--color-hairline);
-  margin-bottom: var(--space-5);
-}
 .empty-hint { font-size: var(--text-sm); color: var(--color-text-muted); margin-top: var(--space-3); }
 
 .mon-item {

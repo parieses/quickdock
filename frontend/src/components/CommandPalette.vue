@@ -1179,11 +1179,11 @@ onUnmounted(() => {
       v-if="loading && displayGroups.length === 0 && !inlineQuicklink && !inlineCreateKind"
       class="palette-empty palette-loading"
     >
-      <Search :size="20" class="empty-icon" />
+      <Search :size="20" class="empty-icon qd-empty-box" />
       <p class="empty-title">{{ t('loading') }}</p>
     </div>
     <div v-else-if="displayGroups.length === 0 && !inlineQuicklink && !inlineCreateKind" class="palette-empty">
-      <Search :size="20" class="empty-icon" />
+      <Search :size="20" class="empty-icon qd-empty-box" />
       <p class="empty-title">{{ t('cmdEmptyTitle') }}</p>
       <p class="empty-desc">{{ t('cmdEmptyDesc') }}</p>
     </div>
@@ -1452,17 +1452,6 @@ onUnmounted(() => {
 }
 /* 空态图标：44 方底 + 细边，与各页空状态同一套语汇（浮层里也一样） */
 .empty-icon {
-  width: 44px;
-  height: 44px;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--color-text-muted);
-  background: var(--color-bg-tertiary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  box-shadow: inset 0 1px 0 var(--color-hairline);
   margin-bottom: var(--space-3);
 }
 .empty-title { font-size: var(--text-base); font-weight: 500; color: var(--color-text-secondary); margin: 0; }

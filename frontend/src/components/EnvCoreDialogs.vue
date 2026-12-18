@@ -330,7 +330,7 @@ function noMatchHint(row: any): string {
     </div>
   </template>
     <div v-if="!ctx.panoramaEntries.length" class="empty-state">
-      <div class="empty-icon">∅</div>
+      <div class="empty-icon qd-empty-box">∅</div>
       <div class="empty-text">{{ t('noRunningService') }}</div>
     </div>
     <table v-else class="panorama-table">
@@ -454,18 +454,7 @@ function noMatchHint(row: any): string {
 
 /* 空态图标（∅ 符号）：44 方底 + 细边，与各页空状态同一套语汇 */
 .empty-icon {
-  width: 44px;
-  height: 44px;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   font-size: var(--text-xl);
-  color: var(--color-text-muted);
-  background: var(--color-bg-tertiary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  box-shadow: inset 0 1px 0 var(--color-hairline);
   margin-bottom: var(--space-3);
 }
 

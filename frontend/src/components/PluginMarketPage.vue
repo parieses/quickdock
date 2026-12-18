@@ -400,12 +400,12 @@ const autoPoller = usePollScheduler(() => { loadMarket(true) }, { interval: 5 * 
     <div v-if="loading" class="market-loading"><p>{{ t('loading') }}</p></div>
 
     <div v-else-if="plugins.length === 0" class="market-empty">
-      <Store :size="20" class="empty-icon" />
+      <Store :size="20" class="empty-icon qd-empty-box" />
       <p class="empty-title">{{ t('pluginMarketEmpty') }}</p>
     </div>
 
     <div v-else-if="filteredPlugins.length === 0" class="market-empty">
-      <Search :size="20" class="empty-icon" />
+      <Search :size="20" class="empty-icon qd-empty-box" />
       <p class="empty-title">{{ t('pluginMarketNoResult') }}</p>
     </div>
 
@@ -619,17 +619,6 @@ const autoPoller = usePollScheduler(() => { loadMarket(true) }, { interval: 5 * 
    盒子固定 44（= .qd-empty-icon），图标一律 20：早先靠 padding + content-box
    "适配任意尺寸"，结果 28/30/36/48 各自撑成 48~68，同屏不同页的图标底托大小不一。 */
 .empty-icon {
-  width: 44px;
-  height: 44px;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--color-text-muted);
-  background: var(--color-bg-tertiary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  box-shadow: inset 0 1px 0 var(--color-hairline);
   margin-bottom: var(--space-5);
 }
 .empty-title { font-size: var(--text-md); font-weight: 600; color: var(--color-text-secondary); }

@@ -1591,7 +1591,7 @@ onUnmounted(() => {
          loading 也为 true，但列表必须继续显示上一次的条目（SWR）。 -->
     <div ref="listRef" class="clipboard-list" :class="{ 'is-empty': filteredEntries.length === 0 }" v-if="entries.length > 0 || (!loading && !loadError)">
       <div v-if="filteredEntries.length === 0" class="clipboard-empty">
-        <ClipboardList :size="20" class="empty-icon" />
+        <ClipboardList :size="20" class="empty-icon qd-empty-box" />
         <!-- 区分「库里真的一条都没有」与「有记录但被当前筛选滤空」，后者给出去掉筛选的入口 -->
         <template v-if="entries.length === 0">
           <p class="empty-text">{{ t('noClipboardRecords') }}</p>
@@ -2291,17 +2291,6 @@ onUnmounted(() => {
   justify-content: center; height: 100%; color: var(--color-text-muted);
 }
 .clipboard-empty .empty-icon {
-  width: 44px;
-  height: 44px;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--color-text-muted);
-  background: var(--color-bg-tertiary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  box-shadow: inset 0 1px 0 var(--color-hairline);
   margin-bottom: var(--space-5);
 }
 .clipboard-empty .empty-text { font-size: var(--text-md); color: var(--color-text-secondary); }
