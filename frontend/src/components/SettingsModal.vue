@@ -294,7 +294,8 @@ const footerItems = computed(() => {
       badge: badge?.count ?? 0, badgeTone: badge?.tone ?? 'danger' },
     // 网络活动：12-08 从一级导航迁来。它跟日志是同一类东西——打开看一张表、
     // 判断出了什么问题，不是每天要用的功能，不该和「笔记 / 脚本 / SSH」抢侧栏。
-    // 侧栏里的注册项保留但默认隐藏，所以 Ctrl+K 仍搜得到、想常驻也能恢复。
+    // 现在注册项标了 settingsOnly：侧栏 /「已隐藏」组 / 设置 → 导航 / 快速导航里
+    // 都不再出现，设置弹窗里搜「网络活动」或直接点这里仍能打开。
     { key: 'network', label: t('navNetwork'), icon: Network,
       desc: t('netPageDesc'), alert: '', badge: 0, badgeTone: 'count' },
     { key: 'about', label: t('appName'), icon: Info, desc: t('aboutDesc'),
@@ -945,10 +946,12 @@ const importZipPath = ref('')
 // ---- 按导航菜单选择打包范围 ----
 // 勾选的 id 直接交给后端做「导航 → 表 / 数据目录」映射，前端只负责文案与勾选状态。
 // 默认全选；勾「整机全量」时仍走原来的 DataExport，旧行为一点不变。
+// settingsOnly（网络活动）不是导航项，这里也不列——免得用户又从「导航菜单」里看见它。
 const exportScopeOpen = ref(false)
 const exportZipPath = ref('')
 const exportWholeMachine = ref(true)
-const selectedNavs = ref<string[]>(navEntries.map((e) => e.id))
+const exportNavEntries = navEntries.filter((e) => !e.settingsOnly)
+const selectedNavs = ref<string[]>(exportNavEntries.map((e) => e.id))
 
 /** 导出：选保存位置 → 弹窗选择要打包的导航功能 → 后端异步打包。 */
 async function exportData() {
@@ -999,9 +1002,9 @@ function cancelExportScope() {
   exportZipPath.value = ''
 }
 
-const allNavsSelected = computed(() => selectedNavs.value.length === navEntries.length)
+const allNavsSelected = computed(() => selectedNavs.value.length === exportNavEntries.length)
 function toggleAllNavs() {
-  selectedNavs.value = allNavsSelected.value ? [] : navEntries.map((e) => e.id)
+  selectedNavs.value = allNavsSelected.value ? [] : exportNavEntries.map((e) => e.id)
 }
 
 /** 选 zip → 先校验是不是整机包，是则记住信息，供「开始导入」使用。 */
@@ -2093,12 +2096,12 @@ async function toggleAutoStart() {
     </label>
     <div v-if="!exportWholeMachine" class="export-scope-list">
       <div class="export-scope-head">
-        <span class="field-hint">{{ selectedNavs.length }} / {{ navEntries.length }}</span>
+        <span class="field-hint">{{ selectedNavs.length }} / {{ exportNavEntries.length }}</span>
         <button class="btn btn-secondary btn-sm" @click="toggleAllNavs">
           {{ allNavsSelected ? t('dataExportNavNone') : t('dataExportNavAll') }}
         </button>
       </div>
-      <label v-for="e in navEntries" :key="e.id" class="export-scope-row">
+      <label v-for="e in exportNavEntries" :key="e.id" class="export-scope-row">
         <input type="checkbox" :checked="selectedNavs.includes(e.id)" @change="toggleNav(e.id)" />
         <span>{{ t(e.labelKey) }}</span>
       </label>

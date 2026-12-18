@@ -173,13 +173,25 @@ export interface NavEntry {
    * 本地存的列表就是唯一真相，不能每次启动又把它按回隐藏。
    */
   defaultHidden?: boolean
+  /**
+   * 只从设置进入的页面：不参与任何「导航」界面。
+   *
+   * 与 defaultHidden 的区别：defaultHidden 是「默认关、但仍留在导航里可被翻出来」，
+   * settingsOnly 是「压根不是导航项」——不进侧栏可见项、不进侧栏「已隐藏」折叠组、
+   * 不进设置 → 导航的显隐列表、不进 Ctrl+K 的快速导航候选。用户反馈过：网络活动
+   * 已经在设置里有正式入口，再在导航里露一面（哪怕标成隐藏）仍然显得多余。
+   *
+   * 三条不变量仍成立：注册项保留是为了内容区能渲染（深链 quickdock://open/network
+   * 走 findContentPage）、设置页搜索能找到它、旧围栏不会因 registry 缺项变空白。
+   */
+  settingsOnly?: boolean
 }
 
 // 顺序即侧边栏导航顺序（dashboard → workspace → notes → todo → schedule → script →
 // monitor → clipboard → filesearch → knowledge → bookmarks → environments → download →
 // netdisk → git → credentials → ssh → ai → dsh → plugins）。dashboard 放第一位：
 // 它是「今天要处理什么」的入口，而工作空间回答的是「打开哪个项目」，先看全局再看具体。
-// network 虽然排在这串里，但带 defaultHidden，首启不出现在侧栏（原因见该条的注释）。
+// network 虽然排在这串里，但带 settingsOnly，任何「导航」界面都不显示（原因见该条的注释）。
 // 今日视图 12-09 起不在这串里：它的内容改由总览「接下来」卡片的弹框承载。
 export const navEntries: NavEntry[] = [
   // 总览：待办/服务健康/常驻环境/端口占用四块聚合。进 KeepAlive 白名单：
@@ -198,11 +210,12 @@ export const navEntries: NavEntry[] = [
   { id: 'schedule', labelKey: 'navSchedule', icon: AlarmClock, component: SchedulePage },
   { id: 'script', labelKey: 'navScript', icon: FileCode2, component: ScriptPage },
   { id: 'monitor', labelKey: 'navMonitor', icon: Activity, component: MonitorPage },
-  // 网络活动：**默认不在侧栏**。它跟「日志中心 / 诊断包」是同一类东西——打开看一张表、
-  // 判断出了问题在哪，不是每天要用的功能；给它占一格一级入口，和旁边 22 个「点进去做事」
-  // 的项混排，用户第一眼就会觉得它突兀（12-08 的反馈）。正式入口在设置 → 网络活动。
-  // 这里保留注册项是为了两件事：Ctrl+K 能搜到，以及想常驻侧栏的人能从「已隐藏」里恢复。
-  { id: 'network', labelKey: 'navNetwork', icon: Network, component: NetworkPage, defaultHidden: true },
+  // 网络活动：正式入口只有「设置 → 网络活动」。它跟「日志中心 / 诊断包」是同一类东西——
+  // 打开看一张表、判断出了问题在哪，不是每天要用的功能。给它占一格一级入口，和旁边 22 个
+  // 「点进去做事」的项混排，用户第一眼就会觉得突兀（12-08 的反馈）。
+  // 改为 settingsOnly 后，侧栏可见项/「已隐藏」组、设置 → 导航的开关列表、Ctrl+K 的
+  // 「快速导航」候选都不再出现它；想看就用设置里的搜索，深链仍可直达。
+  { id: 'network', labelKey: 'navNetwork', icon: Network, component: NetworkPage, settingsOnly: true },
   { id: 'clipboard', labelKey: 'navClipboard', icon: Clipboard, component: ClipboardPanel, wrapperClass: 'clipboard-page' },
   // filesearch：与笔记/剪贴板同属「找东西」，故紧跟其后；Everything 不可用由页面内的
   // EverythingGate 自己兜底，注册表不需要关心运行态。

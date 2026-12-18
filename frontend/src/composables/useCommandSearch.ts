@@ -305,6 +305,8 @@ export function useCommandSearch(deps: SearchDeps) {
   // 「快速导航」候选：registry 里的内容页 + 独立窗口入口（ssh / dsh）。
   // 后两者只有 activate、没有 component，但同样应该能被搜到：执行时走
   // NavigateMainWindow → 主窗口 setPage → activate，与点侧栏是同一条链路。
+  // settingsOnly 页（网络活动）不在这里出现：它是「设置 → 网络活动」的专属页，
+  // 在快速导航里再露一面用户会当成没挪干净；要找它就在设置弹窗里搜。
   // 图标与文案 key 是静态的，不需要 computed；本地化在 matcher 里做（跟着语言变）。
   //
   // 末尾那条是补位：RSS 订阅并进书签页后没有自己的 NavEntry，不补的话
@@ -312,7 +314,7 @@ export function useCommandSearch(deps: SearchDeps) {
   // id 仍写 feed —— setPage 经 PAGE_REDIRECTS 会翻成 bookmarks + 订阅 tab。
   const navSearchItems: NavSearchItem[] = [
     ...navEntries
-      .filter((e) => !!e.component || !!e.activate)
+      .filter((e) => !e.settingsOnly && (!!e.component || !!e.activate))
       .map((e) => ({ id: e.id, labelKey: e.labelKey, icon: e.icon })),
     { id: 'feed', labelKey: 'navFeed', icon: Rss },
   ]

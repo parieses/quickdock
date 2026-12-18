@@ -11,6 +11,9 @@
 // 数据自净（关键）：order / hidden 只是偏好，真相始终在 pages/registry.ts。
 // 读出来后全部按 registry 求交集：已删除的 id 自动丢弃，新增的项自动补进来。
 // 这样以后往 registry 增删导航项，不会因为本地残留脏 id 出现幽灵项或「新页面不显示」。
+// 例外是 registry 里标了 settingsOnly 的页（网络活动）：它根本不是导航项，既不进
+// 可见列表也不进「已隐藏」组，设置 → 导航里也不给它开关——用户已经在设置里有
+// 正式入口了，再在导航里露一面（哪怕是隐藏态）仍然会被当成「没挪干净」。
 //
 // 共享方式是**显式单例**：显隐/排序是应用级偏好，不是某个组件的局部状态 —— Sidebar 与
 // SettingsNav 必须看到同一份。所以 store 在本模块创建一次，useNavPrefs() 只负责把它交出去。
@@ -23,6 +26,11 @@
 import { computed, ref } from 'vue'
 import { navEntries, type NavEntry } from '../pages/registry'
 import { writeStorageDebounced } from '../utils/storageQueue'
+
+// 真正参与侧栏/设置导航管理的条目。registry 仍保留 settingsOnly 页（内容区渲染 +
+// 深链要用），但这里先摘掉，后面所有显隐/排序计算都只看这份，避免它从「已隐藏」
+// 组或「全部显示」里漏出来。
+const managedNavEntries = navEntries.filter((e) => !e.settingsOnly)
 
 const HIDDEN_KEY = 'qd_nav_hidden'
 const ORDER_KEY = 'qd_nav_order'
@@ -98,7 +106,7 @@ function readInitialHidden(): string[] {
   } catch {
     // 隐私模式等拿不到 storage：当成首次启动，退化成默认隐藏集合
   }
-  return navEntries.filter((e) => e.defaultHidden).map((e) => e.id)
+  return managedNavEntries.filter((e) => e.defaultHidden).map((e) => e.id)
 }
 
 // 写入合并（150ms、同 key 只留最后一份）交给 utils/storageQueue：
@@ -116,37 +124,13 @@ function readPreset(): string {
 }
 const presetId = ref(readPreset())
 
-// 一次性迁移（2026-12-14 补 12-08 的账）：「网络活动」迁到设置时只标了
-// defaultHidden，而它只对「从没动过显隐」的首启用户生效——12-08 之前动过
-// 显隐的老用户，本地 hidden 列表是唯一真相，network 当时还是普通项、不在
-// 列表里，于是迁移后一直挂在侧栏（用户反馈「导航咋还有」）。
-// 这里补一次：老偏好里没有 network 的补进隐藏集合；想要的人从侧栏底部
-// 「已隐藏」组一键恢复。marker 防止重复跑，也防止把用户迁移后刻意恢复的
-// 选择又按回去。
-const NAV_MIGRATE_NETWORK = 'qd_nav_mig_network_1208'
-
-function migrateNetworkDefaultHidden(): void {
-  try {
-    if (localStorage.getItem(NAV_MIGRATE_NETWORK) !== null) return
-    localStorage.setItem(NAV_MIGRATE_NETWORK, '1')
-  } catch {
-    return // storage 不可用：跳过迁移，保持现状
-  }
-  if (localStorage.getItem(HIDDEN_KEY) === null) return // 从没动过显隐：defaultHidden 已生效
-  if (hiddenIds.value.includes('network')) return // 已经藏了
-  hiddenIds.value = [...hiddenIds.value, 'network']
-  persist()
-}
-
-migrateNetworkDefaultHidden()
-
 /**
  * registry 为准的全量有序列表：
  * 1) 先按本地 order 排（registry 已删的 id 自然丢弃，顺带去掉本地脏重复）；
  * 2) 再把「order 里没有的项」按 registry 的语义位置锚点插入。
  */
 const orderedNav = computed<NavEntry[]>(() => {
-  const byId = new Map(navEntries.map((e) => [e.id, e]))
+  const byId = new Map(managedNavEntries.map((e) => [e.id, e]))
   const placed = new Set<string>()
   const out: NavEntry[] = []
 
@@ -159,12 +143,12 @@ const orderedNav = computed<NavEntry[]>(() => {
 
   // 未出现在 order 里的 = 用户没见过的（registry 新增）。
   // 按 registry 顺序遍历：连续新增的几项能互相成为前驱，相对顺序也保持住。
-  for (let i = 0; i < navEntries.length; i++) {
-    const e = navEntries[i]
+  for (let i = 0; i < managedNavEntries.length; i++) {
+    const e = managedNavEntries[i]
     if (placed.has(e.id)) continue
     let at = 0 // 没有前驱（新项排在 registry 最前）就插到列表头
     for (let j = i - 1; j >= 0; j--) {
-      const p = out.findIndex((x) => x.id === navEntries[j].id)
+      const p = out.findIndex((x) => x.id === managedNavEntries[j].id)
       if (p >= 0) {
         at = p + 1
         break
@@ -210,7 +194,7 @@ function applyPreset(id: string) {
   const preset = NAV_PRESETS.find((p) => p.id === id)
   if (!preset) return false
   const keep = preset.ids === 'all' ? null : new Set(preset.ids)
-  hiddenIds.value = navEntries.filter((e) => keep && !keep.has(e.id)).map((e) => e.id)
+  hiddenIds.value = managedNavEntries.filter((e) => keep && !keep.has(e.id)).map((e) => e.id)
   presetId.value = preset.id
   persist()
   return true
