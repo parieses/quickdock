@@ -482,10 +482,7 @@ type triggerServer struct {
 	port int
 }
 
-// 供 MCP 层判断「这个脚本允不允许外部触发」。
-func scriptAllowsMCP(sc *db.Script) bool { return sc != nil && sc.MCPAllowed }
-
-// scriptAllowsHTTP 同上，但看 HTTP 授权位。两个开关刻意不复用：
+// scriptAllowsHTTP 判断「这个脚本允不允许外部触发」，看 HTTP 授权位。两个开关刻意不复用：
 // 给 AI 开了脚本执行，不等于同意任何拿到令牌的本地程序也能跑它。
 func scriptAllowsHTTP(sc *db.Script) bool { return sc != nil && sc.HTTPAllowed }
 

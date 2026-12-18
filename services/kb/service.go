@@ -711,8 +711,6 @@ func contextWithTimeout(d time.Duration) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), d)
 }
 
-var errNoEmbedConfig = errors.New("未配置 embedding 模型或 AI 档案")
-
 // embedConfig 取 embedding 所需的三个值。任一缺失就代表不可用。
 //
 // 端点优先级：知识库设置里的独立地址 > 激活 AI 档案。独立 Key 允许为空

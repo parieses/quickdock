@@ -161,9 +161,6 @@ const (
 	wsExToolWindow  = 0x00000080
 )
 
-// COLOR_WINDOW 系统颜色索引；窗口类 HbrBackground 传 index+1 即系统画刷。
-const colorWindow = 5
-
 // SetWindowLongPtrW / GetWindowLongPtrW 索引
 const (
 	gwlpWndProc = -4
