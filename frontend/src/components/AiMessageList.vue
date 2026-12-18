@@ -915,7 +915,18 @@ async function ensureShots() {
 }
 
 // 消息或工具结果变化时补一次：新消息带截图、流式工具刚返回 ref 都能覆盖。
-watch(() => [props.messages, streamTools.value.map((t) => t.result)], ensureShots, { immediate: true, deep: false })
+// 依赖用「消息 id + tool_calls 长度」和「流式工具 id:结果长度」做指纹：轮询把
+// messages 换成内容相同的新数组时指纹不变，不会重跑；只有真的新消息 / 工具结果
+// 变化才触发 ensureShots，避免每 3s 一次轮询把全量 tool_calls 重新解析一遍。
+watch(
+  () => {
+    const msgSig = props.messages.map((m) => `${m.id}:${(m.tool_calls || '').length}`).join(',')
+    const toolSig = streamTools.value.map((t) => `${t.id}:${(t.result || '').length}`).join(',')
+    return msgSig + '|' + toolSig
+  },
+  ensureShots,
+  { immediate: true },
+)
 
 // —— 派生缓存生命周期 ——
 //
@@ -979,8 +990,14 @@ const shownMessages = computed(() =>
 )
 
 // 来源变化（新消息 / 流式工具返回）就补拉图标；按 URL 串去重，避免工具每次刷新重复触发。
+// 依赖用指纹而不是「拼接全部来源 URL」：轮询换数组 / 工具刷新时不重新解析每条
+// tool_calls，只有消息 tool_calls 或流式工具结果长度变化才重跑 loadSiteIcons。
 watch(
-  () => [...shownMessages.value.flatMap((m) => sourcesOfMsg(m).map((s) => s.url)), ...streamSources.value.map((s) => s.url)].join('|'),
+  () => {
+    const msgSig = shownMessages.value.map((m) => `${m.id}:${(m.tool_calls || '').length}`).join(',')
+    const toolSig = streamTools.value.map((t) => `${t.id}:${(t.result || '').length}`).join(',')
+    return msgSig + '|' + toolSig
+  },
   () => { void loadSiteIcons() },
   { immediate: true },
 )

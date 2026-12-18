@@ -13,6 +13,7 @@ import type { AIConvHit, AIConversation, AISpace } from '../types/ai'
 import { applyOverflowTitle } from '../utils/overflowTitle'
 import AiConvRunDot from './AiConvRunDot.vue'
 import QdSearchBox from './QdSearchBox.vue'
+import { WORKSPACE_ALL, WORKSPACE_NONE, workspaceBaseName, workspaceKey, effectiveWorkspaceDir, groupByWorkspace, type WorkspaceGroup } from '../utils/aiWorkspace'
 
 interface SpaceGroup { space: AISpace; tasks: AIConversation[] }
 
@@ -24,13 +25,14 @@ interface Props {
   runState: Record<string, 'running' | 'done' | 'error'>
 
   convQuery: string
+  /** 工作区筛选值：''=全部，'__none__'=未分组，其余为目录（规范化小写） */
+  workspaceFilter: string
   starredConvs: AIConversation[]
   starredOpen: boolean
   msgHits: AIConvHit[]
   msgHitsLoading: boolean
   msgHitsOpen: boolean
   taskConversations: AIConversation[]
-  shownTaskConversations: AIConversation[]
   tasksOpen: boolean
   tasksExpanded: boolean
   shownSpaces: SpaceGroup[]
@@ -89,6 +91,7 @@ interface Props {
 
 const emit = defineEmits<{
   (e: 'update:convQuery', v: string): void
+  (e: 'update:workspaceFilter', v: string): void
   (e: 'update:starredOpen', v: boolean): void
   (e: 'update:msgHitsOpen', v: boolean): void
   (e: 'update:tasksOpen', v: boolean): void
@@ -101,6 +104,73 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const props = defineProps<Props>()
+
+// ---- 工作区筛选与按目录分组 ----
+//
+// 空间是显式的「目录容器」，但普通任务（不进空间）只按空间 id 分组时是一串
+// 平铺的标题，看不出它们各自在哪个目录干活。这里按 convDir（会话 cwd，老数据
+// 回退到所属空间目录）把任务再分一层工作区，组标题取目录最后一段；空目录统一
+// 归入「未分组」。头部下拉按同一口径过滤整个侧栏（父组件负责过滤数据）。
+//
+// 注意：系统给无目录任务自动分配的 ai/tasks/<短码> 是每个任务一个的内部目录，
+// 名字是随机短码（见 services/ai/ai_workdir.go），绝不能当工作区展示，一律按
+// 未分组处理；只有用户真选过目录的任务才出现工作区组与下拉选项。
+function taskWorkspaceDir(c: AIConversation): string {
+  return effectiveWorkspaceDir(props.convDir(c), c.id)
+}
+interface WorkspaceOption { value: string; label: string; count: number }
+const workspaceOptions = computed<WorkspaceOption[]>(() => {
+  const map = new Map<string, { dir: string; count: number }>()
+  let noneCount = 0
+  for (const c of props.conversations) {
+    const dir = taskWorkspaceDir(c)
+    if (!dir) { noneCount++; continue }
+    const key = workspaceKey(dir)
+    const hit = map.get(key)
+    if (hit) hit.count++
+    else map.set(key, { dir, count: 1 })
+  }
+  const opts: WorkspaceOption[] = [{ value: WORKSPACE_ALL, label: t('aiWorkspaceAll'), count: props.conversations.length }]
+  for (const [key, v] of Array.from(map.entries()).sort((a, b) => a[1].dir.localeCompare(b[1].dir))) {
+    opts.push({ value: key, label: workspaceBaseName(v.dir, t('aiWorkspaceUngrouped')), count: v.count })
+  }
+  const cur = (props.workspaceFilter || '').trim()
+  const normCur = cur && cur !== WORKSPACE_ALL && cur !== WORKSPACE_NONE ? workspaceKey(cur) : ''
+  // 选中的工作区会话已全部删除时仍保留该项，避免下拉框显示成空白。
+  if (normCur && !map.has(normCur)) opts.push({ value: normCur, label: workspaceBaseName(cur, t('aiWorkspaceUngrouped')), count: 0 })
+  if (noneCount > 0 || cur === WORKSPACE_NONE) {
+    opts.push({ value: WORKSPACE_NONE, label: t('aiWorkspaceUngrouped'), count: noneCount })
+  }
+  return opts
+})
+// 只有真的存在用户目录时才展示筛选下拉：全是内部任务目录时只剩「全部 / 未分组」两项，纯噪音。
+const hasRealWorkspaces = computed(() =>
+  workspaceOptions.value.some((o) => o.value !== WORKSPACE_ALL && o.value !== WORKSPACE_NONE),
+)
+function onWorkspaceChange(e: Event) {
+  emit('update:workspaceFilter', (e.target as HTMLSelectElement).value)
+}
+
+type TaskGroup = WorkspaceGroup<AIConversation>
+const taskGroups = computed<TaskGroup[]>(() =>
+  groupByWorkspace(props.taskConversations, taskWorkspaceDir, t('aiWorkspaceUngrouped')),
+)
+const workspaceCollapsed = ref<string[]>([])
+const expandedWorkspaceTasks = ref<string[]>([])
+function isWorkspaceCollapsed(key: string): boolean { return workspaceCollapsed.value.includes(key) }
+function toggleWorkspace(key: string): void {
+  workspaceCollapsed.value = workspaceCollapsed.value.includes(key)
+    ? workspaceCollapsed.value.filter((x) => x !== key)
+    : [...workspaceCollapsed.value, key]
+}
+function workspaceTasksShown(g: TaskGroup): AIConversation[] {
+  return expandedWorkspaceTasks.value.includes(g.key) ? g.tasks : g.tasks.slice(0, props.foldTasks)
+}
+function toggleWorkspaceTasks(key: string): void {
+  expandedWorkspaceTasks.value = expandedWorkspaceTasks.value.includes(key)
+    ? expandedWorkspaceTasks.value.filter((x) => x !== key)
+    : [...expandedWorkspaceTasks.value, key]
+}
 
 // 空间行上的聚合状态：空间收起时，里面那条正在跑/刚跑完的对话就完全看不见了，
 // 所以把最强的一个状态提到空间行上。优先级 running > error > done——
@@ -311,6 +381,12 @@ onBeforeUnmount(() => {
       :placeholder="t('aiSearchConvPh')"
       @update:model-value="emit('update:convQuery', $event)"
     />
+    <div v-if="hasRealWorkspaces" class="ai-ws-filter" :title="t('aiWorkspaceFilterTip')">
+      <FolderOpen :size="12" class="ai-ws-filter-ico" />
+      <select class="ai-ws-select" :value="workspaceFilter" @change="onWorkspaceChange">
+        <option v-for="opt in workspaceOptions" :key="opt.value" :value="opt.value">{{ opt.label }} · {{ opt.count }}</option>
+      </select>
+    </div>
     <div class="ai-conv-list">
       <!-- 星标：横切任务与空间，所以单独一组放最上面。
            原位置不移走 —— 星标是快捷入口，不是搬进收藏夹。 -->
@@ -373,51 +449,71 @@ onBeforeUnmount(() => {
         <span>{{ t('aiGroupTasks') }} ({{ taskConversations.length }})</span>
       </div>
       <template v-if="tasksOpen">
-      <template v-for="c in shownTaskConversations" :key="c.id">
-        <div v-key-click
-          :class="['ai-conv-item', { active: c.id === activeId }]"
-          @click="selectConv(c.id)"
-          @contextmenu.stop="openCtxMenu($event, { kind: 'conv', conv: c })"
+      <!-- 普通任务按工作区（cwd）再分一层：目录名作组标题，可折叠；空目录归入「未分组」。
+           空间内的任务已由空间组承担「属于哪个目录」的说明，不在这里重复分组。
+           只有一个组（例如所有任务都是无目录的内部任务）时不画分组标题，直接平铺，
+           避免「任务」下面再套一层无意义的「未分组」。 -->
+      <div v-for="g in taskGroups" :key="g.key" class="ai-ws-group">
+        <div
+          v-if="taskGroups.length > 1"
+          v-key-click
+          class="ai-group-head ai-group-head-ws ai-group-head-btn"
+          :aria-expanded="!isWorkspaceCollapsed(g.key)"
+          :title="g.dir || t('aiWorkspaceUngrouped')"
+          @click="toggleWorkspace(g.key)"
         >
-          <component :is="modeIcon(c.mode)" :size="12" class="ai-conv-mode" />
-          <AiConvRunDot :state="c.id === activeId ? undefined : runState[c.id]" />
-          <input
-            v-if="renamingId === c.id"
-            ref="renameInput"
-            :value="renameText" @input="onRenameTextInput"
-            class="ai-conv-rename"
-            spellcheck="false"
-            maxlength="60"
-            @click.stop
-            @keydown.enter="onEnterSend($event, () => commitRename(c))"
-            @keydown.esc.prevent="cancelRename()"
-            @blur="commitRename(c)"
-          />
-          <!-- 双击 / F2 都能改名：改名是低频操作，给它常驻按钮不如给个不占位的手势。
-               v-key-click 让标题可 Tab 聚焦，@keydown.f2 提供键盘触发（Enter 留给选中会话）。 -->
-          <span
-            v-else
-            v-key-click
-            class="ai-conv-title"
-            @mouseenter="convTitleTip($event, c)"
-            @dblclick.stop="startRename(c)"
-            @keydown.f2.stop.prevent="startRename(c)"
-          >{{ convTitle(c) }}</span>
-          <!-- 任务累计用量：只统计「问答」，标题生成 / 摘要压缩不计入（见 ai_usage.go），
-               所以这里的数字应该等于该任务各条回复下方统计之和。
-               折算成 k/M 显示，精确值放 title。 -->
-          <span v-if="renamingId !== c.id && (c.prompt_tokens > 0 || c.completion_tokens > 0)" class="ai-conv-tokens" :title="t('aiConvTokenTip', { in: c.prompt_tokens, out: c.completion_tokens })">
-            <Zap :size="10" class="ai-conv-tokens-ico" />{{ fmtTokens(c.prompt_tokens + c.completion_tokens) }}
-          </span>
-          <span v-if="c.unread" class="ai-conv-unread" :title="t('aiUnreadHint')" />
+          <component :is="isWorkspaceCollapsed(g.key) ? ChevronRight : ChevronDown" :size="11" class="ai-group-caret" />
+          <Folder :size="11" class="ai-group-caret" />
+          <span class="ai-ws-name">{{ g.label }}</span>
+          <span class="ai-ws-count">{{ g.tasks.length }}</span>
         </div>
-      </template>
-      <!-- 超过阈值才出现：展开后同一个按钮变「收起」，来回都走这一处 -->
-      <button
-        v-if="taskConversations.length > foldTasks"
-        class="ai-conv-more"
-        @click="emit('update:tasksExpanded', !tasksExpanded)"
-      >{{ tasksExpanded ? t('aiFoldList') : t('aiShowMoreConv', { n: taskConversations.length - foldTasks }) }}</button>
+        <template v-if="taskGroups.length <= 1 || !isWorkspaceCollapsed(g.key)">
+        <template v-for="c in workspaceTasksShown(g)" :key="c.id">
+          <div v-key-click
+            :class="['ai-conv-item', { active: c.id === activeId }]"
+            @click="selectConv(c.id)"
+            @contextmenu.stop="openCtxMenu($event, { kind: 'conv', conv: c })"
+          >
+            <component :is="modeIcon(c.mode)" :size="12" class="ai-conv-mode" />
+            <AiConvRunDot :state="c.id === activeId ? undefined : runState[c.id]" />
+            <input
+              v-if="renamingId === c.id"
+              ref="renameInput"
+              :value="renameText" @input="onRenameTextInput"
+              class="ai-conv-rename"
+              spellcheck="false"
+              maxlength="60"
+              @click.stop
+              @keydown.enter="onEnterSend($event, () => commitRename(c))"
+              @keydown.esc.prevent="cancelRename()"
+              @blur="commitRename(c)"
+            />
+            <!-- 双击 / F2 都能改名：改名是低频操作，给它常驻按钮不如给个不占位的手势。
+                 v-key-click 让标题可 Tab 聚焦，@keydown.f2 提供键盘触发（Enter 留给选中会话）。 -->
+            <span
+              v-else
+              v-key-click
+              class="ai-conv-title"
+              @mouseenter="convTitleTip($event, c)"
+              @dblclick.stop="startRename(c)"
+              @keydown.f2.stop.prevent="startRename(c)"
+            >{{ convTitle(c) }}</span>
+            <!-- 任务累计用量：只统计「问答」，标题生成 / 摘要压缩不计入（见 ai_usage.go），
+                 所以这里的数字应该等于该任务各条回复下方统计之和。
+                 折算成 k/M 显示，精确值放 title。 -->
+            <span v-if="renamingId !== c.id && (c.prompt_tokens > 0 || c.completion_tokens > 0)" class="ai-conv-tokens" :title="t('aiConvTokenTip', { in: c.prompt_tokens, out: c.completion_tokens })">
+              <Zap :size="10" class="ai-conv-tokens-ico" />{{ fmtTokens(c.prompt_tokens + c.completion_tokens) }}
+            </span>
+            <span v-if="c.unread" class="ai-conv-unread" :title="t('aiUnreadHint')" />
+          </div>
+        </template>
+        <button
+          v-if="g.tasks.length > foldTasks"
+          class="ai-conv-more"
+          @click="toggleWorkspaceTasks(g.key)"
+        >{{ expandedWorkspaceTasks.includes(g.key) ? t('aiFoldList') : t('aiShowMoreConv', { n: g.tasks.length - foldTasks }) }}</button>
+        </template>
+      </div>
       </template>
 
       <!-- 空间组：绑定目录的任务容器 -->
@@ -807,6 +903,36 @@ onBeforeUnmount(() => {
 .ai-conv-search {
   margin: var(--space-3) var(--space-4) var(--space-1);
 }
+
+/* 工作区筛选：侧栏头部下拉，按会话实际目录过滤整份列表 */
+.ai-ws-filter {
+  display: flex; align-items: center; gap: var(--space-2);
+  margin: var(--space-2) var(--space-4) var(--space-1);
+  padding: 0 var(--space-3);
+  height: 28px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-secondary);
+  color: var(--color-text-secondary);
+}
+.ai-ws-filter-ico { flex-shrink: 0; opacity: 0.75; }
+.ai-ws-select {
+  flex: 1; min-width: 0; height: 100%;
+  border: none; background: transparent; outline: none;
+  color: var(--color-text-secondary); font-family: inherit; font-size: var(--text-caption);
+  cursor: pointer;
+}
+/* 工作区组标题：比「任务 / 空间」低一级，用更轻的字重与缩进区分层级 */
+.ai-group-head-ws {
+  padding: var(--space-2) 10px var(--space-1) 18px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+  border-radius: var(--radius-sm);
+}
+.ai-group-head-ws:hover { background: var(--color-bg-hover); }
+.ai-ws-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-ws-count { flex-shrink: 0; font-variant-numeric: tabular-nums; font-size: var(--text-xs); }
+.ai-ws-group + .ai-ws-group { margin-top: var(--space-1); }
 /* 加载更多：整行按钮，不要做成小链接——点中的概率太低 */
 .ai-conv-more {
   margin: var(--space-1) var(--space-4) var(--space-4); padding: 5px 0; flex-shrink: 0;

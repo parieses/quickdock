@@ -18,6 +18,7 @@ import AiTraceDrawer from './AiTraceDrawer.vue'
 import AiContextDialog from './AiContextDialog.vue'
 import AiSessionStatsDialog from './AiSessionStatsDialog.vue'
 import AiDigestPanel from './AiDigestPanel.vue'
+import AiMessageNav from './AiMessageNav.vue'
 import AiCheckpointTimeline from './AiCheckpointTimeline.vue'
 import AiJobsPanel from './AiJobsPanel.vue'
 import AiHero from './AiHero.vue'
@@ -46,6 +47,16 @@ import { useAiMention } from '../composables/useAiMention'
 import { useAiRuns } from '../composables/useAiRuns'
 import type { PlanCardState } from '../composables/useAiRuns'
 import { useAiSlashSkill } from '../composables/useAiSlashSkill'
+import { useAiCheckpoints } from '../composables/useAiCheckpoints'
+import { useAiWorktree } from '../composables/useAiWorktree'
+import { useAiRichInteractions } from '../composables/useAiRichInteractions'
+import { useAiImageCache } from '../composables/useAiImageCache'
+import { useAiApproval } from '../composables/useAiApproval'
+import { useAiConversationFilter } from '../composables/useAiConversationFilter'
+import { useAiNewTaskAssets } from '../composables/useAiNewTaskAssets'
+import { useAiConversationSession } from '../composables/useAiConversationSession'
+import { WORKSPACE_ALL } from '../utils/aiWorkspace'
+import { pickOutlineActiveId } from '../utils/aiMessageNav'
 import { isMathFenceLang, mathExtension, renderMath } from '../utils/mathMarkdown'
 import { enhanceTables, sortTableByColumn } from '../utils/tableEnhance'
 import {
@@ -92,11 +103,8 @@ import {
   AIMarkConversationRead,
   AISummarizeConversation,
   AIRenameConversation,
-  AIListConversationsPage,
   AIDeleteConversation,
   AIForkConversation,
-  AIGetMessagesPage,
-  AIGetMessagesAround,
   AILoadImage,
   AIListSpaces,
   AICreateSpace,
@@ -112,7 +120,6 @@ import {
   AIListCheckpoints,
   AIReadCheckpointDiff,
   AIRestoreCheckpoint,
-  AISearchMessages,
   AISetConversationMode,
   AISetConversationPermission,
   AISetConversationProfile,
@@ -152,32 +159,15 @@ const sa = useSaveAs()
 const emit = defineEmits<{ (e: 'open-settings', page?: string): void }>()
 
 const conversations = ref<AIConversation[]>([])
-// 会话分页：每页 50 条，按更新时间倒序（与全量版同排序，翻页不会跳位）。
-// loadConversations 总是从 offset=0 重取第一页并重置这两个值；
-// 「加载更多」才往后翻。hasMoreConv 用「取满一页」推断，末页不足 50 即停。
-const CONV_PAGE_SIZE = 50
-const convOffset = ref(0)
-const hasMoreConv = ref(false)
-const loadingMoreConv = ref(false)
-// 消息首屏只取最新 50 条。「加载更早」按旧游标（最旧一条的 row_id）向前翻页，
-// 不再扩大窗口重取——每次只传新的一页，长会话不再反复拉越来越长的前缀。
-const MSG_PAGE_SIZE = 50
-/** 更早消息的游标：当前列表最旧一条的 row_id；0 表示已无更早。 */
-const olderCursor = ref(0)
-const hasMoreEarlier = ref(false)
-const loadingEarlier = ref(false)
+// 会话分页与消息分页状态（convOffset / hasMoreConv / olderCursor 等）已随
+// loadConversations / loadMessages / selectConv 一起抽到 useAiConversationSession。
 const spaces = ref<AISpace[]>([])
 /** 空间列表拉取失败：不清空已有空间，改用就地横条给出重试入口。 */
 const spacesFailed = ref(false)
 const activeId = ref('')
 const messages = ref<AIMessage[]>([])
 // 会话切换过渡：切走时先让消息区淡出，等新会话的数据 + 视口都就绪再淡入。
-// 长的历史会话加载要解图片、渲染上百条 markdown，这段卡顿藏在淡出期间，
-// 用户看到的是平滑换页而不是「卡一下然后啪地换内容」。
 const msgSwitching = ref(false)
-// 每次切会话自增：连点多个会话时只有最后一次有权淡入，前面的迟到回调不能
-// 抢先摘掉 is-switching，否则新会话的数据还在加载就露出来了。
-let convSwitchGen = 0
 // 骨架遮罩的范围：只盖消息区，不压工具栏和输入区。工具栏/输入区高度都不固定，
 // 写死 top/bottom 会错位。几何由 ResizeObserver 被动量好后缓存在这里，切会话时
 // 只读缓存——绝不能在点击的同步路径里调 getBoundingClientRect：有任务在跑时
@@ -480,88 +470,14 @@ function openArtifactInPanel(a: AIArtifact) {
 // 找自己关心的那一个值。所以卡片读的是「动作 + 目标」两件事：
 // 图标与动词说清做了什么，后面那一句说清对谁做的。
 
-// 编辑回滚点（A3）：这条会话改过哪些文件、能退到哪一步。
-const checkpoints = ref<AICheckpointView[]>([])
-// 检查点时间线浮层的开关：入口在 AiToolbar（有目录绑定才显示）。
-const cpTimelineOpen = ref(false)
-// 按需拉取的「改前 → 改后」对比（按 seq 索引）与在途标记。收起时间线不清空：
-// 用户展开→收起→再展开同一步时不必重新读几 MB 的快照。
-const cpDiffs = ref<Record<number, AICheckpointDiffView | undefined>>({})
-const cpDiffLoading = ref<Record<number, boolean | undefined>>({})
-let cpDiffConvId = ''
-
-async function loadCheckpoints(convID: string) {
-  if (!convID) { checkpoints.value = []; cpDiffs.value = {}; cpDiffConvId = ''; return }
-  // seq 只在会话内唯一：切到别的会话必须清掉上一会话按 seq 索引的缓存，
-  // 否则展开第 3 步会看到另一个会话第 3 步的内容。
-  if (cpDiffConvId !== convID) {
-    cpDiffs.value = {}
-    cpDiffLoading.value = {}
-    cpDiffConvId = convID
-  }
-  try {
-    const list = unwrap<AICheckpointView[]>(await AIListCheckpoints(convID))
-    // 只在还停在同一个会话时写入：请求在途时用户可能已经切走，
-    // 把 A 会话的回滚点画到 B 会话的卡片上，是那种「怎么都对不上」的 bug。
-    if (activeId.value === convID) checkpoints.value = list ?? []
-  } catch {
-    // 拉不到回滚点不该弹错：它是附加能力（比如老库还没迁移完），
-    // 拿它打扰正常对话不值得，卡片上少一个按钮即可。
-    // 但同样要校验会话：切到 B 之后 A 的请求失败，不能把 B 已拿到的回滚点清掉。
-    if (activeId.value === convID) checkpoints.value = []
-  }
-}
-
-// inspectCheckpoint 展开某一步时按需拉取它的前后对比。
-//
-// 不随列表一起拉：一次会话可能有几十个快照、每个几 MB，全读进来会让时间线
-// 打开的瞬间卡住，而用户多半只想看最近改的那一步。失败只在该条内联提示，
-// 不弹 toast——这是附加的查看能力，不该打断正常对话。
-async function inspectCheckpoint(cp: AICheckpointView) {
-  if (cpDiffs.value[cp.seq] || cpDiffLoading.value[cp.seq] || !activeId.value) return
-  cpDiffLoading.value[cp.seq] = true
-  try {
-    const data = unwrap<AICheckpointDiffView>(await AIReadCheckpointDiff(activeId.value, cp.seq))
-    if (activeId.value) cpDiffs.value[cp.seq] = data ?? undefined
-  } catch {
-    // 组件内已有「读取失败」占位；这里不弹 toast，避免查看动作干扰对话。
-  } finally {
-    cpDiffLoading.value[cp.seq] = false
-  }
-}
-
-// cpForCall 这条工具调用有没有对应的回滚点。
-//
-// 按 tool_call_id 匹配而不是「取最近一个」：一轮里可能并发改两个文件，
-// 按时间取会让按钮挂到错的那张卡片上——而那个按钮的后果是直接改磁盘。
-function cpForCall(tc: AIToolCall): AICheckpointView | undefined {
-  if (!tc.id) return undefined
-  return checkpoints.value.find((c) => c.tool_call_id === tc.id)
-}
-
-// restoreCheckpoint 把文件退回到某一步之前。
-//
-// 必须二次确认，且把「哪些文件会变」写进确认文案：这是整个 AI 页里唯一
-// 一个不经过模型、直接覆盖磁盘现有内容的按钮。
-async function restoreCheckpoint(cp: AICheckpointView) {
-  const names = cp.files.map((f) => shortPath(f.path)).join('、')
-  // 回滚是「退回到这一步之前」，会连带撤销它之后的步骤。这个数字必须摆在确认框里：
-  // 用户点的是「第 3 个点」，但如果后面还有 5 步，实际被撤销的是 6 步。
-  const steps = checkpoints.value.filter((c) => c.seq >= cp.seq).length || 1
-  if (!(await toast.confirm(t('aiCheckpointConfirm', { n: steps, files: names })))) return
-  try {
-    const res = unwrap<{ restored: number; note?: string }>(await AIRestoreCheckpoint(activeId.value, cp.seq))
-    toast.success(res?.note || t('aiCheckpointDone', { n: res?.restored ?? 0 }))
-    // 文件内容变了：卡片上的「+N/-M」与工具结果已经与磁盘不符，
-    // 重拉消息让界面回到与事实一致的状态（否则用户会对着旧 diff 判断）。
-    if (activeId.value) {
-      await loadMessages(activeId.value)
-      void loadCheckpoints(activeId.value)
-    }
-  } catch (e) {
-    reportError(e, 'AIPage.restoreCheckpoint')
-  }
-}
+// 编辑回滚点（检查点）：列表 / 按需 diff / 恢复确认与重拉消息已抽到 useAiCheckpoints。
+const {
+  checkpoints, cpTimelineOpen, cpDiffs, cpDiffLoading,
+  loadCheckpoints, inspectCheckpoint, cpForCall, restoreCheckpoint,
+} = useAiCheckpoints({
+  activeId, toast, t,
+  reloadMessages: (id) => loadMessages(id),
+})
 
 // jobIdOf 从 run_command 的结果里挑出后台任务 id（没有则空串）。
 //
@@ -569,116 +485,16 @@ async function restoreCheckpoint(cp: AICheckpointView) {
 // 同步执行的结果里没有这个键，返回空串就等于「不是后台任务」，
 // 卡片上因此不会多出一行跟它无关的提示。
 
-// approveTool 对一条待确认的工具调用作出决定（见后端 ai_approval.go）。
-//
-// 点完立刻把本地状态改成终态、不等后端回执：审批期间宿主整条流是阻塞的，
-// 中间没有任何进度可显示；按钮不变灰的话用户会连点，而第二次在后端只会被
-// 丢掉（缓冲区已满），表现出来就是「点了没反应」。
-// 出错要把状态退回去——否则这一次点完就再也没有机会同意了。
-async function approveTool(tc: AIToolCall, decision: 'allow' | 'deny', remember = false, skipEdits: number[] = [], note?: string, command?: string) {
-  if (tc.approval !== 'pending') return
-  tc.approval = decision === 'allow' ? 'allowed' : 'denied'
-  // 拒绝要留痕：随后的 tool_result 事件会把它写进卡片与库里，刷新后还能看到
-  // 「已拒绝」而不是一条普通的红色报错。
-  if (decision === 'deny') tc.denied = true
-  try {
-    // skipEdits：逐 hunk 审批勾掉的编辑序号（file_patch）。空数组传空串，
-    // 后端按「没有排除」处理——旧前端与新调用点都不必关心这个参数。
-    // note / command 是新增的可选输入：拒绝理由给模型换方案，改过的命令按新串执行。
-    unwrap(await AIApproveToolCallEx(
-      tc.approvalConvId || activeId.value,
-      tc.approvalKey || tc.id,
-      decision, remember,
-      skipEdits.length ? JSON.stringify(skipEdits) : '',
-      note || '',
-      command || '',
-    ))
-    if (command) toast.success(t('aiApprovalCmdEdited'))
-  } catch (e) {
-    tc.approval = 'pending'
-    tc.denied = false
-    reportError(e, 'AIPage.approveTool')
-  }
-}
+// 审批动作面（允许/拒绝、超时、规则速查、沉淀规则）：已抽到 useAiApproval。
+const {
+  approveTool, jumpApprovalTool, focusApproval, onApprovalTimeout,
+  rulesOpen, revokeApprovalGrant, rememberGrantAndAllow,
+} = useAiApproval({
+  activeId, convCwd, pendingApproval, toast, t,
+  jumpToTool: (id) => msgListRef.value?.jumpToTool(id),
+  focusApprovalBar: () => approvalBarRef.value?.focus(),
+})
 
-/** 审批卡 → 消息流：工具调用在流内、审批卡在流外，用这条把两处接起来。 */
-function jumpApprovalTool() {
-  const tc = pendingApproval.value
-  if (!tc) return
-  msgListRef.value?.jumpToTool(tc.approvalKey || tc.id)
-}
-
-/** 消息流 → 审批卡：反向锚点，只抢焦点让浮层亮起来（它不在滚动流里）。 */
-function focusApproval() {
-  approvalBarRef.value?.focus()
-}
-
-/** 倒计时归零：告诉用户为什么卡片消失，再替他按拒绝，后端不必再空等。 */
-function onApprovalTimeout() {
-  const tc = pendingApproval.value
-  if (!tc || tc.approval !== 'pending') return
-  tc.timedOut = true
-  toast.error(t('aiApprovalTimedOut'))
-  void approveTool(tc, 'deny')
-}
-
-/** 拦截规则速查弹框：审批卡上的「查看拦截规则」就地弹出，不再跳设置页。 */
-const rulesOpen = ref(false)
-
-/** 审批卡上的撤销入口：直接撤掉这条工具已沉淀的放行规则，不必跳设置页翻列表。 */
-async function revokeApprovalGrant() {
-  const tc = pendingApproval.value
-  if (!tc) return
-  try {
-    const list = unwrap<any[]>(await AIListApprovalGrants()) || []
-    const scope = (tc.grantScope || '').trim()
-    const matched = list.filter((g: any) => {
-      if (String(g.tool || '') !== tc.name) return false
-      return !scope || String(g.value || '') === scope
-    })
-    for (const g of matched) {
-      unwrap(await AIDeleteApprovalGrant(
-        String(g.tool || ''), String(g.kind || ''), String(g.value || ''),
-        String(g.scope || ''), String(g.workspace || ''),
-      ))
-    }
-    toast.success(matched.length ? t('aiApprovalRevoked') : t('aiApprovalNoGrant'))
-  } catch (e) {
-    reportError(e, 'AIPage.revokeApprovalGrant')
-  }
-}
-
-// 「以后都允许」（WP6）：先落一条沉淀规则，再按允许处理这次调用。
-//
-// 粒度是这个按钮的全部意义：
-//   - run_command 用 grantScope（命令首词），也就是「npm 开头的命令不再问」；
-//   - 文件类没有安全的「族」概念，退到「这个目录」——用当前工作目录。
-// 没有工作目录时不能沉淀目录规则，退回「本次会话都允许」并在日志里说明，
-// 而不是偷偷落一条 workspace="" 的规则（那会变成全局放行）。
-async function rememberGrantAndAllow(tc: AIToolCall) {
-  if (tc.approval !== 'pending') return
-  const isCmd = tc.name === 'run_command'
-  const dir = (convCwd.value || '').trim()
-  // 命令类：粒度是命令族（npm）；文件类：粒度是**目标目录**（后端 GrantKey 给的
-  // grantScope）。后者为空才回落到会话工作目录——早先这里一律用 dir，导致审批卡
-  // 上写的是「以后都允许 <子目录>」、实际存的是整个工作目录，两处说法不一致。
-  const value = isCmd ? (tc.grantScope || '').trim() : ((tc.grantScope || '').trim() || dir)
-  if (!value) {
-    logErr('ai:rememberAlways', new Error(`缺少可沉淀的粒度 name=${tc.name} scope=${tc.grantScope || ''}`))
-    await approveTool(tc, 'allow', true)
-    return
-  }
-  try {
-    const res = await AIAddApprovalGrant(tc.name, isCmd ? 'prefix' : 'path', value, 'workspace', dir)
-    unwrap(res)
-  } catch (e) {
-    // 沉淀失败就不放行这次：用户点的是「以后都允许」，规则没落成却执行了，
-    // 等于点了一个只有一次效果、下次照样弹的按钮。
-    reportError(e, 'ai:addApprovalGrant')
-    return
-  }
-  await approveTool(tc, 'allow', true)
-}
 // 计划相关动作（开始执行 / 批准 / 改一项 / 跳过）最终都是切回 chat 模式，
 // 把人的决定当作一条 user 消息发回模型：决策本身不是执行，真正动手的仍是模型，
 // 这样它有机会解释为什么跳过了某一步。模式要落库（AISetConversationMode），
@@ -1012,245 +828,12 @@ const {
 // 传 streamingHere 而不是 streaming：后台在跑别的会话时，这条会话照样能 @ 引用
 } = useAiMention({ input, streaming: streamingHere, hasKey, conversations, convCwd })
 
-// 历史消息图片懒加载：把后端存盘（file 类）的路径读回缩略图 dataUrl，回填到消息的
-// imgList。url 类直发链接，无需加载。
-//
-// 内存口径：
-//   · 列表里只放「长边 400 的缩略图」，原图点开时再按 path 读一次（见 openImgViewer），
-//     关闭查看器即释放 imgViewerFull；
-//   · 缩略图按总字节做 LRU，上限从 128MB 收到 24MB——原图 dataUrl 动辄几 MB 一张，
-//     多会话常驻时 128MB 只是给贴过图的会话留着；
-//   · 切会话时 retainImgCache 只留当前会话的 AIMsgImage（见 loadMessages / 清空任务）。
-//
-// 加载时机：不再在 resolveMessageImages 里把整页图片一次性并发读盘——消息列表的
-// IntersectionObserver 只在消息进入视口（含 240px 预取边距）时发 need-images，
-// 这里用并发上限 2 的队列逐张读盘 + 生成缩略图，滚得远的历史不会提前占内存。
-const IMG_CACHE_BUDGET = 24 * 1024 * 1024
-const IMG_LOAD_CONCURRENCY = 2
-// 按最近使用从旧到新排列。只记「哪些 img 对象挂着缩略图」，不复制 dataUrl 字符串。
-const imgCache: { img: AIMsgImage; bytes: number }[] = []
-let imgCacheBytes = 0
-// 缩略图回填是异步的，而 AiMessageList 的 v-memo 只按 imgList.length 判断重绘，
-// 不跟踪 dataUrl。没有这个版本号，LRU 淘汰 / 重试回填后气泡不会刷新（图看着还是坏的）。
-const imgVersion = ref(0)
-
-// dataUrl 是 base64，实际字节数约为字符数的 3/4；用 ceiling 保守估算。
-function dataUrlBytes(s: string) {
-  return Math.ceil((s.length * 3) / 4)
-}
-
-// 记入 LRU 并回填。超预算时清空最旧那一张的 dataUrl——气泡会显示「图片不可用」，
-// 该消息滚回视口时会重新读盘，不会永久丢图。
-function cacheThumb(img: AIMsgImage, dataUrl: string) {
-  const i = imgCache.findIndex((e) => e.img === img)
-  if (i >= 0) {
-    imgCacheBytes -= imgCache[i].bytes
-    imgCache.splice(i, 1)
-  }
-  img.dataUrl = dataUrl
-  const bytes = dataUrlBytes(dataUrl)
-  imgCache.push({ img, bytes })
-  imgCacheBytes += bytes
-  while (imgCacheBytes > IMG_CACHE_BUDGET && imgCache.length) {
-    const old = imgCache[0]
-    // 当前这张自己就超预算时不能把自己清掉，否则等于白读
-    if (old.img === img) break
-    imgCache.shift()
-    imgCacheBytes -= old.bytes
-    old.img.dataUrl = ''
-  }
-  // dataUrl 变了（回填或淘汰清空），通知消息列表重绘。不加这行 v-memo 会命中旧缓存。
-  imgVersion.value++
-}
-
-// 刚看过的图移到最后，避免 LRU 把大图优先踢掉。
-function touchImgCache(img: AIMsgImage) {
-  const i = imgCache.findIndex((e) => e.img === img)
-  if (i < 0) return
-  const [e] = imgCache.splice(i, 1)
-  imgCache.push(e)
-}
-
-// retainImgCache 只保留 msgs 里引用的 img 对象对应的缩略图，其余清空 dataUrl 释放。
-// 切会话时消息列表整体替换（resolveMessageImages 会重新解析出新的 AIMsgImage），
-// 不裁剪的话旧会话缩略图会一直躺在 LRU 里直到被挤掉。
-function retainImgCache(msgs: AIMessage[]) {
-  const keep = new Set<AIMsgImage>()
-  for (const m of msgs) for (const img of m.imgList ?? []) keep.add(img)
-  let removed = false
-  for (let i = imgCache.length - 1; i >= 0; i--) {
-    const e = imgCache[i]
-    if (keep.has(e.img)) continue
-    imgCacheBytes -= e.bytes
-    e.img.dataUrl = ''
-    imgCache.splice(i, 1)
-    removed = true
-  }
-  if (removed) imgVersion.value++
-}
-
-// —— 图片加载队列（并发 2 + 代次守卫） ——
-// 切换会话 / 清空任务时 imgLoadGen++：旧会话还在飞的读盘结果会被丢弃，不写进
-// 新会话的缓存，也不弹错；还没开始的旧任务直接丢掉，早点腾出并发槽。
-let imgLoadGen = 0
-const failedImgPaths = new Set<string>()
-const imgQueuedPaths = new Map<string, number>()
-let imgActive = 0
-interface ImgBatch { pending: number; failed: number; lastErr: unknown }
-interface ImgJob { path: string; imgs: AIMsgImage[]; gen: number; batch: ImgBatch }
-const imgQueue: ImgJob[] = []
-
-function pumpImageJobs() {
-  while (imgActive < IMG_LOAD_CONCURRENCY && imgQueue.length) {
-    const job = imgQueue.shift()!
-    imgActive++
-    void runImageJob(job)
-  }
-}
-
-async function runImageJob(job: ImgJob) {
-  let failed = false
-  let err: unknown
-  try {
-    if (job.gen === imgLoadGen) {
-      const full = unwrap<string>(await AILoadImage(job.path))
-      if (!full) throw new Error('empty image payload')
-      // 切会话后不再花 CPU 生成缩略图：结果反正会被代次守卫丢弃。
-      if (job.gen !== imgLoadGen) return
-      const thumb = await makeThumb(full)
-      if (job.gen === imgLoadGen) {
-        for (const img of job.imgs) cacheThumb(img, thumb)
-      }
-    }
-  } catch (e) {
-    failed = true
-    err = e
-    if (job.gen === imgLoadGen) {
-      // 失败路径也记下来：滚动反复经过同一条消息时不再自动重试（用户可点「重试」）。
-      failedImgPaths.add(job.path)
-      reportError(e, 'AIPage.loadVisibleImages', { silent: true })
-    }
-  } finally {
-    if (imgQueuedPaths.get(job.path) === job.gen) imgQueuedPaths.delete(job.path)
-    imgActive--
-    if (job.gen === imgLoadGen) {
-      job.batch.pending--
-      if (failed) {
-        job.batch.failed++
-        job.batch.lastErr = err
-      }
-      // 同一批可见请求里多张失败只弹一条（逐条已在日志里），避免一屏失效图刷屏。
-      if (job.batch.pending <= 0 && job.batch.failed > 0) {
-        reportError(job.batch.lastErr, 'AIPage.loadVisibleImages', {
-          message: `${t('aiImageLoadFailed')} (${job.batch.failed})`,
-        })
-      }
-    }
-    pumpImageJobs()
-  }
-}
-
-// loadVisibleImages 由 AiMessageList 在消息进入视口时触发；只排队还没加载过的 file 图。
-function loadVisibleImages(imgs: AIMsgImage[]) {
-  if (!imgs.length) return
-  const batch: ImgBatch = { pending: 0, failed: 0, lastErr: null }
-  const byPath = new Map<string, AIMsgImage[]>()
-  for (const img of imgs) {
-    if (img.kind !== 'file' || !img.path || img.dataUrl) continue
-    if (failedImgPaths.has(img.path)) continue
-    if (imgQueuedPaths.get(img.path) === imgLoadGen) continue
-    const list = byPath.get(img.path)
-    if (list) list.push(img)
-    else byPath.set(img.path, [img])
-  }
-  for (const [path, list] of byPath) {
-    imgQueuedPaths.set(path, imgLoadGen)
-    imgQueue.push({ path, imgs: list, gen: imgLoadGen, batch })
-    batch.pending++
-  }
-  if (batch.pending) pumpImageJobs()
-}
-
-// resetImagesFor 切会话 / 清空任务时调用：丢弃旧会话的排队任务与失败记录，
-// 并裁掉不属于新消息列表的缩略图。
-function resetImagesFor(msgs: AIMessage[]) {
-  imgLoadGen++
-  failedImgPaths.clear()
-  if (imgQueue.length) {
-    for (const job of imgQueue) {
-      if (imgQueuedPaths.get(job.path) === job.gen) imgQueuedPaths.delete(job.path)
-    }
-    imgQueue.length = 0
-  }
-  retainImgCache(msgs)
-}
-
-// resolveMessageImages 只解析消息里的图片 / 插入文件引用（挂到 imgList / attachedList）。
-// 读盘不在这里：由消息可见性触发 loadVisibleImages（见上方说明）。
-function resolveMessageImages(msgs: AIMessage[]) {
-  for (const m of msgs) {
-    if (!m.images) { m.imgList = []; } else {
-      let arr: AIMsgImage[] = []
-      try {
-        const raw = JSON.parse(m.images)
-        if (Array.isArray(raw)) {
-          arr = raw.map((x: any) => ({ kind: x.kind, url: x.url, path: x.path, name: x.name }))
-        }
-      } catch { arr = [] }
-      m.imgList = arr
-    }
-    // 插入文件：库里只存 name/path 的 JSON，解析出来给气泡渲染 chip。
-    // 失败就当没有——历史记录不该因为一条坏 JSON 整个加载不出来。
-    m.attachedList = []
-    if (m.attached_files) {
-      try {
-        const rawFiles = JSON.parse(m.attached_files)
-        if (Array.isArray(rawFiles)) {
-          m.attachedList = rawFiles
-            .filter((x: any) => x && typeof x.name === 'string' && x.name)
-            .map((x: any) => ({ name: x.name, path: typeof x.path === 'string' ? x.path : '' }))
-        }
-      } catch { m.attachedList = [] }
-    }
-  }
-}
-
-// 远程图片 404 时先把原 URL 暂存：清空 img.url 才能让模板走「图片不可用 · 重试」
-// 分支，不清就一直是浏览器破图。用 WeakMap 而不是给 img 加字段，避免污染落库结构。
-const failedUrlImgs = new WeakMap<AIMsgImage, string>()
-function markUrlImageFailed(img: AIMsgImage) {
-  if (!img.url) return
-  failedUrlImgs.set(img, img.url)
-  img.url = ''
-  // v-memo 不跟踪 img.url 内部变化，必须靠版本号触发重绘。
-  imgVersion.value++
-}
-
-/** 气泡上「图片不可用」的重试入口：文件可能还在（LRU 淘汰 / 瞬时读失败）。 */
-async function retryImage(img: AIMsgImage) {
-  // 远程链接的重试就是把 URL 放回去；再次失败会再次进 markUrlImageFailed，
-  // 直到用户放弃——不弹 toast，避免网络抖动时刷屏。
-  const origin = failedUrlImgs.get(img)
-  if (origin) {
-    failedUrlImgs.delete(img)
-    img.url = origin
-    imgVersion.value++
-    return
-  }
-  if (!img.path) return
-  const gen = imgLoadGen
-  try {
-    const full = unwrap<string>(await AILoadImage(img.path))
-    if (!full || gen !== imgLoadGen) return
-    const thumb = await makeThumb(full)
-    if (gen !== imgLoadGen) return
-    failedImgPaths.delete(img.path)
-    cacheThumb(img, thumb)
-  } catch (e) {
-    // 这次是用户主动点的，直接弹提示，让他知道重试失败而不是又静默回到坏图。
-    reportError(e, 'AIPage.retryImage', { fallback: t('aiImageBroken') })
-  }
-}
+// 历史消息图片缓存、懒加载队列与全屏查看器：已抽到 useAiImageCache。
+const {
+  imgVersion, imgViewer, imgViewerFull,
+  loadVisibleImages, resolveMessageImages, resetImagesFor, retryImage,
+  markUrlImageFailed, openImgViewer, closeImgViewer, imageCacheStats,
+} = useAiImageCache({ t })
 
 // —— Markdown 渲染 ——
 // 用独立 Marked 实例（而非全局 marked），避免污染 NoteManagerPage 的全局配置，
@@ -1402,144 +985,19 @@ async function loadProfiles() {
   }
 }
 
-// ---- 会话搜索 / 分批渲染 ----
-// 列表一次全量拉、全量渲染：上百个会话时侧栏本身就成了负担，而真正要找的
-// 往往是最近几条。搜 + 分批显示，两个毛病一起解决。
-const convQuery = ref('')
-// 折叠阈值：超过就只显示前 N 条，其余由「展开 / 收起」控制。
-//
-// 取「一屏放得下」的量级——侧栏是导航不是列表页，几十条任务全铺开会把当前任务挤出
-// 可视区。原来是「显示更多」只增不减，展开一次就收不回去了，条目一多照样难用。
-const FOLD_TASKS = 10
-const FOLD_SPACES = 8
-const FOLD_SPACE_TASKS = 8
+// ---- 会话搜索 / 分组过滤 / 正文搜索：已抽到 useAiConversationFilter ----
+const {
+  convQuery, FOLD_TASKS, FOLD_SPACES, FOLD_SPACE_TASKS,
+  tasksOpen, spacesOpen, tasksExpanded, spacesExpanded, expandedSpaceTasks,
+  matchConv, workspaceFilter, convInWorkspace,
+  taskConversations, shownSpaces, visibleSpaces, spaceTasksShown, toggleSpaceTasks, totalMatched,
+  msgHits, msgHitsOpen, msgHitsLoading, runMsgSearch, clearMsgSearchTimer,
+} = useAiConversationFilter({ conversations, spaces, convDir, pageError, pageErrorRetry })
 
-// 整组是否展开（「任务 (n)」「空间 (n)」标题可点）。组里的东西一多，
-// 先收起一整组往往比在里面翻找更快。
-const tasksOpen = ref(true)
-const spacesOpen = ref(true)
-// 组内是否越过阈值全展开
-const tasksExpanded = ref(false)
-const spacesExpanded = ref(false)
-// 空间内任务全展开的空间 id：与「组是否展开」分开记——一个空间也可能挂几十条任务，
-// 展开空间不等于要把它下面全部任务都铺出来。
-const expandedSpaceTasks = ref<string[]>([])
-
-// 搜索同时覆盖任务与空间：空间是任务的容器，只搜任务会让「我记得放在某个空间里了」
-// 这种最常见的查找方式失效。搜到空间时把它的任务一并算作命中。
-function matchConv(c: AIConversation, q: string): boolean {
-  return (c.title || '').toLowerCase().includes(q)
-}
-
-// 任务组：只列 不属于任何空间 的任务。空间下的任务归在空间那一组里，
-// 否则同一个任务在侧栏出现两次，用户分不清点哪个才是同一个。
-const taskConversations = computed(() => {
-  const q = convQuery.value.trim().toLowerCase()
-  return conversations.value.filter((c) => !(c.space_id || '').trim() && (!q || matchConv(c, q)))
-})
-const shownTaskConversations = computed(() =>
-  tasksExpanded.value ? taskConversations.value : taskConversations.value.slice(0, FOLD_TASKS))
-
-// 空间组：命中的空间（自身名字匹配，或它下面有任务匹配）+ 每个空间下的任务。
-//
-// 空间自己不匹配但下属任务匹配时也要显示这个空间：只把任务挑出来平铺，
-// 用户就看不到「这条任务是哪个项目的」——而那正是空间要回答的问题。
-const shownSpaces = computed(() => {
-  const q = convQuery.value.trim().toLowerCase()
-  const out: { space: AISpace; tasks: AIConversation[] }[] = []
-  for (const s of spaces.value) {
-    const tasks = conversations.value.filter((c) => (c.space_id || '') === s.id)
-    const selfHit = !q || (s.name || '').toLowerCase().includes(q)
-    const hits = q ? tasks.filter((c) => matchConv(c, q)) : tasks
-    if (!q) {
-      out.push({ space: s, tasks })
-      continue
-    }
-    if (selfHit) out.push({ space: s, tasks })
-    else if (hits.length) out.push({ space: s, tasks: hits })
-  }
-  return out
-})
-
-// 实际渲染的空间：在搜索命中的全集之上再叠一层折叠（命中本身也可能很多）
-const visibleSpaces = computed(() =>
-  spacesExpanded.value ? shownSpaces.value : shownSpaces.value.slice(0, FOLD_SPACES))
-
-// 空间内的任务同样按阈值折叠
-function spaceTasksShown(g: { space: AISpace; tasks: AIConversation[] }): AIConversation[] {
-  return expandedSpaceTasks.value.includes(g.space.id) ? g.tasks : g.tasks.slice(0, FOLD_SPACE_TASKS)
-}
-
-function toggleSpaceTasks(id: string) {
-  expandedSpaceTasks.value = expandedSpaceTasks.value.includes(id)
-    ? expandedSpaceTasks.value.filter((x) => x !== id)
-    : [...expandedSpaceTasks.value, id]
-}
-
-// 总数给「任务 (n) / 空间 (n)」用：搜索时显示命中数而不是总数，
-// 否则「搜到 2 条」的标题上却写着「任务 (57)」。
-const totalMatched = computed(() => taskConversations.value.length + shownSpaces.value.reduce((n, s) => n + s.tasks.length, 0))
-
-// 换搜索词回到折叠态：搜索结果通常比全量少，沿用上一次的展开状态会显得莫名其妙。
-watch(convQuery, () => {
-  tasksExpanded.value = false
-  spacesExpanded.value = false
-})
-
-// ---- 正文搜索 ----
-// 标题匹配是内存里的一次 includes（会话列表本来就在手），正文匹配必须查库：
-// 几十万条消息全读进前端不可行，所以这一段走 bound 方法。
-const msgHits = ref<AIConvHit[]>([])
-const msgHitsOpen = ref(true)
-const msgHitsLoading = ref(false)
-let msgSearchTimer: ReturnType<typeof setTimeout> | undefined
-// 定时任务在后端无头跑完一轮后广播；用 On 返回的 off 单独注销。
-// 不能用 Events.Off('schedule:run-updated')：它按事件名整体移除，会顺手
-// 把定时任务页与运行历史弹窗的监听一起清掉。
+// 定时任务 / 执行步骤 / 记忆用量事件（On 返回的 off 单独注销）
 let offScheduleRunUpdated: (() => void) | null = null
-// 执行期步骤事件（见 services/schedule_ai.go 的 ScheduleRunProgressEvent）。
-// 与上面那条分开注销，原因同上：Off 按名字整体移除会互删。
 let offScheduleRunProgress: (() => void) | null = null
-// 记忆整理的用量事件（见 services/ai/ai_memory_auto.go 的 recordMemoryUsage）。
-// 它比回答晚到（回答结束后后台才跑），所以不能只靠「消息里已经带着」——
-// 不把这条增量加进消息行，输入框下方的 token 胶囊就要等下次打开会话才更新。
 let offMemoryUsage: (() => void) | null = null
-// 后发的请求可能先回（库在忙时尤其明显），用代数把过期结果丢掉——
-// 否则列表会停在上一两个关键词的命中上，看起来像「搜错了」。
-let msgSearchGen = 0
-
-async function runMsgSearch(kw: string) {
-  const gen = ++msgSearchGen
-  msgHitsLoading.value = true
-  try {
-    const list = unwrap<AIConvHit[]>(await AISearchMessages(kw, 20)) ?? []
-    if (gen === msgSearchGen) msgHits.value = list
-  } catch (e) {
-    if (gen === msgSearchGen) {
-      msgHits.value = []
-      pageError.value = getErrorMessage(e)
-      pageErrorRetry.value = () => { void runMsgSearch(kw) }
-    }
-  } finally {
-    if (gen === msgSearchGen) msgHitsLoading.value = false
-  }
-}
-
-// 300ms 去抖：逐字符发请求会在长会话库上把读锁打满，而打一个词的间隔通常就在这个量级。
-watch(convQuery, (v) => {
-  const kw = v.trim()
-  if (msgSearchTimer) clearTimeout(msgSearchTimer)
-  msgHitsOpen.value = true
-  // 一个字不查库（后端同样判），但必须清掉上一轮的命中：
-  // 删到只剩一个字时，列表还挂着上一个关键词的结果会被当成「它在搜这个字」。
-  if (kw.length < 2) {
-    msgSearchGen++
-    msgHits.value = []
-    msgHitsLoading.value = false
-    return
-  }
-  msgSearchTimer = setTimeout(() => { void runMsgSearch(kw) }, 300)
-})
 
 async function loadSpaces() {
   try {
@@ -1556,263 +1014,6 @@ async function loadSpaces() {
 /** 空间横条的重试：重新拉一次，成功时上面的 loadSpaces 会自己收起横条。 */
 function retrySpaces() {
   void loadSpaces()
-}
-
-async function loadConversations() {
-  try {
-    // 分页版只取第一页；侧栏「加载更多」走 loadMoreConversations 往后翻。
-    // 长会话库上全量 ListAIConversations 要扫整张表，这正是分页要消掉的开销。
-    const list = unwrap<AIConversation[]>(await AIListConversationsPage(CONV_PAGE_SIZE, 0)) ?? []
-    convOffset.value = list.length
-    hasMoreConv.value = list.length === CONV_PAGE_SIZE
-    conversations.value = list
-    // 列表里带回来的清单一次性补进内存：刷新后停在某条会话、或点了「新建任务」
-    // 再切回来时，清单不必等一次点击才出现。
-    for (const c of conversations.value) hydratePlanOf(c)
-  } catch (e) {
-    pageError.value = getErrorMessage(e)
-    pageErrorRetry.value = () => { void loadConversations() }
-  }
-}
-
-// 侧栏「加载更多」：往后翻一页并 append，按 id 去重（后端翻页期间可能有新会话插入，
-// offset 会漂移，去重能避免同一条在列表里出现两次）。
-async function loadMoreConversations() {
-  if (loadingMoreConv.value || !hasMoreConv.value) return
-  loadingMoreConv.value = true
-  try {
-    const next = unwrap<AIConversation[]>(await AIListConversationsPage(CONV_PAGE_SIZE, convOffset.value)) ?? []
-    const seen = new Set(conversations.value.map((c) => c.id))
-    for (const c of next) {
-      if (seen.has(c.id)) continue
-      seen.add(c.id)
-      conversations.value.push(c)
-      hydratePlanOf(c)
-    }
-    convOffset.value += next.length
-    // 取满一页才可能有下一页；不足即已到末尾，把「加载更多」收掉。
-    hasMoreConv.value = next.length === CONV_PAGE_SIZE
-  } catch (e) {
-    reportError(e, 'AIPage.loadMoreConversations')
-  } finally {
-    loadingMoreConv.value = false
-  }
-}
-
-let messagesGen = 0
-async function loadMessages(convID: string, targetMsgId = '') {
-  const gen = ++messagesGen
-  // 每次进入会话都从首屏重新开始，游标也归零（旧会话的游标不能带过来）。
-  // 搜索命中跳转传 targetMsgId：按目标 rowid 取前后各半页，不再全量拉整段。
-  olderCursor.value = 0
-  hasMoreEarlier.value = false
-  try {
-    const msgs = targetMsgId
-      ? unwrap<AIMessage[]>(await AIGetMessagesAround(convID, targetMsgId, MSG_PAGE_SIZE))
-      : unwrap<AIMessage[]>(await AIGetMessagesPage(convID, MSG_PAGE_SIZE, 0))
-    if (gen !== messagesGen) return // 已有更新的会话选择，丢弃过期响应
-    const list = msgs ?? []
-    // 游标 = 当前最旧一条的 row_id（后端按 rowid 正序返回，首条最旧）。
-    // 取满一页才认为「还有更早的」；取不满说明窗口已覆盖到会话开头。
-    olderCursor.value = list.length ? Number(list[0].row_id || 0) : 0
-    // 首屏取满一页才认为「还有更早的」；搜索命中跳转是居中窗口，两侧都可能没取满，
-    // 只要还有更旧的游标就先亮着入口（点一次若为空会自动收起）。
-    hasMoreEarlier.value = olderCursor.value > 0 && (targetMsgId ? list.length > 0 : list.length >= MSG_PAGE_SIZE)
-    // 先把引用结构挂好，再清掉上一会话的缩略图与排队任务；读盘由消息进入视口后触发
-    // （AiMessageList 的 need-images → loadVisibleImages）。
-    resolveMessageImages(list)
-    resetImagesFor(list)
-    // 清单跟着「生成它的回复」走：后端把清单 JSON 落在每条回复上（ai_messages.plan），
-    // 这里逐条解析成卡片对象；老会话没有消息级清单时才回落到旧口径——
-    // 把会话级 plan 挂到最后一条 assistant 消息上（它分不清创建者是谁）。
-    let sawMsgPlan = false
-    for (const m of list) {
-      if (m.role !== 'assistant') continue
-      const raw = (m as unknown as { plan?: unknown }).plan
-      if (typeof raw !== 'string' || !raw) continue
-      const card = parsePlanCard(raw)
-      ;(m as unknown as { plan_raw?: string }).plan_raw = raw
-      m.plan = card ?? undefined
-      if (card) sawMsgPlan = true
-    }
-    const convForPlan = conversations.value.find((c) => c.id === convID)
-    const restored = parsePlanCard(convForPlan?.plan)
-    if (restored && !sawMsgPlan) {
-      for (let i = list.length - 1; i >= 0; i--) {
-        const m = list[i]
-        if (m.role === 'assistant') {
-          if (!m.plan) m.plan = restored
-          break
-        }
-      }
-    }
-    messages.value = list
-  } catch (e) {
-    if (gen !== messagesGen) return
-    // 失败时必须清空：侧栏/标题/模型已经切到新会话了，留着上一条的消息
-    // 会让人以为看的就是这条会话的历史，还可能在上面做引用与回滚。
-    messages.value = []
-    checkpoints.value = []
-    pageError.value = getErrorMessage(e)
-    pageErrorRetry.value = () => { void loadMessages(convID, targetMsgId) }
-    reportError(e, 'AIPage.loadMessages')
-    return
-  }
-  // 只保留当前会话的消息缓存：按 id 记忆化没有容量上限，
-  // 若不清理，反复切换长会话会让缓存无限增长（这是内存问题，不是性能问题）。
-  pruneMessageBlocks(messages.value)
-  pruneStatMap(messages.value)
-  // 切换会话后强制贴底（用户主动切会话，期望看最新一条）
-  scrollToBottom()
-  // 历史消息里可能有 ```mermaid（图不是同步渲染的，得在 DOM 挂上后补扫一遍）
-  scheduleMermaidScan()
-}
-
-// 「加载更早」：按游标（当前最旧一条的 row_id）精确向前翻一页。
-// 后端 ListAIMessagesPage 走 `rowid < beforeRow ORDER BY rowid DESC LIMIT n`，
-// 每次只传回新的一页；不再像旧实现那样 50→100→150 重取越来越长的前缀。
-async function loadEarlierMessages() {
-  const convID = activeId.value
-  if (!convID || loadingEarlier.value || !hasMoreEarlier.value || olderCursor.value <= 0) return
-  loadingEarlier.value = true
-  const gen = messagesGen
-  try {
-    const page = unwrap<AIMessage[]>(await AIGetMessagesPage(convID, MSG_PAGE_SIZE, olderCursor.value)) ?? []
-    if (gen !== messagesGen || activeId.value !== convID) return // 期间切了会话，丢弃
-    // 只取「还没在列表里」的更旧消息：page 是正序（旧→新），新出现的必在头部。
-    // 用 existing id 去重而不是整段替换，是为了保住窗口外由流式刚 append 的消息。
-    const existing = new Set(messages.value.map((m) => m.id))
-    const older = page.filter((m) => !existing.has(m.id))
-    if (older.length) {
-      resolveMessageImages(older)
-      messages.value = [...older, ...messages.value]
-      // 游标前移到这一页最旧的一条；没拿到 row_id 就停掉入口（避免点了没反应）。
-      olderCursor.value = Number(older[0].row_id || 0)
-    }
-    // 取满一页才可能还有更早；不足即到头。新一页为空同样视为到头。
-    hasMoreEarlier.value = page.length >= MSG_PAGE_SIZE && olderCursor.value > 0
-  } catch (e) {
-    reportError(e, 'AIPage.loadEarlierMessages')
-  } finally {
-    loadingEarlier.value = false
-  }
-}
-
-async function selectConv(id: string, msgId?: string) {
-  // 不再打断正在生成的回答：切换的是「我在看哪条」，不是「停掉哪条」。
-  // 停有显式的停止按钮，不拿「切换」当停止的替代品——用户只是想去翻一眼别的
-  // 任务，回来时半截回答没了，那是最难受的一种丢内容。
-  // 换会话先淡出消息区；真正的数据加载与几百条 markdown 渲染都在不可见期完成，
-  // 末尾数据就绪后再淡入。只在同一会话被重复点开（id 未变）时跳过，避免无谓闪烁。
-  const switchGen = ++convSwitchGen
-  // 切走之前先把当前输入按「原来那条会话」存起来，后面才知道该还原谁的草稿。
-  const fromConvId = activeId.value
-  if (activeId.value !== id) {
-    // 几何已由 ResizeObserver 提前量好，这里只读缓存、不碰 DOM 布局。
-    msgSwitching.value = true
-  }
-  activeId.value = id
-  try {
-    // 看过就消：绿点的含义是「有结果你没看」，人已经在里面了就不该再挂着。
-    // 但正在跑的那条不能删——删了之后再切走，就再也看不出它还在生成了。
-    if (runOf(id)) convRunState.value[id] = 'running'
-    else delete convRunState.value[id]
-    const conv = conversations.value.find((c) => c.id === id)
-    // 切进来先把清单补上：它可能是在别的设备/上次进程里规划好的（WP17）。
-    hydratePlanOf(conv)
-    // 轨迹入口也要补：刷新页面后手上没有 done 事件，只能从库里取最近一次 run。
-    // 不 await——它只影响那个小圆点，不该让切会话等一次往返。
-    // 定时任务在后台跑完的会话带未读点：人已经切进来了就消。
-    // 先改本地数组再发请求，避免后端往返期间点还在闪；写失败只留日志，
-    // 不弹 toast——未读只是提示，不该打断一次正常的切会话。
-    if (conv?.unread) {
-      conv.unread = false
-      void AIMarkConversationRead(id).catch((e) => logErr('ai:markRead', e))
-    }
-    // 工作目录跟着任务走：两条对话可以绑不同项目，切回来时要还原成它自己的那个。
-    convCwd.value = (conv?.cwd || '').trim()
-    // 模式是这个任务创建时选定的属性，切回来要还原——否则「这条是用来翻译的」
-    // 在切走再回来之后就丢了。
-    mode.value = (conv?.mode || 'chat').trim() || 'chat'
-    // 权限跟着任务走：这条对话开过完全访问、或设成只读，切回来要还原成它自己的档位。
-    permLevel.value = restorePermLevel(conv)
-    // 模型也是任务属性，不是全局开关：A 任务用 flash、B 任务用 reasoning，
-    // 两边切来切去不该互相串。老会话没存过，或存的档案已被删掉，就回落到
-    // 全局「最后选择」——否则 <select> 的 value 匹配不到任何 option，会显示空白。
-    const ownProfile = (conv?.profile_id || '').trim()
-    aiActive.value = ownProfile && aiProfiles.value.some((p) => p.id === ownProfile)
-      ? ownProfile
-      : lastActiveProfile
-    // 档案内选中的模型同样按会话还原：同一条档案下 A 任务可能用快模型、
-    // B 任务用推理模型，切回来必须显示各自的，不能跟着上一页走。
-    convModel.value = restoreConvModel(conv, aiActive.value)
-    // 工作区同样跟着任务走：已开的不再显示开关，只显示「基于哪条分支 + 移除」；
-    // 没开的把草稿状态清干净，免得上一条任务的勾选黏到这一条上。
-    worktreeBranchOpen.value = false
-    if ((conv?.worktree_path || '').trim()) {
-      worktreeEnabled.value = true
-      worktreeBranch.value = (conv?.worktree_branch || '').trim()
-    } else {
-      worktreeEnabled.value = false
-      worktreeBranch.value = ''
-    }
-    // 已有会话的归属以库里的为准，新建待定值在这里作废。
-    pendingSpaceId.value = ''
-    // 流式缓冲不用清：每条流各存一份（见 AIRun），切过来看到的就是这条会话
-    // 自己的半截回答，别的 run 一个字节都不会漏到这一页。
-    // 待发送草稿跟着会话走：先把 A 的正文/附件存到 A 名下，再取 B 自己的那份。
-    // 不这么做的话，A 里没发出去的半句话会原样留在 B 的输入框里，回车就发错会话。
-    // 同一个会话被重复点开（fromConvId === id）时不能动输入框，只清 @ 引用。
-    if (fromConvId !== id) {
-      stashComposerDraft(fromConvId)
-      restoreComposerDraft(id)
-    } else {
-      mentions.value = []
-      mentionItems.value = []
-    }
-    pageError.value = ''
-    // 从搜索命中点进来时按目标 rowid 取前后各半页（不再整段全量拉取）。
-    await loadMessages(id, msgId || '')
-    // 切回一条「还在跑」的会话时补一次流式渲染。
-    //
-    // 后台那条 run 的 flush 刻意不画（见 flushStream：只画用户正看着的那条），
-    // 所以它的 blocks 停在切走那一刻。不补的话，模型正在跑工具（可能几十秒
-    // 没有新 token）时切回来，看到的是缺了后半截的回答，甚至整个气泡空白。
-    const back = runOf(id)
-    if (back) {
-      // 定时 flush 可能还没到点，先把缓冲并进正文再重画。
-      if (back.buf) { back.text += back.buf; back.buf = '' }
-      if (back.reasonBuf) { back.reasoning += back.reasonBuf; back.reasonBuf = '' }
-      renderLiveBlocks(back.text, back.blocks)
-      scheduleMermaidScan()
-      followBottom()
-    }
-    // 回滚点跟着会话走：切回来要能看到这条对话改过哪些文件。
-    // 与消息分开拉而不是塞进消息接口：回滚点是「另一张表的东西」，
-    // 混进消息响里会让那个接口为一张很少用到的表付出每次查询的代价。
-    void loadCheckpoints(id)
-
-    // 从搜索命中点进来的：落到那句话上，而不是落在底部让用户自己翻。
-    // 命中可能早于「默认只挂最近 200 条」的窗口，交给 ensureRendered 先补渲染。
-    if (msgId) {
-      await nextTick()
-      // 上面那条「还在跑就补渲染 + followBottom」会把视口拉到底，跳转必须排在它之后。
-      const ok = await msgListRef.value?.ensureRendered(msgId)
-      if (!ok) {
-        // 找不到（消息在这期间被删了 / 换了会话）就停在原处，不提示——
-        // 用户看到的是这条对话本身，位置只差一次滚动。
-        followBottom()
-      }
-    }
-  } finally {
-    // 中途任何一步抛错也必须摘掉遮罩，否则消息区停在 opacity:0 +
-    // pointer-events:none，界面看起来就是「切过去一片空白、点什么都没反应」。
-    // nextTick 等新 DOM 挂上；只有最后一次切换有权复位，迟到的旧回调不许抢。
-    if (switchGen === convSwitchGen) {
-      await nextTick()
-      if (switchGen === convSwitchGen) msgSwitching.value = false
-    }
-  }
 }
 
 // 打开当前任务的工作目录：AI 生成的文件都在里面。
@@ -1862,79 +1063,24 @@ async function copyPath(dir: string) {
   else toast.error(t('copyFailed'))
 }
 
-// ---- 新建任务（落地页，不是弹窗）----
-//
-// 原来点「新建任务」弹一个框让你先定类型再定目录，定完才出现输入框，等于把
-// 「提一个问题」拆成三步。现在改成主区直接变成落地页：输入框、下面一行选归属
-// 空间/模型——边选边打字，回车就走。
-//
-// 提示词（解释/翻译/总结/审阅那一批）不在落地页单独摆了：它们是提示词库里的
-// 内置条目，统一从输入框左侧的 + 面板取；所有任务一律按普通对话发出。
-// 空间仍随首条请求带过去落库；不改就是默认（普通任务）。
-// 归属空间：'' = 普通任务；已有空间的 id = 直接用它；NEW_SPACE = 新建（这时才要选目录）。
-//
-// 下拉优先而不是「一律选目录」：空间按目录唯一，重复选同一个目录后端也只是返回
-// 同一个空间，让用户每次都开一次文件对话框去撞这个幂等，等于白跑一趟。
-const NEW_SPACE = '__new__'
-const newTaskSpace = ref('')
-const newTaskDir = ref('')
+const heroRef = ref<InstanceType<typeof AiHero> | null>(null)
+const composerRef = ref<InstanceType<typeof AiComposer> | null>(null)
 
-// —— 当前目录的 git 分支（输入框下方实时显示）——
-// 与钩子同理：cwd 变了就要重读。非仓库 / 没装 git 一律 repo=false（后端不报错，
-// 前端也就不弹错），只是那一行分支提示不显示而已。
-// 整块特意放在 newTaskSpace / newTaskDir / NEW_SPACE 声明之后：effectiveDir 计算属性
-// 引用了它们，而 Vue 的 watch 在 setup 阶段会先跑一次 getter 取旧值来建依赖，若放在
-// 它们声明之前就会命中 TDZ（Cannot access 'newTaskSpace' before initialization），
-// 整页 setup 崩溃。放在这里求值即安全。
-const gitRepo = ref(false)
-const gitBranch = ref('')
-let gitSeq = 0
-// 探测 git 分支用的「有效目录」：进了会话就用会话工作目录；还在落地页（没进会话）
-// 就看当前选中的空间目录（或新建空间时挑的目录）——这样落地页那个输入框也能显示分支。
-async function loadGitBranch() {
-  const dir = effectiveDir.value.trim()
-  if (!dir) { gitRepo.value = false; gitBranch.value = ''; return }
-  const seq = ++gitSeq
-  try {
-    const data = unwrap(await AIGetGitBranch(dir)) as { repo?: boolean; branch?: string } | null
-    if (seq !== gitSeq) return
-    gitRepo.value = !!data?.repo
-    gitBranch.value = data?.branch || ''
-  } catch {
-    if (seq === gitSeq) { gitRepo.value = false; gitBranch.value = '' }
-  }
-}
-const effectiveDir = computed(() => {
-  const c = convCwd.value.trim()
-  if (c) return c
-  if (newTaskSpace.value === NEW_SPACE) return newTaskDir.value.trim()
-  if (newTaskSpace.value) {
-    const sp = spaces.value.find((s) => s.id === newTaskSpace.value)
-    return (sp?.cwd || '').trim()
-  }
-  // 普通任务也能指定目录（见 resolveNewTaskTarget）；没选就是空 = 后端自动分配。
-  return newTaskDir.value.trim()
+// —— 新建任务目录/分支 + 技能/提示词/连接器/引用/示例：已抽到 useAiNewTaskAssets ——
+const {
+  NEW_SPACE, newTaskSpace, newTaskDir, gitRepo, gitBranch, effectiveDir, loadGitBranch,
+  plusOpen, skills, skillsDir, connectors, lastSkills, applySkills, loadSkills,
+  cwdMentionFiles, convFiles, pickedFilePaths, loadMentionFiles, onPickFile,
+  prompts, loadPrompts, expandPromptVars, onPickPrompt, managePrompts,
+  mapConnectors, loadConnectors, togglePlus, toggleConnector, installSkill, manageConnectors,
+  onPickSkill, heroTips, reshuffleHeroTips, shuffleHeroTips,
+} = useAiNewTaskAssets({
+  convCwd, spaces, mentions, lastMentions, convArtifacts,
+  addMention, removeMention,
+  inputTarget: () => (activeId.value ? composerRef.value : heroRef.value),
+  openSettings: (page) => emit('open-settings', page),
+  toast, t,
 })
-// 这条 watch 必须在 newTaskSpace 等声明之后建立（本块位置即保证）；首次探测由
-// onMounted 里的 loadGitBranch() 负责，这里只响应后续 cwd / 空间变化。
-watch(effectiveDir, loadGitBranch)
-
-// 离开「选目录新建空间」就清掉暂存的目录：选完目录又改选「普通任务」时，
-// 留着它会让任务悄悄带上一个目录、却没建成空间——又回到「选了目录没成空间任务」。
-watch(newTaskSpace, (v) => {
-  if (v !== NEW_SPACE) newTaskDir.value = ''
-})
-
-// ---- 「+ 技能和连接器」----
-//
-// 两组作用域不同：
-//   - 技能是**这一条消息的指令**：选中即在输入框上方挂一枚胶囊（见 useAiSlashSkill），
-//     发送时把名字数组带给后端。没有第二套「勾选状态」——胶囊本身就是唯一的选择记录。
-//   - 连接器是**全局开关**（装着进程、占着工具名额），点一下即写 mcp.json。
-const plusOpen = ref(false)
-const skills = ref<AISkill[]>([])
-const skillsDir = ref('')
-const connectors = ref<AIConnector[]>([])
 
 // ---- 执行权限（输入框右下角）----
 //
@@ -1993,85 +1139,33 @@ async function onChangePermission(level: string) {
   }
 }
 
-// ---- 隔离工作区（git worktree，见 AiWorktreeToggle 与后端 ai_worktree.go）----
-//
-// 状态分两层，别合并：
-//   · worktreeEnabled / worktreeBranch —— 「这条消息要不要开、基于哪条分支」，
-//     只在**还没开**时有意义，随发送带给后端。
-//   · 会话上的 worktree_path —— 「这条任务已经在工作区里跑了」，由后端落库。
-// 一旦第二条成立，后端后续每个轮次都复用同一个工作区，与开关无关
-// （关开关不等于拆工作区，拆要走显式移除）。
-const worktreeEnabled = ref(false)
-const worktreeBranch = ref('')
-const worktreeBranches = ref<string[]>([])
-const worktreeBranchOpen = ref(false)
+// ---- 隔离工作区（git worktree）：状态与动作已抽到 useAiWorktree ----
+const {
+  worktreeEnabled, worktreeBranch, worktreeBranches, worktreeBranchOpen,
+  worktreeActive, worktreePath,
+  onWorktreeToggle, toggleWorktreeBranch, pickWorktreeBranch, removeWorktree,
+} = useAiWorktree({
+  activeId, effectiveDir, gitBranch,
+  getActiveConv: () => activeConv.value,
+  convCwd, toast, t,
+  loadConversations: () => loadConversations(),
+})
 
-// activeConv 在下方（摘要区附近）已有一份定义，这里直接复用，别重复声明。
-const worktreeActive = computed(() => !!(activeConv.value?.worktree_path || '').trim())
-const worktreePath = computed(() => (activeConv.value?.worktree_path || '').trim())
-
-async function loadWorktreeBranches() {
-  const dir = effectiveDir.value.trim()
-  if (!dir) { worktreeBranches.value = []; return }
-  try {
-    const data = unwrap(await AIGitBranches(dir)) as { branches?: string[] } | null
-    worktreeBranches.value = data?.branches || []
-  } catch (e) {
-    // 拉不到分支只是下拉空着，不该打断输入
-    logErr('AIPage:loadWorktreeBranches', e)
-    worktreeBranches.value = []
-  }
-}
-
-/** 勾选/取消 Worktree：勾上时顺手把分支预置成当前分支并拉一次列表。 */
-function onWorktreeToggle(on: boolean) {
-  worktreeEnabled.value = on
-  worktreeBranchOpen.value = false
-  if (on) {
-    if (!worktreeBranch.value) worktreeBranch.value = gitBranch.value
-    void loadWorktreeBranches()
-  }
-}
-
-function toggleWorktreeBranch() {
-  worktreeBranchOpen.value = !worktreeBranchOpen.value
-  if (worktreeBranchOpen.value) void loadWorktreeBranches()
-}
-
-function pickWorktreeBranch(name: string) {
-  worktreeBranch.value = name
-  worktreeBranchOpen.value = false
-}
-
-/**
- * 移除这条任务的工作区。
- *
- * 后端在「有未提交改动」时默认拒绝，前端拿到拒绝后必须再问一次——工作区里可能
- * 是模型刚写了一半的代码，静默 force 删掉等于替用户做了「这些改动不要了」的决定。
- */
-async function removeWorktree() {
-  const id = activeId.value
-  if (!id) return
-  try {
-    unwrap(await AIWorktreeRemove(id, false))
-    toast.success(t('aiWorktreeRemoved'))
-  } catch (e) {
-    const msg = getErrorMessage(e)
-    if (!(await toast.confirm(msg + '\n\n' + t('aiWorktreeForceConfirm')))) return
-    try {
-      const data = unwrap(await AIWorktreeRemove(id, true)) as { cwd?: string } | null
-      if (data?.cwd) convCwd.value = data.cwd
-      toast.success(t('aiWorktreeRemoved'))
-    } catch (e2) {
-      reportError(e2, 'AIPage:removeWorktree')
-      return
-    }
-  }
-  // 工作区没了，会话上的 cwd 与记录都变了：重拉列表让 chips 立刻回到「可再开」状态
-  void loadConversations()
-  worktreeEnabled.value = false
-  worktreeBranch.value = ''
-}
+// —— 会话列表分页 / 消息窗口 / 切换会话：已抽到 useAiConversationSession ——
+const {
+  CONV_PAGE_SIZE, MSG_PAGE_SIZE,
+  convOffset, hasMoreConv, loadingMoreConv, olderCursor, hasMoreEarlier, loadingEarlier,
+  loadConversations, loadMoreConversations, loadMessages, loadEarlierMessages, selectConv,
+} = useAiConversationSession({
+  conversations, activeId, messages, msgSwitching, convCwd, mode, permLevel, aiActive, aiProfiles,
+  convModel, worktreeEnabled, worktreeBranch, worktreeBranchOpen, pendingSpaceId,
+  mentions, mentionItems, pageError, pageErrorRetry, checkpoints, convRunState, msgListRef,
+  getLastActiveProfile: () => lastActiveProfile,
+  runOf, hydratePlanOf, parsePlanCard, restorePermLevel, restoreConvModel,
+  stashComposerDraft, restoreComposerDraft, resolveMessageImages, resetImagesFor,
+  pruneMessageBlocks, pruneStatMap, scrollToBottom, scheduleMermaidScan, renderLiveBlocks,
+  followBottom, loadCheckpoints,
+})
 
 // 「/ 选技能」补全：斜杠只是输入方式，选中后变成输入框里的一枚行内胶囊。
 const pickedSkills = ref<string[]>([])
@@ -2084,245 +1178,17 @@ const {
   onPick: (sk) => onPickSkill(sk),
 })
 
-// 上一次真正发出去的技能名：失败重试时输入框与胶囊都已经清空，
-// 靠它沿用上一次的选择（与 @ 引用同一口径，见 send()）。
-const lastSkills = ref<string[]>([])
-
-function applySkills(data: { dir?: string; skills?: AISkill[] } | null) {
-  if (!data) return
-  skillsDir.value = data.dir || skillsDir.value
-  skills.value = data.skills || []
-}
-
-async function loadSkills() {
-  try {
-    applySkills(unwrap(await AIGetSkills()) as { dir?: string; skills?: AISkill[] } | null)
-  } catch (e) {
-    reportError(e, 'AIPage.loadSkills')
-  }
-}
-
-// ---- + 面板「引用」：和手打 @ 走同一条链路 ----
-//
-// 这里只负责把「本对话里出现过的文件」找出来；选中后一律落到 mentions（chip），
-// 发送时由后端按 path 读内容展开。前端绝不读文件、也绝不把文件名写进正文——
-// 那样会绕过 fsguard 与行数预算，用户还看不出自己引用了什么。
-const cwdMentionFiles = ref<AIMentionItem[]>([])
-
-const convFiles = computed<AIMentionItem[]>(() => {
-  const map = new Map<string, AIMentionItem>()
-  const add = (kind: string, name: string, path: string) => {
-    if (!path) return
-    const key = kind + '|' + path.replace(/\\/g, '/')
-    if (!map.has(key)) map.set(key, { kind: kind as AIMentionItem['kind'], name, path })
-  }
-  // AI 写过 / 改过的文件（含流式期）：刚生成的那个通常就是下一句要接着问的。
-  for (const a of convArtifacts.value) add('file', a.name, a.path)
-  // 之前 @ 引用过的：发出去后 chip 已清空，靠 lastMentions 把「老材料」留在手边。
-  for (const m of lastMentions.value) if (m.kind !== 'conv') add(m.kind, m.name, m.path)
-  // 当前已挂上的 chip：面板要能标「已引用」并支持再点一次摘掉。
-  for (const m of mentions.value) if (m.kind !== 'conv' && m.path) add(m.kind, m.name, m.path)
-  return [...map.values()]
-})
-
-const pickedFilePaths = computed(() =>
-  mentions.value.filter((m) => m.kind !== 'conv' && m.path).map((m) => m.path!),
-)
-
-// 工作目录候选与 @ 补全同源（AISuggestMentions），只是把 prefix 留空一次取回，
-// 交给面板本地过滤。不跟着搜索词反复发 RPC：列表在面板打开期间不会变，
-// 真变了下次打开会重取。没有 cwd / 目录失效时静默降级，本对话那组照样能用。
-async function loadMentionFiles() {
-  cwdMentionFiles.value = []
-  if (!convCwd.value) return
-  try {
-    cwdMentionFiles.value = unwrap<AIMentionItem[]>(await AISuggestMentions(convCwd.value, '')) || []
-  } catch {
-    // 与 useAiMention.loadMentionItems 同口径：这是状态不是错误，不弹提示。
-  }
-}
-
-// 选中 = 挂一枚 chip；已挂上的再点一次摘掉（与技能胶囊同口径）。
-// 用 addMention 而不是 pickMention：后者会删掉输入框末尾的 @token，
-// 但从 + 面板点进来时用户压根没打 @，末尾可能是邮箱、路径等正文。
-function onPickFile(it: AIMentionItem) {
-  const i = mentions.value.findIndex(
-    (m) => m.kind === it.kind && (m.path || '') === (it.path || ''),
-  )
-  if (i >= 0) removeMention(i)
-  else addMention(it)
-  plusOpen.value = false
-  // 遮罩吃掉了这次点击的焦点，选完把光标还回输入框，接着就能打字。
-  nextTick(() => (activeId.value ? composerRef.value : heroRef.value)?.focus())
-}
-
-// ---- 提示词库 ----
-//
-// 与技能是两套东西：技能插的是输入框里的胶囊（告诉模型「有这套路」），
-// 提示词插的是一段可继续编辑的正文（用户自己的话术）。见 internal/db/prompt.go。
-const prompts = ref<AIPrompt[]>([])
-
-// 打开面板时才拉：用户刚在设置里加过一条，挂载时缓存一份就会显示不出来。
-async function loadPrompts() {
-  try {
-    const data = unwrap(await AIGetPrompts()) as { prompts?: AIPrompt[] } | null
-    prompts.value = data?.prompts || []
-  } catch (e) {
-    reportError(e, 'AIPage:loadPrompts')
-  }
-}
-
-// 模板变量在插入那一刻展开：日期取今天、时间取此刻、选区取刚才选中的正文。
-//
-// 选区从富输入框取（takeSelectedText），不能直接读 window.getSelection()：
-// 点 + 面板时焦点已经移到按钮上，浏览器把选区清空了，这里读到的永远是空串。
-//
-// 没有选区时保留 {{selection}} 字面量，而不是换成空串：静默变空等于模板少了一半，
-// 用户会以为是提示词本身写漏了；留着占位符至少一眼看得见要补什么。
-function expandPromptVars(content: string, selection: string): string {
-  const d = new Date()
-  const p = (n: number) => String(n).padStart(2, '0')
-  const date = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
-  const time = `${p(d.getHours())}:${p(d.getMinutes())}`
-  const sel = selection.trim()
-  let out = content.replace(/\{\{date\}\}/g, date).replace(/\{\{time\}\}/g, time)
-  if (sel) out = out.replace(/\{\{selection\}\}/g, sel)
-  return out
-}
-
-// 选提示词 = 把正文填进输入框（普通文本，不是胶囊），收起面板并把焦点交回输入框，
-// 用户接着补上下文就能发。
-function onPickPrompt(p: AIPrompt) {
-  plusOpen.value = false
-  const target = activeId.value ? composerRef.value : heroRef.value
-  if (!target) return
-  target.insertPromptText(expandPromptVars(p.content, target.takeSelectedText()))
-}
-
-function managePrompts() {
-  plusOpen.value = false
-  emit('open-settings', 'ai:prompts')
-}
-
-// 外部 MCP 服务器：+ 菜单只要「名字 / 状态 / 工具数」。command 与 env 属于设置页，
-// 摆进对话里的菜单只会变成一屏看不懂的配置。
-function mapConnectors(raw: unknown): AIConnector[] {
-  const list = Array.isArray(raw) ? raw : []
-  return list.map((s) => {
-    const o = s as {
-      name?: string; status?: string; toolCount?: number; error?: string
-      config?: { disabled?: boolean }
-    }
-    return {
-      name: o.name || '',
-      status: o.status || '',
-      toolCount: o.toolCount || 0,
-      disabled: !!o.config?.disabled || o.status === 'disabled',
-      error: o.error || '',
-    }
-  })
-}
-
-async function loadConnectors() {
-  try {
-    connectors.value = mapConnectors(unwrap(await AIGetExtServers()))
-  } catch (e) {
-    reportError(e, 'AIPage.loadConnectors')
-  }
-}
-
-// 打开时才拉：技能目录与 mcp.json 都可能被用户在资源管理器里改过，
-// 挂载时缓存一份，会在「刚拷进一个技能」时显示不出来。
-async function togglePlus() {
-  plusOpen.value = !plusOpen.value
-  if (plusOpen.value) {
-    // 两个弹层贴在同一个位置，重叠着谁也看不清：显示层用 `slashOpen && !plusOpen` 抑制，
-    // 这里不用再动 slashItems（它已是只读 computed）。
-    await Promise.all([loadSkills(), loadConnectors(), loadPrompts(), loadMentionFiles()])
-    return
-  }
-  // 收起后把焦点还给输入框：面板外面罩着一层遮罩，用户点输入框那一下
-  // 只会关掉面板、焦点落在 body 上，还得再点第二次才能真正打字。
-  nextTick(() => (activeId.value ? composerRef.value : heroRef.value)?.focus())
-}
-
-// 第一次打 / 时技能清单可能还没加载过（用户没开过 + 面板）：补拉一次。
-// 之后每次「弹层从关到开」也重拉：技能列表没有别的失效通知（设置页改的、
-// 资源管理器里拷的都不经过本页），只用「列表为空」判断的话，改完技能回来
-// 打 / 看到的还是上一次的旧清单——正是「选技能时不是最新的」的来源。
-// query 从 null 变非 null 才触发：弹层开着继续打过滤词不会反复扫盘。
+// 第一次打 / 时技能清单可能还没加载过（用户没开过 + 面板）：补拉一次；之后每次
+// 弹层从关到开也重拉，避免设置页/资源管理器里改完技能回来看到旧清单。
 watch(slashQuery, (q, old) => {
   if (q !== null && (old === null || old === undefined || !skills.value.length)) void loadSkills()
 })
-
-
-async function toggleConnector(c: AIConnector) {
-  try {
-    connectors.value = mapConnectors(unwrap(await AISetExtServerEnabled(c.name, c.disabled)))
-  } catch (e) {
-    reportError(e, 'AIPage.toggleConnector')
-  }
-}
-
-// 「安装技能」= 打开 skills 目录。安装方式就是「把一个技能目录拷进去」：
-// 技能是纯文本说明，用户能先看清里面写了什么再决定装不装；
-// 做成 zip 一键装反而让人不知道刚刚往系统里放了什么。
-async function installSkill() {
-  plusOpen.value = false
-  try {
-    if (!skillsDir.value) await loadSkills()
-    if (!skillsDir.value) return
-    unwrap(await RevealInExplorer(skillsDir.value))
-    toast.success(t('aiInstallSkillHint'))
-  } catch (e) {
-    reportError(e, 'AIPage.installSkill')
-  }
-}
-
-function manageConnectors() {
-  plusOpen.value = false
-  emit('open-settings', 'ai:mcp')
-}
-
-const heroRef = ref<InstanceType<typeof AiHero> | null>(null)
-const composerRef = ref<InstanceType<typeof AiComposer> | null>(null)
-
-// 选中技能 = 在输入框里插一枚行内胶囊（插在光标处）。光标由富输入框自己放回胶囊后面，
-// 这里不再额外 focus()：那一下会把光标从胶囊后甩到末尾，正文长时看得见。
-function onPickSkill(sk: AISkill) {
-  const target = activeId.value ? composerRef.value : heroRef.value
-  target?.insertSkill(sk.name)
-}
 
 // 输入框里的胶囊变了（插入 / 点 × / 退格整颗删 / 清空）：同步一份给面板标「已选」。
 // 真源始终是 DOM 里的胶囊，这里只是投影，不要反过来去改它。
 function onSkillsChange(names: string[]) {
   pickedSkills.value = names
 }
-
-// 落地页上的示例问题：点一下填进输入框，省得对着空白框想「能问什么」。
-// 选项池比实际展示多（「多几个」），每次落地页出现都从池子里随机挑 4 个。
-const HERO_TIP_POOL = [
-  'aiHeroTip1', 'aiHeroTip2', 'aiHeroTip3', 'aiHeroTip4',
-  'aiHeroTip5', 'aiHeroTip6', 'aiHeroTip7', 'aiHeroTip8',
-  'aiHeroTip9', 'aiHeroTip10',
-]
-const HERO_TIPS_SHOWN = 4
-const heroTips = ref<string[]>([])
-function reshuffleHeroTips() {
-  const pool = HERO_TIP_POOL
-  const n = Math.min(HERO_TIPS_SHOWN, pool.length)
-  const idxs = [...pool.keys()]
-  for (let i = idxs.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
- ;[idxs[i], idxs[j]] = [idxs[j], idxs[i]]
-  }
-  heroTips.value = idxs.slice(0, n).map(i => pool[i])
-}
-// 首屏随机取一批；之后每次落地页重新出现（点「新建任务」回到空态）都再随机换一批。
-reshuffleHeroTips()
-// 「换一批」按钮：手动重新随机一批示例。
-function shuffleHeroTips() { reshuffleHeroTips() }
 
 // 空态 = 还没进入任何任务。此时主区渲染落地页而不是「空消息区 + 底部输入框」。
 // 判的是 streamingHere（这一页在不在生成）而不是 streaming：后台还有一条会话在跑时，
@@ -3319,7 +2185,17 @@ async function toggleStar(c: AIConversation) {
 // 任务仍然应该留在它自己的空间里，否则用户会以为它被挪走了。
 const starredConvs = computed(() => {
   const q = convQuery.value.trim().toLowerCase()
-  return conversations.value.filter((c) => c.starred && (!q || matchConv(c, q)))
+  return conversations.value.filter((c) => c.starred && convInWorkspace(c) && (!q || matchConv(c, q)))
+})
+
+// 正文命中是在后端搜完拿回来的，切工作区后同样按会话目录过滤一次；
+// 还没加载进 `conversations` 的命中（分页外）在筛了工作区时无法归属，直接隐藏。
+const filteredMsgHits = computed(() => {
+  if (workspaceFilter.value === WORKSPACE_ALL) return msgHits.value
+  return msgHits.value.filter((h) => {
+    const c = conversations.value.find((x) => x.id === h.conv_id)
+    return !!c && convInWorkspace(c)
+  })
 })
 
 // ---- 对话大纲 / 摘要 ----
@@ -3508,10 +2384,80 @@ const outlineItems = computed<OutlineItem[]>(() =>
     .filter((it) => it.text),
 )
 
-// 大纲里点一条：跳转本身归 AiMessageList（滚动容器在它手里），
+// ---- 右侧消息快捷列表 ----
+// 与「大纲与摘要」浮层不同：列表常驻右侧，点一条只跳转定位、不关闭。
+// 高亮当前视口所在的那条用户提问：滚到底部时固定亮最后一条（最新回复通常
+// 在最后一条用户消息下面，不这样会一直亮在上一条上）。
+const outlineActiveId = ref('')
+let outlineScrollEl: HTMLElement | null = null
+let outlineRaf = 0
+
+function syncOutlineActive() {
+  const box = msgListRef.value?.areaEl()
+  const items = outlineItems.value
+  if (!box || !items.length) return
+  const ids = new Set(items.map((it) => it.id))
+  const boxTop = box.getBoundingClientRect().top
+  const els: HTMLElement[] = []
+  const elIds: string[] = []
+  for (const el of Array.from(box.querySelectorAll<HTMLElement>('.ai-msg.user[data-msg-id]'))) {
+    const id = el.dataset.msgId || ''
+    if (!ids.has(id)) continue
+    els.push(el)
+    elIds.push(id)
+  }
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 32
+  const picked = pickOutlineActiveId(
+    elIds,
+    (i) => els[i].getBoundingClientRect().top - boxTop,
+    atBottom,
+    64,
+  )
+  outlineActiveId.value = picked || (atBottom ? items[items.length - 1].id : items[0].id)
+}
+
+function onOutlineScroll() {
+  if (outlineRaf) return
+  outlineRaf = requestAnimationFrame(() => {
+    outlineRaf = 0
+    syncOutlineActive()
+  })
+}
+
+function bindOutlineScroll() {
+  const el = msgListRef.value?.areaEl() ?? null
+  if (el === outlineScrollEl) return
+  outlineScrollEl?.removeEventListener('scroll', onOutlineScroll)
+  outlineScrollEl = el
+  outlineScrollEl?.addEventListener('scroll', onOutlineScroll, { passive: true })
+  syncOutlineActive()
+}
+
+watch(
+  [msgListRef, activeId, outlineItems],
+  async () => {
+    await nextTick()
+    bindOutlineScroll()
+    const items = outlineItems.value
+    if (!items.length) {
+      outlineActiveId.value = ''
+      return
+    }
+    if (!items.some((it) => it.id === outlineActiveId.value)) {
+      outlineActiveId.value = items[items.length - 1].id
+    }
+  },
+  { immediate: true, flush: 'post' },
+)
+
+// 大纲 / 快捷列表里点一条：跳转本身归 AiMessageList（滚动容器在它手里）。
+// 走 ensureRendered 而不是 jumpToMsg：更早的消息可能还没挂进当前渲染窗口。
 // 跳成功才收起大纲——找不到那条消息（比如已被截断）时面板留在原地才有意义。
-function jumpToMsg(id: string) {
-  if (msgListRef.value?.jumpToMsg(id)) digestOpen.value = false
+async function jumpToMsg(id: string) {
+  outlineActiveId.value = id
+  const ok = await msgListRef.value?.ensureRendered(id)
+  if (ok) digestOpen.value = false
+  else syncOutlineActive()
 }
 
 const activeConv = computed(() => conversations.value.find((c) => c.id === activeId.value) || null)
@@ -3721,7 +2667,7 @@ function pruneStatMap(list: { id: string }[]) {
 
 // 诊断页「内存」面板：AI 页面常驻缓存只导出条目数（不暴露数据本身）。
 const offAiCacheProbe = registerAiCacheProbe(() => [
-  { key: 'diagMemAiThumbs', entries: imgCache.length, bytes: imgCacheBytes },
+  { key: 'diagMemAiThumbs', entries: imageCacheStats().entries, bytes: imageCacheStats().bytes },
   { key: 'diagMemAiMsgBlocks', entries: blockCacheStats().msgEntries },
   { key: 'diagMemAiLiveBlocks', entries: blockCacheStats().liveEntries },
   { key: 'diagMemAiStats', entries: statMap.size },
@@ -3934,333 +2880,17 @@ async function copy(text: string) {
   }
 }
 
-// —— 代码块按钮（复制 / html 预览）——
-// 按钮在 v-html 里（DOMPurify 放行 button），无法直接绑 Vue 事件，
-// 故在消息区做事件委托。
-function onMsgClick(e: MouseEvent) {
-  const target = e.target as HTMLElement | null
-  if (!target) return
-
-  // 流程图工具栏：看源码 / 折叠。状态挂在容器属性上（见 utils/mermaidMarkdown.ts），
-  // 这里只做事件委托，真正的翻转逻辑与按钮文案都在 utils 里。
-  if (handleMermaidToolbarClick(target, mermaidLabels())) return
-  // 渲染失败的提示框：点一下重试。失败态记在容器属性上（同源码不重复尝试），
-  // 而 AI 页在 KeepAlive 里 DOM 不会重建，不给这个入口就只能刷新整个应用。
-  const mmErr = target.closest?.('.md-mermaid-err') as HTMLElement | null
-  if (mmErr) {
-    const wrap = mmErr.closest('.md-mermaid') as HTMLElement | null
-    if (wrap) {
-      delete wrap.dataset.mermaidFailed
-      renderMermaidIn(wrap)
-    }
-    return
-  }
-  // 表格表头点击排序（v-html 真实 DOM，原生事件委托）
-  const th = target.closest?.('.md-th-sortable') as HTMLElement | null
-  if (th) { sortTableByColumn(th); return }
-
-  // html 代码块的「预览」：取源码塞进沙箱 iframe（见模板里的 ai-html-preview）
-  const runBtn = target.closest?.('[data-md-run]') as HTMLElement | null
-  if (runBtn) {
-    const code = runBtn.closest('.md-code')?.querySelector('code')?.textContent ?? ''
-    if (code.trim()) {
-      // 没有 <!doctype> / <html> 的片段也当成整页渲染：浏览器本来就会补全
-      openHtmlPreview(code)
-    }
-    return
-  }
-  // 「内嵌渲染」：把 html / svg 组件直接画在消息里（可再点收起）。
-  // 历史消息走 toggle；流式期间的块每帧都在重建，插进去的 iframe 下一帧就被
-  // v-html 抹掉——那种情况直接给全屏预览，看到的总是同一个东西。
-  const embedBtn = target.closest?.('[data-md-embed]') as HTMLElement | null
-  if (embedBtn) {
-    const src = embedBtn.closest('.md-code')?.querySelector('code')?.textContent ?? ''
-    if (!src.trim()) return
-    if (embedBtn.closest('.ai-msg')) toggleHtmlEmbed(embedBtn, src)
-    else openHtmlPreview(src)
-    return
-  }
-
-  const btn = target.closest?.('[data-md-copy]') as HTMLElement | null
-  if (!btn) return
-  const wrap = btn.closest?.('.md-code') as HTMLElement | null
-  const code = wrap?.querySelector('code')?.textContent ?? ''
-  if (!code) return
-  copy(code)
-  // 按钮短暂显示「已复制」反馈
-  btn.classList.add('copied')
-  btn.setAttribute('aria-label', t('copied'))
-  window.setTimeout(() => {
-    btn.classList.remove('copied')
-    btn.setAttribute('aria-label', t('copyCode'))
-  }, 1200)
-}
-
-// —— HTML 预览（沙箱 iframe，全屏遮罩）——
-// sandbox 里绝对不能带 allow-same-origin：那样 iframe 与宿主同源，
-// 里面的脚本就能拿到 QuickDock 的 window 与 Wails 运行时。允许 scripts /
-// modals（示例页常用 alert）/ forms 就够了，opaque origin 下它连相对路径都取不到。
-const htmlPreview = ref('')
-// 模型给的原文：全屏预览的 srcdoc 要带主题（见 withEmbedTheme），切主题时得
-// 从原文重拼，否则会把注入的 <style> 一层层叠上去。
-let htmlPreviewRaw = ''
-
-function openHtmlPreview(src: string) {
-  // 没有 <!doctype> / <html> 的片段也当成整页渲染：浏览器本来就会补全
-  htmlPreviewRaw = src
-  htmlPreview.value = withEmbedTheme(src)
-}
-
-function closeHtmlPreview() {
-  htmlPreview.value = ''
-  htmlPreviewRaw = ''
-}
-
-// —— 内嵌页面的主题 ——
-//
-// iframe 是 opaque origin 的独立文档（sandbox 里故意不给 allow-same-origin），既读不到
-// 宿主的 CSS 变量，也拿不到任何样式。而模型写的 html 里颜色是字面值——深色主题下
-// 一张 `background:#fff` 的页面铺在消息区里就是一块刺眼的白板。
-//
-// 所以主题只能由宿主「注入」：拼 srcdoc 时把当前主题的关键色以 `--qd-*` 形式前置一段
-// <style>，并让技能文档要求模型一律用这些变量写样式（见
-// services/ai/builtin_skills/visualization/SKILL.md 的 html 段）。
-// 切换主题时按原始源码重拼一次 srcdoc，内嵌页跟着变。
-function embedThemeStyle(): string {
-  // 只从宿主真实计算样式取 token 值：不再写死成对的深/浅色兜底（R4），
-  // style.css 两套主题已保证每个变量都有定义。
-  const v = (n: string) => getComputedStyle(document.documentElement).getPropertyValue(n).trim()
-  const dark = document.documentElement.getAttribute('data-theme') !== 'light'
-  return (
-    '<style>:root{' +
-    `color-scheme:${dark ? 'dark' : 'light'};` +
-    `--qd-bg:${v('--color-bg-primary')};` +
-    `--qd-card:${v('--color-bg-secondary')};` +
-    `--qd-raised:${v('--color-bg-tertiary')};` +
-    `--qd-text:${v('--color-text-primary')};` +
-    `--qd-sub:${v('--color-text-secondary')};` +
-    `--qd-muted:${v('--color-text-muted')};` +
-    `--qd-line:${v('--color-border')};` +
-    `--qd-accent:${v('--color-accent')};` +
-    `--qd-success:${v('--color-success')};` +
-    `--qd-warning:${v('--color-warning')};` +
-    `--qd-danger:${v('--color-danger')};` +
-    '}' +
-    // 页面垫底：这段插在 </head> 之前，即排在模型自己的 <style> 之后，同特异性
-    // （body = 0,0,1）时后者胜——模型昨天写的 `body{background:#fff}` 也会被扳回来。
-    // 模型用 class / 内联 style 写死的分支救不了，那些只能靠技能文档要求用变量。
-    'html,body{background:var(--qd-bg);color:var(--qd-text);}' +
-    '</style>'
-  )
-}
-
-/** 把主题样式塞进文档，且**不能破坏 DOCTYPE**（跑到 doctype 前面会触发怪异模式） */
-function withEmbedTheme(src: string): string {
-  const style = embedThemeStyle()
-  const headEnd = src.search(/<\/head\s*>/i)
-  if (headEnd >= 0) return src.slice(0, headEnd) + style + src.slice(headEnd)
-  const doctype = /^\s*<!doctype[^>]*>/i.exec(src)
-  if (doctype) return src.slice(0, doctype[0].length) + style + src.slice(doctype[0].length)
-  return style + src
-}
-
-/** 主题切换后让已铺开的内嵌页与全屏预览重新取色（srcdoc 换了才重载） */
-function refreshEmbedTheme() {
-  for (const f of Array.from(document.querySelectorAll<HTMLIFrameElement>('.md-embed-frame'))) {
-    const src = f.dataset.embedSrc
-    if (src) f.setAttribute('srcdoc', withEmbedTheme(src))
-  }
-  if (htmlPreviewRaw) htmlPreview.value = withEmbedTheme(htmlPreviewRaw)
-}
-
-// 主题名是响应式的（useThemeName 自己挂 MutationObserver），这里只跟着重拼 iframe。
-// 重载会丢内嵌页里的交互状态，但切主题是低频动作，换来的是不再有半白半黑的页面。
-watch(useThemeName(), () => refreshEmbedTheme())
-
-// —— 内嵌渲染（画中画 iframe）——
-//
-// 直接 DOM 插入而不是响应式状态：内嵌框挂在 v-html 块的后面，走响应式就得让
-// 「哪个块展开了」进入渲染依赖，长会话每开一个内嵌框都会把 v-memo 打穿。
-// 与 flashMsg 同一取舍——展开状态是临时的，重渲染（切语言、统计到账）丢了
-// 就收起，按钮还在，再点一次就好。srcdoc 走 attribute 赋值，浏览器自己转义。
-function toggleHtmlEmbed(btn: HTMLElement, src: string) {
-  const code = btn.closest('.md-code') as HTMLElement | null
-  if (!code) return
-  const existing = code.nextElementSibling
-  if (existing && existing.classList.contains('md-embed-frame')) {
-    existing.remove()
-    btn.classList.remove('is-open')
-    delete code.dataset.embedShown
-    // 用户主动收起的块不再自动铺开：自动渲染只能是「省一次点击」，
-    // 不能变成「收不掉的弹窗」。
-    code.dataset.embedClosed = '1'
-    return
-  }
-  const frame = document.createElement('iframe')
-  frame.className = 'md-embed-frame'
-  // 与全屏预览同一套 sandbox：绝不能给 allow-same-origin
-  frame.setAttribute('sandbox', 'allow-scripts allow-modals allow-forms')
-  frame.setAttribute('srcdoc', withEmbedTheme(src))
-  // 原文留在 dataset 上：切主题要用它重拼，不能拿带 <style> 的 srcdoc 再拼一次
-  frame.dataset.embedSrc = src
-  frame.setAttribute('title', t('aiEmbedRender'))
-  code.after(frame)
-  btn.classList.add('is-open')
-  // 铺开以后源码默认收起（CSS 里按这个属性隐藏 <pre>）：一个整页 html 动辄
-  // 两百行，图在上面、源码在下面刷屏，等于没有渲染。点按钮收起后源码原样回来。
-  code.dataset.embedShown = '1'
-}
-
-// —— html / svg 代码块自动内嵌渲染 ——
-//
-// 模型的「可视化」交付物本身就是一张画好的图（整页 html 或一段 svg），
-// 再让用户点一次按钮等于把成品藏在代码块里。所以回答一落定就自动铺开。
-//
-// 只认「像整页/整图」的块（见 looksLikeWidget）：三五行示例代码铺成 480px
-// 的空框只是挡路。流式期间的块每帧被 v-html 重建，插进去的 iframe 下一帧就
-// 没了，所以跳过——这一轮结束时会再扫一次。
-function looksLikeWidget(src: string): boolean {
-  if (src.length < 300) return false
-  return /<(?:!doctype|html|body|svg|style)\b/i.test(src)
-}
-
-function autoEmbedWidgets(root: HTMLElement | null) {
-  if (!root) return
-  for (const code of Array.from(root.querySelectorAll<HTMLElement>('.md-code'))) {
-    if (code.dataset.embedShown === '1' || code.dataset.embedClosed === '1') continue
-    const btn = code.querySelector<HTMLElement>('[data-md-embed]')
-    if (!btn) continue
-    const msg = code.closest('.ai-msg')
-    if (!msg || msg.classList.contains('streaming')) continue
-    const src = code.querySelector('code')?.textContent ?? ''
-    if (!looksLikeWidget(src)) continue
-    toggleHtmlEmbed(btn, src)
-  }
-}
-
-// —— 右键：把流程图 / 公式复制成图片 ——
-// 原生右键菜单只能「复制」成文本（复制到的是 LaTeX 源码或 SVG 标签），
-// 而这类内容的去向通常是文档或聊天框——那里需要一张图。
-interface CtxTarget {
-  el: HTMLElement
-  kind: 'mermaid' | 'math' | 'code'
-}
-const ctxTarget = ref<CtxTarget | null>(null)
-const ctxMenu = useFloatMenu({ placement: 'right-start', offset: 4 })
-
-function onMsgContextMenu(e: MouseEvent) {
-  const target = e.target as HTMLElement | null
-  if (!target) return
-  // 只认已经画出来的图和公式：未渲染的 mermaid 只是一段源码，走原生菜单更合适
-  const mmd = target.closest('.md-mermaid[data-mermaid-done="1"]') as HTMLElement | null
-  const math = mmd ? null : (target.closest('.md-math') as HTMLElement | null)
-  // 普通代码块（.md-code）：右键也能「复制为图片」，与图/公式体验统一
-  const code = mmd || math ? null : (target.closest('.md-code') as HTMLElement | null)
-  const el = mmd || math || code
-  if (!el) return
-  // 折叠状态的图尺寸是 0（内容 display:none），转图会得到空图 —— 先展开再弹菜单。
-  // 右键本身就意味着「我要对这张图做点什么」，展开是符合预期的，也不留后遗症。
-  if (mmd?.hasAttribute('data-mermaid-folded')) setMermaidFolded(mmd, false, mermaidLabels())
-  // 源码视图下 SVG 也是 display:none，「复制为图片」会截到代码块而不是图。
-  // 与折叠态同样处理：右键即代表要对图操作，自动切到图形视图。
-  if (mmd?.hasAttribute('data-mermaid-src')) setMermaidSourceMode(mmd, false, mermaidLabels())
-  e.preventDefault()
-  ctxTarget.value = { el, kind: mmd ? 'mermaid' : math ? 'math' : 'code' }
-  ctxMenu.showAt(e.clientX, e.clientY)
-}
-
-function closeCtxMenu() {
-  ctxMenu.hide()
-  ctxTarget.value = null
-}
-
-async function ctxCopyImage() {
-  const t0 = ctxTarget.value
-  closeCtxMenu()
-  if (!t0) return
-  try {
-    const ok = await copyElementAsImage(t0.el)
-    if (ok) toast.success(t('aiCopyImageOk'))
-    else toast.error(t('aiCopyImageFail'))
-  } catch {
-    toast.error(t('aiCopyImageFail'))
-  }
-}
-
-function ctxCopySource() {
-  const t0 = ctxTarget.value
-  closeCtxMenu()
-  if (!t0) return
-  let code = ''
-  if (t0.kind === 'math') {
-    // 公式源码存在渲染外层 span 的 data-tex（见 utils/mathMarkdown.ts renderMath）
-    code = t0.el.dataset.tex || ''
-  } else {
-    // 渲染成功后 DOM 里只剩 SVG，源码在 data-mermaid-code 上（见 utils/mermaidMarkdown.ts）
-    code = t0.el.dataset.mermaidCode || t0.el.querySelector('.md-mermaid-src code')?.textContent || ''
-  }
-  if (code) copy(code)
-}
-
-async function ctxDownloadSvg() {
-  const t0 = ctxTarget.value
-  closeCtxMenu()
-  if (!t0) return
-  const xml = serializeMermaidSvg(t0.el)
-  if (!xml) { toast.error(t('aiDownloadFail')); return }
-  downloadBlob(new Blob([xml], { type: 'image/svg+xml;charset=utf-8' }), 'diagram.svg')
-  toast.success(t('aiDownloadOk', { name: 'diagram.svg' }))
-}
-
-async function ctxDownloadPng() {
-  const t0 = ctxTarget.value
-  closeCtxMenu()
-  if (!t0) return
-  const svg = t0.el.querySelector('.md-mermaid-svg svg') as SVGSVGElement | null
-  if (!svg) { toast.error(t('aiDownloadFail')); return }
-  const blob = await svgToPngBlob(svg, resolveBackground(t0.el))
-  if (blob) {
-    downloadBlob(blob, 'diagram.png')
-    toast.success(t('aiDownloadOk', { name: 'diagram.png' }))
-  } else {
-    toast.error(t('aiDownloadFail'))
-  }
-}
-
-// —— 划词（选择文本）复制 ——
-const selPop = reactive({ text: '' })
-// floating-ui：跟随选区矩形，选区上方显示，放不下自动翻到下方，靠边自动内收
-const selCtx = useFloatMenu({ placement: 'top', offset: 8 })
-
-function hideSelPop() {
-  selCtx.hide()
-  selPop.text = ''
-}
-
-function checkSelection() {
-  const sel = window.getSelection()
-  if (!sel || sel.isCollapsed || sel.rangeCount === 0) { hideSelPop(); return }
-  const text = sel.toString().trim()
-  if (!text) { hideSelPop(); return }
-  const range = sel.getRangeAt(0)
-  const container = msgListRef.value?.areaEl() || null
-  if (!container || !container.contains(range.commonAncestorContainer)) { hideSelPop(); return }
-  selPop.text = text
-  selCtx.showRect(range.getBoundingClientRect())
-}
-
-function onMsgMouseUp() {
-  // mouseup 时选区尚未定稿，推到下一轮任务再判。
-  setTimeout(checkSelection, 0)
-}
-
-async function copySelection() {
-  const text = selPop.text
-  hideSelPop()
-  const sel = window.getSelection()
-  if (sel) sel.removeAllRanges()
-  await copy(text)
-}
+// 代码块按钮 / HTML 预览与内嵌 / 右键复制为图片 / 划词复制：已抽到 useAiRichInteractions。
+const {
+  htmlPreview, htmlPreviewRaw, ctxTarget, ctxMenu, selPop, selCtx,
+  closeHtmlPreview, closeCtxMenu,
+  onMsgClick, onMsgContextMenu, onMsgMouseUp, onDocMouseDown,
+  copySelection, ctxCopyImage, ctxCopySource, ctxDownloadSvg, ctxDownloadPng,
+  autoEmbedWidgets,
+} = useAiRichInteractions({
+  t, toast, copy, mermaidLabels,
+  getMsgArea: () => msgListRef.value?.areaEl() || null,
+})
 
 // 笔记 ↔ AI：AI 回复转存为笔记树里的一篇文档（与剪贴板「存为笔记」一致）。
 // 之前写的是「快捷笔记」（独立窗口那一份），主界面看不到，所以表现为「转存没生效」。
@@ -4299,46 +2929,6 @@ function saveAsNote(content: string) {
   void sa.saveToNote({ content: content.trim(), title: noteTitleOf(content) })
 }
 
-function onDocMouseDown(e: MouseEvent) {
-  // 这个监听挂在 document 的捕获阶段（见 onMounted），会先于目标元素执行：
-  // 菜单上的 @mousedown.stop 只挡冒泡，挡不住这里。所以必须自己判断命中区域，
-  // 否则点菜单项时 closeCtxMenu() 先把菜单卸载，click 就派发不到了。
-  const target = e.target as Node | null
-  const menu = document.querySelector('.ai-ctx')
-  const inMenu = !!(menu && target && menu.contains(target))
-  const pop = document.querySelector('.ai-sel-copy')
-  const inPop = !!(pop && target && pop.contains(target))
-  if (ctxTarget.value && !inMenu) closeCtxMenu()
-  if (!inPop) hideSelPop()
-}
-
-// 图片全屏查看器：缩略图点击放大。放组件级状态而非每条消息各自持有，
-// 同一时刻最多预览一张图；点遮罩 / Esc 关闭，点图不关（防误触）。
-const imgViewer = ref<AIMsgImage | null>(null)
-// 全屏看原图：imgList 里只留 400px 缩略图，原图按需读盘、关闭即释放，
-// 否则点开一张 10MB 的图就让它常驻到下次切会话。
-const imgViewerFull = ref('')
-let imgViewerGen = 0
-function openImgViewer(img: AIMsgImage) {
-  imgViewer.value = img
-  imgViewerFull.value = ''
-  touchImgCache(img)
-  if (!img.path) return // 本次会话新发的图，imgList 里就是原图
-  const gen = ++imgViewerGen
-  const path = img.path
-  void (async () => {
-    try {
-      const d = unwrap<string>(await AILoadImage(path))
-      // 期间用户又点了别的图 / 关了查看器：丢弃这次结果
-      if (gen === imgViewerGen && imgViewer.value === img) imgViewerFull.value = d || ''
-    } catch { /* 读不到就退回缩略图 */ }
-  })()
-}
-function closeImgViewer() {
-  imgViewerGen++
-  imgViewer.value = null
-  imgViewerFull.value = ''
-}
 function onGlobalKeydown(e: KeyboardEvent) {
   // 兜底：监听已被 onDeactivated 摘掉，但只要处理函数被别处调用（或摘挂时序有缝），
   // 都不能在非前台状态下抢按键——那会把后台生成停掉。
@@ -4653,13 +3243,21 @@ onUnmounted(() => {
   offAiCacheProbe()
   document.removeEventListener('mousedown', onDocMouseDown, true)
   document.removeEventListener('keydown', onGlobalKeydown)
+  if (outlineScrollEl) {
+    outlineScrollEl.removeEventListener('scroll', onOutlineScroll)
+    outlineScrollEl = null
+  }
+  if (outlineRaf) {
+    cancelAnimationFrame(outlineRaf)
+    outlineRaf = 0
+  }
   // 这里的 abort 现在只会在「应用退出」时跑到：切到别的导航页是 deactivate，
   // 组件还活着，流照常继续（见下方 onActivated / onDeactivated）。
   for (const r of runs.value) {
     r.ctrl?.abort()
     if (r.flushTimer) clearTimeout(r.flushTimer)
   }
-  if (msgSearchTimer) { clearTimeout(msgSearchTimer); msgSearchTimer = undefined }
+  clearMsgSearchTimer()
   if (jobsBadgeTimer) { clearTimeout(jobsBadgeTimer); jobsBadgeTimer = undefined }
   aiGenerating.value = false
   aiFinishedUnread.value = false
@@ -4672,6 +3270,7 @@ onUnmounted(() => {
     <!-- 左侧会话列表 -->
     <AiConversationSidebar
       v-model:conv-query="convQuery"
+      v-model:workspace-filter="workspaceFilter"
       v-model:starred-open="starredOpen"
       v-model:msg-hits-open="msgHitsOpen"
       v-model:tasks-open="tasksOpen"
@@ -4685,10 +3284,9 @@ onUnmounted(() => {
       :active-id="activeId"
       :run-state="convRunState"
       :starred-convs="starredConvs"
-      :msg-hits="msgHits"
+      :msg-hits="filteredMsgHits"
       :msg-hits-loading="msgHitsLoading"
       :task-conversations="taskConversations"
-      :shown-task-conversations="shownTaskConversations"
       :shown-spaces="shownSpaces"
       :visible-spaces="visibleSpaces"
       :expanded-space-tasks="expandedSpaceTasks"
@@ -4772,17 +3370,15 @@ onUnmounted(() => {
         @changed="refreshJobBadge"
       />
 
-      <!-- 大纲 / 摘要：绝对定位挂在 .ai-main 上（它已是 position: relative）。
-           不做成模态框——它只是「翻一下聊到哪了」，看完点目录里的一条就该跳过去。 -->
+      <!-- 摘要：绝对定位挂在 .ai-main 上（它已是 position: relative）。
+           对话目录已由右侧常驻的 AiMessageNav 承担，这里只负责摘要本身。 -->
       <AiDigestPanel
         v-if="digestOpen && activeId"
         :summary="activeConv?.summary || ''"
         :busy="digestBusy"
         :streaming="streamingHere"
-        :outline="outlineItems"
         @close="digestOpen = false"
         @run="runDigest"
-        @jump="jumpToMsg"
       />
 
       <!-- 检查点时间线：本会话的编辑回滚点按步排列，点一条回滚到它之前。
@@ -4968,6 +3564,15 @@ onUnmounted(() => {
         @msg-mouseup="onMsgMouseUp"
         @msg-contextmenu="onMsgContextMenu"
       ></AiMessageList>
+
+      <!-- 右侧消息快捷列表：常驻在消息区右侧，点击跳转定位到对应用户提问。
+           与大纲 / 任务 / 检查点浮层互斥：那些面板打开时让位，避免两个右栏叠在一起。 -->
+      <AiMessageNav
+        v-if="outlineItems.length && !digestOpen && !jobsOpen && !cpTimelineOpen && !msgSwitching"
+        :items="outlineItems"
+        :active-id="outlineActiveId"
+        @jump="jumpToMsg"
+      />
 
       <!-- 会话切换遮罩：消息区淡出的同时盖一层骨架色块，形态照着聊天气泡
            （左右交错），让长会话加载期间不露空白、也不像卡死。z-index 低于

@@ -1,13 +1,12 @@
 <script setup lang="ts">
 /**
- * 大纲 / 摘要浮层：绝对定位挂在父级的 .ai-main 上（那个元素已是 position: relative）。
+ * 摘要浮层：绝对定位挂在父级的 .ai-main 上（那个元素已是 position: relative）。
  *
- * 不做成模态框——它只是「翻一下聊到哪了」，看完点目录里的一条就该跳过去，
- * 模态框的遮罩与关闭动作用户根本没耐心走一遍。
+ * 不做成模态框——它只是「翻一下聊到哪了」，看完点关闭就回去继续聊。
+ * 对话目录已由右侧常驻的 AiMessageNav 承担，这里不再重复列一份问题清单。
  */
 import { useI18n } from 'vue-i18n'
 import { X } from '@lucide/vue'
-import type { OutlineItem } from '../types/ai'
 
 const props = defineProps<{
   /** 当前会话已有的摘要；空串＝还没生成过 */
@@ -16,13 +15,11 @@ const props = defineProps<{
   busy: boolean
   /** 正在流式回答；此时生成摘要会把同一份上下文再送一遍，没意义 */
   streaming: boolean
-  outline: OutlineItem[]
 }>()
 
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'run'): void
-  (e: 'jump', id: string): void
 }>()
 
 const { t } = useI18n()
@@ -43,20 +40,6 @@ const { t } = useI18n()
         {{ props.busy ? t('aiDigestBusy') : (props.summary ? t('aiDigestRegen') : t('aiDigestGen')) }}
       </button>
       <p class="ai-digest-hint">{{ t('aiDigestHint') }}</p>
-    </div>
-    <div class="ai-digest-sub">{{ t('aiOutlineSub') }} ({{ props.outline.length }})</div>
-    <div class="ai-digest-list">
-      <button
-        v-for="(it, i) in props.outline"
-        :key="it.id"
-        class="ai-digest-item"
-        :title="it.text"
-        @click="emit('jump', it.id)"
-      >
-        <span class="ai-digest-n">{{ i + 1 }}</span>
-        <span class="ai-digest-q">{{ it.text }}</span>
-      </button>
-      <div v-if="!props.outline.length" class="ai-digest-empty">{{ t('aiOutlineEmpty') }}</div>
     </div>
   </div>
 </template>
@@ -88,7 +71,7 @@ const { t } = useI18n()
 
 .ai-digest-x:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
 
-.ai-digest-sum { padding: var(--space-4) 10px var(--space-2); border-bottom: 1px solid var(--color-border); }
+.ai-digest-sum { padding: var(--space-4) 10px var(--space-2); overflow: auto; }
 
 .ai-digest-text {
   margin: 0 0 var(--space-3); font-family: inherit; font-size: var(--text-sm); line-height: 1.55;
@@ -107,21 +90,4 @@ const { t } = useI18n()
 .ai-digest-gen:disabled { color: var(--color-text-disabled); border-color: var(--color-border); cursor: default; }
 
 .ai-digest-hint { margin: var(--space-3) 0 var(--space-2); font-size: var(--text-caption); color: var(--color-text-caption); line-height: 1.4; }
-
-.ai-digest-sub { padding: var(--space-4) 10px var(--space-2); font-size: var(--text-caption); color: var(--color-text-caption); }
-
-.ai-digest-list { overflow-y: auto; padding: 0 var(--space-3) var(--space-4); }
-
-.ai-digest-item {
-  display: flex; gap: var(--space-3); width: 100%; text-align: left;
-  padding: 5px var(--space-3); border: none; background: none; cursor: pointer;
-  border-radius: var(--radius-sm); color: var(--color-text-secondary);
-  font-family: inherit; font-size: var(--text-sm);
-}
-
-.ai-digest-item:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
-
-.ai-digest-n { flex-shrink: 0; width: 16px; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
-
-.ai-digest-q { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>
