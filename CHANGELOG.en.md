@@ -4,6 +4,17 @@
 >
 > Release convention: add a `## vX.Y.Z` section per release (heading exactly matches the tag), optional `YYYY-MM-DD` date line, then `- ` bullets written as user-facing feature descriptions. Historical sections are append-only.
 
+## v0.0.69
+
+2026-12-18
+
+- Explorer context menu: enable it in Settings, then right-click a file or the empty area of a folder to "Open with QuickDock Editor"; right-clicking a folder loads it as a workspace root. It writes to the current user hive, needs no admin rights, and the uninstaller clears the keys
+- The AI conversation sidebar groups tasks by their working directory with a filter at the top, and no longer presents internal random task folders as workspaces; a new always-on message list on the right jumps back to an earlier question and highlights the one you are reading
+- The log page can capture a 60-second CPU profile: reproduce the slowdown while it records, then stop it. The profile is saved in the diagnostics folder alongside your diagnostic bundle
+- "Network activity" now lives only in Settings: it is gone from the sidebar, its "hidden" group, the Settings → Navigation toggles and Ctrl+K quick navigation. Deep links still open it
+- The editor and long documents feel snappier: the file tree only re-lists folders that actually changed, note word counts / tag parsing / log highlighting no longer repeat the same work, and the Git file tree keeps every directory level instead of collapsing single-child chains
+- Fix: creating a skill no longer fails when the SKILL.md goes into the skills folder outside the current task directory; that folder is allowed only when skill_creator is active for the session
+
 ## v0.0.68
 
 2026-12-14

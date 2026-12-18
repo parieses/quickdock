@@ -464,6 +464,23 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">Explorer shortcuts, AI workspace grouping and CPU profiling</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>Explorer context menu: enable it in Settings, then right-click a file or the empty area of a folder to "Open with QuickDock Editor"; right-clicking a folder loads it as a workspace root. It writes to the current user hive, needs no admin rights, and the uninstaller clears the keys</li>
+          <li>The AI conversation sidebar groups tasks by their working directory with a filter at the top, and no longer presents internal random task folders as workspaces; a new always-on message list on the right jumps back to an earlier question and highlights the one you are reading</li>
+          <li>The log page can capture a 60-second CPU profile: reproduce the slowdown while it records, then stop it. The profile is saved in the diagnostics folder alongside your diagnostic bundle</li>
+          <li>"Network activity" now lives only in Settings: it is gone from the sidebar, its "hidden" group, the Settings → Navigation toggles and Ctrl+K quick navigation. Deep links still open it</li>
+          <li>The editor and long documents feel snappier: the file tree only re-lists folders that actually changed, note word counts / tag parsing / log highlighting no longer repeat the same work, and the Git file tree keeps every directory level instead of collapsing single-child chains</li>
+          <li>Fix: creating a skill no longer fails when the SKILL.md goes into the skills folder outside the current task directory; that folder is allowed only when skill_creator is active for the session</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.68</span>
+          <span class="log-date">2026-12-14</span>
           <span class="log-title">Built-in editor arrives; smarter AI packing and background jobs</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -515,22 +532,6 @@
         </ul>
       </details>
 
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.65</span>
-          <span class="log-date">2026-12-06</span>
-          <span class="log-title">Screenshots and scans can read themselves — OCR moves in</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>Built-in OCR: a system engine and PaddleOCR ONNX, with the model downloaded or removed from the environment manager. The knowledge base, clipboard and AI share one engine — no plugin needed</li>
-          <li>Screenshots are recognised in the background and the text is written back, so words inside a picture become searchable; the knowledge base now imports images and scanned PDFs directly</li>
-          <li>The launcher drops the workspace layer: scenes sit at the top, imports can merge or rename, and items can be moved or deleted in bulk</li>
-          <li>The dashboard loads as one aggregated snapshot, cards reorder, and the monitor card switches between 1h / 24h / 7d instead of every block fetching on its own</li>
-          <li>AI questionnaires require every question to be answered before sending; Markdown artifacts render by default; mid-run messages queue unless you hit "Send now"</li>
-          <li>The shelf gains groups and dedupe, bookmarks export to html / json / md, todos get bulk rescheduling, schedules get stats and duplication, monitors import and export — and the knowledge base can ingest a web page</li>
-        </ul>
-      </details>
 
 
 

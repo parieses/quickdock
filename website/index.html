@@ -464,6 +464,23 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">编辑器右键直达、AI 工作区分组与 CPU 性能采样</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>资源管理器右键菜单：设置里打开后，右键文件或文件夹空白处就能「使用 QuickDock 编辑器打开」；右键文件夹会把目录作为工作区根载入。写在当前用户注册表、不需要管理员权限，卸载时自动清掉</li>
+          <li>AI 会话侧栏按会话所在目录分出工作区，顶部可下拉筛选，系统内部随机任务目录不会被当成工作区；右侧新增常驻消息快捷列表，点一条跳回当时的提问，滚动时高亮当前位置</li>
+          <li>日志页可以采集 60 秒 CPU 性能：一边复现卡顿一边采样，结束后停止即可，profile 文件保存在诊断目录，和诊断包放在一起</li>
+          <li>「网络活动」现在只在设置里有入口：侧栏「已隐藏」组、设置 → 导航的开关列表和 Ctrl+K 快速导航都不再出现它，深链仍能直达</li>
+          <li>编辑器与长文档更跟手：文件树只在目录真的变化时才重拉清单；笔记字数统计、标签解析与日志高亮不再反复做重复计算；Git 文件树保留每一级目录，不再把单链目录压成一行路径</li>
+          <li>修复：用内置 skill 创建工具时，把技能写进 skills 目录会被工作目录规则拦下的问题；只有当前会话确实启用了 skill_creator 才放行这个目录</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.68</span>
+          <span class="log-date">2026-12-14</span>
           <span class="log-title">内置编辑器上线，AI 打包与后台任务更顺手</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -515,22 +532,6 @@
         </ul>
       </details>
 
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.65</span>
-          <span class="log-date">2026-12-06</span>
-          <span class="log-title">截图和扫描件都能认字，OCR 住进环境管理</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>内置文字识别：系统原生与 PaddleOCR ONNX 双引擎，模型在环境管理里下载 / 删除，知识库、剪贴板与 AI 助手共用同一套——不用再为它装插件</li>
-          <li>截图复制后在后台认出文字并写回条目，在剪贴板里搜图里的字就能命中；知识库也能直接导入图片与扫描版 PDF</li>
-          <li>启动台去掉了「工作空间」这一层：场景直接铺开，导入时可合并或重命名，条目能批量移动 / 删除</li>
-          <li>总览改成一次聚合快照，卡片能排序，监控卡可切 1 小时 / 24 小时 / 7 天，首屏不再各拉各的</li>
-          <li>AI 问卷每题都要有落点才放行发送；md 产物默认看渲染；运行中插话改为默认排队，点「立即发送」才打断当前回答</li>
-          <li>置物架可分组建夹、书签可导出 html / json / md、待办批量改期、日程统计与复制、监控清单导入导出，知识库还能直接加网页链接</li>
-        </ul>
-      </details>
 
 
 
