@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { ScrollText, FolderOpen, RefreshCw, Copy, Check, AlertTriangle, Trash2, HardDrive, Radio, Plus, X, Pause, Play, Sparkles, PackagePlus } from '@lucide/vue'
 import QdSearchBox from './QdSearchBox.vue'
 import MemoryDiagPanel from './MemoryDiagPanel.vue'
-import { ListLogFiles, ReadLogFile, ListCrashFiles, ClearCrashFiles, GetLogStorage, ClearLogs, ExportBundle, RevealBundleDir } from '../../bindings/quickdock/services/diag/diagservice'
+import { ListLogFiles, ReadLogFile, ListCrashFiles, ClearCrashFiles, GetLogStorage, ClearLogs, ExportBundle, RevealBundleDir, StartCPUProfile, StopCPUProfile, GetCPUProfileStatus } from '../../bindings/quickdock/services/diag/diagservice'
 import { OpenLogsDir, GetLogsInfo } from '../../bindings/quickdock/services/system/systemservice'
 import { SelectLocalFile } from '../../bindings/quickdock/services/appservice'
 import { LogTailOpen, LogTailStop, LogTailPause, LogTailStats } from '../../bindings/quickdock/services/logtail/logtailservice'
@@ -50,6 +50,68 @@ async function openBundleDir() {
   } catch (e) {
     toastError(getErrorMessage(e))
     logErr('LogViewer:openBundleDir', e)
+  }
+}
+
+interface CPUProfileStatus {
+  active: boolean
+  path: string
+  startedAt: string
+  elapsedSeconds: number
+  maxSeconds: number
+  lastDurationSeconds: number
+  lastSize: number
+}
+interface CPUProfileResult { path: string; durationSeconds: number; size: number }
+const cpuProfile = ref<CPUProfileStatus>({ active: false, path: '', startedAt: '', elapsedSeconds: 0, maxSeconds: 0, lastDurationSeconds: 0, lastSize: 0 })
+const cpuProfileBusy = ref(false)
+let cpuProfileRefreshTimer: ReturnType<typeof setTimeout> | null = null
+
+async function loadCPUProfileStatus() {
+  try {
+    cpuProfile.value = unwrap<CPUProfileStatus>(await GetCPUProfileStatus())
+      ?? { active: false, path: '', startedAt: '', elapsedSeconds: 0, maxSeconds: 0, lastDurationSeconds: 0, lastSize: 0 }
+    if (cpuProfileRefreshTimer) clearTimeout(cpuProfileRefreshTimer)
+    cpuProfileRefreshTimer = cpuProfile.value.active
+      ? setTimeout(() => { void loadCPUProfileStatus() }, Math.max(1000, (cpuProfile.value.maxSeconds - cpuProfile.value.elapsedSeconds + 1) * 1000))
+      : null
+  } catch (e) {
+    logErr('LogViewer:cpuProfileStatus', e)
+  }
+}
+
+async function startCPUProfile() {
+  if (cpuProfileBusy.value || cpuProfile.value.active) return
+  cpuProfileBusy.value = true
+  try {
+    const status = unwrap<CPUProfileStatus>(await StartCPUProfile(60))
+    if (!status) throw new Error(t('diagCpuUnavailable'))
+    cpuProfile.value = status
+    toastSuccess(t('diagCpuStarted'))
+    if (cpuProfileRefreshTimer) clearTimeout(cpuProfileRefreshTimer)
+    cpuProfileRefreshTimer = setTimeout(() => { void loadCPUProfileStatus() }, 61_000)
+  } catch (e) {
+    toastError(getErrorMessage(e))
+    logErr('LogViewer:startCPUProfile', e)
+  } finally {
+    cpuProfileBusy.value = false
+  }
+}
+
+async function stopCPUProfile() {
+  if (cpuProfileBusy.value || !cpuProfile.value.active) return
+  cpuProfileBusy.value = true
+  try {
+    const result = unwrap<CPUProfileResult>(await StopCPUProfile())
+    await loadCPUProfileStatus()
+    if (cpuProfileRefreshTimer) clearTimeout(cpuProfileRefreshTimer)
+    cpuProfileRefreshTimer = null
+    toastSuccess(t('diagCpuDone', { seconds: result?.durationSeconds ?? 0, size: formatBytes(result?.size ?? 0) }))
+  } catch (e) {
+    toastError(getErrorMessage(e))
+    logErr('LogViewer:stopCPUProfile', e)
+  } finally {
+    cpuProfileBusy.value = false
   }
 }
 
@@ -122,14 +184,16 @@ const levelOf = (line: string): string => {
   return 'I'
 }
 
-const filteredLines = computed(() => {
+const filteredRows = computed<LogRow[]>(() => {
   const kw = keyword.value.trim().toLowerCase()
-  return rawLines.value.filter((l) => {
-    const lv = levelOf(l)
-    if (!levels.value[lv]) return false
-    if (kw && !l.toLowerCase().includes(kw)) return false
-    return true
-  })
+  const out: LogRow[] = []
+  for (const raw of rawLines.value) {
+    const row = parseLine(raw)
+    if (!levels.value[row.level]) continue
+    if (kw && !raw.toLowerCase().includes(kw)) continue
+    out.push(row)
+  }
+  return out
 })
 
 // 把一行拆成「时间戳 / 级别 / 正文」三段分别排版。
@@ -147,12 +211,14 @@ interface LogRow {
   ts: string
   level: string
   msg: string
+  /** 转义 + 关键字高亮后的 HTML：由 renderedLines 在渲染上限内统一算好，模板直出 */
+  html: string
 }
 
 function parseLine(raw: string): LogRow {
   const m = raw.match(LINE_RE)
-  if (m) return { raw, ts: m[1], level: m[2], msg: m[3] }
-  return { raw, ts: '', level: levelOf(raw), msg: raw }
+  if (m) return { raw, ts: m[1], level: m[2], msg: m[3], html: '' }
+  return { raw, ts: '', level: levelOf(raw), msg: raw, html: '' }
 }
 
 // 崩溃文件不是「带时间戳的日志流」，而是「一次现场」：首部 time/kind/label/message
@@ -192,11 +258,11 @@ const crashDisplayLines = computed<LogRow[]>(() => {
   const detail = blank >= 0 ? rawLines.value.slice(blank + 1) : rawLines.value
   return detail
     .filter((l) => !kw || l.toLowerCase().includes(kw))
-    .map((l) => ({ raw: l, ts: meta.time, level: lvl, msg: l }))
+    .map((l) => ({ raw: l, ts: meta.time, level: lvl, msg: l, html: '' }))
 })
 
 const displayLines = computed<LogRow[]>(() =>
-  isCrash.value ? crashDisplayLines.value : filteredLines.value.map(parseLine),
+  isCrash.value ? crashDisplayLines.value : filteredRows.value,
 )
 
 // 渲染上限：静态日志 / 崩溃日志可能几十万行，一次性建 DOM 会卡死。
@@ -204,16 +270,21 @@ const displayLines = computed<LogRow[]>(() =>
 const RENDER_CAP = 5000
 const renderedLines = computed<LogRow[]>(() => {
   const d = displayLines.value
-  return d.length > RENDER_CAP ? d.slice(0, RENDER_CAP) : d
+  const list = d.length > RENDER_CAP ? d.slice(0, RENDER_CAP) : d
+  // 高亮只在真正要渲染的行上算一次：模板此前每行渲染时都重跑转义 + 正则。
+  return list.map((r) => ({ ...r, html: highlight(r.msg) }))
 })
 const isRenderCapped = computed(() => displayLines.value.length > RENDER_CAP)
 
-function highlight(line: string): string {
+const highlightRE = computed(() => {
   const kw = keyword.value.trim()
+  return kw ? new RegExp(`(${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi') : null
+})
+
+function highlight(line: string): string {
   const html = escapeHtml(line, 'none')
-  if (!kw) return html
-  const re = new RegExp(`(${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi')
-  return html.replace(re, '<mark>$1</mark>')
+  const re = highlightRE.value
+  return re ? html.replace(re, '<mark>$1</mark>') : html
 }
 
 async function loadFiles() {
@@ -625,7 +696,7 @@ onMounted(async () => {
   await loadFiles()
   // 占用统计与正文互不相依，串行会白等一次 IPC 往返——进日志页那一下的卡顿
   // 有相当一部分就是这三个请求排队。正文仍必须在 loadFiles 之后（要拿 selected）。
-  await Promise.all([loadStorage(), loadContent()])
+  await Promise.all([loadStorage(), loadContent(), loadCPUProfileStatus()])
 })
 onUnmounted(() => {
   // stopAllTails 是异步的，卸载时不 await：停止请求已经发出，
@@ -634,6 +705,7 @@ onUnmounted(() => {
   followPoll.stop()
   tailStatsPoll.stop()
   if (toastTimer) clearTimeout(toastTimer)
+  if (cpuProfileRefreshTimer) clearTimeout(cpuProfileRefreshTimer)
 })
 </script>
 
@@ -645,6 +717,15 @@ onUnmounted(() => {
           <PackagePlus :size="13" />{{ bundleBusy ? t('diagBundleBusy') : t('diagBundle') }}
         </button>
         <button v-if="bundlePath" class="log-bundle-link" @click="openBundleDir">{{ t('diagBundleReveal') }}</button>
+      </div>
+      <div class="log-profile">
+        <button class="btn btn-secondary log-bundle-btn" :disabled="cpuProfileBusy" @click="cpuProfile.active ? stopCPUProfile() : startCPUProfile()">
+          <Pause v-if="cpuProfile.active" :size="13" />
+          <Play v-else :size="13" />
+          {{ cpuProfileBusy ? t('diagCpuBusy') : cpuProfile.active ? t('diagCpuStop') : t('diagCpuStart') }}
+        </button>
+        <span class="log-profile-hint">{{ cpuProfile.active ? t('diagCpuActive') : t('diagCpuHint') }}</span>
+        <button v-if="cpuProfile.path && !cpuProfile.active" class="log-bundle-link" @click="openBundleDir">{{ t('diagBundleReveal') }}</button>
       </div>
       <div class="log-side-head">
         <ScrollText :size="14" />
@@ -837,7 +918,7 @@ onUnmounted(() => {
                而按时间搜（"21:06"）远少于按错误内容搜，收益不值这个代价 -->
           <span class="log-ts">{{ row.ts }}</span>
           <span class="log-lv">{{ row.level }}</span>
-          <pre class="log-line"><span v-html="highlight(row.msg)"></span></pre>
+          <pre class="log-line"><span v-html="row.html"></span></pre>
           <button class="line-copy" :title="t('logCopyLine')" @click="copyLine(row.raw)">
             <Copy :size="12" />
           </button>
@@ -935,6 +1016,8 @@ onUnmounted(() => {
 .log-bundle { padding: var(--space-4) var(--space-5) 0; display: flex; flex-direction: column; gap: var(--space-2); }
 .log-bundle + .log-side-head { border-top: none; padding-top: var(--space-3); }
 .log-bundle-btn { width: 100%; justify-content: center; }
+.log-profile { padding: var(--space-3) var(--space-5) 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.log-profile-hint { color: var(--color-text-caption); font-size: var(--text-caption); }
 .log-bundle-link {
   border: none; background: transparent; padding: 0; cursor: pointer;
   color: var(--color-accent-ink); font-size: var(--text-caption); font-family: inherit;

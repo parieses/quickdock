@@ -23,11 +23,13 @@ type DiagService struct {
 	// WindowStatsFn 由 main 注入：统计应用当前窗口（主窗口 + 浮窗 + 插件独立窗）。
 	// diag 包不能 import main，故用函数注入；未注入时窗口读数返回 0。
 	WindowStatsFn func() WindowStats
+
+	cpuProfile *cpuProfileState
 }
 
 // NewDiagService 创建诊断门面服务，App 为宿主服务引用。
 func NewDiagService(app *services.AppService) *DiagService {
-	return &DiagService{App: app}
+	return &DiagService{App: app, cpuProfile: &cpuProfileState{}}
 }
 
 // CrashFile 崩溃/异常文件摘要
