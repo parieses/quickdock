@@ -38,13 +38,17 @@ func SnapshotProcs() ([]ProcStat, error) {
 	}
 	defer windows.CloseHandle(snap)
 
-	var out []ProcStat
+	out := make([]ProcStat, 0, 256)
+	// pmc 复用一份：传进 syscall 的 uintptr(unsafe.Pointer(pmc)) 会让它逃逸到堆，
+	// 逐进程各声明一次就是每次快照 200+ 次堆分配（实测 53 分钟 24 万个对象）。
+	var pmc processMemoryCounters
+	pmc.Size = uint32(unsafe.Sizeof(pmc))
 	var e windows.ProcessEntry32
 	e.Size = uint32(unsafe.Sizeof(e))
 	err = windows.Process32First(snap, &e)
 	for err == nil {
 		if pid := int(e.ProcessID); pid > 0 {
-			mem, cpu := procUsageWin(pid)
+			mem, cpu := procUsageWinWith(pid, &pmc)
 			out = append(out, ProcStat{
 				PID:        pid,
 				ParentPID:  int(e.ParentProcessID),
@@ -59,6 +63,13 @@ func SnapshotProcs() ([]ProcStat, error) {
 
 // procUsageWin 取单进程的工作集与累计 CPU 时间；无权限时返回 0,0。
 func procUsageWin(pid int) (memBytes int64, cpuSeconds float64) {
+	var pmc processMemoryCounters
+	pmc.Size = uint32(unsafe.Sizeof(pmc))
+	return procUsageWinWith(pid, &pmc)
+}
+
+// procUsageWinWith 与 procUsageWin 相同，但复用调用方给的 pmc 缓冲，省掉逐进程堆分配。
+func procUsageWinWith(pid int, pmc *processMemoryCounters) (memBytes int64, cpuSeconds float64) {
 	h, err := windows.OpenProcess(
 		windows.PROCESS_QUERY_INFORMATION|windows.PROCESS_VM_READ, false, uint32(pid))
 	if err != nil {
@@ -72,10 +83,9 @@ func procUsageWin(pid int) (memBytes int64, cpuSeconds float64) {
 		cpuSeconds = float64(filetimeUint64(kernel)+filetimeUint64(user)) / 1e7
 	}
 
-	var pmc processMemoryCounters
-	pmc.Size = uint32(unsafe.Sizeof(pmc))
+	pmc.Size = uint32(unsafe.Sizeof(*pmc))
 	if r, _, _ := procK32GetProcessMemoryInfo.Call(uintptr(h),
-		uintptr(unsafe.Pointer(&pmc)), uintptr(pmc.Size)); r != 0 {
+		uintptr(unsafe.Pointer(pmc)), uintptr(pmc.Size)); r != 0 {
 		memBytes = int64(pmc.WorkingSetSize)
 	}
 	return memBytes, cpuSeconds

@@ -18,13 +18,15 @@ func ListProcesses() ([]ProcessInfo, error) {
 	}
 	defer windows.CloseHandle(snap)
 
-	var procs []ProcessInfo
+	procs := make([]ProcessInfo, 0, 256)
+	var pmc processMemoryCounters
+	pmc.Size = uint32(unsafe.Sizeof(pmc))
 	var pe windows.ProcessEntry32
 	pe.Size = uint32(unsafe.Sizeof(pe))
 	err = windows.Process32First(snap, &pe)
 	for err == nil {
 		if pid := int(pe.ProcessID); pid > 0 {
-			mem, _ := procUsageWin(pid)
+			mem, _ := procUsageWinWith(pid, &pmc)
 			procs = append(procs, ProcessInfo{
 				PID:      pid,
 				Name:     peExeToName(pe.ExeFile),
@@ -46,7 +48,7 @@ func SnapshotProcRows() ([]ProcessInfo, error) {
 	}
 	defer windows.CloseHandle(snap)
 
-	var rows []ProcessInfo
+	rows := make([]ProcessInfo, 0, 256)
 	var pe windows.ProcessEntry32
 	pe.Size = uint32(unsafe.Sizeof(pe))
 	err = windows.Process32First(snap, &pe)
