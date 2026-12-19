@@ -165,6 +165,10 @@ export default {
   diagCpuUnavailable: 'CPU profiler 没有返回状态，请重试。',
   diagCpuStarted: 'CPU 采样已开始，复现卡顿后点击停止采集',
   diagCpuDone: 'CPU profile 已保存（{seconds} 秒，{size}）',
+  diagHeapStart: '抓取堆快照',
+  diagHeapBusy: '抓取中…',
+  diagHeapHint: '一次性保存 Go 堆 profile 到诊断目录，用于归因内存对象来源。',
+  diagHeapDone: '堆快照已保存（{size}）',
   logFilterPlaceholder: '按关键字筛选日志…',
   logAutoOn: '自动刷新·开',
   logAutoOff: '自动刷新·关',
@@ -218,6 +222,7 @@ export default {
   // 工具栏行数：{shown} 过滤后行数，{total} 文件总行数（tail 截断后的）
   logLines: '{shown} / {total} 行',
   logRenderCapped: '已渲染前 {max} 行，请用搜索 / 筛选缩小范围',
+  logLoadEarlier: '加载更早 {n} 行',
   logStorage: '日志占用',
   logStorageFiles: '日志 {logs} 个 · 崩溃 {crashes} 个',
   logStorageEmpty: '日志目录为空',

@@ -164,6 +164,10 @@ export default {
   diagCpuUnavailable: 'The CPU profiler returned no status. Please retry.',
   diagCpuStarted: 'CPU capture started. Reproduce the slowdown, then stop the capture.',
   diagCpuDone: 'CPU profile saved ({seconds}s, {size})',
+  diagHeapStart: 'Capture heap profile',
+  diagHeapBusy: 'Capturing…',
+  diagHeapHint: 'Save a one-shot Go heap profile to the diagnostics folder for attributing memory objects.',
+  diagHeapDone: 'Heap profile saved ({size})',
   logFilterPlaceholder: 'Filter log by keyword…',
   logAutoOn: 'Auto-refresh · On',
   logAutoOff: 'Auto-refresh · Off',
@@ -217,6 +221,7 @@ export default {
   // Toolbar line counter: {shown} after filtering, {total} in the file (after tail cut)
   logLines: '{shown} / {total} lines',
   logRenderCapped: 'Showing first {max} lines; use search / filter to narrow down',
+  logLoadEarlier: 'Load {n} earlier lines',
   logStorage: 'Log usage',
   logStorageFiles: '{logs} logs · {crashes} crashes',
   logStorageEmpty: 'Log directory is empty',
