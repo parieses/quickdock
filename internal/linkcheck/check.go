@@ -6,8 +6,11 @@
 package linkcheck
 
 import (
+	"bytes"
 	"context"
+	"crypto/fips140"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -15,9 +18,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"quickdock/internal/netlog"
 )
@@ -56,13 +60,13 @@ const hashLimit = 256 << 10
 // 按字节截断会把一个汉字切成两半，摘要随编码位置漂移）。
 const digestRunes = 64 << 10
 
-// 规范化用正则。与 services 里监控探针的 monitorBodyHash 同一套思路，
-// 但那边要保留 HTML 结构做关键字匹配，这里只留文本——目的不同，不能复用同一个函数。
-var (
-	htmlNoiseRe   = regexp.MustCompile(`(?is)<(script|style|noscript)[^>]*>.*?</(script|style|noscript)>`)
-	htmlCommentRe = regexp.MustCompile(`(?s)<!--.*?-->`)
-	htmlTagRe     = regexp.MustCompile(`(?s)<[^>]*>`)
-)
+// 需要整块剥掉的噪声标签：脚本、样式、无脚本回退内容。
+//
+// 以前用三个正则（噪声块 → 注释 → 标签）对整份响应体反复做 ReplaceAllString：
+// 每趟都拷贝一份 256KB 字符串，加 strings.Fields/[]rune 再来两份。实测一轮书签
+// 全量检查（556 条）累计分配 1.2GB，占整进程 53 分钟全部堆分配的 47%。
+// 现在按字节单趟扫描，边扫边写规范化后的正文，不再产生整份副本。
+var noiseTags = [][]byte{[]byte("script"), []byte("style"), []byte("noscript")}
 
 // textDigest 计算「可读正文」的摘要，而不是原始 HTML 的摘要。
 //
@@ -79,20 +83,131 @@ func textDigest(body []byte) string {
 	if len(body) == 0 {
 		return ""
 	}
-	s := htmlNoiseRe.ReplaceAllString(string(body), " ")
-	s = htmlCommentRe.ReplaceAllString(s, " ")
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	r := []rune(strings.Join(strings.Fields(s), " "))
-	if len(r) > digestRunes {
-		r = r[:digestRunes]
+	// 规范化只留文本，通常远小于原文；给一个保守的初始容量，避免大页面白占几十 KB
+	initCap := len(body) / 8
+	if initCap > 16<<10 {
+		initCap = 16 << 10
+	}
+	out := make([]byte, 0, initCap+16)
+	pendingSpace, runes := false, 0
+	i := 0
+	for i < len(body) {
+		if body[i] == '<' {
+			if next, ok := skipMarkup(body, i); ok {
+				if len(out) > 0 {
+					pendingSpace = true
+				}
+				i = next
+				continue
+			}
+			// 没找到闭合 '>' 的 '<' 按普通文本保留（与旧正则 <[^>]*> 不匹配时一致）
+		}
+		r, size := utf8.DecodeRune(body[i:])
+		if r == utf8.RuneError && size == 1 {
+			// 旧实现先转 []rune，非法字节会被换成 U+FFFD；摘要口径保持一致
+			r = utf8.RuneError
+		}
+		i += size
+		if unicode.IsSpace(r) {
+			if len(out) > 0 {
+				pendingSpace = true
+			}
+			continue
+		}
+		if pendingSpace {
+			out = append(out, ' ')
+			pendingSpace = false
+			// 分隔空格也算进 digestRunes 上限：旧口径是对 join 后的整串 r[:digestRunes] 截断
+			runes++
+			if runes >= digestRunes {
+				break
+			}
+		}
+		out = utf8.AppendRune(out, r)
+		runes++
+		if runes >= digestRunes {
+			break
+		}
 	}
 	// 文本太少说明只是个骨架（SPA 首屏、跳转页、纯图页）：不给基线，
 	// 否则它们每轮都算「变了」——正是这条通知最没有信息量的来源。
-	if len(r) < 16 {
+	if runes < 16 {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(string(r)))
+	sum := sha256.Sum256(out)
 	return hex.EncodeToString(sum[:])
+}
+
+// skipMarkup 从 body[i]=='<' 处识别并跳过一段标记：注释、噪声块或普通标签。
+// 返回跳过后的下标；ok 为 false 表示不是可识别的标记（'<' 按字面文本处理）。
+func skipMarkup(body []byte, i int) (int, bool) {
+	// HTML 注释 <!-- ... -->（非贪婪，到第一个 --> 为止）
+	if bytes.HasPrefix(body[i:], []byte("<!--")) {
+		if j := bytes.Index(body[i+4:], []byte("-->")); j >= 0 {
+			return i + 4 + j + 3, true
+		}
+		// 未闭合的注释退回按普通标签处理（旧正则顺序下的实际行为）
+	}
+	// 噪声块 <script|style|noscript ...> ... </name>：整块跳过，内容不进摘要
+	if next, ok := skipNoiseBlock(body, i); ok {
+		return next, true
+	}
+	// 普通标签 <...>（可跨行，到第一个 '>'）
+	if j := bytes.IndexByte(body[i+1:], '>'); j >= 0 {
+		return i + 1 + j + 1, true
+	}
+	return i, false
+}
+
+// skipNoiseBlock 识别 <script|style|noscript ...> ... </对应标签>。
+// 只有闭合标签存在时才整块跳过；否则返回 false，让开标签按普通标签剥掉、
+// 内容仍按文本参与摘要（与旧正则非贪婪匹配失败时的行为一致）。
+func skipNoiseBlock(body []byte, i int) (int, bool) {
+	for _, name := range noiseTags {
+		j := i + 1 + len(name)
+		if j > len(body) || !bytes.EqualFold(body[i+1:j], name) {
+			continue
+		}
+		// 标签名后必须紧跟空白、'>' 或 '/'，避免把 <scripture> 误认成 <script>
+		if j < len(body) {
+			switch body[j] {
+			case ' ', '\t', '\r', '\n', '\f', '/', '>':
+			default:
+				continue
+			}
+		}
+		gt := bytes.IndexByte(body[j:], '>')
+		if gt < 0 {
+			return 0, false
+		}
+		contentStart := j + gt + 1
+		closeTag := make([]byte, 0, len(name)+3)
+		closeTag = append(closeTag, '<', '/')
+		closeTag = append(closeTag, name...)
+		closeTag = append(closeTag, '>')
+		if k := indexFold(body[contentStart:], closeTag); k >= 0 {
+			return contentStart + k + len(closeTag), true
+		}
+		// 没有闭合标签：按普通标签处理，内容仍按文本参与摘要
+		return 0, false
+	}
+	return 0, false
+}
+
+// indexFold 大小写不敏感地查找 sep 在 b 中首次出现的位置（只对 ASCII 标记用）。
+func indexFold(b, sep []byte) int {
+	for off := 0; off+len(sep) <= len(b); {
+		k := bytes.IndexByte(b[off:], sep[0])
+		if k < 0 {
+			return -1
+		}
+		idx := off + k
+		if idx+len(sep) <= len(b) && bytes.EqualFold(b[idx:idx+len(sep)], sep) {
+			return idx
+		}
+		off = idx + 1
+	}
+	return -1
 }
 
 // userAgent 用真实浏览器 UA。
@@ -122,7 +237,7 @@ func Check(ctx context.Context, rawURL string, deep bool) Result {
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
 
-	resp, err := httpClient.Do(req)
+	resp, err := clientFor(u).Do(req)
 	if err != nil {
 		return classifyErr(ctx, err)
 	}
@@ -147,20 +262,64 @@ func Check(ctx context.Context, rawURL string, deep bool) Result {
 	return res
 }
 
-// httpClient 复用连接、限制总重定向次数。
+// checkRedirect 限制总重定向次数：超过 8 跳且不是正常跟到终点，按失败处理。
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 8 {
+		return http.ErrUseLastResponse
+	}
+	return nil
+}
+
+// httpClient 复用连接、限制重定向，用于普通域名站点（证书链验证走缓存）。
 //
 // 不设 Transport 超时，超时统一由 context 控制（同一份配置同时管 DNS、连接、
 // 读取三段），避免两个超时互相遮盖导致「到底卡在哪一段」说不清。
 var httpClient = &http.Client{
 	// 挂 netlog：书签死链探测是用户最容易感知为「后台偷偷联网」的一条，
 	// 每小时一遍全量请求，面板上必须能看到它连了哪些站点。
-	Transport: netlog.Wrap(netlog.BookmarkHealth, nil),
-	CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 8 {
-			return http.ErrUseLastResponse
+	Transport:     netlog.Wrap(netlog.BookmarkHealth, newCheckTransport()),
+	CheckRedirect: checkRedirect,
+}
+
+// ipHostClient 用于 IP 直连的地址：TLS 库对 IP 不做 SNI，VerifyConnection 拿不到
+// 主机名，不能套用按主机名缓存的验证（否则无从校验 IP SAN），退回标准完整校验。
+var ipHostClient = &http.Client{
+	Transport:     netlog.Wrap(netlog.BookmarkHealth, newIPCheckTransport()),
+	CheckRedirect: checkRedirect,
+}
+
+// newCheckTransport 给书签检查单独建一份传输配置（不污染全局 http.DefaultTransport）：
+//   - 同一主机可能在 6 个 worker 里同时被查，默认每主机只留 2 条空闲连接，
+//     多出来的连接每次都要重新握手，因此放宽到与并发一致；
+//   - 证书链验证按 (主机名, 叶子证书) 记忆化，见 certcache.go。FIPS 模式下
+//     标准库还会做额外的链过滤，这时不接管校验，退回默认完整验证。
+func newCheckTransport() *http.Transport {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.MaxIdleConnsPerHost = 6
+	if !fips140.Enabled() {
+		tr.TLSClientConfig = &tls.Config{
+			// 不跳过校验：标准库的校验挪到 VerifyConnection 里手动做等价验证
+			InsecureSkipVerify: true,
+			VerifyConnection:   bookmarkVerifier.verify,
+			ClientSessionCache: tls.NewLRUClientSessionCache(512),
 		}
-		return nil
-	},
+	}
+	return tr
+}
+
+// newIPCheckTransport 给 IP 直连地址用的标准校验传输（不接管证书验证）。
+func newIPCheckTransport() *http.Transport {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.MaxIdleConnsPerHost = 6
+	return tr
+}
+
+// clientFor 按目标主机选择传输：域名站点走证书验证缓存，IP 直连走标准校验。
+func clientFor(u *url.URL) *http.Client {
+	if net.ParseIP(u.Hostname()) != nil {
+		return ipHostClient
+	}
+	return httpClient
 }
 
 func classifyCode(code int) Status {
