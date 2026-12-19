@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ScrollText, FolderOpen, RefreshCw, Copy, Check, AlertTriangle, Trash2, HardDrive, Radio, Plus, X, Pause, Play, Sparkles, PackagePlus } from '@lucide/vue'
+import { ScrollText, FolderOpen, RefreshCw, Copy, Check, AlertTriangle, Trash2, HardDrive, Radio, Plus, X, Pause, Play, Sparkles, PackagePlus, Cpu } from '@lucide/vue'
 import QdSearchBox from './QdSearchBox.vue'
 import MemoryDiagPanel from './MemoryDiagPanel.vue'
-import { ListLogFiles, ReadLogFile, ListCrashFiles, ClearCrashFiles, GetLogStorage, ClearLogs, ExportBundle, RevealBundleDir, StartCPUProfile, StopCPUProfile, GetCPUProfileStatus } from '../../bindings/quickdock/services/diag/diagservice'
+import { ListLogFiles, ReadLogFile, ListCrashFiles, ClearCrashFiles, GetLogStorage, ClearLogs, ExportBundle, RevealBundleDir, StartCPUProfile, StopCPUProfile, GetCPUProfileStatus, TakeHeapProfile } from '../../bindings/quickdock/services/diag/diagservice'
 import { OpenLogsDir, GetLogsInfo } from '../../bindings/quickdock/services/system/systemservice'
 import { SelectLocalFile } from '../../bindings/quickdock/services/appservice'
 import { LogTailOpen, LogTailStop, LogTailPause, LogTailStats } from '../../bindings/quickdock/services/logtail/logtailservice'
@@ -63,8 +63,11 @@ interface CPUProfileStatus {
   lastSize: number
 }
 interface CPUProfileResult { path: string; durationSeconds: number; size: number }
+interface HeapProfileResult { path: string; size: number }
 const cpuProfile = ref<CPUProfileStatus>({ active: false, path: '', startedAt: '', elapsedSeconds: 0, maxSeconds: 0, lastDurationSeconds: 0, lastSize: 0 })
 const cpuProfileBusy = ref(false)
+const heapBusy = ref(false)
+const heapPath = ref('')
 let cpuProfileRefreshTimer: ReturnType<typeof setTimeout> | null = null
 
 async function loadCPUProfileStatus() {
@@ -115,6 +118,23 @@ async function stopCPUProfile() {
   }
 }
 
+// 一次性 Go 堆快照：用于归因 HeapObjects / 堆占用（pprof heap profile），
+// 与 CPU 采样不同，不需要「开始/停止」，点一下即落盘。
+async function takeHeapProfile() {
+  if (heapBusy.value) return
+  heapBusy.value = true
+  try {
+    const result = unwrap<HeapProfileResult>(await TakeHeapProfile())
+    heapPath.value = result?.path ?? ''
+    toastSuccess(t('diagHeapDone', { size: formatBytes(result?.size ?? 0) }))
+  } catch (e) {
+    toastError(getErrorMessage(e))
+    logErr('LogViewer:takeHeapProfile', e)
+  } finally {
+    heapBusy.value = false
+  }
+}
+
 // 进日志页时从侧栏角标快照下来的「新增崩溃数」：设置按钮上的红点在这里要有
 // 明确落点（工具栏按钮 + 崩溃分组的「新增 N」）。已读水位在进页时就清了，
 // 所以必须由父组件传快照，不能在这里现读角标。
@@ -150,13 +170,22 @@ const loading = ref(false)
 let lastCount = 0
 let lastFollowContent = '' // 跟随轮询用的「上次内容」快照，避免每 2s 整段 join 比对
 const LOG_FOLLOW_INTERVAL_MS = 2000
-const LOG_TAIL_LINES = 3000
+// 默认只读最新 300 行：日志页随设置页切换/关闭覆盖层会整体销毁重建，
+// 每行 4 个 DOM 节点（v-html 正文），1300 行就是 5000+ 节点——切页那一下
+// 的时间几乎全花在拆/建 DOM 和全量 layout 上。更早的行用「加载更早」按需补，
+// 每次 +300 行，单次读盘上限 3000 行。
+const LOG_DEFAULT_LINES = 300
+const LOG_MORE_STEP = 300
+const LOG_MAX_LINES = 3000
+// 当前请求的行数上限；切文件/切来源重置回 300，加载更早时累加。
+const logReadLimit = ref(LOG_DEFAULT_LINES)
+const hasEarlier = ref(false)
 
 // 跟随轮询用统一调度器：一轮读文件没结束时不叠加下一轮，窗口后台自动暂停。
 const followPoll = usePollScheduler(async () => {
   if (!selected.value) return
   try {
-    const res = unwrap<string[]>(await ReadLogFile(currentPath(), LOG_TAIL_LINES))
+    const res = unwrap<string[]>(await ReadLogFile(currentPath(), logReadLimit.value))
     const lines = res || []
     const joined = lines.join('\n')
     // 内容没变就什么都不做：不重绘、不抢滚动条。后端 ReadLogFile 已对未变更文件做
@@ -275,6 +304,8 @@ const renderedLines = computed<LogRow[]>(() => {
   return list.map((r) => ({ ...r, html: highlight(r.msg) }))
 })
 const isRenderCapped = computed(() => displayLines.value.length > RENDER_CAP)
+// 静态日志默认只读最近 300 行；文件更长时在正文顶部给「加载更早」入口。
+const canLoadEarlier = computed(() => hasEarlier.value && !isTail.value && !isCrash.value)
 
 const highlightRE = computed(() => {
   const kw = keyword.value.trim()
@@ -344,6 +375,9 @@ function selectFile(name: string, crash: boolean) {
   if (selected.value === name && source.value === (crash ? 'crash' : 'log')) return
   selected.value = name
   source.value = crash ? 'crash' : 'log'
+  // 切文件重置回默认 300 行，避免上一个文件「加载更早」后的上限带到新文件。
+  logReadLimit.value = LOG_DEFAULT_LINES
+  hasEarlier.value = false
   loadContent()
 }
 
@@ -361,14 +395,44 @@ async function loadContent() {
   if (!selected.value) return
   loading.value = true
   try {
-    const res = unwrap<string[]>(await ReadLogFile(currentPath(), LOG_TAIL_LINES))
-    staticLines.value = res || []
+    const res = unwrap<string[]>(await ReadLogFile(currentPath(), logReadLimit.value))
+    const lines = res || []
+    staticLines.value = lines
+    hasEarlier.value =
+      lines.length >= logReadLimit.value && logReadLimit.value < LOG_MAX_LINES
     lastCount = rawLines.value.length
     lastFollowContent = rawLines.value.join('\n')
     await nextTick()
     scrollToBottom()
   } catch (e: any) {
     staticLines.value = ['[error] ' + getErrorMessage(e)]
+  } finally {
+    loading.value = false
+  }
+}
+
+// 加载更早：往前再要 300 行，重读后把滚动位置补偿回原来的相对位置
+// （否则顶部插入新行会把视口顶走，用户找不到刚才看的那一段）。
+async function loadEarlier() {
+  if (loading.value || isTail.value) return
+  const next = Math.min(logReadLimit.value + LOG_MORE_STEP, LOG_MAX_LINES)
+  if (next <= logReadLimit.value) return
+  const el = bodyEl.value
+  const prevHeight = el?.scrollHeight ?? 0
+  const prevTop = el?.scrollTop ?? 0
+  loading.value = true
+  try {
+    const res = unwrap<string[]>(await ReadLogFile(currentPath(), next))
+    logReadLimit.value = next
+    const lines = res || []
+    staticLines.value = lines
+    hasEarlier.value = lines.length >= next && next < LOG_MAX_LINES
+    lastCount = rawLines.value.length
+    lastFollowContent = rawLines.value.join('\n')
+    await nextTick()
+    if (el) el.scrollTop = prevTop + (el.scrollHeight - prevHeight)
+  } catch (e: any) {
+    toastError(getErrorMessage(e))
   } finally {
     loading.value = false
   }
@@ -564,7 +628,7 @@ async function pickTailFile() {
     return
   }
   try {
-    const res = unwrap<any>(await LogTailOpen(path, TAIL_MAX_LINES))
+    const res = unwrap<any>(await LogTailOpen(path, LOG_DEFAULT_LINES))
     if (!res || !res.id) {
       setTailError(t('ltOpenFailed'))
       return
@@ -687,7 +751,6 @@ async function copyText(text: string) {
   }
 }
 function copyAll() { copyText(renderedLines.value.map((r) => r.raw).join('\n')) }
-function copyLine(l: string) { copyText(l) }
 
 onMounted(async () => {
   offTail = Events.On('logtail:line', onTailLine)
@@ -730,6 +793,13 @@ onUnmounted(() => {
         </button>
         <span class="log-profile-hint">{{ cpuProfile.active ? t('diagCpuActive') : t('diagCpuHint') }}</span>
         <button v-if="cpuProfile.path && !cpuProfile.active" class="log-bundle-link" @click="openBundleDir">{{ t('diagBundleReveal') }}</button>
+      </div>
+      <div class="log-profile">
+        <button class="btn btn-secondary log-bundle-btn" :disabled="heapBusy" @click="takeHeapProfile">
+          <Cpu :size="13" /> {{ heapBusy ? t('diagHeapBusy') : t('diagHeapStart') }}
+        </button>
+        <span class="log-profile-hint">{{ t('diagHeapHint') }}</span>
+        <button v-if="heapPath" class="log-bundle-link" @click="openBundleDir">{{ t('diagBundleReveal') }}</button>
       </div>
       <div class="log-side-head">
         <ScrollText :size="14" />
@@ -895,7 +965,7 @@ onUnmounted(() => {
           <button class="log-btn qd-btn" :title="t('logAskAI')" @click="askAIAboutLogs">
             <Sparkles :size="13" /> {{ t('logAskAI') }}
           </button>
-          <button class="log-btn qd-btn" @click="copyAll" :title="t('logCopyLine')">
+          <button class="log-btn qd-btn" @click="copyAll" :title="t('logCopy')">
             <Copy v-if="!copied" :size="13" />
             <Check v-else :size="13" />
             {{ copied ? t('logCopied') : t('logCopy') }}
@@ -905,6 +975,14 @@ onUnmounted(() => {
 
       <div ref="bodyEl" class="log-body" @scroll.passive="onBodyScroll">
         <p v-if="tailError" class="log-empty tail-error">{{ tailError }}</p>
+        <button
+          v-if="canLoadEarlier"
+          class="log-load-earlier"
+          :disabled="loading"
+          @click="loadEarlier"
+        >
+          {{ t('logLoadEarlier', { n: LOG_MORE_STEP }) }}
+        </button>
         <div v-if="isCrash && crashMeta" class="crash-meta" :data-kind="crashMeta.kind">
           <div class="crash-meta-head">
             <span class="crash-badge" :data-kind="crashMeta.kind">{{ crashMeta.kind }}</span>
@@ -922,10 +1000,9 @@ onUnmounted(() => {
                而按时间搜（"21:06"）远少于按错误内容搜，收益不值这个代价 -->
           <span class="log-ts">{{ row.ts }}</span>
           <span class="log-lv">{{ row.level }}</span>
-          <pre class="log-line"><span v-html="row.html"></span></pre>
-          <button class="line-copy" :title="t('logCopyLine')" @click="copyLine(row.raw)">
-            <Copy :size="12" />
-          </button>
+          <!-- 每行只留 3 个子节点（原先多一个悬浮复制按钮）：行数就是 DOM 数，
+               复制改由浏览器原生选区 + Ctrl+C 完成，不再逐行挂按钮。 -->
+          <pre class="log-line" v-html="row.html"></pre>
         </div>
         <p v-if="!displayLines.length" class="log-empty log-empty-body">
           {{ rawLines.length ? t('logNoMatch') : t('logEmpty') }}
@@ -1302,21 +1379,35 @@ onUnmounted(() => {
   background: var(--color-bg-primary);
   font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.6;
 }
+/* 正文顶部「加载更早」：静态日志默认只挂最近 300 行，更早的按需往回翻 */
+.log-load-earlier {
+  display: block; margin: 0 auto var(--space-4);
+  padding: 4px 14px; border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-secondary); color: var(--color-text-muted);
+  font-family: var(--font-family); font-size: var(--text-xs);
+  cursor: pointer; transition: color var(--transition-fast), background var(--transition-fast);
+}
+.log-load-earlier:hover { color: var(--color-text-primary); background: var(--color-bg-tertiary); }
+.log-load-earlier:disabled { opacity: 0.5; cursor: default; }
 
 .log-line-row {
   position: relative;
   display: grid;
-  /* 一次读 3000 行、每行 4 个子节点（含 v-html），全量布局就是进日志页那一下的
-     卡顿来源。视口外的行跳过布局/绘制，滚动条高度用估计行高撑住。 */
+  /* 每行 3 个子节点（时间戳 / 级别 / 正文 v-html）；行数就是 DOM 数。
+     视口外的行跳过布局/绘制，滚动条高度用估计行高撑住。 */
   content-visibility: auto;
   contain-intrinsic-size: auto 20px;
   /* 时间戳列宽按 "2026-10-23 21:06:29.648" 在 11px 等宽下量出，再留一点余量；
      三列共用同一套栅格，栈追踪这类没有前缀的行也自动对齐到正文列。 */
   grid-template-columns: 154px 14px minmax(0, 1fr);
   align-items: start; column-gap: var(--space-4);
-  padding: 0 var(--space-9) 0 var(--space-5);   /* 右侧 32px 给悬浮复制按钮留位，不压正文 */
+  padding: 0 var(--space-5);
   border-left: 2px solid transparent;
   transition: background var(--transition-fast);
+  /* 原生选区复制：鼠标从任意位置拖选行文本，Ctrl+C 直接带走 */
+  user-select: text;
+  cursor: text;
 }
 .log-line-row:hover { background: var(--color-bg-hover); }
 /* 警告/错误在左边缘留色条：滚动时余光就能看到异常位置，
@@ -1346,18 +1437,6 @@ onUnmounted(() => {
    整段黄字读起来比真正的错误还刺眼，反而抢走了「错误」的信号。
    错误行整段染红是刻意的——它就是要打断阅读。 */
 .lv-E .log-line { color: var(--color-log-error); }
-
-.line-copy {
-  position: absolute; top: 1px; right: 8px;
-  width: 20px; height: 20px;
-  display: flex; align-items: center; justify-content: center; cursor: pointer;
-  border: 1px solid var(--color-border); border-radius: var(--radius-xs);
-  background: var(--color-bg-secondary); color: var(--color-text-muted);
-  opacity: 0;
-  transition: opacity var(--transition-fast), color var(--transition-fast);
-}
-.log-line-row:hover .line-copy { opacity: 1; }
-.line-copy:hover { color: var(--color-accent-ink); border-color: var(--color-accent-border); }
 
 .log-empty-body { padding: var(--space-11) 0; text-align: center; font-size: var(--text-md); }
 
