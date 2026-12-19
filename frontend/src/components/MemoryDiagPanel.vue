@@ -7,7 +7,7 @@
  * WebView 渲染进程的 JS 堆与 AI 页面缓存由前端探针提供（见 utils/memoryDiag）。
  * 每 2 秒轮询一次，页面不可见时由 usePollScheduler 自动暂停。
  */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronDown, ChevronUp, Cpu, RefreshCw } from '@lucide/vue'
 import { GetMemorySnapshot } from '../../bindings/quickdock/services/diag/diagservice'
@@ -79,8 +79,19 @@ const poll = usePollScheduler(async () => {
   aiCache.value = collectAiCacheStats()
 }, { interval: POLL_MS })
 
+// 折叠态只取一次摘要，不轮询：面板挂在日志页底部，日志页数据读出来后 DOM 很大
+// （最多 5000 行），2 秒一轮的 IPC + 重渲染会和关设置/切页的卸载抢主线程，
+// 表现为「从日志页关闭/切换卡一下」。展开后才持续刷新（看明细才需要实时），收起即停。
+watch(expanded, (v) => {
+  if (v) {
+    poll.start()
+    void poll.runNow()
+  } else {
+    poll.stop()
+  }
+})
 onMounted(() => {
-  poll.start()
+  // 折叠态也先拉一次：摘要行（工作集 / Go 堆 / JS 堆 / OCR / 窗口数 / AI 缓存）要有初始值
   void poll.runNow()
 })
 onUnmounted(() => { poll.stop() })

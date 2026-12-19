@@ -1,7 +1,7 @@
 package diag
 
 import (
-	"runtime"
+	"runtime/metrics"
 	"time"
 
 	"quickdock/internal/ocr"
@@ -56,14 +56,52 @@ type MemorySnapshot struct {
 	Windows     WindowStats   `json:"windows"`
 }
 
+// readGoMemory 从 runtime/metrics 读等价于 runtime.ReadMemStats 的字段。
+//
+// 不用 runtime.ReadMemStats：它是 stop-the-world（stopTheWorld(stwReadMemStats)），
+// 每次调用都会暂停整个 Go 运行时（包括 Wails 的消息分发 / IPC / 事件推送）。
+// 诊断面板每 2 秒轮询一次，等于每 2 秒强行暂停整个进程一次，用户点关闭 /
+// 切页时正好撞上就表现为卡顿。runtime/metrics.Read 不走 STW，数值与
+// MemStats 同源（gcController / memstats 内部计数器），足够展示。
+func readGoMemory() GoMemory {
+	samples := []metrics.Sample{
+		{Name: "/memory/classes/heap/objects:bytes"},
+		{Name: "/memory/classes/heap/unused:bytes"},
+		{Name: "/memory/classes/heap/free:bytes"},
+		{Name: "/memory/classes/heap/released:bytes"},
+		{Name: "/memory/classes/heap/stacks:bytes"},
+		{Name: "/memory/classes/total:bytes"},
+		{Name: "/gc/heap/objects:objects"},
+		{Name: "/gc/heap/goal:bytes"},
+		{Name: "/gc/cycles/total:gc-cycles"},
+	}
+	metrics.Read(samples)
+	u := func(i int) uint64 {
+		if f := samples[i].Value; f.Kind() == metrics.KindUint64 {
+			return f.Uint64()
+		}
+		return 0
+	}
+	objects, unused, free := u(0), u(1), u(2)
+	return GoMemory{
+		HeapAlloc:    objects,
+		HeapInuse:    objects + unused,
+		HeapReleased: u(3),
+		HeapSys:      objects + unused + free,
+		StackInuse:   u(4),
+		HeapObjects:  u(6),
+		Sys:          u(5),
+		NextGC:       u(7),
+		NumGC:        uint32(u(8)),
+	}
+}
+
 // GetMemorySnapshot 读取当前进程内存、Go 堆、OCR 加载状态与窗口计数。
 //
-// 只做轻量读取：ReadMemStats + K32GetProcessMemoryInfo + 内存字段 + 窗口可见性；
-// 不触发 OCR 的原生引擎 PowerShell 探测（见 ocr.MemoryStatus 的说明），
+// 只做轻量读取：runtime/metrics（无 STW）+ K32GetProcessMemoryInfo + 内存字段 +
+// 窗口可见性；不触发 OCR 的原生引擎 PowerShell 探测（见 ocr.MemoryStatus 的说明），
 // 前端诊断页可按 2 秒轮询。
 func (s *DiagService) GetMemorySnapshot() *services.ApiResult {
-	var ms runtime.MemStats
-	runtime.ReadMemStats(&ms)
 	pm := sysutil.CurrentProcessMemory()
 	ost := ocr.Default.MemoryStatus()
 	var wins WindowStats
@@ -79,17 +117,7 @@ func (s *DiagService) GetMemorySnapshot() *services.ApiResult {
 			PagedPool:      pm.PagedPool,
 			NonPagedPool:   pm.NonPagedPool,
 		},
-		Go: GoMemory{
-			HeapAlloc:    ms.HeapAlloc,
-			HeapInuse:    ms.HeapInuse,
-			HeapReleased: ms.HeapReleased,
-			HeapSys:      ms.HeapSys,
-			StackInuse:   ms.StackInuse,
-			HeapObjects:  ms.HeapObjects,
-			Sys:          ms.Sys,
-			NextGC:       ms.NextGC,
-			NumGC:        ms.NumGC,
-		},
+		Go: readGoMemory(),
 		OCR: OCRMemory{
 			Engine:      string(ost.Current),
 			Loaded:      ost.EngineLoaded,
