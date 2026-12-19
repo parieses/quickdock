@@ -131,8 +131,15 @@ func (b *Batcher) Flush(sessionID string) {
 }
 
 // FlushAll 发送所有会话的积压。
+//
+// 没积压时直接返回、不分配新 map：loop 每 16ms 无条件调一次，全天挂着不用 SSH
+// 也会每秒分配 62 张 map（实测 53 分钟 28.4 万个对象，占全进程对象分配的 4%）。
 func (b *Batcher) FlushAll() {
 	b.mu.Lock()
+	if len(b.pending) == 0 {
+		b.mu.Unlock()
+		return
+	}
 	batch := b.pending
 	b.pending = make(map[string]*pendingBuf, len(batch))
 	b.mu.Unlock()
