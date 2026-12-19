@@ -464,6 +464,21 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">Log page switches no longer stall; lighter link checks and monitoring</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>Closing Settings or switching pages from the log page no longer hitches: it loads the latest 300 lines by default with a "Load 300 earlier lines" button at the top, and the per-line hover copy button is gone — drag-select log text and press Ctrl+C instead</li>
+          <li>The memory diagnostics panel stops polling while collapsed, and refreshing memory readings no longer pauses the backend; the log toolbar adds "Capture heap profile" to save a one-shot heap profile for tracing where memory objects come from</li>
+          <li>Bookmark dead-link checks use much less memory and CPU: content comparison runs in a single pass and HTTPS certificate validation results are cached per host, so leaving the app running no longer keeps costing resources</li>
+          <li>Background loops are lighter: process monitoring uses the native snapshot API with a 5-second cache, DNS lookups get a short-lived cache, and SSH idles without allocating; one-off AI questions can override the model per request, and SSH session events / batch dialog display issues are fixed</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.69</span>
+          <span class="log-date">2026-12-18</span>
           <span class="log-title">Explorer shortcuts, AI workspace grouping and CPU profiling</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -511,24 +526,6 @@
           <li>Error toasts offer "Diagnose" — version and recent logs go straight to the AI; Settings → About can file the problem on GitHub with a prefilled diagnostics summary</li>
           <li>A 30-second onboarding guide on first launch picks a sidebar preset (developer / office / student / everything), adjustable later in Settings → Navigation; the Today view moved into the Overview card, and the Bookmarks / Feeds page now lets window material through like the knowledge base</li>
           <li>Fixed silent failures: the DSH autostart switch and sync-config saves no longer error with "setting key not allowed", tab restore survives restarts, and web search now leads with Bing so it works on mainland networks</li>
-        </ul>
-      </details>
-
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.66</span>
-          <span class="log-date">2026-12-08</span>
-          <span class="log-title">RSS feeds, a Today view, and background modules you can really switch off</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>RSS / Atom subscriptions now live in the new Reading page (two tabs beside bookmarks): per-source intervals, keyword-triggered notifications, everything stored locally</li>
-          <li>New Today view: to-dos, reminders, scheduled tasks and focus sessions on one timeline; click a date on the calendar to see that day. The dashboard gains a Weekly Review card you can have AI turn into a paragraph and save as a note</li>
-          <li>New background-module master switch in Settings: eight resident loops (feed fetching, monitoring, update checks and more) can be disabled individually, with the consequences spelled out before you confirm; a Network activity page shows which domains QuickDock itself has been talking to, so "fully offline" is no longer something you just have to believe</li>
-          <li>Click a quickdock:// link in the browser to open a page, create a to-do or note, run a script, or pre-fill an AI question; every script gets its own trigger URL — one leak doesn't affect the others, and it can be rotated in one click</li>
-          <li>Script variables can reference the vault (decrypted at run time, redacted in logs); the environment manager's project check now installs a matching version in one click, with range semantics — declaring 8.1.0 no longer matches an installed 8.3.4</li>
-          <li>Bookmark health and site monitoring gain a "content changed" check: scripts and styles are stripped before hashing, so CSRF tokens on announcement pages stop firing alerts every round, and each sweep sends at most one notification</li>
-          <li>One-click diagnostic bundle for bug reports; SSH wheel scrolling in vim / less now moves by lines instead of one-notch steps; the AI side panel's tabs follow the conversation, so a new chat no longer shows the previous chat's files</li>
         </ul>
       </details>
 

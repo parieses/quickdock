@@ -4,6 +4,15 @@
 >
 > Release convention: add a `## vX.Y.Z` section per release (heading exactly matches the tag), optional `YYYY-MM-DD` date line, then `- ` bullets written as user-facing feature descriptions. Historical sections are append-only.
 
+## v0.0.70
+
+2026-12-19
+
+- Closing Settings or switching pages from the log page no longer hitches: it loads the latest 300 lines by default with a "Load 300 earlier lines" button at the top, and the per-line hover copy button is gone — drag-select log text and press Ctrl+C instead
+- The memory diagnostics panel stops polling while collapsed, and refreshing memory readings no longer pauses the backend; the log toolbar adds "Capture heap profile" to save a one-shot heap profile for tracing where memory objects come from
+- Bookmark dead-link checks use much less memory and CPU: content comparison runs in a single pass and HTTPS certificate validation results are cached per host, so leaving the app running no longer keeps costing resources
+- Background loops are lighter: process monitoring uses the native snapshot API with a 5-second cache, DNS lookups get a short-lived cache, and SSH idles without allocating; one-off AI questions can override the model per request, and SSH session events / batch dialog display issues are fixed
+
 ## v0.0.69
 
 2026-12-18

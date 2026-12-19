@@ -464,6 +464,21 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">日志页切页不再卡顿，死链检查与进程监控更轻</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>日志页关闭设置、切到别的页面不再卡一下：默认只读最近 300 行，顶部可点「加载更早 300 行」往回翻；每行去掉悬浮复制按钮，直接拖选日志文本 Ctrl+C 复制</li>
+          <li>内存诊断面板折叠时不再轮询，刷新内存读数不再暂停后台；日志页工具栏新增「抓取堆快照」，一键保存堆 profile 定位内存占用来源</li>
+          <li>书签死链检查更省内存与 CPU：正文变化比对改单趟处理、HTTPS 证书验证结果按站点缓存，长时间挂机不再持续吃资源</li>
+          <li>后台常驻任务更轻：进程监控改用系统原生枚举并缓存 5 秒、DNS 解析短时缓存、SSH 空闲不再空转；一次性 AI 问答支持按请求指定模型，并修复 SSH 会话事件与批量窗口的显示问题</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.69</span>
+          <span class="log-date">2026-12-18</span>
           <span class="log-title">编辑器右键直达、AI 工作区分组与 CPU 性能采样</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -511,24 +526,6 @@
           <li>报错弹窗多了「一键诊断」，把版本和最近日志直接交给 AI 排查；设置 → 关于里能一键把问题提到 GitHub，诊断摘要自动带上</li>
           <li>首次启动有一个 30 秒上手引导，按开发者 / 办公 / 学生 / 全功能选一套侧栏，之后在设置 → 导航里随时改；今日视图收进总览卡片，书签与订阅页也和知识库一样透出窗口材质</li>
           <li>修掉几处静默故障：DSH 自启开关与同步配置保存报「不允许访问设置键」、重启后标签页恢复失效；联网搜索换 Bing 打头，国内网络也能用</li>
-        </ul>
-      </details>
-
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.66</span>
-          <span class="log-date">2026-12-08</span>
-          <span class="log-title">RSS 订阅、今日视图，后台模块能真关掉了</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>RSS / Atom 订阅住进新的「阅读」页（与书签同页两个标签）：按源间隔抓取、关键词命中的新文章推通知，条目全部进本地</li>
-          <li>新增今日视图：待办、提醒、定时任务与专注按时间排成一列，月历上点日期看当天安排；总览多一张「本周复盘」卡，滚动 7 天的数字可让 AI 写成一段话存为笔记</li>
-          <li>设置里新增后台模块总闸：订阅抓取、监控、更新检查等八个后台循环能单独停用，关掉前逐条列出影响；再配「网络活动」页，QuickDock 自己连过哪些域名看得见，不再只能选择相信「全离线」</li>
-          <li>浏览器点 quickdock:// 链接可直接唤起应用：打开某页、建待办 / 笔记、跑脚本、AI 预填问题；每条脚本另有独立触发地址，泄漏一条不影响其它，怀疑泄漏一键轮换</li>
-          <li>脚本的变量能引用密码库（运行时才解密、日志自动打码）；环境管理的项目体检能一键装上满足版本声明的版本，版本匹配改成区间语义，声明 8.1.0 不会再命中已装的 8.3.4</li>
-          <li>书签死链与网站监控新增「内容变化」提醒：剥掉脚本样式后比对正文，公告页的 CSRF token 不再每轮触发告警，一轮最多一条通知</li>
-          <li>一键导出诊断包贴 issue；SSH 在 vim / less 里滚轮按行数走，不再一格一格跳；AI 右侧面板的标签页随会话走，新建对话不再挂着上一条对话的文件</li>
         </ul>
       </details>
 
