@@ -166,6 +166,45 @@ func TestReadStructuredFileImage(t *testing.T) {
 	}
 }
 
+func TestSortSlideNames(t *testing.T) {
+	// pptx 幻灯片与 xlsx 工作表共用排序：两种前缀都要认，
+	// 否则 sheet1..sheet10 会全部取到 0，顺序随 zip 条目顺序漂移。
+	cases := []struct {
+		name string
+		in   []string
+		want []string
+	}{
+		{
+			name: "pptx slides",
+			in: []string{
+				"ppt/slides/slide10.xml", "ppt/slides/slide2.xml", "ppt/slides/slide1.xml",
+			},
+			want: []string{
+				"ppt/slides/slide1.xml", "ppt/slides/slide2.xml", "ppt/slides/slide10.xml",
+			},
+		},
+		{
+			name: "xlsx sheets",
+			in: []string{
+				"xl/worksheets/sheet10.xml", "xl/worksheets/sheet2.xml", "xl/worksheets/sheet1.xml",
+			},
+			want: []string{
+				"xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml", "xl/worksheets/sheet10.xml",
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sortSlideNames(tc.in)
+			for i := range tc.want {
+				if tc.in[i] != tc.want[i] {
+					t.Fatalf("第 %d 项 = %q，期望 %q；完整结果 %v", i, tc.in[i], tc.want[i], tc.in)
+				}
+			}
+		})
+	}
+}
+
 func TestReadStructuredFileNotHandled(t *testing.T) {
 	path := writeFile(t, "code.go", []byte("package main\n"))
 	info, _ := os.Stat(path)

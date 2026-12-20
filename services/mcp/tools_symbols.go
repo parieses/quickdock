@@ -255,12 +255,17 @@ func symbolScanMulti(root string, syms []string, kind string, opts scanOpts) (an
 	refRe := make(map[string]*regexp.Regexp, len(syms))
 	callRe := make(map[string]*regexp.Regexp, len(syms))
 	for _, sym := range syms {
-		re, err := regexp.Compile(`\b` + regexp.QuoteMeta(sym) + `\b`)
+		q := regexp.QuoteMeta(sym)
+		ref, err := regexp.Compile(`\b` + q + `\b`)
 		if err != nil {
 			return nil, fmt.Errorf("符号 %q 不是可匹配的标识符：%w", sym, err)
 		}
-		refRe[sym] = re
-		callRe[sym] = regexp.MustCompile(`\b` + regexp.QuoteMeta(sym) + `\s*\(`)
+		call, err := regexp.Compile(`\b` + q + `\s*\(`)
+		if err != nil {
+			return nil, fmt.Errorf("符号 %q 不是可匹配的标识符：%w", sym, err)
+		}
+		refRe[sym] = ref
+		callRe[sym] = call
 	}
 	exts := symbolExts()
 	deadline := time.Now().Add(symBudget)

@@ -530,11 +530,15 @@ func extractPptxText(data []byte, maxChars int) (string, error) {
 	return text, nil
 }
 
-// sortSlideNames 按 slide<数字> 排序。
+// slideNumRe 从 slide/sheet 文件名里取末尾数字，供 sortSlideNames 排序。
+// pptx 是 ppt/slides/slide1.xml，xlsx 是 xl/worksheets/sheet1.xml，两种前缀都要认。
+// 原先只匹配 slide，xlsx 的 sheet 全部取到 0 —— 多工作表顺序实际没排。
+var slideNumRe = regexp.MustCompile(`(?:slide|sheet)(\d+)\.xml$`)
+
+// sortSlideNames 按文件名末尾数字排序（pptx 幻灯片 / xlsx 工作表同构）。
 func sortSlideNames(names []string) {
-	re := regexp.MustCompile(`slide(\d+)\.xml$`)
 	getNum := func(name string) int {
-		if m := re.FindStringSubmatch(name); m != nil {
+		if m := slideNumRe.FindStringSubmatch(name); m != nil {
 			n := 0
 			for _, c := range m[1] {
 				n = n*10 + int(c-'0')
@@ -559,6 +563,12 @@ var xlsxColRe = regexp.MustCompile(`^([A-Z]+)`)
 // xlsxSharedRe 共享字符串表的一个条目。
 var xlsxSharedRe = regexp.MustCompile(`<si>(.*?)</si>`)
 
+// xlsxPlainTextRe <si> 里不带 w/a 前缀的纯 <t> 文本（xmlTextRe 的兜底）。
+var xlsxPlainTextRe = regexp.MustCompile(`<t(?:\s[^>]*)?>(.*?)</t>`)
+
+// xlsxRowRe 工作表里的一行。
+var xlsxRowRe = regexp.MustCompile(`(?s)<row[^>]*>(.*?)</row>`)
+
 // extractXlsxText xlsx：sharedStrings + 各工作表按行转 TSV。
 // 只还原「格子里的值」，不还原公式计算结果（缓存值在 <v> 里，直接取）。
 func extractXlsxText(data []byte, maxChars int) (string, error) {
@@ -572,8 +582,7 @@ func extractXlsxText(data []byte, maxChars int) (string, error) {
 			}
 			// 纯 <si><t>…</t></si> 不带 w/a 前缀，上面的正则抓不到，兜底抓 <t>。
 			if len(texts) == 0 {
-				plain := regexp.MustCompile(`<t(?:\s[^>]*)?>(.*?)</t>`)
-				for _, t := range plain.FindAllStringSubmatch(m[1], -1) {
+				for _, t := range xlsxPlainTextRe.FindAllStringSubmatch(m[1], -1) {
 					texts = append(texts, t[1])
 				}
 			}
@@ -617,8 +626,7 @@ func extractXlsxText(data []byte, maxChars int) (string, error) {
 		}
 		out.WriteString("— " + sheet[strings.LastIndex(sheet, "/")+1:] + " —\n")
 		// 逐 <row> 处理：正则切行再切格，避免一个正则吃整表的重回溯。
-		rowRe := regexp.MustCompile(`(?s)<row[^>]*>(.*?)</row>`)
-		for _, rm := range rowRe.FindAllStringSubmatch(string(xmlData), -1) {
+		for _, rm := range xlsxRowRe.FindAllStringSubmatch(string(xmlData), -1) {
 			cells := xlsxCellRe.FindAllStringSubmatch(rm[1], -1)
 			if len(cells) == 0 {
 				continue
