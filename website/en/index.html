@@ -470,6 +470,9 @@
         <ul class="log-body">
           <li>The log page adds "Capture execution trace": one click records goroutine blocking, scheduling and GC events for 10 seconds, aimed at "the UI stuttered but CPU was idle" problems. It has a high overhead and stops automatically when time is up</li>
           <li>Together with the existing CPU profile and heap snapshot buttons, diagnostics now cover three angles — where time is spent, where memory is allocated, and what a goroutine was waiting on. Open the exported trace with Go's built-in go tool trace to replay it step by step</li>
+          <li>Fixed the lost styling on the OCR / MCP / WebDAV panels in Environment Manager: an earlier page split left their styles on the parent component, making the three panels render incorrectly; they are restored now</li>
+          <li>AI task durations are now consistent: the same task shows one duration across the job bar, timer bar, stats row and completion card, with millisecond precision for short tasks and minute/second or hour/minute display for long ones</li>
+          <li>Fixed scrambled worksheet order when reading xlsx files, and reused compiled regular expressions in version probes and symbol search to cut resource use during long-running sessions</li>
         </ul>
       </details>
 
