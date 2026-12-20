@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import EnvCoreDialogs from './EnvCoreDialogs.vue'
 import EnvConfigDialogs from './EnvConfigDialogs.vue'
+import EnvOcrPanel from './EnvOcrPanel.vue'
+import EnvMcpPanel from './EnvMcpPanel.vue'
+import EnvWebdavPanel from './EnvWebdavPanel.vue'
 import PageHeader from './PageHeader.vue'
 import QdMoreMenu from './QdMoreMenu.vue'
 import QdSwitch from './QdSwitch.vue'
@@ -17,7 +20,6 @@ import { usePollScheduler } from '../composables/usePollScheduler'
 import { useEnvOllama } from '../composables/useEnvOllama'
 import { useEnvGit } from '../composables/useEnvGit'
 import { useEnvEverything } from '../composables/useEnvEverything'
-import { useEnvOCR } from '../composables/useEnvOCR'
 import { useEnvMaintenance } from '../composables/useEnvMaintenance'
 import { pendingTarget } from '../composables/bridge'
 import { useEnvPath } from '../composables/useEnvPath'
@@ -75,8 +77,6 @@ import { copyToClipboard } from '../utils/clipboard'
 import { getErrorMessage } from '../utils/error'
 import { logErr, logWarn, logDebug } from '../utils/logger'
 import { useCertPanel } from '../composables/useCertPanel'
-import { useMCPPanel } from '../composables/useMCPPanel'
-import { useWebDAVPanel } from '../composables/useWebDAVPanel'
 // D9：品牌色 / 内置工具组标识色集中到 palette（主题扩展表），组件不再散落硬编码
 import { openExternal } from '../utils/externalLinks'
 import { RUNTIME_COLORS, SPECIAL_ITEM_COLORS } from '../utils/palette'
@@ -827,27 +827,11 @@ function failState(r: RuntimeInfo, e: any) {
 }
 
 
-// ---- 证书 / MCP / WebDAV：三块内置能力已抽到 composables（页面 script 过长，
-// 3589 行单文件难以维护）。模板引用保持同名，原样解构即可，模板无需改动。
+// ---- 证书：逻辑已抽到 useCertPanel。MCP / WebDAV / OCR 的面板与 composable 调用
+// 已各自拆到 EnvMcpPanel / EnvWebdavPanel / EnvOcrPanel 子组件（按需挂载）。
+// 证书面板的刷新链由本页 onMounted / 全局刷新事件 / watch(selectedId) 驱动，
+// 故 composable 调用保留在本页。
 const { certModal, loadCertStatus, ensureCertLoaded, certInstallRoot, certPickDir, certIssue } = useCertPanel(selectedId)
-const {
-  mcpInfo, mcpTools, mcpToolGroups, mcpClients, mcpLoading, mcpBusy, mcpLevelHint, mcpCheck,
-  mcpToken, mcpTokenMasked,
-  loadMCP, copyMCP, setMCPLevel, setMCPToolEnabled, startMCP, stopMCP, restartMCP, checkMCP,
-  toggleMCPTokenVisible, copyMCPToken, setMCPTokenRequired, rotateMCPToken,
-} = useMCPPanel(selectedId)
-// 客户端接入：选中态只存后端给的 id（不存数组下标）。开启/轮换令牌会重新拉一遍
-// mcpClients，列表内容变了但 id 不变，用户停在哪个客户端就还是哪个。
-const mcpClientId = ref('')
-const mcpClientPicked = computed(() =>
-  mcpClients.value.find((c) => c.id === mcpClientId.value) ?? mcpClients.value[0] ?? null)
-const mcpClientConfig = computed(() => mcpClientPicked.value?.config ?? '')
-watch(mcpClients, (list) => {
-  if (!list.some((c) => c.id === mcpClientId.value)) {
-    mcpClientId.value = list[0]?.id ?? ''
-  }
-}, { immediate: true })
-const { webdavInfo, webdavURL, webdavExposed, webdavCmds, copyWebDAV, loadWebDAV } = useWebDAVPanel(selectedId)
 
 
 // ---- Ollama 模型库：逻辑已抽到 composables/useEnvOllama ----
@@ -2067,13 +2051,6 @@ const {
   selectedId,
   onStateChanged: () => { if (selected.value) refreshRuntimeCacheNow(selected.value) },
 })
-
-// ---- OCR 双引擎：逻辑抽到 composables/useEnvOCR ----
-const {
-  ocrStatus, ocrBusy, ocrTestPath, ocrTestResult, ocrTestMsg, ocrTestErr, ocrProgress,
-  loadOCRStatus: loadOCR, setEngine: ocrSetEngine, prepare: ocrPrepare,
-  deleteModels: ocrDeleteModels, testRecognize: ocrTest, openModelDir: ocrOpenModelDir,
-} = useEnvOCR({ selectedId })
 
 // 常驻开关：把运行时设为「期望态」。开=随应用自启/崩溃自愈，关=停止。
 // 不再暴露手动 start/stop 单次动作，由后端监督器对账拉起。
@@ -3527,294 +3504,19 @@ const dialogCtx = reactive({
         </section>
 
         <!-- OCR 文字识别（内建双引擎：系统原生 / PaddleOCR ONNX，不依赖插件） -->
-        <section v-if="selected.id === 'ocr'" class="detail-block">
-          <div class="block-head">
-            <span class="block-title">{{ t('ocrPanel') }}</span>
-            <span class="block-count">{{ ocrStatus?.current === 'paddle' ? t('ocrPaddle') : t('ocrNative') }}</span>
-            <button class="link-btn" :disabled="ocrBusy" @click="loadOCR">{{ t('evRedetect') }}</button>
-          </div>
-
-          <div class="git-table">
-            <div class="git-row git-row--4 git-head">
-              <span class="g-item">{{ t('item') }}</span>
-              <span class="g-status">{{ t('status') }}</span>
-              <span class="g-path">{{ t('path') }}</span>
-              <span class="g-result">{{ t('result') }}</span>
-            </div>
-            <div class="git-row git-row--4">
-              <span class="g-item">{{ t('ocrCurrent') }}</span>
-              <span class="g-status">{{ ocrStatus?.current === 'paddle' ? t('ocrPaddle') : t('ocrNative') }}</span>
-              <span class="g-path">—</span>
-              <span class="g-result">{{ ocrStatus?.currentReady ? t('ocrReady') : t('ocrUnavailable') }}</span>
-            </div>
-            <div class="git-row git-row--4">
-              <span class="g-item">{{ t('ocrModels') }}</span>
-              <span class="g-status"><span class="status-dot" :class="ocrStatus?.modelsReady ? 'ok' : 'fail'"></span>{{ ocrStatus?.modelsReady ? t('evOk') : t('evMissing') }}</span>
-              <span v-key-click class="g-path clickable" :title="t('openInExplorer')" @click="ocrOpenModelDir">{{ ocrStatus?.modelDir || '—' }}</span>
-              <span class="g-result">{{ ocrStatus?.modelsReady ? t('ocrModelsReady') : t('ocrModelsMissing') }}</span>
-            </div>
-          </div>
-
-          <div class="block-head block-head--spaced">
-            <span class="block-title">{{ t('ocrEngineSelect') }}</span>
-          </div>
-          <div class="ev-actions">
-            <button
-              v-for="eng in (ocrStatus?.engines || [])"
-              :key="eng.id"
-              class="op-btn"
-              :disabled="ocrBusy || !eng.available"
-              @click="ocrSetEngine(eng.id)"
-            >
-              {{ eng.name }}{{ ocrStatus?.current === eng.id ? ' · ' + t('ocrSelected') : '' }}
-            </button>
-          </div>
-          <p v-for="eng in (ocrStatus?.engines || [])" :key="'ocr-detail-' + eng.id" class="ev-hint">
-            {{ eng.name }}：{{ eng.detail }}
-          </p>
-          <p class="ev-hint">{{ t('ocrEngineHint') }}</p>
-
-          <div class="block-head block-head--spaced">
-            <span class="block-title">{{ t('ocrModelActions') }}</span>
-          </div>
-          <div class="ev-actions">
-            <button class="env-install-btn" :disabled="ocrBusy || ocrProgress.stage === 'download'" @click="ocrPrepare">
-              {{ t('ocrPrepare') }}
-            </button>
-            <button class="op-btn danger" :disabled="ocrBusy || !ocrStatus?.modelsReady" @click="ocrDeleteModels">
-              {{ t('ocrDeleteModels') }}
-            </button>
-            <button class="link-btn" @click="ocrOpenModelDir">{{ t('ocrOpenDir') }}</button>
-          </div>
-          <p v-if="ocrProgress.stage === 'download'" class="ev-hint">
-            {{ t('ocrDownloading') }} {{ formatBytes(ocrProgress.written) }} / {{ formatBytes(ocrProgress.total) }}
-          </p>
-          <p v-if="ocrStatus?.download.errMsg" class="env-msg error">{{ ocrStatus.download.errMsg }}</p>
-
-          <div class="block-head block-head--spaced">
-            <span class="block-title">{{ t('ocrTest') }}</span>
-          </div>
-          <div class="ev-test">
-            <div class="ev-test-row">
-              <input v-model="ocrTestPath" class="env-input" :placeholder="t('ocrTestPathPh')" @keyup.enter="ocrTest" />
-              <button class="op-btn" :disabled="ocrBusy || !ocrTestPath.trim()" @click="ocrTest">
-                {{ t('ocrTestRun') }}
-              </button>
-            </div>
-            <p class="ev-hint">{{ t('ocrTestHint') }}</p>
-            <p v-if="ocrTestMsg" class="env-msg" :class="{ error: ocrTestErr }">{{ ocrTestMsg }}</p>
-            <pre v-if="ocrTestResult" class="ev-hint">{{ ocrTestResult.text }}</pre>
-          </div>
-        </section>
+        <EnvOcrPanel v-if="selected.id === 'ocr'" :selected-id="selectedId" />
 
         <!-- MCP 接入（MCP 专属）：启停、监听地址、工具权限、客户端配置与工具清单 -->
-        <section v-if="selected.id === 'mcp'" class="detail-block mcp-panel">
-          <div class="block-head">
-            <span class="block-title">{{ t('mcpPanelTitle') }}</span>
-            <span class="block-count">{{ mcpInfo.running ? t('svcRunning') : t('svcNotStarted') }}</span>
-            <button class="link-btn import-btn" :disabled="mcpLoading" @click="loadMCP">{{ t('refresh') }}</button>
-          </div>
-
-          <div class="mcp-actions">
-            <button class="op-btn small" :disabled="mcpBusy || mcpInfo.running" @click="startMCP">{{ t('envStart') }}</button>
-            <button class="op-btn small" :disabled="mcpBusy || !mcpInfo.running" @click="stopMCP">{{ t('svcStop') }}</button>
-            <button class="op-btn small" :disabled="mcpBusy || !mcpInfo.running" @click="restartMCP">{{ t('svcRestart') }}</button>
-            <button
-              class="op-btn small"
-              :disabled="mcpBusy || mcpCheck.busy || !mcpInfo.running"
-              @click="checkMCP"
-            >
-              {{ mcpCheck.busy ? t('mcpChecking') : t('mcpCheck') }}
-            </button>
-          </div>
-          <p v-if="mcpCheck.text" class="mcp-check" :class="mcpCheck.ok ? 'ok' : 'err'">{{ mcpCheck.text }}</p>
-
-          <div v-if="mcpInfo.running" class="mcp-url-row">
-            <code class="mcp-url">{{ mcpInfo.endpoint }}</code>
-            <button class="op-btn small" @click="copyMCP(mcpInfo.endpoint)">{{ t('copyAddr') }}</button>
-          </div>
-          <div v-else class="env-msg">
-            {{ t('mcpNotRunning') }}
-          </div>
-          <p class="mcp-note">{{ t('mcpLocalOnly') }}</p>
-
-          <!-- 访问令牌：默认不强制校验，老客户端配置照常连；开启后所有 /mcp 请求
-               都要带令牌，六份接入片段由后端统一补上请求头，不自前端拼字符串。 -->
-          <div class="mcp-cfg-head"><span>{{ t('mcpTokenTitle') }}</span></div>
-          <div class="mcp-url-row">
-            <code class="mcp-url mcp-token-value">{{ mcpToken.visible ? mcpToken.value : mcpTokenMasked }}</code>
-            <button class="op-btn small" :disabled="!mcpToken.value" @click="toggleMCPTokenVisible">
-              {{ mcpToken.visible ? t('mcpTokenHide') : t('mcpTokenShow') }}
-            </button>
-            <button class="op-btn small" :disabled="!mcpToken.value" @click="copyMCPToken">{{ t('mcpTokenCopy') }}</button>
-            <button class="op-btn small" :disabled="mcpToken.busy" @click="rotateMCPToken">{{ t('mcpTokenRotate') }}</button>
-          </div>
-          <label class="mcp-token-require">
-            <input
-              type="checkbox"
-              :checked="mcpToken.require"
-              :disabled="mcpToken.busy"
-              @change="setMCPTokenRequired"
-            />
-            <span>{{ t('mcpTokenRequire') }}</span>
-          </label>
-          <p class="mcp-hint">{{ mcpToken.require ? t('mcpTokenOnHint') : t('mcpTokenOffHint') }}</p>
-          <p class="mcp-hint">{{ t('mcpTokenSecretHint') }}</p>
-
-          <div class="mcp-level-row">
-            <span class="mcp-label">{{ t('mcpToolLevel') }}</span>
-            <select
-              v-model.number="mcpInfo.maxLevel"
-              class="env-input mcp-select"
-              :disabled="mcpBusy"
-              @change="setMCPLevel"
-            >
-              <option :value="0">{{ t('mcpLevelReadOnly') }}</option>
-              <option :value="1">{{ t('mcpLevelLowWrite') }}</option>
-            </select>
-            <span class="mcp-hint">{{ t('mcpHighRiskClosed') }}</span>
-          </div>
-          <p v-if="mcpLevelHint" class="mcp-level-hint">{{ mcpLevelHint }}</p>
-
-          <!-- 客户端接入片段一次只显示一种：六种格式平铺下来要滚很久，而且
-               Claude Code 的命令行 / VS Code 的 servers / curl 验证命令长得互不相干，
-               混在一起只会让人复制错。选中项按后端给的稳定 id 记忆，令牌轮换
-               触发 loadMCP 重拉片段后也不会跳回第一个。 -->
-          <template v-if="mcpInfo.running">
-            <div class="mcp-cfg-head">
-              <span>{{ t('mcpClientsTitle') }}</span>
-              <div class="mcp-client-actions">
-                <select
-                  v-model="mcpClientId"
-                  class="env-input mcp-client-select"
-                  :disabled="!mcpClients.length"
-                >
-                  <option v-for="c in mcpClients" :key="c.id" :value="c.id">{{ c.label }}</option>
-                </select>
-                <button class="op-btn small" :disabled="!mcpClientConfig" @click="copyMCP(mcpClientConfig)">
-                  {{ t('copy') }}
-                </button>
-              </div>
-            </div>
-            <p class="mcp-hint mcp-client-hint">{{ t('mcpClientPickHint') }}</p>
-            <template v-if="mcpClientPicked">
-              <p v-if="mcpClientPicked.path" class="mcp-client-path">
-                {{ t('mcpClientPath', { path: mcpClientPicked.path }) }}
-              </p>
-              <pre class="mcp-code">{{ mcpClientPicked.config }}</pre>
-            </template>
-          </template>
-
-          <div class="mcp-cfg-head">
-            <!-- agent 工具单独报一个数：它们不归 MCP 管，混进 total 会让「被挡住」的
-                 计数虚高，用户于是去调等级——怎么调都不会变。 -->
-            <span>
-              {{ t('mcpExposedTools') }} {{ mcpInfo.tools }} / {{ mcpInfo.total }}
-              <em v-if="mcpInfo.agent" class="mcp-agent-count">{{ t('mcpAgentTools', { n: mcpInfo.agent }) }}</em>
-            </span>
-          </div>
-          <p class="mcp-hint">{{ t('mcpToolToggleHint') }}</p>
-          <div class="mcp-tools">
-            <template v-for="g in mcpToolGroups" :key="g.category">
-              <div class="mcp-tool-group">{{ g.label }}</div>
-              <div v-if="g.desc" class="mcp-tool-group-desc">{{ g.desc }}</div>
-              <div
-                v-for="tool in g.tools"
-                :key="tool.name"
-                class="mcp-tool-row"
-                :class="{ 'is-blocked': !tool.exposed && !tool.agentOnly, 'is-off': tool.disabled }"
-                :title="tool.reason || undefined"
-              >
-                <span class="mcp-tool-name">{{ tool.name }}</span>
-                <span class="badge" :class="tool.level > 0 ? 'warn' : 'plat'">
-                  {{ tool.level > 1 ? t('mcpToolHighRisk') : tool.level > 0 ? t('mcpToolWritable') : t('mcpToolReadOnly') }}
-                </span>
-                <!-- agent 专用工具对外部客户端不可见（exposed=false），但那是设计而不是被挡住，
-                     所以单独标出来：否则用户会以为它「没资格」，去调等级也调不出来。 -->
-                <span v-if="tool.agentOnly" class="badge plat">{{ t('mcpToolAgentOnly') }}</span>
-                <!-- 环境未就绪：开关开着也调不到（如 file_search 依赖 Everything 正在运行）。
-                     不标的话，用户会以为是自己没开，反复点开关。 -->
-                <span v-if="tool.notReady" class="badge warn" :title="tool.notReadyNote || undefined">{{ t('mcpToolNotReady') }}</span>
-                <!-- AI 侧状态：只读徽标。两个开关是两份策略，这里显示出来是为了
-                     让「为什么 AI 用不了但客户端能用」一眼可见，而不是让用户去猜。 -->
-                <span v-if="tool.aiOff" class="badge plat mcp-ai-off" :title="t('mcpAiSideHint')">{{ t('mcpAiSideOff') }}</span>
-                <span class="mcp-tool-desc">{{ tool.description }}</span>
-                <button
-                  v-if="tool.level <= mcpInfo.maxLevel"
-                  class="op-btn small mcp-tool-toggle"
-                  :disabled="mcpBusy"
-                  @click="setMCPToolEnabled(tool)"
-                >
-                  {{ tool.disabled ? t('mcpToolEnable') : t('mcpToolDisable') }}
-                </button>
-              </div>
-            </template>
-            <div v-if="!mcpTools.length" class="mcp-hint">{{ t('mcpNoTools') }}</div>
-          </div>
-        </section>
+        <EnvMcpPanel v-if="selected.id === 'mcp'" :selected-id="selectedId" />
 
         <!-- WebDAV 共享（WebDAV 专属）：连接地址、账号、共享目录与各平台挂载命令。
              布局沿用 mcp-* 那几个纯布局类（url-row / cfg-head / code），不新增 CSS。 -->
-        <section v-if="selected.id === 'webdav'" class="detail-block mcp-panel">
-          <div class="block-head">
-            <span class="block-title">{{ t('webdavPanelTitle') }}</span>
-            <span class="block-count">{{ svcOn(selected, 'builtin') ? t('svcRunning') : t('svcNotStarted') }}</span>
-            <button class="link-btn import-btn" @click="loadWebDAV">{{ t('refresh') }}</button>
-          </div>
-
-          <div class="mcp-url-row">
-            <code class="mcp-url">{{ webdavURL }}</code>
-            <button class="op-btn small" @click="copyWebDAV(webdavURL)">{{ t('copyAddr') }}</button>
-            <button class="op-btn small" :disabled="!svcOn(selected, 'builtin')" @click="openConsole(webdavInfo.port)">{{ t('webdavOpenBrowser') }}</button>
-          </div>
-
-          <div class="mcp-level-row">
-            <span class="mcp-label">{{ t('webdavAccount') }}</span>
-            <code class="mcp-url">{{ webdavInfo.username }} / {{ webdavInfo.password }}</code>
-            <button class="op-btn small" @click="copyWebDAV(webdavInfo.username + ' / ' + webdavInfo.password)">{{ t('webdavCopyAccount') }}</button>
-          </div>
-
-          <div class="mcp-level-row">
-            <span class="mcp-label">{{ t('webdavRoot') }}</span>
-            <code class="mcp-url">{{ webdavInfo.root || '—' }}</code>
-            <button class="op-btn small" @click="copyWebDAV(webdavInfo.root)">{{ t('webdavCopyPath') }}</button>
-          </div>
-
-          <div class="mcp-level-row">
-            <span class="mcp-label">{{ t('webdavMode') }}</span>
-            <span class="mcp-hint">{{ webdavInfo.readOnly ? t('webdavModeReadOnly') : t('webdavModeReadWrite') }}</span>
-          </div>
-
-          <div v-if="!svcOn(selected, 'builtin')" class="env-msg">
-            {{ t('webdavNotRunning') }}
-          </div>
-
-          <template v-if="webdavExposed">
-            <div class="mcp-cfg-head">
-              <span>{{ t('webdavListenAll') }}</span>
-            </div>
-            <div class="env-msg error">
-              {{ t('webdavExposedWarn') }}
-            </div>
-          </template>
-
-          <div class="mcp-cfg-head">
-            <span>{{ t('webdavClientAccess') }}</span>
-          </div>
-          <template v-for="c in webdavCmds" :key="c.label">
-            <div class="mcp-cfg-head">
-              <span>{{ c.label }}</span>
-              <button class="op-btn small" @click="copyWebDAV(c.cmd)">{{ t('copy') }}</button>
-            </div>
-            <pre class="mcp-code">{{ c.cmd }}</pre>
-          </template>
-
-          <div class="mcp-cfg-head">
-            <span>{{ t('webdavConfigFile') }}</span>
-            <button class="op-btn small" @click="copyWebDAV(webdavInfo.path)">{{ t('copy') }}</button>
-          </div>
-          <pre class="mcp-code">{{ webdavInfo.path || '—' }}</pre>
-        </section>
+        <EnvWebdavPanel
+          v-if="selected.id === 'webdav'"
+          :selected-id="selectedId"
+          :running="svcOn(selected, 'builtin')"
+          @open-console="openConsole"
+        />
 
         <!-- 安装 / 更新（MCP / WebDAV 为内置服务，Everything 为外部程序，OCR 的模型准备走专属面板，
              均无版本可装；后端 Install 直接返回错误，故隐藏）。
