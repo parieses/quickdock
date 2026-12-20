@@ -91,3 +91,57 @@ onMounted(() => { void loadWebDAV() })
     <pre class="mcp-code">{{ webdavInfo.path || '—' }}</pre>
   </section>
 </template>
+
+<style scoped>
+/* 原属 EnvironmentPage.vue 的 <style scoped>，拆组件时只搬了 template 与
+   composable，样式留在父组件：scoped 属性只匹配父组件 DOM，子组件内部全部
+   失效。这里按原文补齐（父组件同类样式仍被它自己的面板使用，故两边各留一份）。 */
+.detail-block {
+  background: var(--color-card-bg);
+  border: 1px solid var(--card-border-color);
+  border-radius: var(--radius-md);
+  padding: 14px var(--space-6);
+  box-shadow: var(--shadow-card);
+}
+
+.block-head { display: flex; align-items: center; gap: var(--space-4); margin-bottom: var(--space-5); }
+.block-head--spaced { margin-top: var(--space-6); }
+.block-title { font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary); }
+.block-count {
+  min-width: 20px; text-align: center; font-size: var(--text-xs); padding: 1px 7px; border-radius: var(--radius-md);
+  background: var(--color-bg-tertiary); color: var(--color-text-secondary);
+}
+
+.link-btn {display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); 
+  flex-shrink: 0; font-size: var(--text-xs); height: 24px; padding: 0 var(--space-4); border-radius: var(--radius-sm); cursor: pointer;
+  border: 1px solid var(--color-border); background: transparent; color: var(--color-accent-ink);
+  font-family: inherit; transition: background var(--transition-fast);
+}
+.link-btn:hover { background: var(--color-accent-bg); }
+.link-btn:disabled { color: var(--color-text-disabled); border-color: var(--color-border); cursor: default; }
+
+.import-btn {display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);  margin-left: auto; font-size: var(--text-xs); height: 24px; padding: 0 var(--space-4); border-radius: var(--radius-sm); }
+
+
+
+.mcp-url-row { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
+.mcp-url {
+  flex: 1; padding: var(--space-3) 10px; border-radius: var(--radius-sm); font-size: var(--text-sm);
+  background: var(--color-bg-secondary); color: var(--color-text-primary);
+  border: 1px solid var(--color-border); overflow-x: auto; white-space: nowrap;
+}
+.mcp-level-row { display: flex; align-items: center; gap: 10px; margin: var(--space-5) 0; flex-wrap: wrap; }
+.mcp-label { font-size: var(--text-md); color: var(--color-text-secondary); flex: none; }
+.mcp-select { flex: none; min-width: 300px; }
+.mcp-hint { font-size: var(--text-caption); color: var(--color-text-caption); }
+.mcp-agent-count { font-style: normal; margin-left: var(--space-3); font-size: var(--text-xs); color: var(--color-text-muted); }
+.mcp-cfg-head {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 14px 0 var(--space-3); font-size: var(--text-md); color: var(--color-text-secondary);
+}
+.mcp-code {
+  margin: 0; padding: 10px var(--space-5); border-radius: var(--radius-sm); font-size: var(--text-sm); line-height: 1.6;
+  background: var(--color-bg-secondary); color: var(--color-text-primary);
+  border: 1px solid var(--color-border); overflow-x: auto; white-space: pre-wrap; word-break: break-all;
+}
+</style>

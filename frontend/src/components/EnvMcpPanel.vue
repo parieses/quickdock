@@ -185,3 +185,101 @@ watch(mcpClients, (list) => {
     </div>
   </section>
 </template>
+
+<style scoped>
+/* 原属 EnvironmentPage.vue 的 <style scoped>，拆组件时只搬了 template 与
+   composable，样式留在父组件：scoped 属性只匹配父组件 DOM，子组件内部全部
+   失效。这里按原文补齐（父组件同类样式仍被它自己的面板使用，故两边各留一份）。 */
+.detail-block {
+  background: var(--color-card-bg);
+  border: 1px solid var(--card-border-color);
+  border-radius: var(--radius-md);
+  padding: 14px var(--space-6);
+  box-shadow: var(--shadow-card);
+}
+
+.block-head { display: flex; align-items: center; gap: var(--space-4); margin-bottom: var(--space-5); }
+.block-head--spaced { margin-top: var(--space-6); }
+.block-title { font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary); }
+.block-count {
+  min-width: 20px; text-align: center; font-size: var(--text-xs); padding: 1px 7px; border-radius: var(--radius-md);
+  background: var(--color-bg-tertiary); color: var(--color-text-secondary);
+}
+
+.link-btn {display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); 
+  flex-shrink: 0; font-size: var(--text-xs); height: 24px; padding: 0 var(--space-4); border-radius: var(--radius-sm); cursor: pointer;
+  border: 1px solid var(--color-border); background: transparent; color: var(--color-accent-ink);
+  font-family: inherit; transition: background var(--transition-fast);
+}
+.link-btn:hover { background: var(--color-accent-bg); }
+.link-btn:disabled { color: var(--color-text-disabled); border-color: var(--color-border); cursor: default; }
+
+.import-btn {display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);  margin-left: auto; font-size: var(--text-xs); height: 24px; padding: 0 var(--space-4); border-radius: var(--radius-sm); }
+
+.badge { font-size: var(--text-xs); padding: 1px 7px; border-radius: var(--radius-md); background: var(--color-bg-tertiary); color: var(--color-text-muted); }
+
+.badge.ok { background: var(--color-success-bg); color: var(--color-success-ink); }
+.badge.warn { background: var(--color-warning-bg); color: var(--color-warning-ink); }
+
+
+.env-input, .env-select {
+  width: 100%; min-width: 0;
+  background: var(--color-bg-tertiary); border: 1px solid var(--color-border);
+  color: var(--color-text-primary); border-radius: var(--radius-sm); padding: 7px 9px; font-size: var(--text-sm);
+  font-family: inherit; outline: none;
+}
+
+
+
+/* ---- MCP 接入面板 ---- */
+.mcp-url-row { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
+.mcp-url {
+  flex: 1; padding: var(--space-3) 10px; border-radius: var(--radius-sm); font-size: var(--text-sm);
+  background: var(--color-bg-secondary); color: var(--color-text-primary);
+  border: 1px solid var(--color-border); overflow-x: auto; white-space: nowrap;
+}
+.mcp-level-row { display: flex; align-items: center; gap: 10px; margin: var(--space-5) 0; flex-wrap: wrap; }
+.mcp-label { font-size: var(--text-md); color: var(--color-text-secondary); flex: none; }
+.mcp-select { flex: none; min-width: 300px; }
+.mcp-hint { font-size: var(--text-caption); color: var(--color-text-caption); }
+.mcp-agent-count { font-style: normal; margin-left: var(--space-3); font-size: var(--text-xs); color: var(--color-text-muted); }
+.mcp-cfg-head {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 14px 0 var(--space-3); font-size: var(--text-md); color: var(--color-text-secondary);
+}
+.mcp-code {
+  margin: 0; padding: 10px var(--space-5); border-radius: var(--radius-sm); font-size: var(--text-sm); line-height: 1.6;
+  background: var(--color-bg-secondary); color: var(--color-text-primary);
+  border: 1px solid var(--color-border); overflow-x: auto; white-space: pre-wrap; word-break: break-all;
+}
+.mcp-tools { display: flex; flex-direction: column; gap: var(--space-2); }
+.mcp-actions { display: flex; gap: var(--space-3); flex-wrap: wrap; margin: 10px 0; }
+.mcp-check { margin: 0 0 var(--space-4); font-size: var(--text-sm); }
+.mcp-check.ok { color: var(--color-success-ink); }
+.mcp-check.err { color: var(--color-danger-ink); }
+.mcp-note { margin: 0 0 var(--space-3); font-size: var(--text-caption); color: var(--color-text-caption); }
+.mcp-token-value { font-family: var(--font-mono); letter-spacing: .5px; }
+.mcp-token-require { display: flex; align-items: center; gap: var(--space-3); margin: var(--space-1) 0 var(--space-3); font-size: var(--text-sm); color: var(--color-text-secondary); cursor: pointer; }
+.mcp-level-hint { margin: 0 0 var(--space-3); font-size: var(--text-xs); color: var(--color-warning-ink); }
+.mcp-client-path { margin: 0 0 var(--space-3); font-size: var(--text-caption); color: var(--color-text-caption); word-break: break-all; }
+.mcp-client-actions { display: flex; align-items: center; gap: var(--space-4); flex: none; }
+/* 两条类选择器压过后面的 .env-input{width:100%}：下拉要有确定宽度，
+   否则在 flex:none 的容器里 width:100% 会跟内容互相撑，布局随内容抖动。 */
+.mcp-client-actions .mcp-client-select { width: 240px; min-width: 200px; max-width: 320px; flex: none; }
+.mcp-client-hint { margin: 0 0 var(--space-4); }
+.mcp-tool-row.is-blocked { opacity: .55; }
+.mcp-tool-row { display: flex; align-items: center; gap: var(--space-4); font-size: var(--text-sm); padding: 3px 0; }
+.mcp-tool-row.is-off .mcp-tool-name { text-decoration: line-through; }
+.mcp-tool-group { margin: 10px 0 var(--space-1); font-size: var(--text-caption); color: var(--color-text-caption); }
+.mcp-tool-group-desc { margin: 0 0 var(--space-2); font-size: var(--text-caption); color: var(--color-text-caption); opacity: .8; }
+.mcp-ai-off { cursor: help; }
+.mcp-tool-toggle { flex: none; margin-left: auto; }
+.mcp-tool-name { font-family: var(--font-mono); color: var(--color-text-primary); flex: none; min-width: 140px; }
+.mcp-tool-desc { flex: 1; min-width: 0; color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 1100px) {
+  .mcp-select { min-width: 0; flex: 1 1 200px; }
+  .mcp-client-actions .mcp-client-select { width: auto; min-width: 160px; max-width: none; flex: 1 1 160px; }
+  .mcp-tool-name { min-width: 100px; }
+}
+</style>
