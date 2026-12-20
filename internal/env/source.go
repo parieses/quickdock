@@ -1294,26 +1294,30 @@ func parseTagVersions(body []byte, prefixes ...string) []string {
 	return out
 }
 
+// reSemver3 纯三段式版本号（x.y.z）。OpenList 与 Ollama 的版本过滤共用：
+// 前者剔除名为 "beta" 的非版本 tag，后者剔除 v0.30.12-rc0 一类预发布 tag。
+var reSemver3 = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+
 // parseOpenListVersions 解析 OpenList 的 Releases 列表。
 //
 // 在通用 parseTagVersions 之上再收一道：该仓库有个长期存在的 beta 渠道 release
 // （tag 名就叫 "beta"，虽然标了 prerelease，但 tag 本身不含版本号），
 // 只保留纯 x.y.z 形态，避免版本下拉里冒出一个装不了的 "beta"。
 func parseOpenListVersions(body []byte) []string {
-	re := regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 	out := make([]string, 0, 4)
 	for _, v := range parseTagVersions(body, "v") {
-		if re.MatchString(v) {
+		if reSemver3.MatchString(v) {
 			out = append(out, v)
 		}
 	}
 	return out
 }
 
-// parseReleasesTagVersionsHTML 从 GitHub Releases 页面 HTML 提取形如 v?1.2.3 的版本号（API 兜底）。
+// reReleasesTag 从 GitHub Releases 页面 HTML 提取形如 v?1.2.3 的版本号（API 兜底）。
+var reReleasesTag = regexp.MustCompile(`/releases/tag/v?(\d+\.\d+\.\d+)`)
+
 func parseReleasesTagVersionsHTML(body []byte) []string {
-	re := regexp.MustCompile(`/releases/tag/v?(\d+\.\d+\.\d+)`)
-	matches := re.FindAllSubmatch(body, -1)
+	matches := reReleasesTag.FindAllSubmatch(body, -1)
 	out := make([]string, 0, len(matches))
 	seen := map[string]bool{}
 	for _, m := range matches {
@@ -1326,10 +1330,11 @@ func parseReleasesTagVersionsHTML(body []byte) []string {
 	return out
 }
 
-// parseGitReleasesTagVersionsHTML git-for-windows 专用：Releases 页面 HTML 的标签含 .windows.N 后缀。
+// reGitReleasesTag git-for-windows 专用：Releases 页面 HTML 的标签含 .windows.N 后缀。
+var reGitReleasesTag = regexp.MustCompile(`/releases/tag/v?(\d+\.\d+\.\d+)\.windows\.\d+`)
+
 func parseGitReleasesTagVersionsHTML(body []byte) []string {
-	re := regexp.MustCompile(`/releases/tag/v?(\d+\.\d+\.\d+)\.windows\.\d+`)
-	matches := re.FindAllSubmatch(body, -1)
+	matches := reGitReleasesTag.FindAllSubmatch(body, -1)
 	out := make([]string, 0, len(matches))
 	seen := map[string]bool{}
 	for _, m := range matches {
@@ -1446,11 +1451,13 @@ func parseNodeVersions(body []byte) []string {
 // go.dev/dl 与 golang.google.cn/dl 页面结构相同，可共用本解析器；
 // 无 API 配额限制，但 go.dev 在部分网络下不可达 —— 可达性由 versURL /
 // fallbackHTMLURL 两个地址负责，与解析逻辑无关。
+// reGoVersion 从 go.dev/dl 页面 HTML 提取 "go1.23.4" 形式版本号。
+var reGoVersion = regexp.MustCompile(`go(\d+\.\d+\.\d+)`)
+
 func parseGoVersionsFromHTML(body []byte) []string {
 	html := string(body)
 	// /dl/ 页面中版本以 "go1.23.4" 形式出现在 <a> 标签和 <td> 文本中
-	re := regexp.MustCompile(`go(\d+\.\d+\.\d+)`)
-	matches := re.FindAllSubmatch([]byte(html), -1)
+	matches := reGoVersion.FindAllSubmatch([]byte(html), -1)
 	out := make([]string, 0, len(matches))
 	seen := map[string]bool{}
 	for _, m := range matches {
@@ -1564,9 +1571,12 @@ func parseFFmpegVersions(body []byte) []string {
 }
 
 // parseFFmpegVersionsHTML 从 Releases 页面 HTML 提取正式版 tag（API 兜底，同时排除 git 快照）。
+// reFFmpegHTMLTag 从 Releases 页面 HTML 提取正式版 tag（API 兜底，尾部 " 防止匹配到长的快照 tag）。
+// 与包级 reFFmpegReleaseTag 形态不同，不能复用。
+var reFFmpegHTMLTag = regexp.MustCompile(`/releases/tag/(\d+\.\d+(?:\.\d+)?)"`)
+
 func parseFFmpegVersionsHTML(body []byte) []string {
-	re := regexp.MustCompile(`/releases/tag/(\d+\.\d+(?:\.\d+)?)"`)
-	matches := re.FindAllSubmatch(body, -1)
+	matches := reFFmpegHTMLTag.FindAllSubmatch(body, -1)
 	out := make([]string, 0, len(matches))
 	seen := map[string]bool{}
 	for _, m := range matches {
@@ -1676,9 +1686,11 @@ func parseMinioVersions(body []byte) []string {
 }
 
 // parseMinioVersionsHTML 从 Releases 页面 HTML 提取 RELEASE 日期 tag（API 兜底）。
+// reMinioHTMLTag 从 Releases 页面 HTML 提取 RELEASE 日期 tag（API 兜底）。
+var reMinioHTMLTag = regexp.MustCompile(`/releases/tag/(RELEASE\.\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)`)
+
 func parseMinioVersionsHTML(body []byte) []string {
-	re := regexp.MustCompile(`/releases/tag/(RELEASE\.\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)`)
-	matches := re.FindAllSubmatch(body, -1)
+	matches := reMinioHTMLTag.FindAllSubmatch(body, -1)
 	out := make([]string, 0, len(matches))
 	seen := map[string]bool{}
 	for _, m := range matches {
