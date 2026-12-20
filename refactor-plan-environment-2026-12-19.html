@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>EnvironmentPage.vue 拆分方案 · 2026-12-19</title>
+<style>
+  :root{
+    --bg:#0f1319; --panel:#171b22; --panel2:#1e232d; --line:#2b323f;
+    --fg:#e6e9ef; --muted:#98a1b3; --accent:#5b9cff; --green:#3ecf8e;
+    --red:#ff6b6b; --amber:#f0b429; --purple:#b48ead;
+    --mono:'SF Mono',Consolas,'Liberation Mono',Menlo,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--fg);font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;line-height:1.65;padding:32px 20px}
+  .wrap{max-width:1060px;margin:0 auto}
+  header{border-bottom:1px solid var(--line);padding-bottom:20px;margin-bottom:8px}
+  h1{font-size:25px;font-weight:650;letter-spacing:.4px}
+  .sub{color:var(--muted);font-size:13px;margin-top:6px}
+  .tag{display:inline-block;font-size:12px;padding:2px 11px;border-radius:20px;margin-left:10px;vertical-align:middle;background:rgba(240,180,41,.12);color:var(--amber);border:1px solid rgba(240,180,41,.3)}
+  h2{font-size:15px;margin:30px 0 12px;font-weight:600;letter-spacing:.3px;color:var(--accent)}
+  h3{font-size:13.5px;margin:18px 0 8px;font-weight:600}
+  .summary{display:grid;grid-template-columns:repeat(4,1fr);gap:11px;margin:18px 0}
+  .scard{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+  .scard .num{font-size:23px;font-weight:650;font-family:var(--mono)}
+  .scard .lbl{font-size:11.5px;color:var(--muted);margin-top:3px}
+  .lead{background:var(--panel);border-left:3px solid var(--accent);border-radius:0 8px 8px 0;padding:15px 18px;margin:16px 0;font-size:13.5px;color:var(--muted)}
+  .lead b,.lead strong{color:var(--fg)}
+  .note{background:rgba(240,180,41,.07);border:1px solid rgba(240,180,41,.25);border-radius:9px;padding:13px 16px;font-size:12.5px;color:var(--muted);margin:14px 0}
+  .note b{color:var(--amber)}
+  table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;font-size:12.5px}
+  th,td{padding:9px 13px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-weight:500;font-size:11.5px;background:var(--panel2)}
+  tr:last-child td{border-bottom:none}
+  code{font-family:var(--mono);font-size:11.5px;background:var(--panel2);padding:1px 5px;border-radius:4px;color:#cdd6e6}
+  .ok{color:var(--green)} .warn{color:var(--amber)} .no{color:var(--red)}
+  .tier{display:inline-block;font-size:11px;padding:2px 9px;border-radius:12px;margin-right:8px;vertical-align:middle}
+  .t-a{background:rgba(62,207,142,.14);color:var(--green);border:1px solid rgba(62,207,142,.35)}
+  .t-b{background:rgba(240,180,41,.13);color:var(--amber);border:1px solid rgba(240,180,41,.32)}
+  .t-c{background:rgba(180,142,173,.13);color:var(--purple);border:1px solid rgba(180,142,173,.32)}
+  .item{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:15px 18px;margin-bottom:11px}
+  .item h3{margin-top:0}
+  .item ul{margin:6px 0 0 18px;font-size:12.5px;color:var(--muted)}
+  .item li{margin:4px 0}
+  .iface{background:var(--panel2);border-radius:6px;padding:11px 14px;font-family:var(--mono);font-size:11.5px;line-height:1.7;margin:9px 0;overflow-x:auto;white-space:pre}
+  .step{display:flex;gap:12px;align-items:flex-start;margin:10px 0;font-size:12.5px;color:var(--muted)}
+  .step .n{flex:0 0 26px;height:26px;border-radius:50%;background:var(--panel2);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:12px;color:var(--accent)}
+  footer{border-top:1px solid var(--line);margin-top:30px;padding-top:15px;color:var(--muted);font-size:11.5px;display:flex;justify-content:space-between}
+  @media(max-width:720px){.summary{grid-template-columns:repeat(2,1fr)}th,td{padding:7px 9px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>EnvironmentPage.vue 拆分方案 <span class="tag">仅方案 · 未改代码</span></h1>
+    <div class="sub">2026-12-19 · 目标：把 4880 行单文件拆成「薄壳页面 + 自包含 section 组件」· 每步可在 dev 窗口独立核对视觉、可单独回滚</div>
+  </header>
+
+  <div class="summary">
+    <div class="scard"><div class="num">4880</div><div class="lbl">当前行数（script 2636 / template 1432 / style 809）</div></div>
+    <div class="scard"><div class="num">7+2</div><div class="lbl">可拆的专属 section + 通用块</div></div>
+    <div class="scard hl"><div class="num">~400</div><div class="lbl">拆分后主文件目标行数</div></div>
+    <div class="scard"><div class="num">8</div><div class="lbl">已存在的 composable（逻辑早已抽离）</div></div>
+  </div>
+
+  <div class="lead"><b>核心判断：</b>这个文件的逻辑层<b>已经抽得很好</b>——8 个 composable（<code>useEnvOllama</code>/<code>useCertPanel</code>/<code>useMCPPanel</code>/<code>useWebDAVPanel</code>/<code>useEnvGit</code>/<code>useEnvEverything</code>/<code>useEnvOCR</code> 等）已把各 section 的状态与动作收纳。真正没拆的是 <strong>1432 行 template</strong> 和把它们全部摊开的组件外壳。因此拆分方向不是"再抽逻辑"，而是<strong>把 composable + 对应 template 一起搬进子组件</strong>，让每个 section 自包含。props 只需 <code>selectedId</code> 和极少数回调，接口很小。</div>
+
+  <div class="note"><b>为什么是"方案"不是"直接做"：</b>template 各 section 共用一套 <code>.detail-head / .detail-block / .ver-row</code> 样式与大量共享状态（<code>selected</code>/<code>settingsEnabled</code>/<code>ui</code>）。拆错了会破坏视觉同构或引入 props 地狱。方案按"风险从低到高"排序，每步都可在 dev 窗口单独核对、单独回滚。</div>
+
+  <h2>一、template 分区地图（行号 = 当前文件绝对行）</h2>
+  <table>
+    <tr><th>区块</th><th>template 行</th><th>专属 composable</th><th>共享状态依赖</th><th>拆分难度</th></tr>
+    <tr><td>更新总览 <code>showUpdateOverview</code></td><td>~2697–2741</td><td class="no">无</td><td>overviewRows / overviewCountReady（本页计算）</td><td class="warn">中</td></tr>
+    <tr><td>DSH 区块</td><td>~2742–2786</td><td class="no">SettingsDSH 组件已封装</td><td>dshAutoStart / settingDshAutoStart（本页 ref）</td><td class="ok">低</td></tr>
+    <tr><td>HTTP 服务区块</td><td>~2787–2865</td><td class="no">无</td><td>httpServers / httpForm / httpRunning（本页 ref）</td><td class="warn">中</td></tr>
+    <tr><td>端口 / 站点</td><td>~2866–2872</td><td class="ok">PortPage / SitesPanel 组件已封装</td><td>仅 selectedId</td><td class="ok">低</td></tr>
+    <tr><td><b>通用运行时详情</b>（版本表/服务开关/任务/安装卡片）</td><td>~2873–2908 + 3822–4070</td><td class="no">无（全在本页 script）</td><td>selected / ui / versions / starting / stopping / settingEnabled… <b>十几项</b></td><td class="no">高</td></tr>
+    <tr><td>Ollama 模型库</td><td>~2909–3039</td><td class="ok">useEnvOllama</td><td>selectedId + baseURL 回调</td><td class="ok">低</td></tr>
+    <tr><td>mkcert 证书</td><td>~3040–3084</td><td class="ok">useCertPanel</td><td>selectedId</td><td class="ok">低</td></tr>
+    <tr><td>Git 状态表</td><td>~3085–3403</td><td class="ok">useEnvGit</td><td>selectedId</td><td class="ok">低</td></tr>
+    <tr><td>Everything</td><td>~3404–3529</td><td class="ok">useEnvEverything</td><td>selectedId</td><td class="ok">低</td></tr>
+    <tr><td>OCR</td><td>~3530–3610</td><td class="ok">useEnvOCR</td><td>selectedId</td><td class="ok">低</td></tr>
+    <tr><td>MCP 面板</td><td>~3611–3757</td><td class="ok">useMCPPanel</td><td>selectedId</td><td class="ok">低</td></tr>
+    <tr><td>WebDAV</td><td>~3758–3821</td><td class="ok">useWebDAVPanel</td><td>selectedId</td><td class="ok">低</td></tr>
+  </table>
+  <div class="lead" style="border-left-color:var(--green)"><b>结论：</b>9 个区块是"低难度"——它们的逻辑已在 composable、依赖只有 <code>selectedId</code>，可以整块搬走。真正难的只有「通用运行时详情」一块（十几项共享状态），建议<b>留到最后甚至不动</b>。先拆低难度块就能拿下大部分行数与可读性收益。</div>
+
+  <h2>二、推荐拆分路径（按风险从低到高，逐步可回滚）</h2>
+
+  <div class="item">
+    <h3><span class="tier t-a">步骤 1</span>先拆 3 个纯展示壳：DSH / 端口 / 站点</h3>
+    <div class="meta">收益：最小试水，验证"子组件自包含 composable / 组件"模式 · 风险：极低</div>
+    <ul>
+      <li>DSH 区块本身就是 <code>&lt;SettingsDSH&gt;</code> 组件 + 外壳；端口/站点是 <code>&lt;PortPage&gt;</code>/<code>&lt;SitesPanel&gt;</code> + 外壳。这三块几乎不用搬逻辑，只需把外壳 <code>detail-head</code> + 开关做成子组件。</li>
+      <li>目的不是省多少行，而是<b>先建立 pattern</b>：子组件文件放哪、命名怎么起、<code>selectedId</code> 怎么传、样式如何用 scoped 还是沿用全局 <code>.detail-*</code>。</li>
+      <li>视觉核对点：三块的头图/badge/开关位置与拆前逐像素一致。</li>
+    </ul>
+  </div>
+
+  <div class="item">
+    <h3><span class="tier t-a">步骤 2</span>拆 7 个"composable 自包含"section</h3>
+    <div class="meta">收益：一次搬走约 700–800 行 template + 对应 composable 调用 · 风险：低（依赖只有 selectedId）</div>
+    <ul>
+      <li>每个 section → 一个 <code>EnvXxxPanel.vue</code>：<b>把对应的 composable 调用连同 template 一起搬进子组件</b>，删掉主文件的解构。</li>
+      <li>Ollama 特殊：<code>baseURL</code> 回调依赖页面 <code>runtimes</code>，改为 props 传入 <code>baseURL: () =&gt; string</code>（或子组件自己算）。这是唯一需要额外接口的一块。</li>
+      <li>mkcert/Git/Everything/OCR/MCP/WebDAV 只需 <code>selectedId: string</code>，个别需要 <code>toast</code>/<code>t</code>（维持 inject / useI18n 即可，不必 props）。</li>
+      <li>视觉核对点：逐块 <code>v-if="selected.id === 'xxx'"</code> 切过去看，样式与交互与拆前一致。</li>
+    </ul>
+  </div>
+
+  <div class="item">
+    <h3><span class="tier t-b">步骤 3</span>拆 HTTP 服务与更新总览</h3>
+    <div class="meta">收益：约 200 行 · 风险：中（状态本页自有，需连状态带动作一起搬或做 composable）</div>
+    <ul>
+      <li>HTTP 服务：把 <code>httpServers/httpForm/httpRunning</code> + <code>loadHttp*/startHttp/stopHttp</code> 抽成 <code>useEnvHttp</code> composable，再配 <code>EnvHttpPanel.vue</code>。</li>
+      <li>更新总览：本机计算 <code>overviewRows</code> + 批量更新队列，逻辑相对独立，同样抽 composable + 组件。</li>
+      <li>视觉核对点：更新角标数字、HTTP 列表的空态/失败态、按钮 busy 态。</li>
+    </ul>
+  </div>
+
+  <div class="item">
+    <h3><span class="tier t-c">步骤 4（可选 / 暂缓）</span>通用运行时详情块</h3>
+    <div class="meta">收益：约 400 行，但风险最高 · 建议最后做或不做</div>
+    <ul>
+      <li>这块覆盖所有普通 runtime 的版本表、服务开关、路径/别名编辑、任务菜单、安装卡片，依赖十几项共享状态（<code>selected/ui/versions/starting/stopping/settingsEnabled/runningCache…</code>）。</li>
+      <li>真要拆，需先把这些状态收进一个 <code>useRuntimeDetail</code> composable，再配 <code>EnvRuntimeDetail.vue</code>；props 会包含 <code>selected</code>、<code>versions</code>、多个 busy map。</li>
+      <li><b>建议</b>：前 3 步做完后重新评估——主文件降到约 800 行时，这块留在主文件也可接受，不必为拆而拆。</li>
+    </ul>
+  </div>
+
+  <h2>三、子组件接口模板（以 Git 面板为例）</h2>
+  <div class="iface">// EnvGitPanel.vue
+const props = defineProps&lt;{ selectedId: string }&gt;()
+
+// 逻辑随组件搬入：主文件删掉 useEnvGit 调用与解构
+const { gitInfo, gitRows, loadGitInfo, sshStatusClass, sshResultText } =
+  useEnvGit({ selectedId: () =&gt; props.selectedId })
+
+// 需要页面级动作时（如打开身份弹窗）用 emit 上抛，不反向依赖父组件
+const emit = defineEmits&lt;{ openGitIdentity: [] }&gt;()</div>
+  <div class="note"><b>接口纪律：</b>① 子组件自己 <code>inject('toast')</code> / <code>useI18n()</code>，不把 toast/t 做 props（与现有 composable 习惯一致）；② 跨组件动作（打开全局弹窗）用 <code>emit</code> 上抛，避免子组件持有父级状态；③ 每个子组件自带 <code>&lt;style scoped&gt;</code>，但 <code>.detail-head/.detail-block</code> 沿用全局类以保持视觉同构，<b>不要复制样式</b>。</div>
+
+  <h2>四、其它巨型文件：可拆性结论</h2>
+  <table>
+    <tr><th>文件</th><th>结构</th><th>结论</th></tr>
+    <tr><td>DashboardPage.vue（4172 行）</td><td>script 2168 / template 1083 / style 917；template 按卡片分区（今日/概览带/卡片网格/设置浮层）</td><td class="warn">可拆，但卡片间共享 <code>cardVisible/cardOrder</code> 等，需先做 <code>useDashCards</code>。优先级低于环境页。</td></tr>
+    <tr><td>AIPage.vue（4261 行）</td><td>script 3266 / template 637 / style 353</td><td class="ok">template 不大，重在 script；逻辑多已在 composable。收益有限。</td></tr>
+    <tr><td>GitPage.vue（4243 行）</td><td>script 2698 / template 743 / style 799</td><td class="ok">同上，暂不建议动。</td></tr>
+    <tr><td>services/ai/agent_run.go（130KB / 16 函数）</td><td>平均 ~8KB/函数，是巨型函数内部复杂</td><td class="no">不按行数拆——拆文件解决不了函数复杂度，反破坏内聚。</td></tr>
+    <tr><td>internal/db/schema.go（88KB / 4 函数）</td><td>几乎全是 CREATE TABLE 建表语句</td><td class="no">不拆——建表语句集中在一处是优点，拆开反而难维护。</td></tr>
+    <tr><td>services/ai/ai_tools.go（90KB / 49 函数）</td><td>函数粒度正常，是工具注册量大</td><td class="ok">若拆，按工具域（code/git/browser…）分文件即可，但收益仅为可读性。</td></tr>
+  </table>
+
+  <h2>五、执行纪律与验收</h2>
+  <div class="step"><div class="n">1</div><div>每步只动一个 section（一个子组件 + 主文件对应删减），<b>单独一个提交</b>，便于回滚。</div></div>
+  <div class="step"><div class="n">2</div><div>改完<b>不跑编译打包</b>（dev 窗口常驻）；在 dev 窗口逐块切 <code>selected.id</code> 核对视觉与交互。</div></div>
+  <div class="step"><div class="n">3</div><div>新增 UI 文案一律复用已有 i18n key，不新增中文硬编码；样式优先复用全局 <code>.detail-*</code>，scoped 只放真正局部的。</div></div>
+  <div class="step"><div class="n">4</div><div>每步结束核对：<code>npm run check:i18n</code>；改动大时才跑 <code>npx vue-tsc --noEmit</code>。</div></div>
+  <div class="step"><div class="n">5</div><div>前 3 步完成后统计主文件行数与 dev 加载表现，再决定步骤 4 是否投入。</div></div>
+
+  <div class="note"><b>收益诚实预估：</b>步骤 1–3 预计把主文件从 4880 行降到约 800–1000 行，可读性、定位效率、热更新粒度显著改善；<b>但不会让应用运行更快</b>——这是可维护性投资，不是性能优化。如果你要的是运行时性能，方向应是扫描报告里没覆盖的 heap 分配热点（见 12-19 工作日志）。</div>
+
+  <footer>
+    <span>QuickDock · EnvironmentPage 拆分方案 · 2026-12-19</span>
+    <span>仅方案未改代码 · 4 步路径 · 逐块可回滚</span>
+  </footer>
+</div>
+</body>
+</html>
