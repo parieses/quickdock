@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ScrollText, FolderOpen, RefreshCw, Copy, Check, AlertTriangle, Trash2, HardDrive, Radio, Plus, X, Pause, Play, Sparkles, PackagePlus, Cpu } from '@lucide/vue'
+import { ScrollText, FolderOpen, RefreshCw, Copy, Check, AlertTriangle, Trash2, HardDrive, Radio, Plus, X, Pause, Play, Sparkles, PackagePlus, Cpu, Activity } from '@lucide/vue'
 import QdSearchBox from './QdSearchBox.vue'
 import MemoryDiagPanel from './MemoryDiagPanel.vue'
-import { ListLogFiles, ReadLogFile, ListCrashFiles, ClearCrashFiles, GetLogStorage, ClearLogs, ExportBundle, RevealBundleDir, StartCPUProfile, StopCPUProfile, GetCPUProfileStatus, TakeHeapProfile } from '../../bindings/quickdock/services/diag/diagservice'
+import { ListLogFiles, ReadLogFile, ListCrashFiles, ClearCrashFiles, GetLogStorage, ClearLogs, ExportBundle, RevealBundleDir, StartCPUProfile, StopCPUProfile, GetCPUProfileStatus, TakeHeapProfile, StartTrace, StopTrace, GetTraceStatus } from '../../bindings/quickdock/services/diag/diagservice'
 import { OpenLogsDir, GetLogsInfo } from '../../bindings/quickdock/services/system/systemservice'
 import { SelectLocalFile } from '../../bindings/quickdock/services/appservice'
 import { LogTailOpen, LogTailStop, LogTailPause, LogTailStats } from '../../bindings/quickdock/services/logtail/logtailservice'
@@ -64,11 +64,16 @@ interface CPUProfileStatus {
 }
 interface CPUProfileResult { path: string; durationSeconds: number; size: number }
 interface HeapProfileResult { path: string; size: number }
+interface TraceStatus { active: boolean; path: string; startedAt: string; elapsedSeconds: number; maxSeconds: number; lastDurationSeconds: number; lastSize: number }
+interface TraceResult { path: string; durationSeconds: number; size: number }
 const cpuProfile = ref<CPUProfileStatus>({ active: false, path: '', startedAt: '', elapsedSeconds: 0, maxSeconds: 0, lastDurationSeconds: 0, lastSize: 0 })
 const cpuProfileBusy = ref(false)
 const heapBusy = ref(false)
 const heapPath = ref('')
+const trace = ref<TraceStatus>({ active: false, path: '', startedAt: '', elapsedSeconds: 0, maxSeconds: 0, lastDurationSeconds: 0, lastSize: 0 })
+const traceBusy = ref(false)
 let cpuProfileRefreshTimer: ReturnType<typeof setTimeout> | null = null
+let traceRefreshTimer: ReturnType<typeof setTimeout> | null = null
 
 async function loadCPUProfileStatus() {
   try {
@@ -132,6 +137,54 @@ async function takeHeapProfile() {
     logErr('LogViewer:takeHeapProfile', e)
   } finally {
     heapBusy.value = false
+  }
+}
+
+async function loadTraceStatus() {
+  try {
+    trace.value = unwrap<TraceStatus>(await GetTraceStatus())
+      ?? { active: false, path: '', startedAt: '', elapsedSeconds: 0, maxSeconds: 0, lastDurationSeconds: 0, lastSize: 0 }
+    if (traceRefreshTimer) clearTimeout(traceRefreshTimer)
+    traceRefreshTimer = trace.value.active
+      ? setTimeout(() => { void loadTraceStatus() }, Math.max(1000, (trace.value.maxSeconds - trace.value.elapsedSeconds + 1) * 1000))
+      : null
+  } catch (e) {
+    logErr('LogViewer:traceStatus', e)
+  }
+}
+
+async function startTrace() {
+  if (traceBusy.value || trace.value.active) return
+  traceBusy.value = true
+  try {
+    const status = unwrap<TraceStatus>(await StartTrace(10))
+    if (!status) throw new Error(t('diagTraceUnavailable'))
+    trace.value = status
+    toastSuccess(t('diagTraceStarted'))
+    if (traceRefreshTimer) clearTimeout(traceRefreshTimer)
+    traceRefreshTimer = setTimeout(() => { void loadTraceStatus() }, 11_000)
+  } catch (e) {
+    toastError(getErrorMessage(e))
+    logErr('LogViewer:startTrace', e)
+  } finally {
+    traceBusy.value = false
+  }
+}
+
+async function stopTrace() {
+  if (traceBusy.value || !trace.value.active) return
+  traceBusy.value = true
+  try {
+    const result = unwrap<TraceResult>(await StopTrace())
+    await loadTraceStatus()
+    if (traceRefreshTimer) clearTimeout(traceRefreshTimer)
+    traceRefreshTimer = null
+    toastSuccess(t('diagTraceDone', { seconds: result?.durationSeconds ?? 0, size: formatBytes(result?.size ?? 0) }))
+  } catch (e) {
+    toastError(getErrorMessage(e))
+    logErr('LogViewer:stopTrace', e)
+  } finally {
+    traceBusy.value = false
   }
 }
 
@@ -759,7 +812,7 @@ onMounted(async () => {
   await loadFiles()
   // 占用统计与正文互不相依，串行会白等一次 IPC 往返——进日志页那一下的卡顿
   // 有相当一部分就是这三个请求排队。正文仍必须在 loadFiles 之后（要拿 selected）。
-  await Promise.all([loadStorage(), loadContent(), loadCPUProfileStatus()])
+  await Promise.all([loadStorage(), loadContent(), loadCPUProfileStatus(), loadTraceStatus()])
 })
 onUnmounted(() => {
   // 不用 stopAllTails：followPoll/tailStatsPoll 已先关，阻止新请求；
@@ -773,6 +826,7 @@ onUnmounted(() => {
   offTail = null
   if (toastTimer) clearTimeout(toastTimer)
   if (cpuProfileRefreshTimer) clearTimeout(cpuProfileRefreshTimer)
+  if (traceRefreshTimer) clearTimeout(traceRefreshTimer)
 })
 </script>
 
@@ -800,6 +854,15 @@ onUnmounted(() => {
         </button>
         <span class="log-profile-hint">{{ t('diagHeapHint') }}</span>
         <button v-if="heapPath" class="log-bundle-link" @click="openBundleDir">{{ t('diagBundleReveal') }}</button>
+      </div>
+      <div class="log-profile">
+        <button class="btn btn-secondary log-bundle-btn" :disabled="traceBusy" @click="trace.active ? stopTrace() : startTrace()">
+          <Pause v-if="trace.active" :size="13" />
+          <Activity v-else :size="13" />
+          {{ traceBusy ? t('diagTraceBusy') : trace.active ? t('diagTraceStop') : t('diagTraceStart') }}
+        </button>
+        <span class="log-profile-hint">{{ trace.active ? t('diagTraceActive') : t('diagTraceHint') }}</span>
+        <button v-if="trace.path && !trace.active" class="log-bundle-link" @click="openBundleDir">{{ t('diagBundleReveal') }}</button>
       </div>
       <div class="log-side-head">
         <ScrollText :size="14" />

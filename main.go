@@ -1294,9 +1294,12 @@ func main() {
 	// Run 返回即主窗口已销毁：先广播退出信号，停掉心跳与尚未执行的浮窗预建，
 	// 否则它们还会对着已销毁窗口 Emit / 往已失效的 impl 投递主线程任务。
 	close(appQuit)
-	// CPU profile 必须在进程退出前 Stop，确保文件尾部与采样数据完整落盘。
+	// CPU profile 与执行追踪必须在进程退出前 Stop，确保文件尾部与采样数据完整落盘。
 	if r := diagSvc.StopCPUProfile(); r != nil && r.Code != 0 {
 		logger.W("停止 CPU profile 失败: %s", r.Msg)
+	}
+	if r := diagSvc.StopTrace(); r != nil && r.Code != 0 {
+		logger.W("停止执行追踪失败: %s", r.Msg)
 	}
 	if err != nil {
 		// 启动失败必须让用户「当场」看到，而不只是躺在日志里。
