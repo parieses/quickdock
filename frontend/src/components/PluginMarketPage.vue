@@ -708,7 +708,6 @@ const autoPoller = usePollScheduler(() => { loadMarket(true) }, { interval: 5 * 
   font-family: inherit; transition: background .15s, color .15s; white-space: nowrap;
 }
 .op-btn:hover { background: var(--color-bg-primary); color: var(--color-text-primary); }
-.op-btn:disabled { color: var(--color-text-disabled); cursor: default; }
 .detail-head { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-5); }
 .detail-icon { width: 44px; height: 44px; border-radius: var(--radius-md); background: var(--color-bg-tertiary); padding: var(--space-3); }
 .detail-icon-fallback { color: var(--color-text-muted); }

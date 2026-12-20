@@ -1867,7 +1867,6 @@ onUnmounted(() => {
 }
 .mon-error span { flex: 1; min-width: 0; }
 /* 首帧拉取：空态里就地转圈，别让空态文案冒充加载完成 */
-.spin { animation: mon-spin 900ms linear infinite; }
 @keyframes mon-spin { to { transform: rotate(360deg); } }
 
 .mon-summary {

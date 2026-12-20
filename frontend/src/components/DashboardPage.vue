@@ -3842,7 +3842,6 @@ onUnmounted(() => {
   max-width: 46%; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: var(--font-mono); font-size: var(--text-caption); color: var(--color-text-caption);
 }
-.mono { font-family: var(--font-mono); }
 
 /* 勾选框：常态只是一圈细线，悬停才浮出「完成」的绿色，避免六行全是花花绿绿的圆点 */
 .check {

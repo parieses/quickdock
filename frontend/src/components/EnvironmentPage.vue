@@ -4188,8 +4188,6 @@ const dialogCtx = reactive({
 
 .col-ops { position: relative; display: flex; align-items: center; gap: var(--space-3); flex-shrink: 0; }
 /* .op-btn 基干已抽到 styles/app.css，这里只留本页差异项。 */
-.op-btn:disabled { color: var(--color-text-disabled); cursor: default; }
-.op-btn.small { border-radius: var(--radius-sm); padding: var(--space-1) 9px; font-size: var(--text-xs); }
 .op-btn.primary { background: var(--color-accent); color: var(--color-accent-text); border-color: var(--color-accent); }
 .op-btn.primary:hover:not(:disabled) { background: var(--color-accent-hover); }
 .badge.ok { background: var(--color-success-bg); color: var(--color-success-ink); }
@@ -4443,7 +4441,6 @@ const dialogCtx = reactive({
   font-family: inherit; outline: none; margin-top: var(--space-3);
 }
 .env-select { width: auto; flex-shrink: 0; }
-.env-select:focus, .env-input:focus, .env-textarea:focus { border-color: var(--color-border-focus-soft); }
 .link-btn {display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); 
   flex-shrink: 0; font-size: var(--text-xs); height: 24px; padding: 0 var(--space-4); border-radius: var(--radius-sm); cursor: pointer;
   border: 1px solid var(--color-border); background: transparent; color: var(--color-accent-ink);
@@ -4451,8 +4448,6 @@ const dialogCtx = reactive({
 }
 .link-btn:hover { background: var(--color-accent-bg); }
 .link-btn:disabled { color: var(--color-text-disabled); border-color: var(--color-border); cursor: default; }
-.link-btn.danger { color: var(--color-danger-ink); border-color: var(--color-danger); }
-.link-btn.danger:hover { background: var(--color-danger-bg); }
 .env-install-btn {
   flex-shrink: 0; padding: var(--space-4) var(--space-6); border-radius: var(--radius-sm); border: none;
   background: var(--color-accent); color: var(--color-accent-text); font-size: var(--text-md); font-weight: 500;
@@ -4469,8 +4464,6 @@ const dialogCtx = reactive({
 @keyframes env-indet { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }
 .env-progress-text { display: flex; justify-content: space-between; font-size: var(--text-caption); color: var(--color-text-caption); }
 .env-cancel-install { align-self: flex-start; font-size: var(--text-xs); }
-.env-msg { font-size: var(--text-caption); color: var(--color-text-caption); margin: 10px 0 0; word-break: break-all; user-select: text; -webkit-user-select: text; }
-.env-msg.error { color: var(--color-danger-ink); }
 .ftp-form .env-input { margin-bottom: var(--space-3); }
 .env-update-hint {
   display: flex; align-items: center; gap: var(--space-4); margin-top: var(--space-5);
@@ -4576,7 +4569,6 @@ const dialogCtx = reactive({
 .ev-actions { display: flex; flex-wrap: wrap; gap: var(--space-4); margin-top: 14px; }
 .ev-settings { margin-top: var(--space-2); }
 .ev-toggle { display: flex; align-items: center; gap: var(--space-4); font-size: var(--text-md); color: var(--color-text-primary); }
-.ev-hint { display: block; margin: var(--space-3) 0 14px; font-size: var(--text-sm); color: var(--color-text-secondary); line-height: 1.5; }
 .ev-field { display: flex; flex-direction: column; gap: 5px; margin-bottom: var(--space-5); }
 .ev-field label { font-size: var(--text-sm); color: var(--color-text-secondary); }
 .ev-field .env-input { max-width: 420px; }

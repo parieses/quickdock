@@ -891,8 +891,10 @@
 
 /* === 环境/日志操作按钮公共基干 ===
    原先 EnvConfigDialogs / EnvCoreDialogs / EnvironmentPage 三份 .op-btn、
-   前两份 .log-btn 逐字重复。这里放基干，各组件的尺寸/配色差异留在自己的
-   scoped 里（.op-btn.small/.primary、28px 变体等），不要再复制整段。 */
+   前两份 .log-btn 逐字重复。这里放基干；.op-btn.small/:disabled 等变体以及
+   link-btn.danger / env-msg / env 输入族的 focus 态也一并收在下面（曾在
+   环境页各组件里复制 5–8 份）。各组件真正有差异的尺寸/配色（.primary、
+   28px 变体等）仍留在自己的 scoped 里，不要再复制整段。 */
 .op-btn {display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
   font-size: var(--text-xs); height: 24px; padding: 0 var(--space-4); border-radius: var(--radius-sm); cursor: pointer;
   border: 1px solid var(--color-border); background: transparent; color: var(--color-text-secondary);
@@ -902,6 +904,15 @@
 .op-btn:hover { background: var(--color-bg-primary); color: var(--color-text-primary); }
 .op-btn.on { background: var(--color-accent-bg); color: var(--color-accent-ink); border-color: var(--color-border-focus); }
 .op-btn.danger:hover { background: var(--color-danger-bg); color: var(--color-danger-ink); border-color: var(--color-danger); }
+/* 变体与输入/提示控件：原先在环境页各组件里逐字复制 5–8 份，统一收这里。
+   组件 scoped 里的同款已删；下次改按钮态只需动这一处。 */
+.op-btn:disabled { color: var(--color-text-disabled); cursor: default; }
+.op-btn.small { border-radius: var(--radius-sm); padding: var(--space-1) 9px; font-size: var(--text-xs); }
+.link-btn.danger { color: var(--color-danger-ink); border-color: var(--color-danger); }
+.link-btn.danger:hover { background: var(--color-danger-bg); }
+.env-msg { font-size: var(--text-caption); color: var(--color-text-caption); margin: 10px 0 0; word-break: break-all; user-select: text; -webkit-user-select: text; }
+.env-msg.error { color: var(--color-danger-ink); }
+.env-select:focus, .env-input:focus, .env-textarea:focus { border-color: var(--color-border-focus-soft); }
 
 .log-btn {display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
   height: 28px; padding: 0 11px; font-size: var(--text-sm); cursor: pointer;

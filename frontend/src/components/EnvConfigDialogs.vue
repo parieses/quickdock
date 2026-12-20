@@ -617,9 +617,7 @@ async function confirmDeleteVar(name: string) {
 
 /* .op-btn 基干已抽到 styles/app.css（与 EnvCoreDialogs / EnvironmentPage 三份逐字重复），
    这里只留组件自己的差异项。 */
-.op-btn:disabled { color: var(--color-text-disabled); cursor: default; }
 
-.op-btn.small { border-radius: var(--radius-sm); padding: var(--space-1) 9px; font-size: var(--text-xs); }
 
 .op-btn.primary { background: var(--color-accent); color: var(--color-accent-text); border-color: var(--color-accent); }
 
@@ -706,11 +704,8 @@ async function confirmDeleteVar(name: string) {
   font-family: inherit; outline: none; margin-top: var(--space-3);
 }
 
-.env-select:focus, .env-input:focus, .env-textarea:focus { border-color: var(--color-border-focus-soft); }
 
-.link-btn.danger { color: var(--color-danger-ink); border-color: var(--color-danger); }
 
-.link-btn.danger:hover { background: var(--color-danger-bg); }
 
 .env-install-btn {
   flex-shrink: 0; padding: var(--space-4) var(--space-6); border-radius: var(--radius-sm); border: none;
@@ -726,9 +721,7 @@ async function confirmDeleteVar(name: string) {
 
 @keyframes env-indet { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }
 
-.env-msg { font-size: var(--text-caption); color: var(--color-text-caption); margin: 10px 0 0; word-break: break-all; user-select: text; -webkit-user-select: text; }
 
-.env-msg.error { color: var(--color-danger-ink); }
 
 .ftp-form { padding: var(--space-2) var(--space-1) 0; display: flex; flex-direction: column; gap: var(--space-2); }
 
