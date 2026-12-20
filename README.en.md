@@ -5,7 +5,7 @@
 `Resource tree` · `Global hotkeys` · `Runtimes` · `AI agent` · `Plugin ecosystem`
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-4a9eff?style=flat-square)
-![Version](https://img.shields.io/badge/Version-v0.0.70-4a9eff?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v0.0.71-4a9eff?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-4a9eff?style=flat-square)
 ![Built with](https://img.shields.io/badge/Built%20with-Go%20%2B%20Vue-4a9eff?style=flat-square)
 ![Framework](https://img.shields.io/badge/Framework-Wails%20v3-4a9eff?style=flat-square)
@@ -96,7 +96,7 @@ Find it by these terms:
 | Bookmarks | — | Read local Chrome / Edge / Brave / Chromium / Vivaldi / Firefox bookmarks directly (Chromium `Bookmarks` JSON, Firefox copies `places.sqlite`), or import an exported HTML file. Folders become collections, multi-level paths become group names, bookmarks become "web page" items; normalized URL dedupe makes re-import idempotent. Then fill icons, check dead links (404 / blocked / moved / content changed), merge duplicates and see curation insights (never opened, stale > 30 days, added this week); the whole set can also be exported back to Netscape HTML for a browser to re-import |
 | Hotkey cheat sheet | — | Type `cheatsheet` in the palette, or use the button on Settings → Hotkeys. Shows currently effective bindings |
 | Recent activity | — | Settings → History: usage heat on the left, operation timeline on the right, with the recycle bin on the same page |
-| Log viewer | — | Settings → Logs: per-day app logs and crash records, level filters, cleanup, and one-click "ask AI about this log"; static logs load the latest 300 lines by default with a "Load 300 earlier lines" button at the top, and rows have no copy button — drag-select text and press Ctrl+C. "Export diagnostics" packs version, system, plugins, hotkeys, module switches and the tail of the last 7 days of logs (512KB each, including updater rollback logs) into a zip for an issue — no database, no keys. Error toasts carry a "Diagnose" action that hands the version and recent logs to the AI; Settings → About can file the problem on GitHub Issues with a prefilled title and diagnostics summary; there are also "Capture CPU profile" (60s sample while you reproduce a slowdown) and "Capture heap profile" (one-shot Go heap profile for tracing memory objects) buttons, both saved to the diagnostics folder |
+| Log viewer | — | Settings → Logs: per-day app logs and crash records, level filters, cleanup, and one-click "ask AI about this log"; static logs load the latest 300 lines by default with a "Load 300 earlier lines" button at the top, and rows have no copy button — drag-select text and press Ctrl+C. "Export diagnostics" packs version, system, plugins, hotkeys, module switches and the tail of the last 7 days of logs (512KB each, including updater rollback logs) into a zip for an issue — no database, no keys. Error toasts carry a "Diagnose" action that hands the version and recent logs to the AI; Settings → About can file the problem on GitHub Issues with a prefilled title and diagnostics summary; there are also three diagnostic buttons — "Capture CPU profile" (60s sample while you reproduce a slowdown), "Capture heap profile" (one-shot Go heap profile for tracing memory objects), and "Capture execution trace" (10s of goroutine blocking / scheduling / GC events for "stuttered but CPU was idle" problems; high overhead, stops automatically) — answering where time is spent, where memory is allocated, and what a goroutine was waiting on, all saved to the diagnostics folder |
 | Live log tail | — | Type `logtail` in the palette to run `tail -f` on any local file, pause and highlight keywords; the top status bar shows following / paused and lines read |
 | Notification center | — | Bell at the sidebar bottom: monitor state, scheduler results, mail codes and AI completion, unread badges; filter and search by type, jump to the source; webhook bots can send a test message |
 | Dashboard | — | Date bar (lunar calendar / solar terms / today's taboos / city weather, can be disabled) and six overview readings, followed by eleven cards: up next, most used, file shelf, today's todos, scripts, mail codes, occupied ports, resident services, Git repos, site health, AI usage. Cards can be hidden / reordered; stale readings turn yellow after 5 min and red after 30 min; failures are marked in place instead of showing old values |
@@ -320,7 +320,7 @@ main.go  → Wails services (binding layer)  → internal engines
                                              mcp / sites / winmgr / screenshot / migration
 ```
 
-- **Facade layering**: domain capabilities live in 37 subpackages; the host core stays in `AppService`. `wails3 generate bindings` generates 37 service classes / 969 binding methods (counted from exported binding functions; see the project tree below)
+- **Facade layering**: domain capabilities live in 37 subpackages; the host core stays in `AppService`. `wails3 generate bindings` generates 37 service classes / 972 binding methods (counted from exported binding functions; see the project tree below)
 - **Platform differences** live only in `_windows` / `_unix` files; business code never imports `w32` / `windows` / `syscall` directly
 - **Child processes** go through `internal/sysutil`; hidden consoles use `InitHiddenConsole()` and detached restart uses `sysutil.Command(...).StartDetached()`
 - **Plugins** never pop system dialogs through the backend: use `host.dialog.*` / `qdPickFile` / `qdPickFolder`
@@ -383,7 +383,7 @@ The data directory defaults to `%APPDATA%\.quickdock` and can be relocated from 
 │   ├── mcp/ sites/ winmgr/ screenshot/ sysutil/ logger/
 │   ├── bookmark/ linkcheck/ migration/ ocr/ ...
 │   └── ...
-├── services/                    # Wails facade layer, host + 37 domain packages, 969 binding methods
+├── services/                    # Wails facade layer, host + 37 domain packages, 972 binding methods
 ├── frontend/
 │   ├── src/components/          # Pages and shared UI
 │   ├── src/composables/         # Reusable state and logic

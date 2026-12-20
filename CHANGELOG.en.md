@@ -4,6 +4,13 @@
 >
 > Release convention: add a `## vX.Y.Z` section per release (heading exactly matches the tag), optional `YYYY-MM-DD` date line, then `- ` bullets written as user-facing feature descriptions. Historical sections are append-only.
 
+## v0.0.71
+
+2026-12-20
+
+- The log page adds "Capture execution trace": one click records goroutine blocking, scheduling and GC events for 10 seconds, aimed at "the UI stuttered but CPU was idle" problems. It has a high overhead and stops automatically when time is up
+- Together with the existing CPU profile and heap snapshot buttons, diagnostics now cover three angles — where time is spent, where memory is allocated, and what a goroutine was waiting on. Open the exported trace with Go's built-in go tool trace to replay it step by step
+
 ## v0.0.70
 
 2026-12-19
