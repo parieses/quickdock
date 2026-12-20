@@ -19,6 +19,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { usePollScheduler } from '../composables/usePollScheduler'
+import { formatAiDuration } from '../utils/format'
 import type { AIJobRow } from '../types/ai'
 
 const props = defineProps<{
@@ -36,7 +37,7 @@ const now = ref(Date.now())
 const first = computed(() => props.jobs[0])
 const elapsed = computed(() => {
   const started = Date.parse(first.value?.startedAt ?? '') || now.value
-  return formatDuration(Math.max(0, now.value - started))
+  return formatAiDuration(Math.max(0, now.value - started))
 })
 
 // 走统一调度器：active 为 false（KeepAlive 切走）时显式 stop，窗口隐藏时调度器自己暂停。
@@ -57,19 +58,6 @@ watch([() => props.jobs.length, () => props.active], ([n, act]) => {
   else stopTimer()
 }, { immediate: true })
 
-// 与 AiRoundBar / AIPage 的 formatDuration 同一口径：
-// <1s 精确毫秒，<1min 秒，<1h 分:秒，否则 时:分。
-function formatDuration(ms: number): string {
-  const totalSec = Math.max(0, Math.floor(ms / 1000))
-  if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`
-  if (totalSec < 60) return `${totalSec}s`
-  const min = Math.floor(totalSec / 60)
-  const sec = totalSec % 60
-  if (min < 60) return `${min}m${sec.toString().padStart(2, '0')}s`
-  const hr = Math.floor(min / 60)
-  const mLeft = min % 60
-  return `${hr}h${mLeft.toString().padStart(2, '0')}m`
-}
 </script>
 
 <style scoped>

@@ -38,7 +38,7 @@ import type { ScheduledTask } from '../../bindings/quickdock/internal/db/models'
 import { copyToClipboard } from '../utils/clipboard'
 import { getErrorMessage } from '../utils/error'
 import { friendlyAiError } from '../utils/aiError'
-import { fmtCost, fmtTokens, tokenSegments } from '../utils/format'
+import { fmtCost, fmtTokens, formatAiDuration, tokenSegments } from '../utils/format'
 import { downloadText, safeFileName } from '../utils/download'
 import { useAiMarkdownBlocks } from '../composables/useAiMarkdownBlocks'
 import { useAiAttachments } from '../composables/useAiAttachments'
@@ -2679,9 +2679,9 @@ const offAiCacheProbe = registerAiCacheProbe(() => [
 function formatStat(stat: AIStreamStat): string {
   const parts: string[] = []
   // 耗时只在「本次会话刚生成」时才有（从库里读回来的消息没有），0 即隐藏
-  if (stat.elapsedMs > 0) parts.push(t('aiStatElapsed', { ms: formatDuration(stat.elapsedMs) }))
+  if (stat.elapsedMs > 0) parts.push(t('aiStatElapsed', { ms: formatAiDuration(stat.elapsedMs) }))
   if (stat.firstTokenMs > 0) {
-    parts.push(t('aiStatFirstToken', { ms: formatDuration(stat.firstTokenMs) }))
+    parts.push(t('aiStatFirstToken', { ms: formatAiDuration(stat.firstTokenMs) }))
   }
   if (stat.promptTokens > 0 || stat.completionTokens > 0) {
     // 三段口径与状态栏 / 统计弹窗共用一处：未缓存输入 + 缓存 + 输出，
@@ -2700,9 +2700,9 @@ function formatStat(stat: AIStreamStat): string {
   // 分段埋点只在真有压缩/组装时显示：正常一问一答不该被四个数字淹没。
   if (stat.profileMs || stat.buildMs || stat.compactMs) {
     parts.push(t('aiStatBreakdown', {
-      p: formatDuration(stat.profileMs || 0),
-      b: formatDuration(stat.buildMs || 0),
-      c: formatDuration(stat.compactMs || 0),
+      p: formatAiDuration(stat.profileMs || 0),
+      b: formatAiDuration(stat.buildMs || 0),
+      c: formatAiDuration(stat.compactMs || 0),
     }))
   }
   return parts.join(' · ')
@@ -2725,24 +2725,6 @@ function msgStat(m: AIMessage): AIStreamStat | null {
     pricingMissed: !!m.pricingMissed,
     costUnknown: !!m.costUnknown,
   }
-}
-
-// 毫秒 → 人类可读：<1s 用 ms，否则一位小数的秒
-// 用时格式化：按量级分段，避免长任务一直堆「几百秒」不直观。
-//   <1s   → 「540ms」（短暂任务，精确）
-//   <1min → 「54s」（匹配截图「已处理 54s」）
-//   <1h   → 「5m12s」（分:秒，实时每秒跳）
-//   否则  → 「1h20m」
-function formatDuration(ms: number): string {
-  const totalSec = Math.max(0, Math.floor(ms / 1000))
-  if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`
-  if (totalSec < 60) return `${totalSec}s`
-  const min = Math.floor(totalSec / 60)
-  const sec = totalSec % 60
-  if (min < 60) return `${min}m${sec.toString().padStart(2, '0')}s`
-  const hr = Math.floor(min / 60)
-  const mLeft = min % 60
-  return `${hr}h${mLeft.toString().padStart(2, '0')}m`
 }
 
 // —— 流式状态机 ——

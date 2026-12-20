@@ -33,6 +33,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { X, Sparkles, ScrollText } from '@lucide/vue'
+import { formatAiDuration } from '../utils/format'
 import type { AIJobDoneEvent } from '../types/ai'
 
 const props = defineProps<{ job: AIJobDoneEvent }>()
@@ -58,20 +59,8 @@ const titleKey = computed(() =>
 const statusKey = computed(() =>
   kind.value === 'failed' ? 'aiJobFailed' : kind.value === 'killed' ? 'aiJobKilled' : 'aiJobDone',
 )
-const duration = computed(() => formatDuration(props.job.durationMs))
+const duration = computed(() => formatAiDuration(props.job.durationMs))
 const detail = computed(() => (props.job.errMsg || props.job.logTail || '').trim())
-
-// 与 AiJobsBar / AiRoundBar 同一口径，避免同一任务在横条与卡片上两个时长。
-function formatDuration(ms: number): string {
-  const totalSec = Math.max(0, Math.floor(ms / 1000))
-  if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`
-  if (totalSec < 60) return `${totalSec}s`
-  const min = Math.floor(totalSec / 60)
-  const sec = totalSec % 60
-  if (min < 60) return `${min}m${sec.toString().padStart(2, '0')}s`
-  const hr = Math.floor(min / 60)
-  return `${hr}h${(min % 60).toString().padStart(2, '0')}m`
-}
 </script>
 
 <style scoped>

@@ -71,6 +71,10 @@ if (props.live) {
 // 记忆是基建不是交付物，卡片不能和改文件长得一样。
 const memKind = computed(() => memoryCallKind(props.tc))
 
+// 摘要行「N 处修改」：模板里 v-if 和插值都要这个值，diffHunks 会全量 split('\n')，
+// 一次渲染算两遍没必要（工具卡多时叠加）。按 diff 内容缓存，流式追加 diff 时自动重算。
+const hunkCount = computed(() => diffHunks(props.tc.diff))
+
 // —— 后台任务行 ——
 // 只在「这条调用带 jobId」时出现。strict（归档）必须严格查表，查不到就整行
 // 不显示；流式期任务刚起、轮询还没拿到这一行（最多 3s），仍应显示「后台运行中」。
@@ -101,7 +105,7 @@ const jobIsRunning = computed(() => {
         <em v-if="tc.added" class="ai-diff-add">+{{ tc.added }}</em>
         <em v-if="tc.removed" class="ai-diff-del">-{{ tc.removed }}</em>
       </span>
-      <span v-if="!memKind && diffHunks(tc.diff)" class="ai-tool-hunks" @click.stop.prevent="openToolDiff($event)">{{ t('aiToolEdits', { n: diffHunks(tc.diff) }) }}</span>
+      <span v-if="!memKind && hunkCount" class="ai-tool-hunks" @click.stop.prevent="openToolDiff($event)">{{ t('aiToolEdits', { n: hunkCount }) }}</span>
       <span v-if="tc.approval === 'pending'" class="ai-tool-ms is-ask">{{ t('aiApprovalWaiting') }}</span>
       <span v-else-if="tc.approval === 'denied'" class="ai-tool-ms is-denied">{{ t('aiToolDenied') }}</span>
       <span v-else-if="tc.running" class="ai-tool-ms">{{ tc.form || t('aiToolRunning') }}</span>

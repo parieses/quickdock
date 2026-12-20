@@ -52,3 +52,27 @@ export function fmtCost(n: number): string {
   if (n >= 0.01) return '¥' + n.toFixed(3)
   return '¥' + n.toFixed(4)
 }
+
+/**
+ * AI 任务耗时格式化：毫秒 → 人类可读。
+ *   <1s   → 「540ms」（短任务保留精度）
+ *   <1min → 「54s」
+ *   <1h   → 「5m12s」（分:秒，秒补零）
+ *   否则  → 「1h20m」
+ *
+ * 此前逐字重复在 AIPage / AiJobsBar / AiRoundBar / AiJobDoneCard 四处，
+ * 同一任务在横条、计时条、统计行、完成卡片上必须显示同一个时长。
+ * 注意与 utils/ssh 的 formatDuration 语义不同：那个是终端会话存活时长
+ * （按秒取整、带「天」档），这里要给毫秒级任务保留精度，不要合并。
+ */
+export function formatAiDuration(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000))
+  if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`
+  if (totalSec < 60) return `${totalSec}s`
+  const min = Math.floor(totalSec / 60)
+  const sec = totalSec % 60
+  if (min < 60) return `${min}m${sec.toString().padStart(2, '0')}s`
+  const hr = Math.floor(min / 60)
+  const mLeft = min % 60
+  return `${hr}h${mLeft.toString().padStart(2, '0')}m`
+}

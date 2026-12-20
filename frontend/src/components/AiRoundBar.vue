@@ -6,7 +6,7 @@
 <template>
   <div class="ai-round-bar" :title="t('aiRoundElapsedHint')">
     <span class="ai-round-dot" />
-    <span class="ai-round-text">{{ t('aiRoundElapsedStatus', { ms: formatDuration(elapsed) }) }}</span>
+    <span class="ai-round-text">{{ t('aiRoundElapsedStatus', { ms: formatAiDuration(elapsed) }) }}</span>
   </div>
 </template>
 
@@ -14,6 +14,7 @@
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { usePollScheduler } from '../composables/usePollScheduler'
+import { formatAiDuration } from '../utils/format'
 
 const props = defineProps<{
   /**
@@ -35,18 +36,6 @@ tick()
 // 200ms 一跳：肉眼够顺滑，又不会把主线程占满（数字本身只有两位变化）。
 // 走统一调度器而不是裸 setInterval：窗口最小化/切走时不再白跑，卸载自动清理。
 usePollScheduler(tick, { interval: 200 }).start()
-
-function formatDuration(ms: number): string {
-  const totalSec = Math.max(0, Math.floor(ms / 1000))
-  if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`
-  if (totalSec < 60) return `${totalSec}s`
-  const min = Math.floor(totalSec / 60)
-  const sec = totalSec % 60
-  if (min < 60) return `${min}m${sec.toString().padStart(2, '0')}s`
-  const hr = Math.floor(min / 60)
-  const mLeft = min % 60
-  return `${hr}h${mLeft.toString().padStart(2, '0')}m`
-}
 </script>
 
 <style scoped>
