@@ -10,6 +10,7 @@ import (
 	"quickdock/internal/db"
 	"quickdock/internal/logger"
 	"quickdock/internal/scriptrun"
+	"quickdock/internal/textutil"
 	"quickdock/services"
 )
 
@@ -233,10 +234,5 @@ func filepathToSlash(p string) string {
 	return strings.ReplaceAll(p, "\\", "/")
 }
 
-func truncateRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…"
-}
+// truncateRunes 按字符（非字节）截断，避免把中文/emoji 从中间切断成乱码。
+func truncateRunes(s string, n int) string { return textutil.TruncateRunes(s, n) }

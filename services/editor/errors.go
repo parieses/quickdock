@@ -30,6 +30,10 @@ const (
 	CodeInternal       = "editor_internal"
 )
 
+// aiUnavailableMsg 是「没有可用 AI 档案」时的统一文案（aiedit / complete 共用）。
+// 前端按 CodeAIUnavailable 分支，不匹配 msg，但两处措辞仍需一致。
+const aiUnavailableMsg = "AI 能力不可用：先在设置里配置一个 AI 档案"
+
 // Error 带错误码的业务错误。
 //
 // 不用 fmt.Errorf("...%w") 拼字符串：保存冲突要连带回磁盘上的 digest/modTime/size，

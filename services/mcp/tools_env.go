@@ -20,7 +20,7 @@ func registerEnvTools(s *MCPService, r *toolRegistrar) {
 
 	r.add(func(args map[string]any) (any, error) {
 		if s.App.Env == nil {
-			return nil, errors.New("环境管理未初始化")
+			return nil, errEnvUninitialized
 		}
 		list := s.App.Env.List()
 		out := make([]map[string]any, 0, len(list))
@@ -54,7 +54,7 @@ func registerEnvTools(s *MCPService, r *toolRegistrar) {
 			return nil, errors.New("缺少参数 runtime")
 		}
 		if s.App.Env == nil {
-			return nil, errors.New("环境管理未初始化")
+			return nil, errEnvUninitialized
 		}
 		st, err := s.App.Env.Status(envengine.Runtime(id), pickVersion(s.App.Env, id, mcpsrv.Arg(args, "version")))
 		if err != nil {
@@ -66,7 +66,7 @@ func registerEnvTools(s *MCPService, r *toolRegistrar) {
 
 	r.add(func(args map[string]any) (any, error) {
 		if s.App.Env == nil {
-			return nil, errors.New("环境管理未初始化")
+			return nil, errEnvUninitialized
 		}
 		id := mcpsrv.Arg(args, "runtime")
 		log, err := s.App.Env.LogGet(envengine.Runtime(id), pickVersion(s.App.Env, id, mcpsrv.Arg(args, "version")))
@@ -82,7 +82,7 @@ func registerEnvTools(s *MCPService, r *toolRegistrar) {
 
 	r.add(func(args map[string]any) (any, error) {
 		if s.App.Env == nil {
-			return nil, errors.New("环境管理未初始化")
+			return nil, errEnvUninitialized
 		}
 		return s.App.Env.AvailableVersions(envengine.Runtime(mcpsrv.Arg(args, "runtime"))), nil
 	}, mcpsrv.LevelRead, "env_versions", "列出某运行时可下载的版本（需联网，慢）", []string{"runtime"},
@@ -129,7 +129,7 @@ func registerEnvTools(s *MCPService, r *toolRegistrar) {
 
 	r.add(func(args map[string]any) (any, error) {
 		if s.App.Env == nil {
-			return nil, errors.New("环境管理未初始化")
+			return nil, errEnvUninitialized
 		}
 		id := mcpsrv.Arg(args, "runtime")
 		if err := s.App.Env.Stop(envengine.Runtime(id), pickVersion(s.App.Env, id, mcpsrv.Arg(args, "version"))); err != nil {
@@ -141,7 +141,7 @@ func registerEnvTools(s *MCPService, r *toolRegistrar) {
 
 	r.add(func(args map[string]any) (any, error) {
 		if s.App.Env == nil {
-			return nil, errors.New("环境管理未初始化")
+			return nil, errEnvUninitialized
 		}
 		id := mcpsrv.Arg(args, "runtime")
 		if err := s.App.Env.Restart(envengine.Runtime(id), pickVersion(s.App.Env, id, mcpsrv.Arg(args, "version")), nil); err != nil {

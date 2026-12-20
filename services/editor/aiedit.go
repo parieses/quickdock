@@ -45,7 +45,7 @@ func stripWholeFence(out string) string {
 // 快照全部继承，撤销还有本地历史兜底。
 func (s *EditorService) EditorAiEditFile(path, instruction string) *services.ApiResult {
 	if s.App == nil || s.App.AskAIFn == nil {
-		return fail(CodeAIUnavailable, "AI 能力不可用：先在设置里配置一个 AI 档案")
+		return fail(CodeAIUnavailable, aiUnavailableMsg)
 	}
 	if s.App.AIAvailableFn != nil {
 		if ok, reason, _, _ := s.App.AIAvailableFn(); !ok {

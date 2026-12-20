@@ -83,7 +83,7 @@ func registerFileTools(s *MCPService, r *toolRegistrar) {
 			return nil, errors.New("缺少参数 query（检索关键词）")
 		}
 		if s.App.Env == nil {
-			return nil, errors.New("环境管理未初始化")
+			return nil, errEnvUninitialized
 		}
 		ev := s.App.Env.EverythingRuntime()
 		if ev == nil || !ev.IsAvailable() {

@@ -50,6 +50,11 @@ import (
 // builtinVersion MCP 在环境管理里的固定版本号（内置服务，无真实版本概念）
 const builtinVersion = "builtin"
 
+// errEnvUninitialized 是各环境域工具在 App.Env 未就绪时的统一报错。
+// 抽成包级变量：env_list/status/log/... 共 8 处返回同一句话，措辞只能有一份。
+// 注意与「环境管理服务未就绪」（s.Env 门面缺失）语义不同，后者保持内联，不可合并。
+var errEnvUninitialized = errors.New("环境管理未初始化")
+
 // MCPService 前端绑定服务：MCP 的启停、状态、工具清单与客户端配置。
 type MCPService struct {
 	App        *services.AppService
@@ -688,7 +693,7 @@ func (s *MCPService) unwrapVisible(r *services.ApiResult, kind string) (any, err
 // envStart 启动服务；已在运行时不重复拉起（避免端口冲突检测把自身占用误判为冲突）。
 func (s *MCPService) envStart(id, version string) (any, error) {
 	if s.App.Env == nil {
-		return nil, errors.New("环境管理未初始化")
+		return nil, errEnvUninitialized
 	}
 	ver := pickVersion(s.App.Env, id, version)
 	if st, err := s.App.Env.Status(envengine.Runtime(id), ver); err == nil && st.Running {

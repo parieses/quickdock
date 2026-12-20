@@ -42,7 +42,7 @@ const aiCompleteSystemPrompt = `你是代码编辑器里的行内补全引擎。
 // 多数 provider 不支持，而且后台无声流量与「免打扰的编辑器」相性很差。
 func (s *EditorService) EditorAiComplete(path, prefix, suffix, lang string) *services.ApiResult {
 	if s.App == nil || s.App.AskAIFn == nil {
-		return fail(CodeAIUnavailable, "AI 能力不可用：先在设置里配置一个 AI 档案")
+		return fail(CodeAIUnavailable, aiUnavailableMsg)
 	}
 	if s.App.AIAvailableFn != nil {
 		if ok, reason, _, _ := s.App.AIAvailableFn(); !ok {
