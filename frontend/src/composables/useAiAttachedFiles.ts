@@ -10,6 +10,7 @@
 import { ref, type Ref } from 'vue'
 import { SelectLocalFiles } from '../../bindings/quickdock/services/appservice'
 import { unwrap } from '../utils/api'
+import { readFileAsDataURL } from '../utils/fileReader'
 import type { ToastAPI } from '../types'
 
 export interface AttachedFile {
@@ -43,15 +44,6 @@ const SECRET_EXTS = ['.pem', '.key', '.env', '.p12', '.pfx', '.keystore', '.crt'
 function docExt(name: string): string {
   const i = name.lastIndexOf('.')
   return i >= 0 ? name.slice(i).toLowerCase() : ''
-}
-
-function fileToDataURL(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader()
-    r.onload = () => resolve(r.result as string)
-    r.onerror = () => reject(new Error('read failed'))
-    r.readAsDataURL(file)
-  })
 }
 
 /** 同步预判：这一批里有没有「插入文件」通道能吃的文档（图片不算）。
@@ -114,7 +106,7 @@ export function useAiAttachedFiles(deps: {
       if (attachedFiles.value.some((x) => !x.path && x.name === f.name && x.size === f.size)) continue
       let dataUrl: string
       try {
-        dataUrl = await fileToDataURL(f)
+        dataUrl = await readFileAsDataURL(f)
       } catch (err) {
         // FileReader.onerror 会 reject；这里不希望它冒泡成未处理的 Promise rejection
         // （调用处是 void addDroppedFiles）。跳过这份文件，其余照常加入。

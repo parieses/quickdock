@@ -4,6 +4,7 @@
 // 的模型必须禁用本地图选择，否则用户选了图、请求发出去才被后端拒。
 // 闸门在前端拦一道只是体验，真正的校验在后端 ai_image.go。
 import { computed, ref, type ComputedRef } from 'vue'
+import { readFileAsDataURL } from '../utils/fileReader'
 import type { PendingImage, ToastAPI } from '../types'
 import type { AIMsgImage } from '../types/ai'
 
@@ -38,21 +39,13 @@ export function useAiAttachments(deps: AiAttachmentsDeps) {
 
   // 把 File 转 data URL（前端预览 + 随请求发送）。仅读取为 base64，格式校验交给后端
   // （magic bytes 校验，比前端扩展名更可靠），前端不做硬性拒绝以免误伤。
-  function fileToDataURL(file: File): Promise<string> {
-    return new Promise((resolve, reject) => {
-      const r = new FileReader()
-      r.onload = () => resolve(r.result as string)
-      r.onerror = () => reject(new Error(t('aiReadFailed')))
-      r.readAsDataURL(file)
-    })
-  }
-
+  // 读取失败的消息走 i18n，由调用方传入，工具函数本身不绑翻译上下文。
   async function addFiles(files: FileList | File[]) {
     if (!allowFileImage.value) { toast.error(t('aiImgOnlyUrl')); return }
     for (const file of Array.from(files)) {
       if (!file.type.startsWith('image/')) { toast.error(t('aiImgOnlyLocal')); continue }
       if (file.size > maxImageBytes) { toast.error(t('aiImageTooLarge')); continue }
-      const dataUrl = await fileToDataURL(file)
+      const dataUrl = await readFileAsDataURL(file, t('aiReadFailed'))
       attachments.value.push({ id: nextAttachId(), kind: 'file', dataUrl, name: file.name || 'image' })
     }
     if (attachments.value.length) toast.success(t('aiImageAdded', { n: attachments.value.length }))
