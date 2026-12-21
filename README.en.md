@@ -5,7 +5,7 @@
 `Resource tree` · `Global hotkeys` · `Runtimes` · `AI agent` · `Plugin ecosystem`
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-4a9eff?style=flat-square)
-![Version](https://img.shields.io/badge/Version-v0.0.71-4a9eff?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v0.0.72-4a9eff?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-4a9eff?style=flat-square)
 ![Built with](https://img.shields.io/badge/Built%20with-Go%20%2B%20Vue-4a9eff?style=flat-square)
 ![Framework](https://img.shields.io/badge/Framework-Wails%20v3-4a9eff?style=flat-square)
@@ -154,10 +154,10 @@ Find it by these terms:
 | Screenshot | `F1` | Native layered overlay: region select, annotate, color picker, numbered markers, copy, save and sticky notes (transform, click-through, zoom) |
 | Window management | `Ctrl+Alt+W` | 15 snap hotkeys and a nine-grid tiling overlay, leaving `Win+Arrow` alone |
 | Local dev sites | — | Three-step wizard "directory → domain → certificate"; bind a custom domain and auto-issue an HTTPS certificate (mkcert). QuickDock itself never listens on a port |
-| SSH terminal | `Ctrl+Alt+S` | Multi-tab terminal and SFTP (multi-select, atomic replace on write with remote hash check before overwrite), fingerprint trust, multi-host batch exec and broadcast input (send one by one, confirm each), CSV export of results and retry only failed hosts, connectivity test, one-shot commands with risk confirmation. Clickable URLs, keyword search/jump, draggable tabs; ProxyCommand, login commands, one-shot sudo and keyboard-interactive multi-round auth; OSC 7 syncs the local directory. Hosts support tags / colors / icons and one-way import of OpenSSH config (read-only, never writes back). Screen shares are sanitized before reaching a model: PEM blocks, key assignments, CLI arguments, credentials in URLs, Bearer and vendor tokens are stripped |
+| SSH terminal | `Ctrl+Alt+S` | Multi-tab terminal and SFTP (multi-select, atomic replace on write with remote hash check before overwrite), fingerprint trust, multi-host batch exec with live per-host output streaming and broadcast input (send one by one, confirm each), CSV export of results and retry only failed hosts, connectivity test, one-shot commands with risk confirmation. Port forwarding (local / remote / SOCKS5) with fill-in examples in the panel, auto-reconnect, and failed forwards can be restarted. Clickable URLs, keyword search/jump, draggable tabs; ProxyCommand, login commands, one-shot sudo and keyboard-interactive multi-round auth; OSC 7 syncs the local directory. Hosts support tags / colors / icons and one-way import of OpenSSH config (read-only, never writes back). Screen shares are sanitized before reaching a model: PEM blocks, key assignments, CLI arguments, credentials in URLs, Bearer and vendor tokens are stripped |
 | Vault | — | Web / SSH / database / Git / WebDAV / API keys in one place, AES-256-GCM with DPAPI-wrapped key, local only and excluded from sync; Chrome / Edge extension for autofill and save prompts; SSH asks inline when no password is stored. Editing an entry updates only the submitted fields, so existing notes / tags / favorites are never wiped. After a machine swap, reinstall or Windows account change an unreadable key is reported with a prompt to import a backup instead of just an empty list; the one-time recovery code requires an explicit confirmation before it can be dismissed |
 | File search | — | Everything-backed page: four-state probe (missing / stopped / indexing / ready) with install guidance, on-page syntax cheat sheet, one-click presets (changed today / code files / large files / archives), recent searches, sort and limit, multi-select copy paths, inline file preview |
-| OCR | — | Built-in, no plugin needed. Two engines: **system native** (Windows `Windows.Media.Ocr`, zero download, follows the system language packs) and **PaddleOCR ONNX** (offline, better on mixed Chinese/English and busy screenshots, ~180 MB model prepared once). Engine, model download and deletion all live in the environment manager; the knowledge base, clipboard screenshots and the AI assistant share the same engine |
+| OCR | — | Built-in, no plugin needed. Two engines: **system native** (Windows `Windows.Media.Ocr`, zero download, follows the system language packs) and **PaddleOCR ONNX** (offline, better on mixed Chinese/English and busy screenshots, ~180 MB model prepared once). Engine, model download, deletion and memory release all live in the environment manager; the knowledge base, clipboard screenshots and the AI assistant share the same engine |
 | WebDAV sync & snapshots | — | Full JSON backup/restore, multiple versions, any WebDAV server |
 | Data directory move | — | Settings → Storage & Sync changes the storage location and migrates the whole directory; takes effect after restart |
 | Machine migration | — | On PC A export a zip (DB consistency snapshot + manifest): full machine or **select features by navigation menu** so only their tables and data-directory files are packed. On PC B import from Settings: rows are merged, not replaced — local records win and only missing ones are added, no directory switch, no restart. The vault is sealed with a user password for cross-machine restore. The package is inspected read-only before import (including its scope) and progress is reported throughout |
@@ -290,6 +290,7 @@ All of these can be changed under Settings → Hotkeys and Settings → Window M
 - **Built in, not a plugin**: OCR used to exist only in the ocr-tool plugin — delete the plugin and the capability was gone, while the knowledge base, clipboard and AI assistant were all waiting on it
 - **System native**: Windows `Windows.Media.Ocr` (WinRT), zero download, follows the system language packs. Windows only — macOS Vision needs a Swift bridge and Linux needs tesseract, so both point at Paddle instead of pretending to work
 - **PaddleOCR ONNX**: go-ocr + onnxruntime (purego bindings, no CGO, builds for win/mac/linux), ~180 MB of models downloaded once from ModelScope, then fully offline
+- **Engine memory is returned on demand**: one recognition session (not one per CPU core); idle 10 minutes or 30 seconds after the clipboard OCR queue drains destroys the session, and Environment Manager has a "Free engine memory" button — model files stay, the next recognition reloads in a few seconds
 - **Downloads are background jobs** on the environment manager's progress channel, and a file that is already on disk is never fetched twice — a loaded `onnxruntime.dll` cannot be replaced on Windows, so re-downloading would only fail at the rename step with `Access is denied`
 - **Where it is used**: knowledge base (images and scanned PDFs), clipboard (screenshots OCR'd in the background and written back as searchable text), AI assistant (`ocr_image`, plus `file_read` OCR on scanned files)
 - **Limits**: plain text only — table layout is lost, so verify numbers and proper nouns against the original; scanned PDFs are recognised page by page and truncated past 60 pages
@@ -320,7 +321,7 @@ main.go  → Wails services (binding layer)  → internal engines
                                              mcp / sites / winmgr / screenshot / migration
 ```
 
-- **Facade layering**: domain capabilities live in 37 subpackages; the host core stays in `AppService`. `wails3 generate bindings` generates 37 service classes / 972 binding methods (counted from exported binding functions; see the project tree below)
+- **Facade layering**: domain capabilities live in 37 subpackages; the host core stays in `AppService`. `wails3 generate bindings` generates 37 service classes / 973 binding methods (counted from exported binding functions; see the project tree below)
 - **Platform differences** live only in `_windows` / `_unix` files; business code never imports `w32` / `windows` / `syscall` directly
 - **Child processes** go through `internal/sysutil`; hidden consoles use `InitHiddenConsole()` and detached restart uses `sysutil.Command(...).StartDetached()`
 - **Plugins** never pop system dialogs through the backend: use `host.dialog.*` / `qdPickFile` / `qdPickFolder`
@@ -383,7 +384,7 @@ The data directory defaults to `%APPDATA%\.quickdock` and can be relocated from 
 │   ├── mcp/ sites/ winmgr/ screenshot/ sysutil/ logger/
 │   ├── bookmark/ linkcheck/ migration/ ocr/ ...
 │   └── ...
-├── services/                    # Wails facade layer, host + 37 domain packages, 972 binding methods
+├── services/                    # Wails facade layer, host + 37 domain packages, 973 binding methods
 ├── frontend/
 │   ├── src/components/          # Pages and shared UI
 │   ├── src/composables/         # Reusable state and logic

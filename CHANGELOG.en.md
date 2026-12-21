@@ -4,6 +4,17 @@
 >
 > Release convention: add a `## vX.Y.Z` section per release (heading exactly matches the tag), optional `YYYY-MM-DD` date line, then `- ` bullets written as user-facing feature descriptions. Historical sections are append-only.
 
+## v0.0.72
+
+2026-12-21
+
+- The editor terminal moves from the left sidebar to a bottom panel: multiple tabs, side-by-side split per tab, a draggable panel height, and shells stay alive when the panel is collapsed or tabs are switched; the menu bar gains a Terminal group with Ctrl+` to toggle, Ctrl+Shift+` for a new terminal and Ctrl+Shift+5 to split
+- SSH batch execution streams output live: expand a host while the command is running to watch it, and the final result replaces it when done; Stop now takes effect immediately instead of sticking in the running state
+- Port forwarding is easier to get right: a failed forward can be started again, editing a stopped rule no longer silently starts it, and a new rule with auto-start enabled starts right away; the panel header has a "?" button with fill-in examples for local, remote and SOCKS5 forwards
+- OCR uses far less memory: fixed the first recognition loading multiple weight sets and spiking memory by about 1 GB; the engine is released after 10 idle minutes or 30 seconds after clipboard image recognition finishes, and Environment Manager has a "Free engine memory" button
+- Fixed apps and files in Ctrl+K opening in the editor after another tool was set as default in Settings; "Set as default" now only picks the preset open method for new items
+- Memory diagnostics add a Window modules list that maps the repeated same-name WebView2 processes in Task Manager; AI sources are deduplicated per site and collapsed by default, the model dropdown shows the full provider/model name, and the installer ships gzipped frontend assets (about 12 MB smaller)
+
 ## v0.0.71
 
 2026-12-20

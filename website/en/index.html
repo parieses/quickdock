@@ -464,6 +464,23 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">Terminal docks below the editor; SSH batch output streams live; OCR memory drops</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>The editor terminal moves from the left sidebar to a bottom panel: multiple tabs, side-by-side split per tab, a draggable panel height, and shells stay alive when the panel is collapsed or tabs are switched; the menu bar gains a Terminal group with Ctrl+` to toggle, Ctrl+Shift+` for a new terminal and Ctrl+Shift+5 to split</li>
+          <li>SSH batch execution streams output live: expand a host while the command is running to watch it, and the final result replaces it when done; Stop now takes effect immediately instead of sticking in the running state</li>
+          <li>Port forwarding is easier to get right: a failed forward can be started again, editing a stopped rule no longer silently starts it, and a new rule with auto-start enabled starts right away; the panel header has a "?" button with fill-in examples for local, remote and SOCKS5 forwards</li>
+          <li>OCR uses far less memory: fixed the first recognition loading multiple weight sets and spiking memory by about 1 GB; the engine is released after 10 idle minutes or 30 seconds after clipboard image recognition finishes, and Environment Manager has a "Free engine memory" button</li>
+          <li>Fixed apps and files in Ctrl+K opening in the editor after another tool was set as default in Settings; "Set as default" now only picks the preset open method for new items</li>
+          <li>Memory diagnostics add a Window modules list that maps the repeated same-name WebView2 processes in Task Manager; AI sources are deduplicated per site and collapsed by default, the model dropdown shows the full provider/model name, and the installer ships gzipped frontend assets (about 12 MB smaller)</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.71</span>
+          <span class="log-date">2026-12-20</span>
           <span class="log-title">Execution trace joins the log page diagnostics</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -508,22 +525,6 @@
         </ul>
       </details>
 
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.68</span>
-          <span class="log-date">2026-12-14</span>
-          <span class="log-title">Built-in editor arrives; smarter AI packing and background jobs</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>A brand-new built-in editor: Ctrl+Alt+E opens an independent window whose file tree and tab set restore on reopen; staging, committing, branches, push/pull and stashing all live inside the editor now, with one-click AI commit messages; Ctrl+\ completes inline on the current file, alongside inline blame, an outline pane, cross-file search &amp; replace and local history snapshots — "Open in editor" works from every page</li>
-          <li>AI packing gets the zip_pack tool: zip files and folders in one step, with .env and key files skipped by default — no more having the model write a throwaway packing script and run it</li>
-          <li>Finished background jobs now deliver their result card back to the session that started them, so you can switch away and still come back to resume with one click; the AI jobs panel gains "stop all" to end every running job at once</li>
-          <li>Model choice is remembered per session: different tasks under the same profile keep their own model instead of bleeding into each other</li>
-          <li>SSH and editor windows hidden for 30 minutes straight release their memory automatically; reopening stays instant and SSH sessions stay connected</li>
-          <li>Two small fixes: the MCP tool list no longer shows duplicates, and the "Network activity" nav entry is hidden by default for existing users too</li>
-        </ul>
-      </details>
 
             
 
