@@ -32,8 +32,8 @@ const emit = defineEmits<{
   (e: 'model-change'): void
 }>()
 
-/** 没填显示名时，模型 id 常是 provider/model 的长串：只留最后一段，
- *  完整值仍在 option 的 value 与 title 里。 */
+/** 档案没填显示名时，用模型 id 兜底：只留最后一段。
+ *  注意多模型下拉刻意不走这里（见模板），那里必须显示完整 id 才能分清厂商。 */
 function shortModel(m: string): string {
   const seg = (m || '').split('/').filter(Boolean)
   return seg.length ? seg[seg.length - 1] : m
@@ -78,7 +78,9 @@ function onChange(e: Event) {
   >
     <template v-for="p in profiles" :key="p.id">
       <optgroup v-if="(p.models?.length ?? 0) > 1" :label="p.name || shortModel(p.model)">
-        <option v-for="m in p.models" :key="m.id" :value="optValue(p, m.id)">{{ shortModel(m.id) }}</option>
+        <!-- 下拉选项显示完整 id（含 provider 前缀，如 maas/deepseek-v4.1-flash）：
+             聚合网关下不同厂商常有同名模型，截成短名就分不清谁提供的（设置页也显示完整值）。 -->
+        <option v-for="m in p.models" :key="m.id" :value="optValue(p, m.id)">{{ m.id }}</option>
       </optgroup>
       <option v-else :value="optValue(p)">{{ p.name || shortModel(p.model) }}</option>
     </template>
