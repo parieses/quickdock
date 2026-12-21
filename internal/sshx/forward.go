@@ -222,8 +222,21 @@ func (f *Forward) setRetries(n int) {
 func (f *Forward) Start() error {
 	f.mu.Lock()
 	if f.started {
-		f.mu.Unlock()
-		return ErrForwardRunning
+		// 重连次数耗尽后 supervise 已退出（状态落 error），但 started 还是 true：
+		// 此时 done 已关闭，应当允许重新启动，否则「出错」后再点启动只会收到
+		// ErrForwardRunning，永远起不来。
+		if f.done != nil {
+			select {
+			case <-f.done:
+				f.started = false
+			default:
+				f.mu.Unlock()
+				return ErrForwardRunning
+			}
+		} else {
+			f.mu.Unlock()
+			return ErrForwardRunning
+		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	f.cancel = cancel
@@ -233,6 +246,7 @@ func (f *Forward) Start() error {
 	f.view.Error = ""
 	f.view.StartedAt = ""
 	f.view.Reconnected = false
+	f.view.Retries = 0
 	f.mu.Unlock()
 
 	go f.supervise(ctx)

@@ -277,8 +277,9 @@ func (s *SshService) SaveSshForward(in SshForwardInput) *services.ApiResult {
 	if err != nil {
 		return failSsh(err)
 	}
-	wasRunning := false
-	if rule.ID == "" {
+	wasActive := false
+	isNew := rule.ID == ""
+	if isNew {
 		rule.ID = uuid.New().String()
 		rules = append(rules, rule)
 	} else {
@@ -294,7 +295,13 @@ func (s *SshService) SaveSshForward(in SshForwardInput) *services.ApiResult {
 			return failSsh(fmt.Errorf("%w: 转发规则不存在", errInvalidInput))
 		}
 		if old := s.forwards.get(rule.ID); old != nil {
-			wasRunning = true
+			// running map 里存的可能是已停止/已出错的实例：只有真正在跑（或
+			// 在重连）的规则才在保存后自动重启，否则「编辑一条停着的规则」
+			// 会被悄悄拉起来；旧实例仍要摘掉，避免留着上一版配置。
+			switch old.Snapshot().Status {
+			case sshcore.ForwardStateRunning, sshcore.ForwardStateStarting, sshcore.ForwardStateRetrying:
+				wasActive = true
+			}
 			old.Stop()
 			s.forwards.remove(rule.ID)
 		}
@@ -303,7 +310,9 @@ func (s *SshService) SaveSshForward(in SshForwardInput) *services.ApiResult {
 		return failSsh(err)
 	}
 
-	if wasRunning {
+	// 新规则勾了 autoStart 就立即起：startAuto 每个进程只跑一次（首次拉列表），
+	// 不在这里起的话，用户当场勾了自动启动也得等下次重启应用才生效。
+	if wasActive || (isNew && rule.AutoStart) {
 		f := s.forwards.newForward(s, rule)
 		s.forwards.put(rule, f)
 		if err := f.Start(); err != nil {
