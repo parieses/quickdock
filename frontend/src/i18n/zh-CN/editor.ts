@@ -448,4 +448,12 @@ export default {
   transPaste: '粘贴',
   transSwap: '互换',
   fileSearchActionPartial: '{ok} 条成功，{fail} 条失败',
+  editorMenuTerminal: '终端',
+  editorTerminalNew: '新建终端',
+  editorTerminalSplit: '拆分终端',
+  editorTerminalToggle: '显示/隐藏终端',
+  editorTerminalCloseAll: '关闭所有终端',
+  editorTerminalClose: '关闭终端',
+  editorTerminalCollapse: '收起面板',
+  editorTerminalDragResize: '拖动调整面板高度',
 }

@@ -238,6 +238,9 @@ export default {
   ocrEngineSwitched: 'OCR engine switched',
   ocrPrepareStarted: 'Model download started, see progress above',
   ocrModelsDeleted: 'Model deleted',
+  ocrUnloadEngine: 'Free engine memory',
+  ocrUnloadHint: 'The loaded recognition engine keeps several hundred MB of memory: released after 10 minutes idle, 30 seconds after background clipboard-image recognition finishes, or immediately via the button above. The next recognition reloads it (a few seconds).',
+  ocrUnloaded: 'Engine memory released',
   ocrPickImageFirst: 'Pick or enter an image first',
   ocrTestDone: 'Recognition complete',
   // Go environment config (go env: GOPATH / proxy / caches)

@@ -7,7 +7,7 @@ export default {
   toolArgsHint: 'Placeholders supported: {path} dir path / {url} URL / {command} command',
   toolSetDefault: 'Set as default',
   toolDeleted: 'Tool deleted',
-  toolDefaultSet: 'Set as default open tool',
+  toolDefaultSet: 'Set as the default open tool for new items',
   usageTitle: 'Usage frequency',
   usageDesc: 'Ranking source for "recently used" in the Ctrl+K palette. Clearing only resets weights; nothing is deleted.',
   usageEmpty: 'No usage recorded yet — use the palette a few times and it will show up here',

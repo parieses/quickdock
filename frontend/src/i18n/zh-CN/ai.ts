@@ -7,7 +7,7 @@ export default {
   toolArgsHint: '支持占位符：{path} 目录路径 / {url} 网址 / {command} 命令',
   toolSetDefault: '设为默认',
   toolDeleted: '工具已删除',
-  toolDefaultSet: '已设为默认打开工具',
+  toolDefaultSet: '已设为新建条目的默认打开工具',
   usageTitle: '使用频率',
   usageDesc: '命令面板 Ctrl+K 的「最近使用」排序依据。清空只重置权重，不删任何条目或笔记。',
   usageEmpty: '还没有使用记录，常用几次命令面板就会出现在这里',

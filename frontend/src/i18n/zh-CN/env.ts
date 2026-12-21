@@ -238,6 +238,9 @@ export default {
   ocrEngineSwitched: 'OCR 引擎已切换',
   ocrPrepareStarted: '模型下载已开始，进度见上方',
   ocrModelsDeleted: '模型已删除',
+  ocrUnloadEngine: '释放引擎内存',
+  ocrUnloadHint: '识别引擎加载后会占用几百 MB 内存：闲置 10 分钟自动释放，剪贴板图片的后台识别做完后 30 秒即释放，也可点上方按钮立即释放；下次识别会重新加载（约数秒）。',
+  ocrUnloaded: '已释放引擎内存',
   ocrPickImageFirst: '请先填写或选择一张图片',
   ocrTestDone: '识别完成',
   // Go 环境配置（go env：GOPATH / 代理 / 缓存等）

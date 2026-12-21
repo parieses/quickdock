@@ -448,4 +448,12 @@ export default {
   transPaste: 'Paste',
   transSwap: 'Swap',
   fileSearchActionPartial: '{ok} succeeded, {fail} failed',
+  editorMenuTerminal: 'Terminal',
+  editorTerminalNew: 'New Terminal',
+  editorTerminalSplit: 'Split Terminal',
+  editorTerminalToggle: 'Toggle Terminal',
+  editorTerminalCloseAll: 'Close All Terminals',
+  editorTerminalClose: 'Close Terminal',
+  editorTerminalCollapse: 'Collapse Panel',
+  editorTerminalDragResize: 'Drag to resize panel',
 }
