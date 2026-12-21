@@ -1077,6 +1077,20 @@ func main() {
 		return diagsvc.WindowStats{Visible: visible, Created: created}
 	}
 
+	// 诊断页「窗口模块」：每个已创建窗口对应一个 WebView2 渲染进程（任务管理器里同名，
+	// 这张表负责对上号）。插件独立窗口按数量聚合成一行，与上面的统计口径保持一致。
+	diagSvc.WindowModulesFn = func() []diagsvc.WindowModule {
+		mods := quickdockWindowModules()
+		if pm := appService.PluginWindowMgr; pm != nil {
+			if total, visible := pm.WindowCount(); total > 0 {
+				mods = append(mods, diagsvc.WindowModule{
+					ID: "plugin", Created: true, Visible: visible > 0, Count: total,
+				})
+			}
+		}
+		return mods
+	}
+
 	// 注入窗口可见性判定，供插件管理器闲置自动降级时跳过「正打开」的插件。
 	pluginMgr.SetWindowVisibleChecker(appService.PluginWindowMgr.IsWindowVisible)
 

@@ -11,6 +11,7 @@ import (
 	"quickdock/internal/logger"
 	"quickdock/internal/platform"
 	"quickdock/services"
+	diagsvc "quickdock/services/diag"
 	"quickdock/services/editor"
 	sshxsvc "quickdock/services/sshx"
 
@@ -852,6 +853,46 @@ func quickdockBaseWindowStats() (created, visible int) {
 	add(editorWin)
 	editorWinLock.Unlock()
 	return
+}
+
+// quickdockWindowModules 列出内置模块窗口的创建 / 可见状态（诊断页「窗口模块」）。
+// 每个已创建窗口对应一个 WebView2 渲染进程；任务管理器里这些进程同名，靠这份清单对号。
+// 顺序固定（主窗口在前，其余按浮窗常用度），前端按 id 映射模块名。
+func quickdockWindowModules() []diagsvc.WindowModule {
+	mods := make([]diagsvc.WindowModule, 0, 7)
+	add := func(id string, win *application.WebviewWindow) {
+		if win == nil {
+			mods = append(mods, diagsvc.WindowModule{ID: id})
+			return
+		}
+		mods = append(mods, diagsvc.WindowModule{ID: id, Created: true, Visible: win.IsVisible()})
+	}
+	add("main", GetMainWindow())
+	clipboardWinLock.Lock()
+	clip := clipboardWin
+	clipboardWinLock.Unlock()
+	add("clipboard", clip)
+	paletteWinLock.Lock()
+	pal := paletteWin
+	paletteWinLock.Unlock()
+	add("palette", pal)
+	noteWinLock.Lock()
+	note := noteWin
+	noteWinLock.Unlock()
+	add("note", note)
+	sshWinLock.Lock()
+	sshW := sshWin
+	sshWinLock.Unlock()
+	add("ssh", sshW)
+	editorWinLock.Lock()
+	ed := editorWin
+	editorWinLock.Unlock()
+	add("editor", ed)
+	winmgrWinLock.Lock()
+	wm := winmgrWin
+	winmgrWinLock.Unlock()
+	add("winmgr", wm)
+	return mods
 }
 
 // ===== AppService 注入工厂函数 =====

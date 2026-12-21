@@ -46,14 +46,25 @@ type WindowStats struct {
 	Created int `json:"created"`
 }
 
+// WindowModule 一个会创建独立 WebView 窗口的模块（诊断页「窗口模块」）。
+// 每个已创建窗口对应一个 WebView2 渲染进程；任务管理器里它们同名（WebView2: 应用名），
+// 靠这份清单才能把同名进程对上模块。Count > 0 表示聚合行（如插件独立窗口的数量）。
+type WindowModule struct {
+	ID      string `json:"id"` // main / clipboard / palette / note / ssh / editor / winmgr / plugin
+	Created bool   `json:"created"`
+	Visible bool   `json:"visible"`
+	Count   int    `json:"count,omitempty"`
+}
+
 // MemorySnapshot 诊断页「内存」一次采样的宿主侧读数。
 // WebView 渲染进程的 JS 堆与前端缓存统计在页面侧采集，与这里合并展示。
 type MemorySnapshot struct {
-	CollectedAt string        `json:"collectedAt"`
-	Process     ProcessMemory `json:"process"`
-	Go          GoMemory      `json:"go"`
-	OCR         OCRMemory     `json:"ocr"`
-	Windows     WindowStats   `json:"windows"`
+	CollectedAt string         `json:"collectedAt"`
+	Process     ProcessMemory  `json:"process"`
+	Go          GoMemory       `json:"go"`
+	OCR         OCRMemory      `json:"ocr"`
+	Windows     WindowStats    `json:"windows"`
+	Modules     []WindowModule `json:"modules"`
 }
 
 // readGoMemory 从 runtime/metrics 读等价于 runtime.ReadMemStats 的字段。
@@ -108,6 +119,10 @@ func (s *DiagService) GetMemorySnapshot() *services.ApiResult {
 	if s.WindowStatsFn != nil {
 		wins = s.WindowStatsFn()
 	}
+	var mods []WindowModule
+	if s.WindowModulesFn != nil {
+		mods = s.WindowModulesFn()
+	}
 	return services.Ok(MemorySnapshot{
 		CollectedAt: time.Now().Format(time.RFC3339),
 		Process: ProcessMemory{
@@ -125,5 +140,6 @@ func (s *DiagService) GetMemorySnapshot() *services.ApiResult {
 			Downloading: ost.Downloading,
 		},
 		Windows: wins,
+		Modules: mods,
 	})
 }

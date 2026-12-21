@@ -23,6 +23,9 @@ type DiagService struct {
 	// WindowStatsFn 由 main 注入：统计应用当前窗口（主窗口 + 浮窗 + 插件独立窗）。
 	// diag 包不能 import main，故用函数注入；未注入时窗口读数返回 0。
 	WindowStatsFn func() WindowStats
+	// WindowModulesFn 由 main 注入：列出各窗口模块的创建 / 可见状态（诊断页「窗口模块」）。
+	// 与 WindowStatsFn 同时注入，口径一致（主窗口 + 浮窗 + 插件独立窗）。
+	WindowModulesFn func() []WindowModule
 
 	cpuProfile   *cpuProfileState
 	traceProfile *traceProfileState

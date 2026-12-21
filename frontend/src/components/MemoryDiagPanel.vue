@@ -48,12 +48,21 @@ interface WindowStats {
   visible: number
   created: number
 }
+/** 一个会创建独立 WebView 窗口的模块；每个已创建窗口 = 1 个 WebView2 渲染进程 */
+interface WindowModule {
+  id: string
+  created: boolean
+  visible: boolean
+  /** 聚合行（插件独立窗口）的数量，其余行为 0/缺省 */
+  count?: number
+}
 interface MemorySnapshot {
   collectedAt: string
   process: ProcessMemory
   go: GoMemory
   ocr: OCRMemory
   windows: WindowStats
+  modules?: WindowModule[]
 }
 
 const { t } = useI18n()
@@ -100,6 +109,34 @@ const proc = computed(() => snap.value?.process ?? null)
 const goMem = computed(() => snap.value?.go ?? null)
 const ocr = computed(() => snap.value?.ocr ?? null)
 const windows = computed(() => snap.value?.windows ?? null)
+
+// 模块 id → i18n 键（后端只给稳定 id，文案走双字典；未知 id 原样兜底显示）
+const MODULE_LABEL: Record<string, string> = {
+  main: 'diagModMain',
+  clipboard: 'diagModClipboard',
+  palette: 'diagModPalette',
+  note: 'diagModNote',
+  ssh: 'diagModSsh',
+  editor: 'diagModEditor',
+  winmgr: 'diagModWinmgr',
+  plugin: 'diagModPlugin',
+}
+
+const modules = computed(() => (snap.value?.modules ?? []).map((m) => {
+  const state = m.visible ? 'visible' : m.created ? 'hidden' : 'off'
+  const stateText = state === 'visible'
+    ? t('diagModStateVisible')
+    : state === 'hidden'
+      ? t('diagModStateHidden')
+      : t('diagModStateOff')
+  return {
+    id: m.id,
+    label: t(MODULE_LABEL[m.id] ?? m.id),
+    count: m.count ?? 0,
+    state,
+    stateText,
+  }
+}))
 
 const ocrSummary = computed(() => {
   const o = ocr.value
@@ -237,6 +274,18 @@ function itemLabel(key: string): string {
           <div><dt>{{ t('diagMemWinCreated') }}</dt><dd>{{ windows.created }}</dd></div>
         </dl>
         <p v-else class="mem-none">—</p>
+        <template v-if="modules.length">
+          <div class="mem-subhead">
+            <span>{{ t('diagMemSecModules') }}</span>
+          </div>
+          <ul class="mem-mod-list">
+            <li v-for="m in modules" :key="m.id" :class="{ 'is-on': m.state !== 'off' }">
+              <span class="mem-mod-name">{{ m.label }}<template v-if="m.count > 1"> ×{{ m.count }}</template></span>
+              <b class="mem-mod-state" :class="'is-' + m.state">{{ m.stateText }}</b>
+            </li>
+          </ul>
+          <p class="mem-hint">{{ t('diagModHint') }}</p>
+        </template>
       </div>
     </div>
   </section>
@@ -350,4 +399,12 @@ function itemLabel(key: string): string {
 .mem-cache-list li { display: flex; justify-content: space-between; gap: var(--space-2); }
 .mem-cache-list b { font-weight: 500; color: var(--color-text-primary); font-variant-numeric: tabular-nums; }
 .mem-none { margin: var(--space-2) 0 0; color: var(--color-text-muted); font-size: var(--text-caption); }
+.mem-mod-list { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.mem-mod-list li { display: flex; justify-content: space-between; gap: var(--space-2); color: var(--color-text-muted); }
+.mem-mod-list li.is-on .mem-mod-name { color: var(--color-text-primary); }
+.mem-mod-state { font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mem-mod-state.is-visible { color: var(--color-success); }
+.mem-mod-state.is-hidden { color: var(--color-text-secondary); }
+.mem-mod-state.is-off { color: var(--color-text-muted); font-weight: 400; }
+.mem-hint { margin: var(--space-2) 0 0; color: var(--color-text-muted); font-size: var(--text-caption); line-height: 1.5; }
 </style>
