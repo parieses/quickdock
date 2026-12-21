@@ -2,6 +2,7 @@ import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 import wails from "@wailsio/runtime/plugins/vite";
 import { fileURLToPath } from "node:url";
+import gzipDist from "./scripts/gzip-dist.mjs";
 
 // https://vitejs.dev/config/
 export default defineConfig({
@@ -98,6 +99,9 @@ export default defineConfig({
   plugins: [
     vue(),
     wails("./bindings"),
+    // 生产构建末尾把 dist 预压缩到 dist_gz，供 Go 侧 //go:embed（asset_production.go）。
+    // 挂在这里而不是 package.json 脚本，避免单独 vite build 后 dist_gz 过期。
+    gzipDist(),
     // Wails v3 的次级 WebView2 窗口（剪贴板/笔记/命令面板）对带 crossorigin 的
     // 模块脚本做 CORS 校验，而 asset server 不返回 ACAO 头，导致模块脚本被拦截、
     // SPA 不挂载 → 白屏。主窗口是可信源不受影响。去掉 crossorigin 后即可在所有窗口加载。

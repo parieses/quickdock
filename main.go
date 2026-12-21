@@ -361,8 +361,9 @@ func elementIs(d *application.DropTargetDetails, id, class string) bool {
 	return false
 }
 
-//go:embed all:frontend/dist
-var assets embed.FS
+// 前端资源的内嵌与资源服务按构建标签分流：开发构建嵌 frontend/dist 并走
+// Wails 原生服务（保留 dev server 代理），生产构建嵌预压缩的 frontend/dist_gz。
+// 见 asset_dev.go / asset_production.go / asset_serve.go。
 
 // 插件共享资源（common.css / common.js）：随 exe 打包，每次启动同步到
 // ~/.quickdock/plugins/builtin/ 供历史外部插件引用。
@@ -998,7 +999,7 @@ func main() {
 			application.NewService(kvStore),
 		},
 		Assets: application.AssetOptions{
-			Handler: application.AssetFileServerFS(assets),
+			Handler: assetHandler(),
 		},
 	}
 

@@ -11,6 +11,7 @@
     "check:bridge": "node src/utils/pluginBridge.check.mjs",
     "check:css": "node scripts/check-css-vars.mjs",
     "check:i18n": "node src/i18n/messages.check.mjs",
+    "gzip:dist": "node scripts/gzip-dist.mjs",
     "preview": "vite preview",
     "test": "vitest run"
   },
