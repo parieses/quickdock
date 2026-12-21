@@ -17,7 +17,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { usePollScheduler } from '../composables/usePollScheduler'
 import { Events } from '@wailsio/runtime'
-import { Network, X, Plus, RefreshCw, Pencil, Trash2, Play, Square } from '@lucide/vue'
+import { Network, X, Plus, RefreshCw, Pencil, Trash2, Play, Square, CircleHelp } from '@lucide/vue'
 import {
   ListHosts,
   ListSshForwards,
@@ -67,6 +67,8 @@ const errMsg = ref('')
 
 // —— 新建 / 编辑表单 ——
 const formVisible = ref(false)
+/** 「?」帮助：展开三种转发类型的填写示例（列表与表单视图都能看） */
+const helpOpen = ref(false)
 const editingId = ref('')
 const saving = ref(false)
 const formErr = ref('')
@@ -340,6 +342,7 @@ watch(
       stopPoll()
       reqSeq++ // 让在途响应失效，快速开关时不覆盖新列表
       closeForm()
+      helpOpen.value = false
       errMsg.value = ''
     }
   },
@@ -377,6 +380,15 @@ onBeforeUnmount(() => {
       <span class="sfp-title">{{ t('sshForwardTitle') }}</span>
       <span v-if="runningCount" class="sfp-count">{{ runningCount }}</span>
       <span class="sfp-head-spacer" />
+      <button
+        class="sfp-icon"
+        :class="{ 'is-on': helpOpen }"
+        :title="t('sshForwardHelp')"
+        :aria-expanded="helpOpen"
+        @click="helpOpen = !helpOpen"
+      >
+        <CircleHelp :size="14" />
+      </button>
       <button class="sfp-icon" :title="t('refresh')" @click="load()">
         <RefreshCw :size="13" :class="{ spinning: loading }" />
       </button>
@@ -387,6 +399,27 @@ onBeforeUnmount(() => {
         <X :size="14" />
       </button>
     </header>
+
+    <!-- 「?」填写示例：三种类型的监听/目标含义与具体地址样例 -->
+    <div v-if="helpOpen" class="sfp-help">
+      <div class="sfp-help-title">{{ t('sshForwardHelpTitle') }}</div>
+      <div class="sfp-help-item">
+        <div class="sfp-help-kind">{{ t('sshForwardHelpLocalTitle') }}</div>
+        <p class="sfp-help-desc">{{ t('sshForwardHelpLocalDesc') }}</p>
+        <p class="sfp-help-ex">{{ t('sshForwardHelpLocalEx') }}</p>
+      </div>
+      <div class="sfp-help-item">
+        <div class="sfp-help-kind">{{ t('sshForwardHelpRemoteTitle') }}</div>
+        <p class="sfp-help-desc">{{ t('sshForwardHelpRemoteDesc') }}</p>
+        <p class="sfp-help-ex">{{ t('sshForwardHelpRemoteEx') }}</p>
+      </div>
+      <div class="sfp-help-item">
+        <div class="sfp-help-kind">{{ t('sshForwardHelpSocksTitle') }}</div>
+        <p class="sfp-help-desc">{{ t('sshForwardHelpSocksDesc') }}</p>
+        <p class="sfp-help-ex">{{ t('sshForwardHelpSocksEx') }}</p>
+      </div>
+      <p class="sfp-help-tip">{{ t('sshForwardHelpTip') }}</p>
+    </div>
 
     <!-- 新建 / 编辑表单 -->
     <div v-if="formVisible" class="sfp-form">
@@ -547,6 +580,28 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-xs); cursor: pointer;
 }
 .sfp-icon:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
+.sfp-icon.is-on { color: var(--color-accent-ink); background: var(--color-accent-bg); }
+
+/* 填写示例块：占满抽屉宽度，内容多时自身滚动，不把列表挤没 */
+.sfp-help {
+  flex: 0 0 auto;
+  max-height: 46vh;
+  overflow-y: auto;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-bg-secondary);
+}
+.sfp-help-title { margin-bottom: var(--space-2); font-size: var(--text-caption); font-weight: 600; color: var(--color-text-secondary); }
+.sfp-help-item { margin-top: var(--space-2); }
+.sfp-help-kind { font-size: var(--text-caption); font-weight: 600; color: var(--color-accent-ink); }
+.sfp-help-desc { margin: 2px 0 0; font-size: var(--text-caption); line-height: 1.5; color: var(--color-text-secondary); }
+.sfp-help-ex {
+  margin: 2px 0 0; padding: var(--space-1) var(--space-2);
+  font-family: var(--font-mono); font-size: var(--text-2xs); line-height: 1.6;
+  color: var(--color-text-primary); background: var(--color-bg-tertiary);
+  border-radius: var(--radius-xs); word-break: break-all; white-space: pre-wrap;
+}
+.sfp-help-tip { margin: var(--space-3) 0 0; font-size: var(--text-2xs); line-height: 1.5; color: var(--color-text-caption); }
 
 .spinning { animation: sfp-spin 900ms linear infinite; }
 @keyframes sfp-spin { to { transform: rotate(360deg); } }
