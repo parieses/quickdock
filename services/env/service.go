@@ -1160,6 +1160,13 @@ func (s *EnvironmentService) EnvOCRDeleteModels() *services.ApiResult {
 	return services.Ok(ocr.Default.Status())
 }
 
+// EnvOCRUnload 释放已加载的 PaddleOCR 会话、归还 onnxruntime 占用的内存。
+// 模型文件保留，下次识别按需重载。
+func (s *EnvironmentService) EnvOCRUnload() *services.ApiResult {
+	ocr.Default.Unload()
+	return services.Ok(ocr.Default.Status())
+}
+
 // EnvOCRRecognize 用当前引擎识别一张本地图片，供环境管理页「测试识别」。
 func (s *EnvironmentService) EnvOCRRecognize(path string) *services.ApiResult {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)

@@ -15,6 +15,7 @@ import {
   EnvOCRSetEngine,
   EnvOCRPrepare,
   EnvOCRDeleteModels,
+  EnvOCRUnload,
   EnvOCRRecognize,
   EnvOCROpenModelDir,
 } from '../../bindings/quickdock/services/env/environmentservice'
@@ -135,6 +136,19 @@ export function useEnvOCR(deps: EnvOCRDeps) {
     }
   }
 
+  async function unloadEngine() {
+    ocrBusy.value = true
+    try {
+      ocrStatus.value = unwrap<OCRStatus>(await EnvOCRUnload()) ?? ocrStatus.value
+      toast.success(t('ocrUnloaded'))
+    } catch (e) {
+      logErr('useEnvOCR.unloadEngine', e)
+      toast.error(getErrorMessage(e))
+    } finally {
+      ocrBusy.value = false
+    }
+  }
+
   async function testRecognize() {
     const path = ocrTestPath.value.trim()
     if (!path) {
@@ -187,6 +201,6 @@ export function useEnvOCR(deps: EnvOCRDeps) {
 
   return {
     ocrStatus, ocrBusy, ocrTestPath, ocrTestResult, ocrTestMsg, ocrTestErr, ocrProgress,
-    loadOCRStatus, setEngine, prepare, deleteModels, testRecognize, openModelDir,
+    loadOCRStatus, setEngine, prepare, deleteModels, unloadEngine, testRecognize, openModelDir,
   }
 }

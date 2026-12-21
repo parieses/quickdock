@@ -19,7 +19,7 @@ const props = defineProps<{ selectedId: string }>()
 const {
   ocrStatus, ocrBusy, ocrTestPath, ocrTestResult, ocrTestMsg, ocrTestErr, ocrProgress,
   loadOCRStatus: loadOCR, setEngine: ocrSetEngine, prepare: ocrPrepare,
-  deleteModels: ocrDeleteModels, testRecognize: ocrTest, openModelDir: ocrOpenModelDir,
+  deleteModels: ocrDeleteModels, unloadEngine: ocrUnloadEngine, testRecognize: ocrTest, openModelDir: ocrOpenModelDir,
 } = useEnvOCR({ selectedId: toRef(props, 'selectedId') })
 </script>
 
@@ -81,8 +81,12 @@ const {
       <button class="op-btn danger" :disabled="ocrBusy || !ocrStatus?.modelsReady" @click="ocrDeleteModels">
         {{ t('ocrDeleteModels') }}
       </button>
+      <button v-if="ocrStatus?.engineLoaded" class="op-btn" :disabled="ocrBusy" @click="ocrUnloadEngine">
+        {{ t('ocrUnloadEngine') }}
+      </button>
       <button class="link-btn" @click="ocrOpenModelDir">{{ t('ocrOpenDir') }}</button>
     </div>
+    <p v-if="ocrStatus?.current === 'paddle' && ocrStatus?.modelsReady" class="ev-hint">{{ t('ocrUnloadHint') }}</p>
     <p v-if="ocrProgress.stage === 'download'" class="ev-hint">
       {{ t('ocrDownloading') }} {{ formatBytes(ocrProgress.written) }} / {{ formatBytes(ocrProgress.total) }}
     </p>

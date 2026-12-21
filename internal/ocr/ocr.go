@@ -369,6 +369,28 @@ func (m *Manager) Prepare() bool {
 	return true
 }
 
+// ReleaseSoon 请求在 d 之后释放已加载的 PaddleOCR 会话（期间若又有识别会自动重新计时）。
+// 供剪贴板后台 OCR 在队列排空后调用：一批识别做完就尽快把内存还回去。
+func (m *Manager) ReleaseSoon(d time.Duration) {
+	m.mu.Lock()
+	p := m.paddle
+	m.mu.Unlock()
+	if p != nil {
+		p.idleReleaseSoon(d)
+	}
+}
+
+// Unload 立即销毁已加载的 PaddleOCR 会话，把 onnxruntime 占用的内存还给系统。
+// 只影响内存里的会话，不动模型文件与设置；下次识别会按需重新加载（首次约数秒）。
+func (m *Manager) Unload() {
+	m.mu.Lock()
+	p := m.paddle
+	m.mu.Unlock()
+	if p != nil {
+		p.reset()
+	}
+}
+
 // DeleteModels 删除模型目录（178MB 回收）。正在下载时拒绝，避免边删边写。
 func (m *Manager) DeleteModels() error {
 	m.mu.Lock()

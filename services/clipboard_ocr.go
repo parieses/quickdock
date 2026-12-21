@@ -36,6 +36,10 @@ const (
 	clipOCRMaxRunes = 4000
 	// 单图字节上限：超过这个尺寸的「截图」基本是原图/设计稿，识别又慢收益又低。
 	clipOCRMaxFileSize = 24 << 20
+	// 队列排空后多久释放识别引擎：剪贴板 OCR 是后台任务，复制一张图识别一次，
+	// 没必要让几百 MB 的引擎因为每次复制都重置闲置计时、整段时间常驻内存。
+	// 留 30 秒合并连续复制；期间若有新图会重新识别，引擎不会在用时被销毁。
+	clipOCRReleaseDelay = 30 * time.Second
 )
 
 type clipOCRJob struct {
@@ -77,6 +81,11 @@ func clipOCRWorker(ch <-chan clipOCRJob) {
 			defer recoverPanic("clipboard image ocr")
 			runClipboardImageOCR(job)
 		}()
+		// 队列排空说明这一批识别做完了：让引擎 30 秒后归还内存，别常驻白占。
+		// 若期间又入队新图，recognize 会把倒计时恢复成通用闲置时长，不会误杀。
+		if len(ch) == 0 {
+			ocr.Default.ReleaseSoon(clipOCRReleaseDelay)
+		}
 	}
 }
 
