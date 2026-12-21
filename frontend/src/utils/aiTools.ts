@@ -181,8 +181,29 @@ function scanURLs(s: string): string[] {
   return out
 }
 
+// 去重键：同站点只留第一条。
+// 列表里没有标题时每一条都显示成同一个域名（一排 github.com 完全看不出
+// 区别），所以按去掉 www 的域名去重，而不是按完整 URL。
+function sourceKey(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '').toLowerCase()
+  } catch {
+    return url
+  }
+}
+
 export function sourcesFromCalls(list: AIToolCall[]): AISource[] {
   const map = new Map<string, AISource>()
+  // 同站点已收录过：只补标题，不换 URL（保留最开始指向的那一页）
+  const add = (url: string, title?: string) => {
+    const key = sourceKey(url)
+    const hit = map.get(key)
+    if (!hit) {
+      map.set(key, { url, title })
+      return
+    }
+    if (!hit.title && title) hit.title = title
+  }
   for (const tc of list) {
     if (tc.dedup || tc.denied || tc.error || !isWebTool(tc.name) || !tc.result) continue
     const r = tc.result
@@ -193,8 +214,7 @@ export function sourcesFromCalls(list: AIToolCall[]): AISource[] {
     let paired = false
     while ((pm = pairRe.exec(r)) !== null) {
       paired = true
-      const url = unescapeJSON(pm[2])
-      if (!map.has(url)) map.set(url, { url, title: unescapeJSON(pm[1]) || undefined })
+      add(unescapeJSON(pm[2]), unescapeJSON(pm[1]) || undefined)
     }
     if (paired) continue
 
@@ -204,9 +224,7 @@ export function sourcesFromCalls(list: AIToolCall[]): AISource[] {
     if (!urls.length) continue
     const titleM = /"title"\s*:\s*"([^"\\]{1,120})"/.exec(r)
     const title = titleM ? unescapeJSON(titleM[1]) : undefined
-    for (const url of urls) {
-      if (!map.has(url)) map.set(url, { url, title })
-    }
+    for (const url of urls) add(url, title)
   }
   return [...map.values()]
 }

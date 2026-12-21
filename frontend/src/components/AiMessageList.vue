@@ -1779,8 +1779,8 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
               </div>
             </div>
           </details>
-          <!-- 流式期来源：web 工具一返回就出现，不等回答收尾 -->
-          <details v-if="streamSources.length" class="ai-sources" open>
+          <!-- 流式期来源：web 工具一返回就出现，不等回答收尾。和历史消息一样默认收起 -->
+          <details v-if="streamSources.length" class="ai-sources">
             <summary class="ai-sources-sum">
               <span class="ai-sources-flame">🔥</span>
               {{ t('aiSourcesCount', { n: streamSources.length }) }}

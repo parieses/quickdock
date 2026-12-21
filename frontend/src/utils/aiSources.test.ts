@@ -56,6 +56,18 @@ describe('sourcesFromCalls', () => {
     const r = '{"finalUrl":"https://example.com/a","url":"https://example.com/a"}'
     expect(sourcesFromCalls([tc('web_fetch', r)])).toHaveLength(1)
   })
+
+  it('同一站点多个页面只留一条（含 www / 大小写差异）', () => {
+    const links = {
+      links: [
+        { text: '一', url: 'https://github.com/a/b' },
+        { text: '二', url: 'https://www.GitHub.com/a/c' },
+        { text: '三', url: 'https://other.example/x' },
+      ],
+    }
+    const list = sourcesFromCalls([tc('web_links', JSON.stringify(links))])
+    expect(list.map((s) => s.url)).toEqual(['https://github.com/a/b', 'https://other.example/x'])
+  })
 })
 
 describe('hostOf', () => {
