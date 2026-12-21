@@ -101,6 +101,9 @@ plugins/external/
 docs/local/
 # 开发/检测发现的 bug 与修复记录（工作过程记录，不入库）；已随上行忽略，此行便于阅读
 docs/local/bugfixes/
+# 全库扫描 / 重构方案报告（单页 HTML，本地查阅用，不入库）
+/scan-report-*.html
+/refactor-*.html
 
 # --- 公众号文章（本地草稿，不入库）---
 articles/
