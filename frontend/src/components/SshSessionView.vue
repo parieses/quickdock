@@ -791,7 +791,7 @@ defineExpose({
 
         <!-- 连接中：盖住终端，避免用户对着空白屏以为连上了 -->
         <div v-if="phase === 'connecting'" class="sess-overlay">
-          <Loader2 :size="18" :spin="true" />
+          <Loader2 :size="18" class="spin" />
           <span>{{ t('sshConnecting') }}</span>
         </div>
 
