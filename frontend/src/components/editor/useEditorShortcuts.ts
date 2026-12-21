@@ -26,6 +26,9 @@ export interface EditorShortcutDeps {
   openSearchPane: () => void
   openScmPane: () => void
   openReplace: () => void
+  toggleTerminal: () => void
+  newTerminal: () => void
+  splitTerminal: () => void
 }
 
 export function useEditorShortcuts(deps: EditorShortcutDeps) {
@@ -33,6 +36,7 @@ export function useEditorShortcuts(deps: EditorShortcutDeps) {
     hasRoot, quickOpen, openAt, historyFor, tabs, active, current, saveAs, save,
     newUntitled, openFolderDialog, openFileDialog, gotoOutline, closeTab,
     reopenClosed, sidebarOpen, openSearchPane, openScmPane, openReplace,
+    toggleTerminal, newTerminal, splitTerminal,
   } = deps
 
   function toggleQuickOpen() {
@@ -112,6 +116,19 @@ export function useEditorShortcuts(deps: EditorShortcutDeps) {
     if (k === 'b') {
       ev.preventDefault()
       sidebarOpen.value = !sidebarOpen.value
+      return
+    }
+    // 终端面板：用 code 而非 key——Ctrl+Shift+` 在美式键盘上 key 是 ~，
+    // 拿 key 判断会漏。Ctrl+` 显隐、Ctrl+Shift+` 新建、Ctrl+Shift+5 左右拆分。
+    if (ev.code === 'Backquote') {
+      ev.preventDefault()
+      if (ev.shiftKey) newTerminal()
+      else toggleTerminal()
+      return
+    }
+    if (k === '5' && ev.shiftKey) {
+      ev.preventDefault()
+      splitTerminal()
       return
     }
     if (k === 'f' && ev.shiftKey) {

@@ -29,7 +29,7 @@ const props = defineProps<{
   /** 编辑器配色预设 id（default = 跟随 App） */
   theme: string
   sidebarOpen: boolean
-  sidebarView: 'tree' | 'search' | 'scm' | 'outline' | 'ai' | 'terminal'
+  sidebarView: 'tree' | 'search' | 'scm' | 'outline' | 'ai'
 }>()
 
 const emit = defineEmits<{ (e: 'action', id: string): void }>()
@@ -56,7 +56,7 @@ interface MenuGroup {
 }
 
 const groups = computed<MenuGroup[]>(() => {
-  const viewOn = (v: 'tree' | 'search' | 'scm' | 'outline' | 'ai' | 'terminal') => props.sidebarOpen && props.sidebarView === v
+  const viewOn = (v: 'tree' | 'search' | 'scm' | 'outline' | 'ai') => props.sidebarOpen && props.sidebarView === v
   return [
     {
       id: 'file',
@@ -119,6 +119,17 @@ const groups = computed<MenuGroup[]>(() => {
         { id: 'theme-nord', label: t('editorThemeNord'), checked: props.theme === 'nord' },
         { id: 'theme-dracula', label: t('editorThemeDracula'), checked: props.theme === 'dracula' },
         { id: 'theme-solarized', label: t('editorThemeSolarized'), checked: props.theme === 'solarized' },
+      ],
+    },
+    {
+      id: 'terminal',
+      title: t('editorMenuTerminal'),
+      items: [
+        { id: 'terminal-new', label: t('editorTerminalNew'), key: 'Ctrl+Shift+`' },
+        { id: 'terminal-split', label: t('editorTerminalSplit'), key: 'Ctrl+Shift+5' },
+        { sep: true },
+        { id: 'terminal-toggle', label: t('editorTerminalToggle'), key: 'Ctrl+`' },
+        { id: 'terminal-close-all', label: t('editorTerminalCloseAll') },
       ],
     },
     {

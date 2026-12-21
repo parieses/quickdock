@@ -29,7 +29,7 @@ import EditorDiffTable from './EditorDiffTable.vue'
 import EditorHistoryPane from './EditorHistoryPane.vue'
 import EditorAiDiffPane from './EditorAiDiffPane.vue'
 import EditorAiPane from './EditorAiPane.vue'
-import LocalTerminal from './LocalTerminal.vue'
+import EditorTerminalPanel from './EditorTerminalPanel.vue'
 import EditorQuickOpen from './EditorQuickOpen.vue'
 import EditorOutlinePane from './EditorOutlinePane.vue'
 import EditorMenuBar from './EditorMenuBar.vue'
@@ -122,9 +122,12 @@ const historyFor = ref<string>('')
 const closingTabs = ref<Tab[]>([])
 
 const sidebarOpen = ref(true)
-const sidebarView = ref<'tree' | 'search' | 'scm' | 'outline' | 'ai' | 'terminal'>('tree')
-// 终端视图首次选中后才挂载，之后常驻（v-show 显隐）：切换侧栏视图不该杀掉 shell
+const sidebarView = ref<'tree' | 'search' | 'scm' | 'outline' | 'ai'>('tree')
+// 底部终端面板：首次打开才挂载（terminalMounted），之后常驻；开关只切 visible，
+// 面板内部用 v-show 显隐，收起/切标签都不杀 shell。面板自己管标签与左右分屏。
 const terminalMounted = ref(false)
+const terminalOpen = ref(false)
+const terminalPanel = ref<InstanceType<typeof EditorTerminalPanel> | null>(null)
 const roots = ref<string[]>([])
 const root = ref('')
 const quickOpen = ref(false)
@@ -791,7 +794,7 @@ function gotoOutline() {
  * 点活动栏图标。点「当前视图」= 收起侧栏，与桌面编辑器一致：
  * 三个入口常驻，多出来的那个「收起」按钮就不必每次都被找到。
  */
-function selectView(v: 'tree' | 'search' | 'scm' | 'outline' | 'ai' | 'terminal') {
+function selectView(v: 'tree' | 'search' | 'scm' | 'outline' | 'ai') {
   if (sidebarOpen.value && sidebarView.value === v) {
     sidebarOpen.value = false
     return
@@ -802,8 +805,6 @@ function selectView(v: 'tree' | 'search' | 'scm' | 'outline' | 'ai' | 'terminal'
   if (v === 'scm') void loadScm()
   // 切到大纲时立刻按当前标签重抽一次：别把上次打开时残留的符号行号拿来点
   if (v === 'outline') scheduleOutline(0)
-  // 终端首次进入才创建本地 shell；之后再切走只是隐藏，不重复开进程
-  if (v === 'terminal') terminalMounted.value = true
 }
 
 function openScmPane() {
@@ -830,7 +831,6 @@ const sideTitle = computed(() => {
   if (sidebarView.value === 'scm') return t('editorScmTitle')
   if (sidebarView.value === 'outline') return t('editorOutlineTitle')
   if (sidebarView.value === 'ai') return t('editorAiTitle')
-  if (sidebarView.value === 'terminal') return t('editorTerminalTitle')
   return t('editorTreeTitle')
 })
 
@@ -1054,6 +1054,18 @@ async function saveAs(target?: Tab) {
   }
 }
 
+/** 打开/聚焦底部终端面板。首次打开挂载面板，之后只是取消隐藏（会话保活）。 */
+function openTerminal() {
+  terminalMounted.value = true
+  terminalOpen.value = true
+}
+
+/** Ctrl+` 与菜单「显示/隐藏终端」共用：有内容时收起，收起时恢复 */
+function toggleTerminal() {
+  if (!terminalOpen.value) terminalMounted.value = true
+  terminalOpen.value = !terminalOpen.value
+}
+
 function onMenuAction(id: string) {
   const tab = current.value
   switch (id) {
@@ -1108,6 +1120,10 @@ function onMenuAction(id: string) {
       void refreshBlame()
       break
     case 'ai-complete': void aiCompleteAtCursor(); break
+    case 'terminal-toggle': toggleTerminal(); break
+    case 'terminal-new': openTerminal(); void nextTick(() => terminalPanel.value?.newTab()); break
+    case 'terminal-split': openTerminal(); void nextTick(() => terminalPanel.value?.splitPane()); break
+    case 'terminal-close-all': terminalPanel.value?.closeAll(); break
     case 'theme-default': edTheme.value = 'default'; break
     case 'theme-nord': edTheme.value = 'nord'; break
     case 'theme-dracula': edTheme.value = 'dracula'; break
@@ -1735,6 +1751,9 @@ const { toggleQuickOpen, onQuickOpen, switchTab } = useEditorShortcuts({
   openSearchPane,
   openScmPane,
   openReplace: () => currentPane()?.openReplace?.(),
+  toggleTerminal,
+  newTerminal: () => { openTerminal(); void nextTick(() => terminalPanel.value?.newTab()) },
+  splitTerminal: () => { openTerminal(); void nextTick(() => terminalPanel.value?.splitPane()) },
 })
 
 let offOpen: (() => void) | null = null
@@ -1846,8 +1865,8 @@ onBeforeUnmount(() => {
         @toggle="sidebarOpen = !sidebarOpen"
       />
 
-      <!-- 侧栏：三个视图共用一棵「根」，切换只换视图 -->
-      <aside v-if="sidebarOpen && sidebarView !== 'terminal'" class="ed-side">
+      <!-- 侧栏：几个视图共用一棵「根」，切换只换视图 -->
+      <aside v-if="sidebarOpen" class="ed-side">
         <div class="ed-side-head">
           <span class="ed-side-title">{{ sideTitle }}</span>
           <span class="ed-side-spacer"></span>
@@ -1929,28 +1948,6 @@ onBeforeUnmount(() => {
           :active-file="aiActiveFile"
         />
         <div v-else class="ed-side-empty">{{ t('editorTreeNoRoot') }}</div>
-      </aside>
-
-      <!-- 终端视图单独一块侧栏容器且常驻（首次选中才挂载）：
-           切去资源管理器/搜索时只是 v-show 隐藏，本地 shell 会话与滚动缓冲都还在 -->
-      <aside
-        v-if="terminalMounted"
-        v-show="sidebarOpen && sidebarView === 'terminal'"
-        class="ed-side"
-      >
-        <div class="ed-side-head">
-          <span class="ed-side-title">{{ sideTitle }}</span>
-          <span class="ed-side-spacer"></span>
-          <button
-            type="button"
-            class="ed-side-tab"
-            :title="t('editorSidebarCollapse')"
-            @click="sidebarOpen = false"
-          >
-            <ChevronsLeft :size="14" />
-          </button>
-        </div>
-        <LocalTerminal :root="root" :active="sidebarOpen && sidebarView === 'terminal'" />
       </aside>
 
       <section class="ed-work">
@@ -2164,6 +2161,16 @@ onBeforeUnmount(() => {
             </div>
           </template>
         </div>
+
+        <!-- 底部终端面板：编辑区与状态栏之间，首次打开才挂载。
+             标签/左右分屏/高度拖拽都在面板内部，这里只管显示开关与项目根目录。 -->
+        <EditorTerminalPanel
+          v-if="terminalMounted"
+          ref="terminalPanel"
+          :root="root"
+          :visible="terminalOpen"
+          @close="terminalOpen = false"
+        />
 
         <!-- 状态栏：语言/编码/EOL/行列/行数都收在这一条里（ConfigEditor 自带那条已关） -->
         <div v-if="current" class="ed-status">
