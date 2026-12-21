@@ -192,7 +192,18 @@ func Dial(ctx context.Context, cfg DialConfig) (*Client, error) {
 		raw.Close()
 		return nil, fmt.Errorf("%w: 设置握手超时失败: %v", ErrUnreachable, err)
 	}
+	// ctx 取消（批量执行点「停止」、超时）时要立刻把连接关掉叫醒握手，
+	// 否则得等满 handshakeTimeout；deadline 只管超时，不管提前取消。
+	stopCancelWatch := context.AfterFunc(dialCtx, func() { _ = raw.Close() })
 	cc, chans, reqs, err := ssh.NewClientConn(raw, addr, sshCfg)
+	if !stopCancelWatch() {
+		// 恰好与取消同时完成：raw 可能已被回调关闭，不能再用。
+		if cc != nil {
+			_ = cc.Close()
+		}
+		raw.Close()
+		return nil, fmt.Errorf("%w: %v", ErrUnreachable, context.Cause(dialCtx))
+	}
 	if err != nil {
 		raw.Close()
 		return nil, classifyHandshakeError(err)

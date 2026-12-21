@@ -18,6 +18,8 @@
  *
  * 逐台结果是事件推来的（quickdock:ssh:batch-host），不是等接口返回：
  * 20 台主机最坏要跑几分钟，同步等就只能在界面上转圈。
+ * 命令跑的过程里还有实时输出事件（quickdock:ssh:batch-host-output），
+ * 展开某台就能边跑边看，结束时再由完整结果覆盖。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -71,7 +73,16 @@ const { t } = useI18n()
 const { confirm, error: toastError, success: toastSuccess } = useToast()
 
 const EVENT_BATCH_HOST = 'quickdock:ssh:batch-host'
+const EVENT_BATCH_OUTPUT = 'quickdock:ssh:batch-host-output'
 const EVENT_BATCH_DONE = 'quickdock:ssh:batch-done'
+
+/** 单台主机的实时输出片段（对应后端 SshBatchHostOutput） */
+interface BatchHostOutput {
+  batchId: string
+  hostId: string
+  stream: 'stdout' | 'stderr'
+  data: string
+}
 
 const panelRef = ref<HTMLElement | null>(null)
 
@@ -85,6 +96,10 @@ const planErr = ref('')
 const running = ref(false)
 const batchId = ref('')
 const results = ref<Record<string, SshBatchHostResult>>({})
+/** 执行中每台主机的实时输出；命令结束由 results 里的完整结果覆盖并清掉 */
+const liveOutput = ref<Record<string, { stdout: string; stderr: string }>>({})
+/** 实时输出的留存上限（每路）：后端已按 128KB 截断，前端再兜一道底 */
+const LIVE_OUTPUT_CAP = 128 * 1024
 /** 结果行的顺序（开跑那一刻确定的快照，不随勾选变化） */
 const order = ref<string[]>([])
 const summary = ref<SshBatchSummary | null>(null)
@@ -151,6 +166,7 @@ interface LastBatch {
 }
 
 let offHost: (() => void) | null = null
+let offOutput: (() => void) | null = null
 let offDone: (() => void) | null = null
 let planTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -377,6 +393,7 @@ async function startRun() {
   // 而不是前端勾选集合——那是打开弹窗那一刻的快照。
   order.value = (plan.value?.hosts || []).map(h => h.hostId)
   results.value = {}
+  liveOutput.value = {}
   expanded.value = new Set()
   summary.value = null
   // 新一批开始了，表里很快会出现本次的结果，「上次执行」的标记必须让位。
@@ -562,11 +579,19 @@ function rowsOf(): { hostId: string; name: string; addr: string; env: string }[]
 
 function outputOf(hostId: string): string {
   const res = results.value[hostId]
-  if (!res) return ''
+  if (res) {
+    const parts: string[] = []
+    if (res.stdout) parts.push(res.stdout)
+    if (res.stderr) parts.push(res.stderr)
+    return parts.join('\n').trim() || t('sshBatchEmptyOutput')
+  }
+  // 还没结束：展示实时累积的输出（同样是 stdout 在前、stderr 在后）
+  const live = liveOutput.value[hostId]
+  if (!live) return ''
   const parts: string[] = []
-  if (res.stdout) parts.push(res.stdout)
-  if (res.stderr) parts.push(res.stderr)
-  return parts.join('\n').trim() || t('sshBatchEmptyOutput')
+  if (live.stdout) parts.push(live.stdout)
+  if (live.stderr) parts.push(live.stderr)
+  return parts.join('\n').trim()
 }
 
 function toggleExpand(hostId: string) {
@@ -604,6 +629,7 @@ function reset() {
   running.value = false
   batchId.value = ''
   results.value = {}
+  liveOutput.value = {}
   order.value = []
   summary.value = null
   expanded.value = new Set()
@@ -686,6 +712,24 @@ onMounted(() => {
     // 整体替换而不是原地改属性：results 是 ref 里的普通对象，
     // 原地赋值在深层属性上要靠 Vue 的响应式代理兜底，替换最稳。
     results.value = { ...results.value, [res.hostId]: res }
+    // 完整结果已到，实时累积的那份让位并释放
+    if (liveOutput.value[res.hostId]) {
+      const next = { ...liveOutput.value }
+      delete next[res.hostId]
+      liveOutput.value = next
+    }
+  })
+  offOutput = Events.On(EVENT_BATCH_OUTPUT, (ev: unknown) => {
+    const chunk = ev as BatchHostOutput
+    if (!chunk || !chunk.hostId || !chunk.data || chunk.batchId !== batchId.value) return
+    // 终态结果已到：以完整结果为准，忽略迟到的片段
+    if (results.value[chunk.hostId]) return
+    const cur = liveOutput.value[chunk.hostId] || { stdout: '', stderr: '' }
+    const key = chunk.stream === 'stderr' ? 'stderr' : 'stdout'
+    if (cur[key].length >= LIVE_OUTPUT_CAP) return
+    const merged = cur[key] + chunk.data
+    const clipped = merged.length > LIVE_OUTPUT_CAP ? merged.slice(0, LIVE_OUTPUT_CAP) : merged
+    liveOutput.value = { ...liveOutput.value, [chunk.hostId]: { ...cur, [key]: clipped } }
   })
   offDone = Events.On(EVENT_BATCH_DONE, (ev: unknown) => {
     // Wails runtime 把 data 直接传给回调，去掉 .data 包裹
@@ -709,6 +753,8 @@ onBeforeUnmount(() => {
   if (summary.value) saveLastBatch()
   offHost?.()
   offHost = null
+  offOutput?.()
+  offOutput = null
   offDone?.()
   offDone = null
   if (planTimer) clearTimeout(planTimer)

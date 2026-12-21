@@ -25,6 +25,10 @@ import (
 const (
 	// EventSshBatchHost 单台主机执行完成，payload 是 SshBatchHostResult。
 	EventSshBatchHost = "quickdock:ssh:batch-host"
+	// EventSshBatchHostOutput 单台主机执行中的实时输出片段，payload 是 SshBatchHostOutput。
+	// 只在命令跑的过程中推，用于「边跑边看」；最终结果仍以 EventSshBatchHost 的
+	// 完整 stdout/stderr 为准。
+	EventSshBatchHostOutput = "quickdock:ssh:batch-host-output"
 	// EventSshBatchDone 整批结束（跑完或被取消），payload 是 SshBatchSummary。
 	EventSshBatchDone = "quickdock:ssh:batch-done"
 )
@@ -132,6 +136,17 @@ type SshBatchHostResult struct {
 	Truncated  bool   `json:"truncated"`
 	ErrorCode  string `json:"errorCode"`
 	Error      string `json:"error"`
+}
+
+// SshBatchHostOutput 单台主机执行中的一段实时输出。
+//
+// 前端按 hostId 累积展示；命令结束后 EventSshBatchHost 的完整结果覆盖它。
+// 流式片段各自限长 batchHostCap，与最终结果同一上限，刷屏命令不会吃光前端内存。
+type SshBatchHostOutput struct {
+	BatchID string `json:"batchId"`
+	HostID  string `json:"hostId"`
+	Stream  string `json:"stream"` // stdout | stderr
+	Data    string `json:"data"`
 }
 
 // SshBatchSummary 整批汇总。
@@ -394,7 +409,9 @@ func (s *SshService) execOnBatchHost(ctx context.Context, batchID string, t SshB
 	execCtx, cancelExec := context.WithTimeout(ctx, timeout)
 	defer cancelExec()
 
-	out, err := client.Exec(execCtx, cmd)
+	stream := newBatchOutStreamer(s, batchID, res.HostID)
+	out, err := client.ExecStream(execCtx, cmd, stream.onOutput)
+	stream.flush()
 	res.Stdout = clipBatchOutput(out.Stdout)
 	res.Stderr = clipBatchOutput(out.Stderr)
 	res.ExitCode = out.ExitCode
@@ -449,6 +466,97 @@ func (s *SshService) noteBatchActivity(plan SshBatchPlan, cmd string) {
 		label = string(r[:60]) + "…"
 	}
 	s.App.NoteActivity(db.ActivitySshBatch, "", label)
+}
+
+// batchStreamFlush 实时输出的合并窗口。
+//
+// 部署脚本/编译日志一秒能刷几十行，逐块发事件会把 Wails 事件通道打满、前端也
+// 重渲染不过来；100ms 合并一次，肉眼仍是「实时」。
+const batchStreamFlush = 100 * time.Millisecond
+
+// batchOutStreamer 把 ExecStream 的输出回调合并成限流事件。
+// 每路输出单独记已发送字节，达到 batchHostCap 后不再转发（最终结果仍会带截断标记）。
+type batchOutStreamer struct {
+	s               *SshService
+	batchID, hostID string
+
+	mu        sync.Mutex
+	buf       [2]strings.Builder
+	sent      [2]int
+	closed    bool
+	lastFlush time.Time
+}
+
+func newBatchOutStreamer(s *SshService, batchID, hostID string) *batchOutStreamer {
+	return &batchOutStreamer{s: s, batchID: batchID, hostID: hostID}
+}
+
+// onOutput 满足 ExecStream 的回调签名，可能被 stdout/stderr 两条 goroutine 并发调用。
+func (o *batchOutStreamer) onOutput(stream string, chunk []byte) {
+	idx := 0
+	if stream == "stderr" {
+		idx = 1
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.closed {
+		return
+	}
+
+	remain := batchHostCap - o.sent[idx]
+	if remain <= 0 {
+		return
+	}
+	if len(chunk) > remain {
+		// 按 UTF-8 字符边界回退，别把中文切坏
+		cut := remain
+		for cut > 0 && cut < len(chunk) && (chunk[cut]&0xC0) == 0x80 {
+			cut--
+		}
+		chunk = chunk[:cut]
+	}
+	if len(chunk) > 0 {
+		o.buf[idx].Write(chunk)
+		o.sent[idx] += len(chunk)
+	}
+	if time.Since(o.lastFlush) >= batchStreamFlush {
+		o.flushLocked()
+	}
+}
+
+// flush 命令结束时把残留在缓冲里的最后一段发掉，并封口——
+// 取消时 ssh 拷贝 goroutine 可能晚一步再回调一次，不能再往已完成的主机补发。
+func (o *batchOutStreamer) flush() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.flushLocked()
+	o.closed = true
+}
+
+func (o *batchOutStreamer) flushLocked() {
+	o.lastFlush = time.Now()
+	for idx, name := range [2]string{"stdout", "stderr"} {
+		if o.buf[idx].Len() == 0 {
+			continue
+		}
+		data := o.buf[idx].String()
+		o.buf[idx].Reset()
+		o.s.emitBatchHostOutput(SshBatchHostOutput{
+			BatchID: o.batchID,
+			HostID:  o.hostID,
+			Stream:  name,
+			Data:    data,
+		})
+	}
+}
+
+func (s *SshService) emitBatchHostOutput(out SshBatchHostOutput) {
+	if s.App == nil {
+		return
+	}
+	if a := s.App.App(); a != nil {
+		a.Event.Emit(EventSshBatchHostOutput, out)
+	}
 }
 
 func (s *SshService) emitBatchHost(res SshBatchHostResult) {
