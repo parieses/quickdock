@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QuickDock 纯代码扫描报告 · 2026-12-20</title>
+<style>
+  :root{--bg:#0f1319;--panel:#171b22;--panel2:#1e232d;--line:#2b323f;--fg:#e6e9ef;--muted:#98a1b3;--accent:#5b9cff;--green:#3ecf8e;--red:#ff6b6b;--amber:#f0b429;--purple:#b48ead;--mono:'SF Mono',Consolas,'Liberation Mono',Menlo,monospace}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--fg);font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;line-height:1.65;padding:32px 20px}
+  .wrap{max-width:1080px;margin:0 auto}
+  header{border-bottom:1px solid var(--line);padding-bottom:20px;margin-bottom:8px}
+  h1{font-size:25px;font-weight:650;letter-spacing:.4px}
+  .sub{color:var(--muted);font-size:13px;margin-top:6px}
+  .tag{display:inline-block;font-size:12px;padding:2px 11px;border-radius:20px;margin-left:10px;vertical-align:middle;background:rgba(255,107,107,.12);color:var(--red);border:1px solid rgba(255,107,107,.3)}
+  h2{font-size:15px;margin:30px 0 12px;font-weight:600;letter-spacing:.3px;color:var(--accent)}
+  .summary{display:grid;grid-template-columns:repeat(4,1fr);gap:11px;margin:18px 0}
+  .scard{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+  .scard .num{font-size:23px;font-weight:650;font-family:var(--mono)}
+  .scard .lbl{font-size:11.5px;color:var(--muted);margin-top:3px}
+  .scard.hl .num{color:var(--red)} .scard.warn .num{color:var(--amber)}
+  .lead{background:var(--panel);border-left:3px solid var(--amber);border-radius:0 8px 8px 0;padding:15px 18px;margin:16px 0;font-size:13.5px;color:var(--muted)}
+  .lead b,.lead strong{color:var(--fg)}
+  table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;font-size:12.5px}
+  th,td{padding:9px 13px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-weight:500;font-size:11.5px;background:var(--panel2)}
+  tr:last-child td{border-bottom:none}
+  code{font-family:var(--mono);font-size:11.5px;background:var(--panel2);padding:1px 5px;border-radius:4px;color:#cdd6e6}
+  .ok{color:var(--green)} .warn{color:var(--amber)} .no{color:var(--red)}
+  .tier{display:inline-block;font-size:11px;padding:2px 9px;border-radius:12px;margin-right:8px;vertical-align:middle}
+  .t-a{background:rgba(255,107,107,.14);color:var(--red);border:1px solid rgba(255,107,107,.35)}
+  .t-b{background:rgba(240,180,41,.13);color:var(--amber);border:1px solid rgba(240,180,41,.32)}
+  .t-c{background:rgba(180,142,173,.13);color:var(--purple);border:1px solid rgba(180,142,173,.32)}
+  .item{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:15px 18px;margin-bottom:11px}
+  .item h3{font-size:14px;font-weight:600;margin-bottom:7px}
+  .item .meta{font-size:12px;color:var(--muted);margin-bottom:8px}
+  .item ul{margin:6px 0 0 18px;font-size:12.5px;color:var(--muted)}
+  .item li{margin:4px 0}
+  .diff{background:var(--panel2);border-radius:6px;padding:10px 13px;font-family:var(--mono);font-size:11.5px;line-height:1.7;margin:9px 0;overflow-x:auto}
+  .diff .minus{color:#ff9b9b} .diff .plus{color:#7fe0b0} .diff .ctx{color:var(--muted)}
+  .excluded li{margin:6px 0}
+  footer{border-top:1px solid var(--line);margin-top:30px;padding-top:15px;color:var(--muted);font-size:11.5px;display:flex;justify-content:space-between}
+  @media(max-width:720px){.summary{grid-template-columns:repeat(2,1fr)}th,td{padding:7px 9px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>QuickDock 纯代码扫描报告 <span class="tag">仅代码实证 · 未读记忆/旧报告</span></h1>
+    <div class="sub">2026-12-20 · 范围：前端 470 文件 / Go 后端 1000+ 文件 · 方法：只从源码与统计脚本取证，不引用任何历史结论</div>
+  </header>
+
+  <div class="summary">
+    <div class="scard"><div class="num">8</div><div class="lbl">扫描维度</div></div>
+    <div class="scard hl"><div class="num">1</div><div class="lbl">高危视觉 bug</div></div>
+    <div class="scard warn"><div class="num">2</div><div class="lbl">中低优先级</div></div>
+    <div class="scard"><div class="num">5</div><div class="lbl">核实后排除</div></div>
+  </div>
+
+  <div class="lead"><b>结论先行：</b>这次从头扫代码，挖出一个<strong>此前被漏掉的真实视觉 bug</strong>：环境页拆出的 3 个子组件（MCP / OCR / WebDAV）没有自己的 <code>&lt;style&gt;</code> 块，所有样式仍写在父组件的 <code>&lt;style scoped&gt;</code> 里——Vue scoped 样式不会作用于子组件内部 DOM，导致这些面板<strong>大面积样式失效</strong>（约 82 个类）。<b>该项已于 2026-12-20 修复</b>（见下方 A1 状态更新），性能维度依然干净。</div>
+
+  <h2><span class="tier t-a">A · 高危：样式失效</span>拆组件遗留问题 · 已修复</h2>
+
+  <div class="item">
+    <h3>1. 环境页 3 个子组件样式全部丢失</h3>
+    <div class="meta"><span class="no">影响：MCP / OCR / WebDAV 面板视觉塌陷</span> · 证据：代码实证 · 风险：低（把样式搬回子组件即可）</div>
+    <div class="diff"><span class="ctx">// EnvironmentPage.vue:3774 —— 父组件样式是 scoped</span>
+<span class="minus">&lt;style scoped&gt;  /* 里面有 .mcp-* / .block-head / .link-btn / .git-table 等 266 个类 */</span>
+<span class="ctx">// 但 template 里已改成：</span>
+<span class="minus">&lt;EnvMcpPanel v-if="selected.id === 'mcp'" /&gt;    @ :3510</span>
+<span class="minus">&lt;EnvOcrPanel  v-if="selected.id === 'ocr'"  /&gt;    @ :3507</span>
+<span class="minus">&lt;EnvWebdavPanel v-if="selected.id === 'webdav'" /&gt;  @ :3514</span>
+<span class="ctx">// 而这 3 个子组件：</span>
+<span class="plus">EnvMcpPanel.vue   —— 无 &lt;style&gt; 块，62 个类中 39 个依赖父 scoped 样式</span>
+<span class="plus">EnvOcrPanel.vue   —— 无 &lt;style&gt; 块，37 个类中 26 个依赖父 scoped 样式</span>
+<span class="plus">EnvWebdavPanel.vue—— 无 &lt;style&gt; 块，18 个类中 17 个依赖父 scoped 样式</span></div>
+    <ul>
+      <li><strong>根因</strong>：拆分时只搬了 template 和 composable，样式留在父组件。父组件 <code>&lt;style scoped&gt;</code> 编译后选择器带 <code>[data-v-xxx]</code>，只匹配父组件自己的 DOM；子组件 inner DOM 不带这个属性，匹配不上。</li>
+      <li><strong>例外</strong>：子组件根元素 <code>&lt;section class="detail-block"&gt;</code> 会继承父作用域，所以根样式侥幸生效；但 <code>block-head</code>/<code>mcp-tool-row</code>/<code>git-table</code>/<code>link-btn</code> 等内部元素全部失效。</li>
+      <li><strong>救场检查</strong>：父组件 style 里只有 1 处 <code>:deep()</code>，覆盖不了这几十个类；子组件也没有全局样式兜底。</li>
+      <li><strong>实际修复（2026-12-20）</strong>：<span class="plus">已修复</span>。给 3 个子组件各补一个 <code>&lt;style scoped&gt;</code>，样式按父组件原文逐字复制（MCP +105 行 / OCR +109 行 / WebDAV +60 行）。<b>注意：父组件样式一行未动</b>——精确核对发现 <code>.git-table</code>/<code>.g-status</code>/<code>.ev-hint</code>/<code>.ev-test</code>/<code>.status-dot</code> 等类父组件自己的 Git/Everything 面板仍在用，"剪走"会破坏父组件，因此公共类与专属类一律两边各留一份。</li>
+      <li><strong>校验结果</strong>：每段补入的样式都能在父组件样式原文中逐字找到（0 处偏差）；花括号全部配对；其余 7 个无 <code>&lt;style&gt;</code> 块的组件样式均在全局 <code>styles/panels.css</code>，无同类问题。</li>
+      <li><strong>验证手段</strong>：dev 窗口逐个打开 MCP / OCR / WebDAV 三个 tab，对比拆分前的视觉（表格、按钮间距、徽章、代码块高亮）。</li>
+    </ul>
+  </div>
+
+  <h2><span class="tier t-b">B · 中低优先级</span>可做，但不紧急</h2>
+
+  <div class="item">
+    <h3>2. 硬编码色值 195 处（26 文件）</h3>
+    <div class="meta"><span class="warn">收益：样式规范一致性</span> · 风险：低</div>
+    <ul>
+      <li>大头是 <code>hljs-theme.css</code> 44 处、<code>cm-theme.css</code> 22 处（第三方语法高亮主题，属合理特例）。</li>
+      <li><code>EnvironmentPage.vue</code> 33 处是 simple-icons SVG 路径数据、<code>StatusPage.vue</code> 29 处是独立 HTML 快照、<code>mermaidMarkdown.ts</code> 23 处是 Mermaid 主题配置、<code>AiSidePanel.vue</code> 12 处是"纸张"色——均有场景合理性，需逐处判断能否 token 化。</li>
+      <li>真正无注释说明的散落色值极少，不建议为了数字好看批量替换（会引入主题适配风险）。</li>
+    </ul>
+  </div>
+
+  <div class="item">
+    <h3>3. 巨型组件样式块</h3>
+    <div class="meta"><span class="warn">收益：可维护性</span> · 风险：中</div>
+    <ul>
+      <li>KnowledgePage style 1403 行、AiMessageList 919、DashboardPage 917、SshHostTree 852、EnvironmentPage 809——样式与逻辑一起膨胀。</li>
+      <li>这类文件的样式块本身可按 section 拆分（与 A1 的子组件拆分是同一件事），但属于可维护性投资，不改善运行时性能。</li>
+    </ul>
+  </div>
+
+  <h2><span class="tier t-c">C · 核实后排除</span>纯代码验证，不是问题</h2>
+  <div class="item excluded">
+    <ul>
+      <li><b>重复 CSS selector</b>：DashboardPage <code>.cards</code>/<code>.span-3</code>、GitPage <code>.git-body</code>、KnowledgePage <code>.kb-preview</code>、TodoPage <code>.todo-body</code>/<code>.cal-card</code> 各 3 次——逐条核实全部是 <code>@media</code> 响应式断点，不是重复定义。</li>
+      <li><b>死 CSS 误报</b>：<code>is-*</code>/<code>p-*</code>/<code>hue-*</code>/<code>a-*</code> 等类是 <code>:class="'is-'+status"</code> 动态拼接，<code>*-enter-active</code>/<code>*-leave-to</code> 是 Transition 类，静态扫描看不到，属正常。</li>
+      <li><b>硬编码色值中的 SVG</b>：EnvironmentPage 的 <code>fill="#fff"</code> 是 simple-icons 图形数据，改 token 会破坏图标；这类色值不该纳入 token 化指标。</li>
+      <li><b>正则重编译</b>：本次重新统计 `regexp.MustCompile`，后端绝大多数是包级 var；src 里 6 处函数内正则已在上轮改完，本轮扫描确认函数内残留为 0。</li>
+      <li><b>主题变量配对</b>：按代码统计深色 140 / 浅色 132 个 token，差异项位于 <code>:root,[data-theme="dark"]</code> 组合选择器，浅色下同样生效，不是缺失。</li>
+    </ul>
+  </div>
+
+  <h2>建议的下一步</h2>
+  <div class="lead">
+    <b>A1 已修复</b>：3 个子组件各补齐 <code>&lt;style scoped&gt;</code>，父组件保持原样。B 类可择机处理，C 类不用动。<br>
+    扫描阶段未修改文件、未执行编译；修复阶段只改了 3 个子组件、未跑编译（按项目纪律在 dev 窗口核对视觉），所有结论来自源码与统计脚本。
+  </div>
+
+  <footer>
+    <span>QuickDock · 纯代码扫描 · 2026-12-20</span>
+    <span>仅代码实证 · 8 维度 · 1 高危 / 2 中低 / 5 排除</span>
+  </footer>
+</div>
+</body>
+</html>
