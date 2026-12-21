@@ -31,10 +31,12 @@ const TYPE_TOOL_MAP: Record<string, string[]> = {
   [ITEM_TYPE.LINK]: [TOOL_TYPES.BROWSER],
 }
 
-// 内置哨兵工具：名称为“系统默认”且为默认工具，代表“跟随系统打开”。
+// 内置哨兵工具：名称为“系统默认”的「系统」工具，代表“跟随系统打开”。
 // 编辑器中已有空选项（id=''）与之等价，故下拉列表中排除它，避免重复显示两个“系统默认”。
+// 判断不看 isDefault：设置页把别的工具设为默认后哨兵会变成 isDefault=0，
+// 此时若只按 isDefault 判断，下拉里会冒出第二个“系统默认”。
 function isSentinelTool(t: OpenTool): boolean {
-  return t.name === SENTINEL_TOOL_NAME && t.isDefault === 1
+  return t.name === SENTINEL_TOOL_NAME && t.type === TOOL_TYPES.SYSTEM && !t.path
 }
 
 export const useWorkspaceStore = defineStore('workspace', () => {
@@ -226,8 +228,14 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   // ---- 打开工具 ----
 
+  // 新建条目的预设工具：类型允许的工具里，优先用设置页标了「默认」的那把
+  //（如把「QuickDock 编辑器」设为默认后，新建目录默认用编辑器打开）；
+  // 类型不允许时仍按 TYPE_TOOL_MAP 顺序回落。空 toolId 本身恒表示系统默认
+  //（后端 resolveItemTool 不再读 is_default），两者语义不要混。
   function getDefaultToolForType(itemType: string): OpenTool | null {
     const preferred = TYPE_TOOL_MAP[itemType] || [TOOL_TYPES.SYSTEM]
+    const marked = tools.value.find(t => t.isDefault === 1 && preferred.includes(t.type))
+    if (marked) return marked
     for (const pt of preferred) {
       const candidates = tools.value.filter(t => t.type === pt)
       if (candidates.length > 0) return candidates[0]

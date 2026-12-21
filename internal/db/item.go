@@ -667,6 +667,29 @@ func (d *Database) BatchDeleteItems(ids []string) (int, error) {
 
 // ---- 打开项目 ----
 
+// resolveItemTool 解析条目级打开工具。
+//
+//   - toolID 为空，或指向已删除/不存在的工具 → 返回零值 OpenTool（系统默认，
+//     execOpen 按 openWithSystemDefault 跟随操作系统打开）；
+//   - 命中工具 → 返回该工具（「系统默认」哨兵工具 Path 为空，同样会走系统默认）。
+//
+// 刻意不回落到 is_default=1 的全局默认工具：「设为默认」的语义只是新建条目时的
+// 预设打开工具（前端 getDefaultToolForType），不能把存量空 tool_id 条目悄悄换掉。
+func (d *Database) resolveItemTool(toolID string) OpenTool {
+	toolID = strings.TrimSpace(toolID)
+	if toolID == "" {
+		return OpenTool{}
+	}
+	row, err := d.QueryOne("SELECT * FROM tools WHERE id = ?", toolID)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			logger.W("QuickDock: 读取自定义打开工具失败: %v", err)
+		}
+		return OpenTool{}
+	}
+	return mapToOpenTool(row)
+}
+
 // OpenItem 按 id 打开条目，返回被打开的条目（供调用方记操作流水）。
 //
 // 只接受 id 是刻意的：旧签名收整个 CollectionItem，等于把「命令 / type / value / args」
@@ -693,20 +716,12 @@ func (d *Database) OpenItem(id, query string) (*CollectionItem, error) {
 		item.Value = strings.ReplaceAll(item.Value, "{query}", q)
 	}
 
-	var tool OpenTool
-	if item.ToolID != "" {
-		trow, terr := d.QueryOne("SELECT * FROM tools WHERE id = ?", item.ToolID)
-		if terr == nil {
-			tool = mapToOpenTool(trow)
-		} else if !errors.Is(terr, sql.ErrNoRows) {
-			logger.W("QuickDock: 读取自定义打开工具失败: %v", terr)
-		}
-	}
-	if tool.ID == "" {
-		if drow, derr := d.QueryOne("SELECT * FROM tools WHERE is_default = 1 LIMIT 1"); derr == nil {
-			tool = mapToOpenTool(drow)
-		}
-	}
+	// 打开工具：空 tool_id / 指向已删除工具 ⇒ 零值 OpenTool（execOpen 会走
+	// openWithSystemDefault，即「系统默认」跟随操作系统打开）。不能回落到
+	// is_default=1 的全局默认工具：条目编辑器里空选项写的是「系统默认」，
+	// 一旦用户在设置里把「QuickDock 编辑器」设为默认，所有空 tool_id 的条目
+	// （含 exe 应用）会被静默改成用编辑器打开。
+	tool := d.resolveItemTool(item.ToolID)
 
 	if err := execOpen(&item, tool); err != nil {
 		return &item, err
@@ -720,11 +735,8 @@ func (d *Database) OpenItem(id, query string) (*CollectionItem, error) {
 // 占位符，与单项 OpenItem(id, query) 同口径——否则批量打开会把模板原样送进工具。
 // 优化点：默认工具只查一次 + usage_count 单条批量累加（原实现 N 项 = 3N 次串行查库）。
 func (d *Database) OpenAllInCollection(collectionID, query string) error {
-	// 一次性查询默认工具，循环内复用
-	var defaultTool OpenTool
-	if row, err := d.QueryOne("SELECT * FROM tools WHERE is_default = 1 LIMIT 1"); err == nil {
-		defaultTool = mapToOpenTool(row)
-	}
+	// 条目级 tool_id 为空：回落到系统默认（见 resolveItemTool）。
+	// 不再预查全局默认工具，否则删除「默认」工具后整批空 tool_id 条目会换打开方式。
 
 	rows, err := d.Query("SELECT * FROM items WHERE collection_id = ? ORDER BY sort, created_at", collectionID)
 	if err != nil {
@@ -738,13 +750,8 @@ func (d *Database) OpenAllInCollection(collectionID, query string) error {
 		if query != "" {
 			item.Value = strings.ReplaceAll(item.Value, "{query}", query)
 		}
-		// 仅当 item 指定自定义工具时才查库（命中），否则直接用默认工具
-		tool := defaultTool
-		if item.ToolID != "" {
-			if trow, terr := d.QueryOne("SELECT * FROM tools WHERE id = ?", item.ToolID); terr == nil {
-				tool = mapToOpenTool(trow)
-			}
-		}
+		// 仅当 item 指定自定义工具时才查库（命中），否则直接用系统默认（零值 tool）
+		tool := d.resolveItemTool(item.ToolID)
 		if err := execOpen(&item, tool); err != nil {
 			if firstErr == nil {
 				firstErr = err
