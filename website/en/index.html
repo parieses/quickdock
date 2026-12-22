@@ -263,7 +263,7 @@
       </div>
       <div class="tool">
         <dt>Screenshot <kbd>F1</kbd></dt>
-        <dd>A layered native window acts as the overlay: selecting, annotating, color picking, numbered markers, copying and pinning all happen inside it, no second window.</dd>
+        <dd>A layered native window acts as the overlay: selecting, annotating, color picking, numbered markers, copying and pinning all happen inside it, plus scrolling capture (Ctrl Alt J) and GIF recording (Ctrl Alt R) — no second window.</dd>
       </div>
       <div class="tool">
         <dt>Window tiling <kbd>Ctrl Alt W</kbd></dt>
@@ -464,6 +464,23 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">Capture trio complete: GIF recording, scrolling capture and annotation upgrades</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>New GIF screen recording (Ctrl+Alt+R): select a region and it starts recording the moment you release the mouse; click the status bar or press the hotkey again to stop and auto-encode, with a live frame showing the capture area</li>
+          <li>New scrolling capture (Ctrl+Alt+J): select a region, scroll with your own mouse wheel, and the app stitches frames into one long image with dedup — works on browsers, chat apps, anything</li>
+          <li>Major annotation upgrade: new pen, highlighter and spotlight tools; selected shapes get resize handles, Ctrl+[ ] reorders layers, arrows can be dragged into curves; font sizes up to 9 steps, color and size remembered across sessions, plus JPG export</li>
+          <li>Capture efficiency trio: Shift+F1 saves straight to disk without a dialog, F3 pins the clipboard image onto the screen, PageUp/PageDown reviews the last 8 shots for one-click re-selection</li>
+          <li>Color picker supports Ctrl+arrow keys for 1px adjustments; scroll wheel drills through window layers during region selection</li>
+          <li>Fixed all loading spinners freezing when Windows "animation effects" are turned off</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.72</span>
+          <span class="log-date">2026-12-21</span>
           <span class="log-title">Terminal docks below the editor; SSH batch output streams live; OCR memory drops</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -507,27 +524,6 @@
           <li>Background loops are lighter: process monitoring uses the native snapshot API with a 5-second cache, DNS lookups get a short-lived cache, and SSH idles without allocating; one-off AI questions can override the model per request, and SSH session events / batch dialog display issues are fixed</li>
         </ul>
       </details>
-
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.69</span>
-          <span class="log-date">2026-12-18</span>
-          <span class="log-title">Explorer shortcuts, AI workspace grouping and CPU profiling</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>Explorer context menu: enable it in Settings, then right-click a file or the empty area of a folder to "Open with QuickDock Editor"; right-clicking a folder loads it as a workspace root. It writes to the current user hive, needs no admin rights, and the uninstaller clears the keys</li>
-          <li>The AI conversation sidebar groups tasks by their working directory with a filter at the top, and no longer presents internal random task folders as workspaces; a new always-on message list on the right jumps back to an earlier question and highlights the one you are reading</li>
-          <li>The log page can capture a 60-second CPU profile: reproduce the slowdown while it records, then stop it. The profile is saved in the diagnostics folder alongside your diagnostic bundle</li>
-          <li>"Network activity" now lives only in Settings: it is gone from the sidebar, its "hidden" group, the Settings → Navigation toggles and Ctrl+K quick navigation. Deep links still open it</li>
-          <li>The editor and long documents feel snappier: the file tree only re-lists folders that actually changed, note word counts / tag parsing / log highlighting no longer repeat the same work, and the Git file tree keeps every directory level instead of collapsing single-child chains</li>
-          <li>Fix: creating a skill no longer fails when the SKILL.md goes into the skills folder outside the current task directory; that folder is allowed only when skill_creator is active for the session</li>
-        </ul>
-      </details>
-
-
-            
-
           </div>
 
     <p class="log-more">

@@ -4,6 +4,17 @@
 >
 > Release convention: add a `## vX.Y.Z` section per release (heading exactly matches the tag), optional `YYYY-MM-DD` date line, then `- ` bullets written as user-facing feature descriptions. Historical sections are append-only.
 
+## v0.0.73
+
+2026-12-22
+
+- New GIF screen recording (Ctrl+Alt+R): select a region and it starts the moment you release the mouse; click the status bar or press the hotkey again to stop and auto-encode, with a live frame showing the capture area
+- New scrolling capture (Ctrl+Alt+J): select a region, scroll with your own mouse wheel, and new content is stitched into one long image with dedup — works on browsers, chat apps, anything
+- Major annotation upgrade: new pen, highlighter and spotlight tools; selected shapes get resize handles, Ctrl+[ ] reorders layers, arrows can be dragged into curves; font sizes up to 9 steps, color and size remembered across sessions, plus JPG export
+- Capture efficiency trio: Shift+F1 saves straight to disk without a dialog, F3 pins the clipboard image onto the screen, PageUp/PageDown reviews the last 8 shots for one-click re-selection
+- Color picker supports Ctrl+arrow keys for 1px adjustments; the scroll wheel drills through window layers during region selection
+- Fixed all loading spinners freezing when Windows "animation effects" are turned off
+
 ## v0.0.72
 
 2026-12-21

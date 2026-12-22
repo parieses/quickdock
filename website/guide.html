@@ -122,6 +122,8 @@
             <li><kbd>Ctrl</kbd><kbd>`</kbd> 剪贴板历史浮窗</li>
             <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>N</kbd> 快捷笔记</li>
             <li><kbd>F1</kbd> 区域截图，被占用时回退 <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>A</kbd></li>
+            <li><kbd>Shift</kbd><kbd>F1</kbd> 快速保存截图，截完按 <kbd>Enter</kbd> 直接落盘</li>
+            <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>J</kbd> 滚动长截图，<kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>R</kbd> GIF 录屏</li>
             <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>W</kbd> 窗口排版浮层，另有 15 个贴屏热键在「设置 → 窗口管理」</li>
             <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>S</kbd> SSH 远程终端</li>
             <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>E</kbd> 内置编辑器</li>
@@ -182,13 +184,16 @@
           <h2><span>07</span>截图与贴图</h2>
           <p><kbd>F1</kbd> 进入全屏覆盖层，框选之后原地浮出工具条。</p>
           <ul>
-            <li>六种标注：矩形、椭圆、箭头、直线、马赛克、文字。颜色 9 种、线宽 4 档、字号 6 档。</li>
-            <li>框选时把光标移到窗口上会高亮整个窗口，单击直接选中；按住 <kbd>Ctrl</kbd> 下沉到子控件。</li>
-            <li>标注画错了可以点选、拖动、删掉。文字双击能重新编辑。选框有 8 个控制点。</li>
-            <li>截完可以直接贴图钉在屏幕上，能拖、滚轮缩放、双击关闭，还能旋转 / 翻转和鼠标穿透（穿透时按 <kbd>Esc</kbd> 退出）。</li>
-            <li>取色会读出光标下的像素并复制色值；序号标注按「现存最大号 +1」连续编号，撤销或删掉也不跳号。</li>
+            <li>十种标注：矩形、椭圆、箭头、直线、画笔、荧光笔、马赛克、聚光灯、文字、序号。颜色 9 种、线宽 4 档、字号 9 档，颜色与字号跨会话记忆，重启后仍生效；也可以存成 JPG。</li>
+            <li>框选时把光标移到窗口上会高亮整个窗口，单击直接选中；按住 <kbd>Ctrl</kbd> 下沉到子控件。滚轮可在窗口层级间逐层下钻，精确选中被挡住的窗口。</li>
+            <li>标注画错了可以点选、拖动、删掉。选中图形会浮出缩放手柄，拖拽即改尺寸——文字 / 序号改字号、画笔与荧光笔改线宽、箭头改弧度（箭头中点的圆点拖一下就弯）；<kbd>Ctrl</kbd><kbd>[</kbd> / <kbd>Ctrl</kbd><kbd>]</kbd> 调整图层顺序。文字双击能重新编辑，选框有 8 个控制点。</li>
+            <li>截完可以直接贴图钉在屏幕上，能拖、滚轮缩放、双击关闭，还能旋转 / 翻转和鼠标穿透（穿透时按 <kbd>Esc</kbd> 退出）；<kbd>F3</kbd> 可以把剪贴板里的图片直接贴出来。</li>
+            <li>取色会读出光标下的像素并复制色值，<kbd>Ctrl</kbd> + 方向键以 1px（按住 <kbd>Shift</kbd> 10px）微调光标精确取色；序号标注按「现存最大号 +1」连续编号，撤销或删掉也不跳号。</li>
             <li>文字标注所见即所得，正在打的字直接画在锚点，不用在旁边打完再跳回原位。</li>
-            <li>常用键：<kbd>Enter</kbd> 或 <kbd>Ctrl</kbd><kbd>C</kbd> 复制，<kbd>Ctrl</kbd><kbd>S</kbd> 保存，<kbd>Ctrl</kbd><kbd>Z</kbd> 撤销，<kbd>R</kbd><kbd>E</kbd><kbd>A</kbd><kbd>L</kbd><kbd>M</kbd><kbd>T</kbd> 切工具，<kbd>Esc</kbd> 逐层退出。</li>
+            <li><kbd>PageUp</kbd> / <kbd>PageDown</kbd> 在最近 8 张截图间回看，<kbd>Enter</kbd> 直接把那张图的选区设为当前选区重新编辑。</li>
+            <li><b>滚动长截图</b> <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>J</kbd>：框选后按 <kbd>Enter</kbd>，自己用滚轮往下滚，程序自动把新内容去重拼成长图，浏览器、聊天窗口等任何应用都有效；完成后 <kbd>Enter</kbd> 复制 / <kbd>S</kbd> 保存 / <kbd>Esc</kbd> 放弃。</li>
+            <li><b>GIF 录屏</b> <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>R</kbd>：框选即录，松开鼠标就开始；点击状态条或再按热键即停止并自动编码保存，录制期间按 <kbd>Esc</kbd> 放弃。</li>
+            <li>常用键：<kbd>Enter</kbd> 或 <kbd>Ctrl</kbd><kbd>C</kbd> 复制，<kbd>Ctrl</kbd><kbd>S</kbd> 保存，<kbd>Ctrl</kbd><kbd>Z</kbd> 撤销，<kbd>R</kbd><kbd>E</kbd><kbd>A</kbd><kbd>L</kbd><kbd>M</kbd><kbd>T</kbd> 切工具，<kbd>Esc</kbd> 逐层退出；快速保存用 <kbd>Shift</kbd><kbd>F1</kbd>，截完按 <kbd>Enter</kbd> 直接落盘不弹框。</li>
           </ul>
         </section>
 

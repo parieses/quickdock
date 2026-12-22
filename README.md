@@ -11,7 +11,7 @@
 `资源集合` · `全局热键` · `运行环境` · `AI agent` · `插件生态`
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-4a9eff?style=flat-square)
-![Version](https://img.shields.io/badge/Version-v0.0.72-4a9eff?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v0.0.73-4a9eff?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-4a9eff?style=flat-square)
 ![Built with](https://img.shields.io/badge/Built%20with-Go%20%2B%20Vue-4a9eff?style=flat-square)
 ![Framework](https://img.shields.io/badge/Framework-Wails%20v3-4a9eff?style=flat-square)
@@ -164,7 +164,9 @@ QuickDock 把它们收进同一个窗口，按资源树和快捷键组织，另�
 
 | 能力 | 默认热键 | 说明 |
 |------|---------|------|
-| 截图工具 | `F1` | 原生分层窗口覆盖层，框选、标注、取色、序号标记、复制、保存与贴图（可变换、穿透、缩放） |
+| 截图工具 | `F1` | 原生分层窗口覆盖层，框选、标注（矩形 / 椭圆 / 箭头 / 直线 / 画笔 / 荧光笔 / 马赛克 / 聚光灯 / 文字 / 序号）、取色、复制、保存与贴图（可变换、穿透、缩放） |
+| 滚动长截图 | `Ctrl+Alt+J` | 框选后自己用滚轮往下滚，引擎每 90ms 抓一帧、行哈希定位 + 整行验证去重拼接成长图，吸顶工具栏自动跳过；滚动期间框线窗始终标出截取范围，`Enter` 复制 / `S` 保存 / `Esc` 放弃。对任何应用都有效（不模拟滚动，天然绕开 Chromium 消息墙） |
+| GIF 录屏 | `Ctrl+Alt+R` | 框选即录：松开鼠标立刻开始，10fps 抓帧、中位切分调色板量化、静止画面自动去重压体积；再按热键 / 点状态条 / `Enter` 停止并编码（纯 Go `image/gif`，零外部依赖），`Esc` 放弃。上限 60 秒、宽 800px，GIF 只能落文件（剪贴板装不下动图） |
 | 窗口管理 | `Ctrl+Alt+W` | 15 个贴屏热键，九宫格排版浮层，不占用 `Win+方向` |
 | 本地开发站点 | — | 建站向导按「目录 → 域名 → 证书」三步走；为项目绑定自定义域名并自动签发 HTTPS 证书（mkcert），自身不监听端口 |
 | SSH 远程终端 | `Ctrl+Alt+S` | 多标签终端与 SFTP 文件管理（含多选批量操作、写入走原子替换并在保存前比对远端 hash，被改过就报错不覆盖），指纹信任，多主机批量执行与广播输入（逐条发送、每次确认），批量执行时每台主机的输出实时回传、展开即可边跑边看，批量结果可导出 CSV、失败了只重试失败的那几台，已存主机可一键测连通，一次性执行命令并核对风险。终端里的 URL 可直接点开、关键词搜索跳转、标签拖拽重排；支持 ProxyCommand、登录后命令、sudo 单次应答与 keyboard-interactive 多轮问答，OSC 7 让本地目录跟着远端走。主机可打标签 / 颜色 / 图标，能单向导入 OpenSSH config（只读、绝不写回）。加进对话的屏显会先脱敏：PEM 块、密钥赋值、CLI 参数、URL 内嵌凭据、Bearer 与厂商 token 一律隐去再送模型 |
@@ -218,6 +220,9 @@ QuickDock 把它们收进同一个窗口，按资源树和快捷键组织，另�
 | 命令面板 | `Ctrl+K` |
 | 剪贴板历史 | `` Ctrl+` `` |
 | 区域截图 | `F1`，被占用时回退 `Ctrl+Shift+A` |
+| 快速保存截图 | `Shift+F1`（截完按 `Enter` 直接落盘，不弹保存框） |
+| 滚动长截图 | `Ctrl+Alt+J` |
+| GIF 录屏 | `Ctrl+Alt+R` |
 | 窗口排版浮层 | `Ctrl+Alt+W` |
 | SSH 远程终端 | `Ctrl+Alt+S` |
 | 锁定界面 | `Ctrl+Alt+L` |
@@ -841,10 +846,15 @@ aria2 作为第 29 个运行时装在「环境管理」里，下载页只是它�
 `F1` 唤起全屏覆盖层，框选、标注、复制、保存、贴图在同一个覆盖层内完成，不打开第二个窗口。
 
 - **覆盖层**：Win32 分层窗口，`UpdateLayeredWindow(ULW_ALPHA)` 整帧提交，不走 `WM_PAINT`；显示顺序为 `SW_HIDE → SetWindowPos → 绘制 → SW_SHOW`
-- **工具条**：框选完成后原地浮出。矩形、椭圆、箭头、直线、马赛克、文字六种标注，颜色 9 种、线宽 4 档、字号 6 档，支持撤销重做与复制、保存、贴图、关闭
+- **工具条**：框选完成后原地浮出。矩形、椭圆、箭头、直线、画笔、荧光笔、马赛克、聚光灯、文字、序号十种标注，颜色 9 种、线宽 4 档（3 / 6 / 12 / 18）、字号 9 档，颜色与字号跨会话记忆（重启后仍生效），支持撤销重做与复制、保存（PNG / JPG，JPG 质量 90）、贴图、关闭
+- **标注增强**：选中图形浮出缩放手柄，拖拽即改尺寸——文字 / 序号改字号、画笔与荧光笔改线宽、箭头改弧度；`Ctrl+[` / `Ctrl+]` 调整图层顺序；箭头中点有圆点，拖它把直箭头弯成弧线；荧光笔是半透明宽线档，压在文字上不挡字
 - **窗口吸附**：实时高亮光标下的窗口，单击选中，按住 `Ctrl` 下沉到子控件；排除自身窗口、`WS_EX_TRANSPARENT` 与 DWM cloaked 窗口
 - **可再编辑**：选框 8 个控制点，可平移；标注图形可点选、拖动、删除；文字双击重新编辑（另开 owned 顶层窗口承载 IME）
-- **取色与序号标注**：框选时读出光标下像素并复制色值，取色卡随覆盖层出帧登记，隐藏时不留残影；序号取「现存最大号 +1」，撤销或删除后不跳号，上屏与导出共用一份绘制
+- **取色与序号标注**：框选时读出光标下像素并复制色值，取色卡随覆盖层出帧登记，隐藏时不留残影；`Ctrl` + 方向键以 1px（按住 `Shift` 10px）微调光标精确取色；序号取「现存最大号 +1」，撤销或删除后不跳号，上屏与导出共用一份绘制
+- **窗口层级切换**：框选阶段滚轮在光标下的窗口层级间逐层下钻（Snipaste 同款），高亮框跟着换窗口；`Alt` + 滚轮缩放取色镜
+- **截图历史回看**：`PageUp` / `PageDown` 在最近 8 张截图间回看（带缩略图），`Enter` 直接把那张图的选区设为当前选区重新编辑，`PageDown` / `Esc` 回到实时画面
+- **滚动长截图 `Ctrl+Alt+J`**：框选后按 `Enter` 进入手动滚轮模式——自己往下滚，引擎盯屏幕把新出现的行去重拼接；吸顶工具栏自动跳过（比对时跳过帧顶 48px），连续三轮无新内容判到底；完成后 `Enter` 复制 / `S` 保存 / `Esc` 放弃
+- **GIF 录屏 `Ctrl+Alt+R`**：框选即录，松开鼠标就开始；状态条实时显示时长与帧数、点击即停；编码在后台进行不冻结界面；录制中按 `Esc` 随时放弃
 - **文字所见即所得**：输入框退化成近透明、鼠标穿透的 IME 接收器，正在打的字由覆盖层用最终那套绘制直接画在锚点，提交时只重放图形，不再「旁边打完又跳回原位」
 - **贴图**：原生 GDI 窗口置顶，可拖动、滚轮缩放（以光标为锚点）、双击关闭；还能旋转 / 翻转并鼠标穿透。变换直接写回像素而不是存矩阵，绘制与复制、保存自动一致；穿透时收不到鼠标消息，改由全局按键轮询保留 `Esc` 逃生
 - **快捷键**：`Enter` 或 `Ctrl+C` 复制，`Ctrl+S` 保存，`Ctrl+Z` / `Ctrl+Shift+Z` 撤销重做，`Ctrl+A` 全选，`R` `E` `A` `L` `M` `T` 切换工具，方向键微调（按住 `Shift` 为 10 倍），`Delete` 删除，`Esc` 逐层退出
@@ -1016,7 +1026,7 @@ macOS 每个 release 产出 `quickdock-darwin-arm64` 与 `quickdock-darwin-amd64
 │   ┌────────────────────┐      ┌────────────────────────────────┐  │
 │   │  Vue 3 前端         │◄────►│  services/  Wails 绑定门面      │  │
 │   │  (frontend/dist     │ IPC  │  AppService + 36 领域子包      │  │
-│   │   go:embed)         │      │  972 个绑定方法                 │  │
+│   │   go:embed)         │      │  976 个绑定方法                 │  │
 │   └────────────────────┘      └───────────────┬────────────────┘  │
 │                                                │ 单向依赖          │
 │                                 ┌──────────────▼────────────────┐  │
@@ -1035,12 +1045,12 @@ macOS 每个 release 产出 `quickdock-darwin-arm64` 与 `quickdock-darwin-amd64
 
 几点实现上的选择：
 
-- **门面分层**：领域能力下沉到 37 个门面子包，宿主核心留在 AppService；`wails3 generate bindings` 生成 37 个 Service / 973 个绑定方法（口径以 bindings 导出函数为准，见下方项目结构）
+- **门面分层**：领域能力下沉到 37 个门面子包，宿主核心留在 AppService；`wails3 generate bindings` 生成 37 个 Service / 976 个绑定方法（口径以 bindings 导出函数为准，见下方项目结构）
 - **截图层用原生窗口**：自建 Win32 分层窗口整帧提交，工具条、标注、图形都画进同一张 DIB，可以避免 WebView 流程带来的闪烁
 - **次级窗口延迟创建**：首次热键触发时才创建 WebView2，减少启动白屏；浮窗位置经 kvstore 持久化
 - **后台服务**：SQLite WAL、待办（10s）、定时与监控调度器、订阅抓取、书签死链检查、AI 流式 HTTP 服务、邮件 IMAP 长连接、天气轮询、插件健康检查、DSH 隐藏进程、内置 MCP（9230）；常驻循环统一按「后台模块」总闸启停，关掉的模块真的不跑
 - **安全**：纯 Go SQLite 无 CGO，SQL 列名白名单，API Key、邮箱授权码与密码库统一走 DPAPI，单实例锁防止并发写库，本地流式服务使用随机端口与随机 token；AI 的外部工具调用另过审批闸门，文件读写统一走 `fsguard` 白名单。给浏览器扩展用的本地 API 只绑回环、校验扩展 Origin 与 Bearer token，且只在开关打开时监听。`quickdock://` 深链与 MCP `action_dispatch` 共用同一批白名单动作，脚本 HTTP 触发逐脚本授权、凭证可轮换
-- **规模**：Go 源码约 24.7 万行（`services` 11.5 万 + `internal` 12.7 万 + 入口与窗口 0.53 万，含 282 个测试文件），前端约 18.4 万行（195 个 Vue 组件 + 269 个 TS 模块，其中 56 个单测文件）
+- **规模**：Go 源码约 25.0 万行（`services` 11.5 万 + `internal` 13.0 万 + 入口与窗口 0.55 万，含 283 个测试文件），前端约 18.4 万行（195 个 Vue 组件 + 269 个 TS 模块，其中 56 个单测文件）
 
 ---
 
@@ -1128,7 +1138,7 @@ wails3 generate bindings -ts -i -clean   # 等价于 cd frontend && npm run bind
 ```
 quickdock/
 ├── main.go / tray.go / windows.go        # 入口、托盘、浮动窗口、单实例锁
-├── services/                             # Wails 门面层，宿主 + 37 领域子包，972 个绑定方法
+├── services/                             # Wails 门面层，宿主 + 37 领域子包，976 个绑定方法
 │   ├── service.go  api_result.go  types.go  lifecycle.go
 │   ├── hotkey.go  theme.go  autostart.go  winmgr_service.go
 │   ├── app_launcher.go  focus.go  tool.go  clipboard_sys.go  clipboard_files.go

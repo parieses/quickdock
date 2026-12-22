@@ -122,6 +122,8 @@
             <li><kbd>Ctrl</kbd><kbd>`</kbd> clipboard history</li>
             <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>N</kbd> quick notes</li>
             <li><kbd>F1</kbd> region screenshot, falling back to <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>A</kbd> when it's taken</li>
+            <li><kbd>Shift</kbd><kbd>F1</kbd> quick-save screenshot — press <kbd>Enter</kbd> after capturing and it lands on disk directly</li>
+            <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>J</kbd> scrolling capture, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>R</kbd> GIF recording</li>
             <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>W</kbd> window tiling overlay, plus 15 more snap hotkeys under Settings → Window Management</li>
             <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>S</kbd> SSH terminal</li>
             <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>E</kbd> Editor</li>
@@ -182,13 +184,16 @@
           <h2><span>07</span>Screenshots</h2>
           <p><kbd>F1</kbd> raises a full-screen overlay. Draw a selection and the toolbar appears in place.</p>
           <ul>
-            <li>Six annotation tools: rectangle, ellipse, arrow, line, mosaic, text. Nine colors, four stroke widths, six text sizes.</li>
-            <li>While selecting, hovering a window highlights the whole window and one click takes it; hold <kbd>Ctrl</kbd> to drop to the child control.</li>
-            <li>Annotations can be selected, dragged and deleted, text can be double-clicked to edit, and the selection has eight handles.</li>
-            <li>Pin a capture to the screen afterwards: drag it, scroll to scale, double-click to close, or rotate / flip it and let mouse clicks pass through (<kbd>Esc</kbd> releases it).</li>
-            <li>A color picker reads the pixel under the cursor and copies its value; numbered markers use "largest existing number + 1", so undo or delete never leaves a gap.</li>
+            <li>Ten annotation tools: rectangle, ellipse, arrow, line, pen, highlighter, mosaic, spotlight, text, numbered marker. Nine colors, four stroke widths, nine text sizes; color and size are remembered across sessions and survive restarts; JPG export is supported too.</li>
+            <li>While selecting, hovering a window highlights the whole window and one click takes it; hold <kbd>Ctrl</kbd> to drop to the child control. The scroll wheel drills through window layers to reach a window that is covered.</li>
+            <li>Annotations can be selected, dragged and deleted. Selected shapes show resize handles — dragging changes text / marker size, pen and highlighter width, or arrow curvature (drag the dot at the arrow's midpoint to bend it); <kbd>Ctrl</kbd><kbd>[</kbd> / <kbd>Ctrl</kbd><kbd>]</kbd> reorder layers. Text can be double-clicked to edit, and the selection has eight handles.</li>
+            <li>Pin a capture to the screen afterwards: drag it, scroll to scale, double-click to close, or rotate / flip it and let mouse clicks pass through (<kbd>Esc</kbd> releases it); <kbd>F3</kbd> pins whatever image is on the clipboard.</li>
+            <li>A color picker reads the pixel under the cursor and copies its value; <kbd>Ctrl</kbd> + arrow keys nudge the cursor by 1px (<kbd>Shift</kbd> for 10px) for precise picking. Numbered markers use "largest existing number + 1", so undo or delete never leaves a gap.</li>
             <li>Text annotations are WYSIWYG: what you type is drawn at the anchor instead of jumping back from a side input.</li>
-            <li>Common keys: <kbd>Enter</kbd> or <kbd>Ctrl</kbd><kbd>C</kbd> copies, <kbd>Ctrl</kbd><kbd>S</kbd> saves, <kbd>Ctrl</kbd><kbd>Z</kbd> undoes, <kbd>R</kbd><kbd>E</kbd><kbd>A</kbd><kbd>L</kbd><kbd>M</kbd><kbd>T</kbd> switch tools, <kbd>Esc</kbd> steps back out.</li>
+            <li><kbd>PageUp</kbd> / <kbd>PageDown</kbd> review the last 8 captures; <kbd>Enter</kbd> re-selects that shot's region for editing.</li>
+            <li><b>Scrolling capture</b> <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>J</kbd>: draw a region, press <kbd>Enter</kbd>, then scroll with your own mouse wheel — new content is stitched into one long image automatically. Works on browsers, chat apps, anything. Finish with <kbd>Enter</kbd> (copy) / <kbd>S</kbd> (save) / <kbd>Esc</kbd> (discard).</li>
+            <li><b>GIF recording</b> <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>R</kbd>: select a region and recording starts the moment you release the mouse; click the status bar or press the hotkey again to stop and auto-encode. Press <kbd>Esc</kbd> to discard.</li>
+            <li>Common keys: <kbd>Enter</kbd> or <kbd>Ctrl</kbd><kbd>C</kbd> copies, <kbd>Ctrl</kbd><kbd>S</kbd> saves, <kbd>Ctrl</kbd><kbd>Z</kbd> undoes, <kbd>R</kbd><kbd>E</kbd><kbd>A</kbd><kbd>L</kbd><kbd>M</kbd><kbd>T</kbd> switch tools, <kbd>Esc</kbd> steps back out; <kbd>Shift</kbd><kbd>F1</kbd> quick-saves — press <kbd>Enter</kbd> after capturing and it goes straight to disk.</li>
           </ul>
         </section>
 
