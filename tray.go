@@ -23,6 +23,7 @@ import (
 	"quickdock/internal/lock"
 	"quickdock/internal/logger"
 	"quickdock/internal/platform"
+	"quickdock/internal/screenshot"
 	"quickdock/internal/sysutil"
 	"quickdock/internal/winmgr"
 	"quickdock/services"
@@ -1002,6 +1003,36 @@ func handleScreenshotHotkey() {
 	go svc.CaptureSelection()
 }
 
+// handleQuickSaveHotkey 快速保存截图热键（Shift+F1）：抓屏/框选后按 Enter
+// 直接落盘，不弹保存对话框。与截图热键同族，转 goroutine 避免占住热键线程。
+func handleQuickSaveHotkey() {
+	if !services.ScreenshotSupported() {
+		return
+	}
+	svc := appSvc.Load()
+	if svc == nil {
+		return
+	}
+	go svc.CaptureQuickSave()
+}
+
+// handlePinClipboardHotkey 剪贴板贴图热键（F3）：把剪贴板里的图片钉到光标处。
+// 读图走 platform 的带保护读取，可能触及延迟渲染，转 goroutine 避免占住热键线程。
+func handlePinClipboardHotkey() {
+	if !services.ScreenshotSupported() {
+		return
+	}
+	go func() { screenshot.PinClipboardAtCursor() }()
+}
+
+// handleTogglePinsHotkey 全部隐藏/显示贴图热键（Shift+F3）。
+func handleTogglePinsHotkey() {
+	if !services.ScreenshotSupported() {
+		return
+	}
+	go func() { screenshot.ToggleAllPinsHidden() }()
+}
+
 // showNoteWindow 切换笔记独立窗口的显隐状态。
 //
 // 2026-12-13：快捷笔记的全局热键（Ctrl+Alt+N）已下线——浮窗内容改用命令面板
@@ -1440,6 +1471,28 @@ func registerAllHotkeys(app *application.App) {
 		logger.I("截图快捷键 [%s] 已注册", shotAccel)
 	}
 	setShotAccel(registeredShotAccel)
+
+	// 快速保存截图（固定键，不进设置页）：Shift+F1 抓屏后按 Enter 直接落盘。
+	// 与截图热键同属一个动作族，注册失败只记日志，不影响主截图热键。
+	if err := app.GlobalShortcut.Register("Shift+F1", handleQuickSaveHotkey); err != nil {
+		logger.W("快速保存热键 [Shift+F1] 注册失败（可能被占用）: %v", err)
+	} else {
+		logger.I("快速保存热键 [Shift+F1] 已注册")
+	}
+
+	// 贴图辅助热键（固定键，不进设置页）：F3 从剪贴板贴图、Shift+F3 全部隐藏/显示。
+	// 与截图热键同族，注册失败只记日志——它们是锦上添花的入口，不该因为被占用
+	// 就影响其它热键；固定键也无需回退/写库。
+	if err := app.GlobalShortcut.Register("F3", handlePinClipboardHotkey); err != nil {
+		logger.W("贴图热键 [F3] 注册失败（可能被占用）: %v", err)
+	} else {
+		logger.I("贴图热键 [F3] 已注册")
+	}
+	if err := app.GlobalShortcut.Register("Shift+F3", handleTogglePinsHotkey); err != nil {
+		logger.W("贴图热键 [Shift+F3] 注册失败（可能被占用）: %v", err)
+	} else {
+		logger.I("贴图热键 [Shift+F3] 已注册")
+	}
 
 	// 窗口管理热键：读 DB 覆盖默认，注册失败回退默认并写回 DB。
 	setWinmgrAccels(registerWinmgrHotkeys(app))

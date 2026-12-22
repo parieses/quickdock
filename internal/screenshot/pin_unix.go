@@ -7,3 +7,7 @@ package screenshot
 
 // PinImage 尚未实现。
 func PinImage(img *Bitmap, x, y int) bool { return false }
+
+// PinClipboardAtCursor / ToggleAllPinsHidden 尚未实现。
+func PinClipboardAtCursor() bool { return false }
+func ToggleAllPinsHidden() bool  { return false }

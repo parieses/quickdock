@@ -6,11 +6,18 @@ package services
 // 新增功能请勿继续往根包加，统一走子包。
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"quickdock/internal/logger"
@@ -19,6 +26,49 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
+
+// ScreenshotSaveDirKey 快速保存的截图目录设置键（public：前端设置页可读写）。
+// 空值表示用默认目录 <数据目录>/screenshots。
+const ScreenshotSaveDirKey = "screenshot_save_dir"
+
+// 截图标注偏好设置键（internal：仅后端读写，不进设置页）。颜色存 "#RRGGBB"，
+// 字号存十进制像素高度；工具条上改完即落盘，下次截图（含应用重启后）继续用。
+const (
+	screenshotAnnotColorKey    = "screenshot_annot_color"
+	screenshotAnnotFontSizeKey = "screenshot_annot_fontsize"
+)
+
+// annotPrefsOnce 保证偏好只从库恢复一次；之后以覆盖层内存值为准（回调写穿库）。
+var annotPrefsOnce sync.Once
+
+// ensureAnnotPrefs 在每次截图会话开始前调用：挂保存回调 + 首次从设置恢复
+// 上次的颜色/字号。覆盖层是进程级单例，会话之间本来就保留内存值，
+// 这里只负责「应用重启后」从库恢复。
+func (a *AppService) ensureAnnotPrefs() {
+	if screenshotOverlay == nil || a.DB == nil {
+		return
+	}
+	screenshotOverlay.SetPrefsChangeHook(a.saveAnnotPrefs)
+	annotPrefsOnce.Do(func() {
+		if v, err := a.DB.GetSetting(screenshotAnnotColorKey); err == nil {
+			if rgb, perr := strconv.ParseUint(strings.TrimPrefix(v, "#"), 16, 32); perr == nil {
+				screenshotOverlay.ApplyAnnotPrefs(uint32(rgb), 0)
+			}
+		}
+		if v, err := a.DB.GetSetting(screenshotAnnotFontSizeKey); err == nil {
+			if fs, perr := strconv.Atoi(strings.TrimSpace(v)); perr == nil {
+				screenshotOverlay.ApplyAnnotPrefs(0, fs)
+			}
+		}
+	})
+}
+
+// saveAnnotPrefs 覆盖层颜色/字号变化的落盘回调。面板每次点击都会触发，
+// app_state 写穿缓存，开销可忽略；失败静默——偏好丢了只是回默认，不值得弹错。
+func (a *AppService) saveAnnotPrefs(colorRGB uint32, fontSize int) {
+	_ = a.DB.SetSetting(screenshotAnnotColorKey, fmt.Sprintf("#%06X", colorRGB))
+	_ = a.DB.SetSetting(screenshotAnnotFontSizeKey, strconv.Itoa(fontSize))
+}
 
 // ===== 区域截图 =====
 //
@@ -83,6 +133,7 @@ func (a *AppService) CaptureSelection() *ApiResult {
 	if screenshotOverlay == nil {
 		return FailMsg("截图功能当前不可用")
 	}
+	a.ensureAnnotPrefs()
 	return a.finishCapture(screenshot.Select(screenshotOverlay))
 }
 
@@ -97,7 +148,21 @@ func (a *AppService) CaptureFullScreen() *ApiResult {
 	if screenshotOverlay == nil {
 		return FailMsg("截图功能当前不可用")
 	}
+	a.ensureAnnotPrefs()
 	return a.finishCapture(screenshot.SelectFull(screenshotOverlay))
+}
+
+// CaptureQuickSave 触发一次「快速保存」截图：抓屏 → 框选/标注 → 按 Enter
+// 直接落盘，不弹保存对话框（Shift+F1 走这条路）。保存目录取自设置键
+// ScreenshotSaveDirKey，未设置时用数据目录下的 screenshots/。
+//
+// 与 CaptureSelection 的差别只在覆盖层的确认动作；取消语义、阻塞特性一致。
+func (a *AppService) CaptureQuickSave() *ApiResult {
+	if screenshotOverlay == nil {
+		return FailMsg("截图功能当前不可用")
+	}
+	a.ensureAnnotPrefs()
+	return a.finishCapture(screenshot.SelectQuickSave(screenshotOverlay))
 }
 
 // finishCapture 是两种截图入口共用的收尾：按用户在工具条上选的动作
@@ -137,6 +202,14 @@ func (a *AppService) finishCapture(res screenshot.Result, err error) *ApiResult 
 		logger.I("[screenshot] 已贴图 %dx%d @ (%d,%d)",
 			res.Rect.W, res.Rect.H, res.Rect.X, res.Rect.Y)
 		return Ok(map[string]any{"width": res.Rect.W, "height": res.Rect.H, "pinned": true})
+
+	case screenshot.ActionQuickSave:
+		path, saveErr := a.quickSaveImage(res.Bitmap.ToNRGBA())
+		if saveErr != nil {
+			return Fail(saveErr)
+		}
+		logger.I("[screenshot] 快速保存 %dx%d → %s", res.Rect.W, res.Rect.H, path)
+		return Ok(map[string]any{"width": res.Rect.W, "height": res.Rect.H, "path": path, "quick": true})
 	}
 
 	// 复制走 CF_DIB 直通：Bitmap 本来就是 top-down BGRA，不必先转 image.NRGBA
@@ -148,8 +221,11 @@ func (a *AppService) finishCapture(res screenshot.Result, err error) *ApiResult 
 	return Ok(map[string]int{"width": res.Rect.W, "height": res.Rect.H})
 }
 
-// saveImageDialog 弹原生保存对话框，把图片写成 PNG。
-// 返回保存的完整路径；用户取消时返回空串且 err == nil。
+// saveImageDialog 弹原生保存对话框，按扩展名写 PNG 或 JPEG。
+//
+// JPEG 用固定质量 90：长截图 / 4K 全屏下体积约为 PNG 的 1/5～1/10，
+// 90 档肉眼基本无差别；要无损就存 PNG。WebP 需要引 cgo 依赖（纯 Go 没有
+// 成熟的 WebP 编码器），本轮不做。返回保存的完整路径；用户取消返回空串。
 func saveImageDialog(app *application.App, img image.Image) (string, error) {
 	if app == nil {
 		return "", errors.New("应用未初始化")
@@ -160,12 +236,72 @@ func saveImageDialog(app *application.App, img image.Image) (string, error) {
 		SetMessage("保存截图").
 		SetFilename(name).
 		AddFilter("PNG 图片", "*.png").
+		AddFilter("JPEG 图片", "*.jpg;*.jpeg").
 		PromptForSingleSelection()
 	if err != nil || path == "" {
 		return "", nil // 用户取消（部分平台取消返回 error 而非空串）
 	}
-	if filepath.Ext(path) == "" {
-		path += ".png"
+
+	// 编码器跟着实际扩展名走：对话框不保证按所选过滤器改扩展名，
+	// 想存 JPEG 就在文件名里带 .jpg（或选中 JPEG 过滤器后自己补扩展名）。
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".jpg", ".jpeg":
+		f, ferr := os.Create(path)
+		if ferr != nil {
+			return "", ferr
+		}
+		jerr := jpeg.Encode(f, img, &jpeg.Options{Quality: 90})
+		cerr := f.Close()
+		if jerr != nil {
+			return "", jerr
+		}
+		if cerr != nil {
+			return "", cerr
+		}
+	default:
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+			return "", err
+		}
+	}
+	logger.I("[screenshot] 已保存到 %s", path)
+	return path, nil
+}
+
+// quickSaveImage 不弹框，按设置目录 + 固定文件名格式直接落盘。
+//
+// 目录取自 ScreenshotSaveDirKey（public 设置，前端可配）；为空时用
+// <数据目录>/screenshots。文件名沿用 saveImageDialog 的格式
+// screenshot-YYYYMMDD-HHMMSS.png，撞名时加毫秒后缀，绝不覆盖已有文件——
+// 快速保存常用于连拍，静默覆盖等于丢图。
+func (a *AppService) quickSaveImage(img image.Image) (string, error) {
+	dir := ""
+	if a.DB != nil {
+		if v, err := a.DB.GetSetting(ScreenshotSaveDirKey); err == nil {
+			dir = strings.TrimSpace(v)
+		}
+	}
+	if dir == "" {
+		dir = filepath.Join(platform.DefaultDataDir(), "screenshots")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("创建截图目录失败: %w", err)
+	}
+
+	name := "screenshot-" + time.Now().Format("20060102-150405") + ".png"
+	path := filepath.Join(dir, name)
+	if _, err := os.Stat(path); err == nil {
+		// 同秒内连拍：加毫秒避免覆盖。毫秒仍撞（极端）就再加随机后缀。
+		path = filepath.Join(dir, "screenshot-"+time.Now().Format("20060102-150405.000")+".png")
+		if _, err := os.Stat(path); err == nil {
+			var rnd [3]byte
+			_, _ = rand.Read(rnd[:])
+			path = filepath.Join(dir, fmt.Sprintf("screenshot-%s-%s.png",
+				time.Now().Format("20060102-150405"), hex.EncodeToString(rnd[:])))
+		}
 	}
 
 	var buf bytes.Buffer
@@ -175,6 +311,5 @@ func saveImageDialog(app *application.App, img image.Image) (string, error) {
 	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
 		return "", err
 	}
-	logger.I("[screenshot] 已保存到 %s", path)
 	return path, nil
 }

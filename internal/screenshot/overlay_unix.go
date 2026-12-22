@@ -19,6 +19,15 @@ func (o *Overlay) Stop() {}
 
 // Show 立即以「用户取消」结束本次会话。
 func (o *Overlay) Show(src *Bitmap, bounds Rect, result chan outcome, _ launchStats) {
+	o.cancelShow(src, result)
+}
+
+// ShowQuickSave 在 darwin / linux 上同 Show（截图能力未落地）。
+func (o *Overlay) ShowQuickSave(src *Bitmap, bounds Rect, result chan outcome, launch launchStats) {
+	o.cancelShow(src, result)
+}
+
+func (o *Overlay) cancelShow(src *Bitmap, result chan outcome) {
 	src.Close() // 没有接管，交还所有权（普通 Bitmap 上是空操作）
 	select {
 	case result <- outcome{}:
@@ -31,3 +40,9 @@ func (o *Overlay) Show(src *Bitmap, bounds Rect, result chan outcome, _ launchSt
 func (o *Overlay) ShowPreset(src *Bitmap, bounds, preset Rect, result chan outcome, launch launchStats) {
 	o.Show(src, bounds, result, launch)
 }
+
+// SetPrefsChangeHook 占位：darwin / linux 没有覆盖层，无偏好可记。
+func (o *Overlay) SetPrefsChangeHook(fn func(colorRGB uint32, fontSize int)) {}
+
+// ApplyAnnotPrefs 占位：darwin / linux 没有覆盖层，无偏好可恢复。
+func (o *Overlay) ApplyAnnotPrefs(colorRGB uint32, fontSize int) {}

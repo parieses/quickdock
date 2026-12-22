@@ -7,10 +7,12 @@ import (
 	"math"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"unsafe"
 
 	"quickdock/internal/logger"
+	"quickdock/internal/platform"
 )
 
 // 贴图钉屏：把一张截图钉在桌面最上层，可拖动、滚轮缩放、双击关闭、右键菜单。
@@ -89,10 +91,18 @@ type pin struct {
 
 	// pierceTimer 表示穿透轮询定时器正挂着（避免重复 SetTimer）。
 	pierceTimer bool
+
+	// hidden 是 Shift+F3「全部隐藏」施加的临时隐藏态，与 pierce/alpha 都不冲突。
+	// 仅该钉图自己的消息线程读写。
+	hidden bool
 }
 
 var (
 	pinWndProcCallback = syscall.NewCallback(pinWndProc)
+
+	// pinHiddenAll 记录「全部隐藏」的当前开关。由热键回调线程翻转，
+	// 各个钉图窗口在自己的消息线程里据此执行 ShowWindow（见 wmPinSetHidden）。
+	pinHiddenAll atomic.Bool
 
 	// pinRegistry 把 HWND 映射回实例。刻意不用 SetWindowLongPtrW(GWLP_USERDATA)：
 	// 那需要把指针塞进 uintptr 再取回来，go vet 的 unsafeptr 检查会判为
@@ -171,7 +181,13 @@ func (p *pin) run(x, y int, ready chan<- error) {
 	procSetLayeredWindowAttributes.Call(hwnd, 0, uintptr(p.alpha), lwaAlpha)
 
 	// SW_SHOWNOACTIVATE：钉图不该抢走用户当前窗口的焦点。
-	procShowWindow.Call(hwnd, swShowNoActivate)
+	// 若此刻正处于「全部隐藏」，新建的钉图也直接隐藏，保持一致。
+	if pinHiddenAll.Load() {
+		p.hidden = true
+		procShowWindow.Call(hwnd, swHide)
+	} else {
+		procShowWindow.Call(hwnd, swShowNoActivate)
+	}
 	ready <- nil
 
 	var msg msgStruct
@@ -680,6 +696,10 @@ func pinWndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 		}
 		return 0
 
+	case wmPinSetHidden:
+		p.setHidden(wParam != 0)
+		return 0
+
 	case wmRButtonUp:
 		p.showMenu()
 		return 0
@@ -705,4 +725,69 @@ func pinWndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 
 	r, _, _ := procDefWindowProcW.Call(hwnd, msg, wParam, lParam)
 	return r
+}
+
+// setHidden 由钉图自己的消息线程执行显隐切换。
+func (p *pin) setHidden(on bool) {
+	if p.hidden == on {
+		return
+	}
+	p.hidden = on
+	if on {
+		procShowWindow.Call(p.hwnd, swHide)
+	} else {
+		procShowWindow.Call(p.hwnd, swShowNoActivate)
+	}
+}
+
+// PinClipboardAtCursor 读取系统剪贴板里的图片，钉到当前光标位置。
+// 对应 Snipaste 的 F3：看到一张图想钉在屏幕上时不必先截图再点工具条。
+// 剪贴板里没有图片 / 读图失败时返回 false。
+func PinClipboardAtCursor() bool {
+	img, err := platform.GetClipboardImage()
+	if err != nil {
+		logger.W("[pin] 读取剪贴板图片失败: %v", err)
+		return false
+	}
+	if img == nil {
+		return false
+	}
+	bmp := BitmapFromImage(img)
+	if bmp.Empty() {
+		return false
+	}
+	var cur pointStruct
+	procGetCursorPos.Call(uintptr(unsafe.Pointer(&cur)))
+	ok := PinImage(bmp, int(cur.X), int(cur.Y))
+	bmp.Close()
+	return ok
+}
+
+// ToggleAllPinsHidden 切换所有钉图窗口的显隐，返回切换后的状态
+// （true = 现在全部隐藏）。没有钉图时不改状态、返回当前值。
+// 对应 Snipaste 的 Shift+F3：临时清屏看被挡住的内容，再按一次恢复。
+func ToggleAllPinsHidden() bool {
+	count := 0
+	pinRegistry.Range(func(key, _ any) bool {
+		count++
+		return true
+	})
+	if count == 0 {
+		return pinHiddenAll.Load()
+	}
+
+	next := !pinHiddenAll.Load()
+	pinHiddenAll.Store(next)
+	want := uintptr(0)
+	if next {
+		want = 1
+	}
+	// 发给每个钉图自己的消息线程处理，避免跨线程写 pin.hidden / ShowWindow。
+	pinRegistry.Range(func(key, _ any) bool {
+		if hwnd, ok := key.(uintptr); ok {
+			procPostMessageW.Call(hwnd, wmPinSetHidden, want, 0)
+		}
+		return true
+	})
+	return next
 }

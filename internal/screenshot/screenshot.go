@@ -72,10 +72,11 @@ func (b *Bitmap) Empty() bool {
 type Action int
 
 const (
-	ActionCancel Action = iota // 取消（Esc / 右键 / 关闭按钮）
-	ActionCopy                 // 复制到剪贴板
-	ActionSave                 // 保存为文件
-	ActionPin                  // 贴到屏幕上（钉屏）
+	ActionCancel    Action = iota // 取消（Esc / 右键 / 关闭按钮）
+	ActionCopy                    // 复制到剪贴板
+	ActionSave                    // 保存为文件
+	ActionPin                     // 贴到屏幕上（钉屏）
+	ActionQuickSave               // 不弹框，按保存目录+文件名格式直接落盘（Shift+F1）
 )
 
 // Result 是一次截图会话的结果。
@@ -350,6 +351,38 @@ func rectsArea(rs []Rect) int {
 		sum += r.W * r.H
 	}
 	return sum
+}
+
+// BitmapFromImage 把 Go 的 image.Image 转成 top-down BGRA 位图。
+// 供剪贴板贴图、历史回看这类「已有 image.Image、要走钉图/PNG 管线」的入口复用。
+func BitmapFromImage(img image.Image) *Bitmap {
+	if img == nil {
+		return &Bitmap{}
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 {
+		return &Bitmap{}
+	}
+	out := &Bitmap{W: w, H: h, Pix: make([]byte, w*h*4)}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			r, g, bl, a := img.At(b.Min.X+x, b.Min.Y+y).RGBA()
+			s := (y*w + x) * 4
+			// RGBA() 返回 16 位色值，右移 8 位回到字节；alpha 非 255 时预乘回来，
+			// 与 ToNRGBA 的「截图恒不透明」约定保持一致。
+			if a != 0 && a != 0xFFFF {
+				r = r * 0xFFFF / a
+				g = g * 0xFFFF / a
+				bl = bl * 0xFFFF / a
+			}
+			out.Pix[s+0] = byte(bl >> 8) // B
+			out.Pix[s+1] = byte(g >> 8)  // G
+			out.Pix[s+2] = byte(r >> 8)  // R
+			out.Pix[s+3] = 0xFF
+		}
+	}
+	return out
 }
 
 func minInt(a, b int) int {
