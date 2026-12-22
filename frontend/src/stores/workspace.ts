@@ -78,7 +78,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   // 网页条目的图标是后端后台抓的（保存时不再同步等网络）。抓回来时后端发
   // quickdock:item:icon，这里就地补到已渲染的条目上——不重拉列表，也不会
   // 因为图标晚到就把用户正在看的列表刷成加载态。
-  Events.On('quickdock:item:icon', (payload: any) => {
+  Events.On('quickdock:item:icon', (ev: any) => {
+    const payload = ev?.data ?? ev
     const id = payload?.id
     const icon = payload?.icon
     if (!id || !icon) return

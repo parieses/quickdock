@@ -2139,7 +2139,8 @@ onMounted(async () => {
   // 浮层监听要先注册：预览模式下面也要能开设置面板，不能被下面的 return 跳过。
   attachGlobal()
   // 网页图标由后端后台抓取，回来后只补这一格的图标，不重拉整张卡片。
-  Events.On('quickdock:item:icon', (p: any) => {
+  Events.On('quickdock:item:icon', (ev: any) => {
+    const p = ev?.data ?? ev
     const it = items.value.find((i) => i.id === p?.id)
     if (it && p?.icon) it.icon = p.icon
   })

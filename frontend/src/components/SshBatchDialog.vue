@@ -705,8 +705,8 @@ watch(visible, v => {
 
 onMounted(() => {
   offHost = Events.On(EVENT_BATCH_HOST, (ev: unknown) => {
-    // Wails runtime 把 data 直接传给回调（不是 { data: ... } 包裹），这里去掉 .data
-    const res = (ev as SshBatchHostResult)
+    // Wails 的回调参数是事件信封 { name, data, sender? }，Go 侧负载在 .data。
+    const res = ((ev as { data?: SshBatchHostResult })?.data ?? ev) as SshBatchHostResult
     // 只认自己这一批：同一时刻可能有另一批在跑（另一个窗口/另一个标签）。
     if (!res || !res.hostId || res.batchId !== batchId.value) return
     // 整体替换而不是原地改属性：results 是 ref 里的普通对象，
@@ -720,7 +720,7 @@ onMounted(() => {
     }
   })
   offOutput = Events.On(EVENT_BATCH_OUTPUT, (ev: unknown) => {
-    const chunk = ev as BatchHostOutput
+    const chunk = ((ev as { data?: BatchHostOutput })?.data ?? ev) as BatchHostOutput
     if (!chunk || !chunk.hostId || !chunk.data || chunk.batchId !== batchId.value) return
     // 终态结果已到：以完整结果为准，忽略迟到的片段
     if (results.value[chunk.hostId]) return
@@ -732,8 +732,8 @@ onMounted(() => {
     liveOutput.value = { ...liveOutput.value, [chunk.hostId]: { ...cur, [key]: clipped } }
   })
   offDone = Events.On(EVENT_BATCH_DONE, (ev: unknown) => {
-    // Wails runtime 把 data 直接传给回调，去掉 .data 包裹
-    const sum = (ev as SshBatchSummary)
+    // 同 host 事件：负载在事件信封的 .data 里。
+    const sum = ((ev as { data?: SshBatchSummary })?.data ?? ev) as SshBatchSummary
     if (!sum || sum.batchId !== batchId.value) return
     summary.value = sum
     running.value = false
