@@ -83,6 +83,7 @@ var (
 
 	// 贴图钉屏（pin_windows.go）用
 	procGetCursorPos    = user32.NewProc("GetCursorPos")
+	procSetCursorPos    = user32.NewProc("SetCursorPos")
 	procGetWindowRect   = user32.NewProc("GetWindowRect")
 	procInvalidateRect  = user32.NewProc("InvalidateRect")
 	procBeginPaint      = user32.NewProc("BeginPaint")
@@ -149,12 +150,23 @@ const (
 
 // 窗口样式
 const (
-	wsPopup         = 0x80000000
-	wsChild         = 0x40000000
-	wsVisible       = 0x10000000
-	wsBorder        = 0x00800000
+	wsPopup            = 0x80000000
+	wsChild            = 0x40000000
+	wsVisible          = 0x10000000
+	wsBorder           = 0x00800000
+	wsCaption          = 0x00C00000
+	wsSysMenu          = 0x00080000
+	wsThickFrame       = 0x00040000
+	wsTabstop          = 0x00000100
+	wsOverlappedWindow = wsCaption | wsSysMenu | wsThickFrame | wsBorder | wsVisible // 缺 wsMinimize/wsMaximize：结果面板不需要最小化/最大化
+	// ES 编辑控件样式
 	esLeft          = 0x0000
 	esAutoHScroll   = 0x0080
+	esMultiLine     = 0x0004
+	esReadOnly      = 0x00000800
+	esWantReturn    = 0x00000020
+	esAutoVScroll   = 0x0040
+	bsDefPushButton = 0x00000001
 	wsExLayered     = 0x00080000
 	wsExTopmost     = 0x00000008
 	wsExTransparent = 0x00000020 // 点击穿透：命中测试会跳过它
@@ -198,6 +210,8 @@ const (
 // 窗口类样式
 const (
 	csDblClks    = 0x0008
+	csHRedraw    = 0x0002
+	csVRedraw    = 0x0001
 	csDropShadow = 0x00020000 // 系统给无边框 WS_POPUP 画一圈投影（贴图窗口用）
 )
 
@@ -255,6 +269,7 @@ const (
 const (
 	vkShift   = 0x10
 	vkControl = 0x11
+	vkMenu    = 0x12 // Alt
 	vkBack    = 0x08
 	vkReturn  = 0x0D
 	vkEscape  = 0x1B
@@ -265,15 +280,21 @@ const (
 	vkUp      = 0x26
 	vkRight   = 0x27
 	vkDown    = 0x28
+	vkPrior   = 0x21 // PageUp
+	vkNext    = 0x22 // PageDown
+	vkOem4    = 0xDB // [ （美式键盘）
+	vkOem5    = 0xDD // ]
 
 	vk0 = 0x30
 	vkA = 0x41
+	vkB = 0x42
 	vkC = 0x43
 	vkE = 0x45
 	vkH = 0x48
 	vkL = 0x4C
 	vkM = 0x4D
 	vkN = 0x4E
+	vkO = 0x4F
 	vkP = 0x50
 	vkR = 0x52
 	vkS = 0x53
@@ -293,6 +314,8 @@ const (
 	wmDestroy       = 0x0002
 	wmPaint         = 0x000F
 	wmClose         = 0x0010
+	wmSize          = 0x0005
+	wmSetText       = 0x000C
 	wmEraseBkgnd    = 0x0014
 	wmSetCursor     = 0x0020
 	wmMouseMove     = 0x0200
@@ -321,6 +344,9 @@ const (
 	// wmTextPreview：文字输入窗通知覆盖层「EDIT 内容或光标变了，该刷新预览」。
 	// 用 PostMessage 而不是直接 redraw，是为了不在 EDIT 的通知链里重入它。
 	wmTextPreview = wmApp + 3
+	// wmPinSetHidden：通知钉图窗口显示/隐藏（Shift+F3「全部隐藏/显示」）。
+	// 走 PostMessage 让钉图自己的消息线程改 ShowWindow，避免跨线程写 pin 字段。
+	wmPinSetHidden = wmApp + 4
 )
 
 // WM_NCHITTEST 返回值

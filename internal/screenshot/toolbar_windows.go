@@ -24,6 +24,9 @@ const (
 	toolMosaic
 	toolText
 	toolNumber
+	toolPen
+	toolHighlighter
+	toolSpotlight
 )
 
 type iconID uint8
@@ -36,6 +39,9 @@ const (
 	iconMosaic
 	iconText
 	iconNumber
+	iconPen
+	iconHighlighter
+	iconSpotlight
 	iconFontSize
 	iconUndo
 	iconRedo
@@ -50,6 +56,7 @@ type tbKind uint8
 const (
 	tbTool tbKind = iota
 	tbSeparator
+	tbSpace
 	tbColor
 	tbWidth
 	tbFontSize
@@ -68,10 +75,11 @@ type tbItem struct {
 }
 
 const (
-	tbBtnSize = 30 // 按钮边长
-	tbPadX    = 5
+	tbBtnSize = 26 // 按钮边长
+	tbPadX    = 4
 	tbPadY    = 5
-	tbSepW    = 11 // 分隔格宽度
+	tbSepW    = 9  // 分隔格宽度
+	tbSpaceW  = 14 // 组间留白格宽度（纯空白，不画分隔线：动作区与关闭之间用它隔出层级）
 	tbHeight  = tbBtnSize + tbPadY*2
 	tbRadius  = 6
 	tbGap     = 8  // 工具条与选区/面板的间距
@@ -88,6 +96,9 @@ var tbItems = []tbItem{
 	{kind: tbTool, tool: toolMosaic, icon: iconMosaic},
 	{kind: tbTool, tool: toolText, icon: iconText},
 	{kind: tbTool, tool: toolNumber, icon: iconNumber},
+	{kind: tbTool, tool: toolPen, icon: iconPen},
+	{kind: tbTool, tool: toolHighlighter, icon: iconHighlighter},
+	{kind: tbTool, tool: toolSpotlight, icon: iconSpotlight},
 	{kind: tbSeparator},
 	{kind: tbColor},
 	{kind: tbWidth},
@@ -95,10 +106,15 @@ var tbItems = []tbItem{
 	{kind: tbSeparator},
 	{kind: tbUndo, icon: iconUndo},
 	{kind: tbRedo, icon: iconRedo},
-	{kind: tbSeparator},
+	// 动作区与历史区之间留一档空白：分隔线只表达「同类分界」，
+	// 复制/保存这组高频动作靠空隙进一步突出。
+	{kind: tbSpace},
 	{kind: tbCopy, icon: iconCopy},
 	{kind: tbSave, icon: iconSave},
 	{kind: tbPin, icon: iconPin},
+	// 关闭是「退出」不是「动作」，和动作组之间同样留白隔开，
+	// 避免手滑点到关闭丢掉整张截图。
+	{kind: tbSpace},
 	{kind: tbClose, icon: iconClose},
 }
 
@@ -117,6 +133,8 @@ var (
 	colSwatchBorder  = col{0xB0, 0xB0, 0xB0} // #B0B0B0
 	colSnapInner     = col{0xFF, 0xFF, 0xFF} // #FFFFFF 窗口吸附高亮的内圈
 	colSelectBox     = col{0xF3, 0x96, 0x21} // #2196F3 选中图形时的虚线框
+	colHandleBg      = col{0xFF, 0xFF, 0xFF} // #FFFFFF 标注缩放手柄的填充
+	colHandleEdge    = col{0x21, 0x21, 0x21} // #212121 缩放手柄 / 弯曲手柄的深色边
 	colGuideBoost    = 46                    // 十字辅助线的提亮量
 )
 
@@ -136,9 +154,12 @@ type tbCacheKey struct {
 func toolbarWidth() int {
 	w := tbPadX * 2
 	for _, it := range tbItems {
-		if it.kind == tbSeparator {
+		switch it.kind {
+		case tbSeparator:
 			w += tbSepW
-		} else {
+		case tbSpace:
+			w += tbSpaceW
+		default:
 			w += tbBtnSize
 		}
 	}
@@ -227,8 +248,11 @@ func layoutToolbarIn(work, sel Rect) tbLayout {
 	cx, cy := x+tbPadX, y+tbPadY
 	for i, it := range tbItems {
 		cw := tbBtnSize
-		if it.kind == tbSeparator {
+		switch it.kind {
+		case tbSeparator:
 			cw = tbSepW
+		case tbSpace:
+			cw = tbSpaceW
 		}
 		lay.cells[i] = Rect{X: cx, Y: cy, W: cw, H: tbBtnSize}
 		cx += cw
@@ -242,7 +266,7 @@ func (l tbLayout) hit(x, y int) int {
 		return -1
 	}
 	for i, c := range l.cells {
-		if tbItems[i].kind == tbSeparator {
+		if tbItems[i].kind == tbSeparator || tbItems[i].kind == tbSpace {
 			continue
 		}
 		if c.Contains(x, y) {
@@ -384,9 +408,11 @@ func (o *Overlay) drawToolbar() {
 	iconOff := (tbBtnSize - tbIcon) / 2
 	for i, it := range tbItems {
 		cell := lay.cells[i]
-		if it.kind == tbSeparator {
-			sx := cell.X + cell.W/2
-			p.vline(sx, cell.Y+7, cell.Y+cell.H-8, colSeparator)
+		if it.kind == tbSeparator || it.kind == tbSpace {
+			if it.kind == tbSeparator {
+				sx := cell.X + cell.W/2
+				p.vline(sx, cell.Y+6, cell.Y+cell.H-7, colSeparator)
+			}
 			continue
 		}
 
@@ -414,7 +440,7 @@ func (o *Overlay) drawToolbar() {
 			continue
 		case tbFontSize:
 			// 字号不像颜色/线宽那样能用「当前值本身」当图示（44px 的字塞不进
-			// 30px 按钮），所以按钮固定画一个 A，当前档位在面板里高亮。
+			// 26px 按钮），所以按钮固定画一个 A，当前档位在面板里高亮。
 			if hover || o.panel == panelFontSize {
 				p.fillRoundRect(inner, tbCorner, colHoverBg)
 			}
@@ -449,7 +475,12 @@ func (o *Overlay) drawColorButton(p *painter, cell Rect) {
 
 // drawWidthButton 用一条当前粗细的横线表示线宽。
 func (o *Overlay) drawWidthButton(p *painter, cell Rect) {
-	th := clampInt(o.curWidth, 1, 10)
+	// 荧光笔激活时预览它的宽线档，让按钮图示与面板、实际笔迹一致。
+	w := o.curWidth
+	if o.activeTool == toolHighlighter {
+		w = o.curHiWidth
+	}
+	th := clampInt(w, 1, 10)
 	cy := cell.Y + cell.H/2
 	p.line(cell.X+7, cy, cell.X+cell.W-8, cy, th, colIcon)
 }
@@ -476,9 +507,14 @@ func (o *Overlay) drawPanel() {
 			}
 		}
 	case panelWidth:
-		for i, wd := range annotWidths {
+		// 荧光笔激活时展示荧光笔的宽线档（与 onPanelClick 的选择逻辑对应）。
+		widths, cur := annotWidths, o.curWidth
+		if o.activeTool == toolHighlighter {
+			widths, cur = annotHiWidths, o.curHiWidth
+		}
+		for i, wd := range widths {
 			r := widthRowRect(pr, i)
-			if wd == o.curWidth {
+			if wd == cur {
 				p.fillRoundRect(r, swatchRad, colHoverBg)
 			}
 			cy := r.Y + r.H/2
@@ -490,7 +526,7 @@ func (o *Overlay) drawPanel() {
 			if fs == o.curFontSize {
 				p.fillRoundRect(r, swatchRad, colHoverBg)
 			}
-			// 标签统一用 fontRowLabel 的高度画：档位最高到 44px，按真实
+			// 标签统一用 fontRowLabel 的高度画：档位最高到 72px，按真实
 			// 字号画会撑破行高；数字本身已经说清大小，不需要视觉预告。
 			box := Rect{X: r.X + widthRowPadX, Y: r.Y, W: r.W - widthRowPadX*2, H: r.H}
 			o.drawTextVCentered(p, "A "+strconv.Itoa(fs), box, fontRowLabel, colIcon)
@@ -520,9 +556,10 @@ func drawIcon(p *painter, ox, oy int, id iconID, c col) {
 		ip.line(2, 13, 13, 2, 2, c)
 
 	case iconMosaic:
+		// 3×3 小块整体内缩 1px：贴满 16px 边会在视觉上比其他图标大一圈。
 		for gy := 0; gy < 3; gy++ {
 			for gx := 0; gx < 3; gx++ {
-				ip.fillRect(Rect{X: gx * 6, Y: gy * 6, W: 4, H: 4}, c)
+				ip.fillRect(Rect{X: 1 + gx*5, Y: 1 + gy*5, W: 4, H: 4}, c)
 			}
 		}
 
@@ -536,7 +573,27 @@ func drawIcon(p *painter, ox, oy int, id iconID, c col) {
 		// 与 iconText 的 T 靠「有没有圆」区分，不用额外画数字占位。
 		ip.strokeEllipse(Rect{X: 1, Y: 1, W: 14, H: 14}, 2, c)
 		ip.line(8, 4, 8, 12, 2, c)
-		ip.line(6, 6, 8, 4, 1, c)
+		ip.line(6, 7, 8, 4, 2, c)
+
+	case iconPen:
+		// 画笔：一支斜置的笔，笔尖朝左下。
+		ip.line(3, 13, 11, 5, 2, c)
+		ip.line(11, 5, 13, 3, 2, c)
+		ip.fillTriangle(pt{3, 13}, pt{6, 13}, pt{4, 10}, c)
+
+	case iconHighlighter:
+		// 荧光笔：一支粗头斜笔 + 底部一道高亮痕迹。
+		ip.line(2, 12, 10, 4, 3, c)
+		ip.fillRect(Rect{X: 2, Y: 13, W: 12, H: 2}, c)
+
+	case iconSpotlight:
+		// 聚光灯：一个圆 + 四角向圆的短射线。射线与其他图标统一 2px，
+		// 1px 的细线在 26px 格子里显得发虚。
+		ip.strokeEllipse(Rect{X: 5, Y: 5, W: 6, H: 6}, 2, c)
+		ip.line(1, 1, 3, 3, 2, c)
+		ip.line(15, 1, 13, 3, 2, c)
+		ip.line(1, 15, 3, 13, 2, c)
+		ip.line(15, 15, 13, 13, 2, c)
 
 	case iconFontSize:
 		// 一个「A」：两条斜边 + 中横。与 iconText 的 T 同为文字类图标，

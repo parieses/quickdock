@@ -3,7 +3,9 @@
 package screenshot
 
 import (
+	"fmt"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -168,12 +170,47 @@ func childWindowAt(root uintptr, sx, sy int) uintptr {
 	return cur
 }
 
+// windowsAt 按 z 序（顶 → 底）返回包含屏幕点 (sx, sy) 的全部顶层窗口。
+// 过滤条件与 topWindowAt 相同，只是不提前退出——滚轮切层需要拉出整条栈
+// 去取第 idx 个。只在滚轮切层时调用，不进鼠标移动的高频路径。
+func (o *Overlay) windowsAt(sx, sy int) []uintptr {
+	var list []uintptr
+	hwnd, _, _ := procGetTopWindow.Call(0)
+	for hwnd != 0 {
+		next, _, _ := procGetWindow.Call(hwnd, gwHwndNext)
+		if !o.ownWindow(hwnd) && usableTopWindow(hwnd) {
+			if r, ok := windowRect(hwnd); ok && r.Contains(sx, sy) &&
+				!isCloaked(hwnd) && !desktopClass(windowClass(hwnd)) {
+				list = append(list, hwnd)
+			}
+		}
+		hwnd = next
+	}
+	return list
+}
+
 // snapTargetAt 找出屏幕点 (sx, sy) 处应当吸附的矩形。
 //
 // element 为 true 时下钻到光标处的子控件（按住 Ctrl），否则停在顶层窗口——
 // 默认整窗，因为「圈下整个窗口」是最常见的诉求，元素级是补充。
+// 滚轮切层（snapWheelIdx > 0）时改吸 z 序栈里第 idx 个窗口。
 func (o *Overlay) snapTargetAt(sx, sy int, element bool) (Rect, bool) {
-	base := o.topWindowAt(sx, sy)
+	var base uintptr
+	if o.snapWheelIdx > 0 {
+		list := o.windowsAt(sx, sy)
+		if len(list) == 0 {
+			return Rect{}, false
+		}
+		o.snapWheelCount = len(list)
+		idx := o.snapWheelIdx
+		if idx >= len(list) {
+			idx = len(list) - 1 // 滚过头就停在栈底，不再往下空转
+		}
+		base = list[idx]
+	} else {
+		o.snapWheelCount = 0
+		base = o.topWindowAt(sx, sy)
+	}
 	if base == 0 {
 		return Rect{}, false
 	}
@@ -197,6 +234,25 @@ func (o *Overlay) snapTargetAt(sx, sy int, element bool) (Rect, bool) {
 	return r, true
 }
 
+// cycleSnapWheel 滚轮在光标下窗口 z 序栈里切换层级：往下滚一层层下钻，
+// 往上滚回顶层。改完强制重算吸附候选（绕开 TTL 缓存）并排帧。
+func (o *Overlay) cycleSnapWheel(delta int) {
+	if delta == 0 {
+		return
+	}
+	if delta > 0 {
+		if o.snapWheelIdx > 0 {
+			o.snapWheelIdx--
+		}
+	} else {
+		o.snapWheelIdx++ // 栈底由 snapTargetAt 夹住
+	}
+	o.snapOK = false
+	o.snapCheckedAt = time.Time{}
+	o.updateHover(o.mouseX, o.mouseY)
+	o.requestFrame()
+}
+
 // drawSnapHighlight 画光标下窗口的高亮框与尺寸提示。
 //
 // 双色描边（外深蓝 + 内白）是为了在深色桌面与亮色窗口上都分得清边界；
@@ -213,4 +269,42 @@ func (o *Overlay) drawSnapHighlight() {
 		p.strokeRect(inner, 1, colSnapInner)
 	}
 	o.drawSizeHint(r)
+	if o.snapWheelIdx > 0 {
+		o.drawSnapWheelHint(r)
+	}
+}
+
+// drawSnapWheelHint 滚轮切到非顶层窗口时，在吸附框上方提示当前层级。
+// 不提示的话用户不知道自己滚到了第几层、还有几层可滚。
+func (o *Overlay) drawSnapWheelHint(r Rect) {
+	if o.snapWheelCount <= 0 {
+		return
+	}
+	const (
+		fontH = 13
+		padX  = 10
+		h     = 20
+	)
+	idx := o.snapWheelIdx
+	if idx >= o.snapWheelCount {
+		idx = o.snapWheelCount - 1
+	}
+	text := fmt.Sprintf("窗口 %d/%d · 滚轮切换 · 移动鼠标复位", idx+1, o.snapWheelCount)
+	tw, _ := o.textSize(text, fontH)
+	if tw <= 0 {
+		return
+	}
+	box := Rect{X: r.X, Y: r.Y - h - 6, W: tw + padX*2, H: h}
+	if box.Y < 0 {
+		box.Y = r.Y + r.H + 6 // 上方放不下就挂到框下面
+	}
+	box.X = clampInt(box.X, 0, maxInt(0, o.bounds.W-box.W))
+	box.Y = clampInt(box.Y, 0, maxInt(0, o.bounds.H-h))
+	if box.Empty() {
+		return
+	}
+	p := o.screenPainter()
+	p.fillRoundRect(box, 4, colHintBg)
+	inner := Rect{X: box.X + padX, Y: box.Y, W: box.W - padX*2, H: box.H}
+	o.drawTextVCentered(p, text, inner, fontH, colHintText)
 }

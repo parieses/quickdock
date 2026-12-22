@@ -152,6 +152,9 @@ type Overlay struct {
 	selected  int
 	moveIndex int
 	moveOrig  shape
+	// resizeCorner 在 dragResizeShape 时记录拖的是哪个控制点。
+	// 角点 0=NW 1=NE 2=SW 3=SE；线/箭头 0=起点 1=终点。
+	resizeCorner int
 
 	// frameOrig 是选框平移 / 缩放开始时的选区，用来判断这次拖框有没有实际变化
 	// （点了一下没动就不该占一个撤销位）。
@@ -161,6 +164,10 @@ type Overlay struct {
 	// snap 是光标下窗口在客户区坐标下的矩形；snapOK 为 false 时它无意义。
 	snap   Rect
 	snapOK bool
+	// snapWheelIdx 是滚轮在「光标下窗口 z 序栈」里的层级偏移：
+	// 0 = 最顶层（默认），滚轮往下滚一层 +1。鼠标一移动就复位。
+	snapWheelIdx   int
+	snapWheelCount int // 最近一次吸附计算时栈里的窗口总数（画层级提示用）
 	// pendingSnap 是按下左键那一刻的吸附候选：松手时若几乎没拖动过，
 	// 就把它当作「点选整个窗口」，否则按自由框选处理。
 	pendingSnap   Rect
@@ -171,6 +178,12 @@ type Overlay struct {
 	curWidth    int
 	curFontSize int
 	panel       panelID
+	// curHiWidth 是荧光笔的线宽，与普通线宽（curWidth）分开记忆：荧光笔
+	// 要宽笔才像高亮，两套档位互不干扰（见 annotHiWidths）。
+	curHiWidth int
+	// onPrefsChange 颜色/字号变化时回调宿主（services 层落设置键，跨重启记忆）。
+	// nil 表示宿主没接（照样能用，只是不持久化）。
+	onPrefsChange func(colorRGB uint32, fontSize int)
 
 	// 工具条 / 面板避让任务栏用的工作区缓存（见 toolbar_windows.go 的 clientWorkArea）。
 	// 按显示器句柄缓存：updateHover 在每次 mousemove 都会问到它，
@@ -219,6 +232,17 @@ type Overlay struct {
 	// 会话结束后的空闲释放（见 finish / onIdleTimer）。
 	lastFinish time.Time
 	idleTimer  bool
+
+	// 截图历史（跨会话保留，见 history_windows.go）。与上面的 history/future
+	// 是两码事：那两个是「本次会话内的撤销栈」，finish 时清空；这两个是
+	// 「跨会话的最近截图」，供 PageUp 回看 / 重选上次区域，finish 时保留。
+	lastSel   Rect         // 上一次成功截图的选区（虚拟桌面绝对坐标）
+	recent    []recentItem // 最近 N 张切好的图（缩略图 + 选区）
+	reviewIdx int          // 回看游标：-1 表示不在回看；0 = 最近一张
+
+	// quickSave 由 SelectQuickSave 设置：本次会话无论 Enter 还是 Ctrl+S，
+	// 收尾动作都当 ActionQuickSave（不弹保存框）。会话结束即清，不跨会话。
+	quickSave bool
 }
 
 type overlayCmd struct {
@@ -226,9 +250,10 @@ type overlayCmd struct {
 	bounds Rect
 	// preset 非空时会话一开始就是「选区已定」状态（跳过框选，工具条立即可见）。
 	// 全屏截图走这条路：用户不需要拖拽，抓完屏直接能复制/保存/贴图。
-	preset   Rect
-	resultCh chan outcome
-	launch   launchStats
+	preset    Rect
+	quickSave bool // 本次会话 Enter/Ctrl+S 直接落盘（Shift+F1 快速保存）
+	resultCh  chan outcome
+	launch    launchStats
 }
 
 type phase uint8
@@ -255,6 +280,10 @@ const (
 	dragShape
 	// dragMoveShape 是拖动一条已画好的标注（区别于 dragShape「拖出一笔新的」）。
 	dragMoveShape
+	// dragResizeShape 拖选中标注的角点 / 端点缩放它，具体拖的哪个由 resizeCorner 记。
+	dragResizeShape
+	// dragBendShape 拖弯曲箭头的中点手柄改弧度。
+	dragBendShape
 )
 
 const (
@@ -335,7 +364,11 @@ var (
 )
 
 // NewOverlay 创建覆盖窗口管理器。真正建窗发生在 Start。
-func NewOverlay() *Overlay { return &Overlay{pickerShow: true, pickerZoomIdx: 1} }
+// 颜色 / 字号给默认值（跨会话记忆后它们只在这里初始化一次）。
+func NewOverlay() *Overlay {
+	return &Overlay{pickerShow: true, pickerZoomIdx: 1, reviewIdx: -1,
+		curColor: colAnnot, curFontSize: annotFontSize}
+}
 
 // Start 创建覆盖窗口并启动其消息泵（独立 OS 线程，GetMessage 阻塞）。
 // 应在 app.Run() 之前调用：预创建后，热键触发路径只剩"抓屏 + 投递命令 + 显示窗口"。
@@ -355,16 +388,22 @@ func (o *Overlay) Start() error {
 // 返回的路径都没有接管，必须在这里 Close——src 的 Pix 可能指向 33MB 的 DIB 内存
 // （4K），漏一次就是一次实打实的泄漏。
 func (o *Overlay) Show(src *Bitmap, bounds Rect, result chan outcome, launch launchStats) {
-	o.show(src, bounds, Rect{}, result, launch)
+	o.show(src, bounds, Rect{}, result, launch, false)
 }
 
 // ShowPreset 同 Show，但会话开始时就把 preset 当作已定选区（跳过框选，
 // 工具条立即可见）。全屏截图这类「不需要用户拖拽」的入口走这条路。
 func (o *Overlay) ShowPreset(src *Bitmap, bounds, preset Rect, result chan outcome, launch launchStats) {
-	o.show(src, bounds, preset, result, launch)
+	o.show(src, bounds, preset, result, launch, false)
 }
 
-func (o *Overlay) show(src *Bitmap, bounds, preset Rect, result chan outcome, launch launchStats) {
+// ShowQuickSave 同 Show，但本次会话的 Enter/Ctrl+S 收尾改为直接落盘
+// （Shift+F1 快速保存，不弹保存框）。
+func (o *Overlay) ShowQuickSave(src *Bitmap, bounds Rect, result chan outcome, launch launchStats) {
+	o.show(src, bounds, Rect{}, result, launch, true)
+}
+
+func (o *Overlay) show(src *Bitmap, bounds, preset Rect, result chan outcome, launch launchStats, quickSave bool) {
 	// 连按热键时挡掉重复请求：正在用就以「取消」立刻返回，
 	// 不打断已显示的那一次。
 	if !o.showing.CompareAndSwap(false, true) {
@@ -384,7 +423,7 @@ func (o *Overlay) show(src *Bitmap, bounds, preset Rect, result chan outcome, la
 		return
 	}
 
-	o.cmdCh <- &overlayCmd{src: src, bounds: bounds, preset: preset, resultCh: result, launch: launch}
+	o.cmdCh <- &overlayCmd{src: src, bounds: bounds, preset: preset, quickSave: quickSave, resultCh: result, launch: launch}
 	procPostMessageW.Call(hwnd, wmOverlayShow, 0, 0)
 }
 
@@ -515,6 +554,7 @@ func (o *Overlay) handleShow(cmd *overlayCmd) {
 	o.launch = cmd.launch
 	o.hideTextInput()
 	o.resetSession()
+	o.quickSave = cmd.quickSave // 必须在 resetSession 之后：会话级标志，本次生效
 	// 预置选区（全屏截图）：resetSession 之后设置，否则会被它清掉。
 	// 必须裁进 bounds —— 覆盖层后续 crop/绘制都以虚拟桌面坐标为准，
 	// 越界的选区会在合成时读写到 DIB 之外。
@@ -586,10 +626,13 @@ func (o *Overlay) resetSession() {
 	o.snapOK = false
 	o.pendingSnap = Rect{}
 	o.pendingSnapOK = false
-	o.curColor = colAnnot
+	// 颜色 / 字号跨会话记忆：resetSession 不再回默认，会话间保留上次的选择；
+	// 跨应用重启由 services 层经 ApplyAnnotPrefs 从设置键恢复（见 services/screenshot.go）。
+	// 线宽仍每次回默认——细线不遮内容是「圈一下」场景的安全起点。
 	o.curWidth = annotWidths[0] // 默认最细
-	o.curFontSize = annotFontSize
+	o.curHiWidth = annotHiWidths[1]
 	o.panel = panelNone
+	o.reviewIdx = -1              // 每次新会话都从实时画面开始；历史本身跨会话保留
 	o.workMon, o.work = 0, Rect{} // 工作区缓存随会话失效（显示器可能变过）
 	o.tbCached = false            // 工具条布局的输入含工作区，一起失效
 	o.snapCheckedAt = time.Time{} // 吸附缓存不跨会话复用
@@ -615,6 +658,23 @@ func (o *Overlay) resetSession() {
 	o.pickerDrawn = false
 }
 
+// confirmAction 返回 Enter 的收尾动作。快速保存模式（Shift+F1）下改为直接
+// 落盘；普通截图下仍是复制到剪贴板。
+func (o *Overlay) confirmAction() Action {
+	if o.quickSave {
+		return ActionQuickSave
+	}
+	return ActionCopy
+}
+
+// saveAction 返回 Ctrl+S 的收尾动作。快速保存模式下同样不弹框，直接落盘。
+func (o *Overlay) saveAction() Action {
+	if o.quickSave {
+		return ActionQuickSave
+	}
+	return ActionSave
+}
+
 // finishWith 结束会话并按 action 交付结果。
 //
 // 会话结束前先把进行中的文字输入结掉：正在打字时点「复制」应该带上这段字，
@@ -631,7 +691,11 @@ func (o *Overlay) finishWith(a Action) {
 		o.deliver(outcome{})
 		return
 	}
-	o.deliver(outcome{action: a, rect: o.selAbs(), image: o.renderSelection()})
+	img := o.renderSelection()
+	abs := o.selAbs()
+	// 跨会话历史：在交付前留一份轻量缩略图（独立副本，不碰交付给上层的 img）。
+	o.recordShot(abs, img)
+	o.deliver(outcome{action: a, rect: abs, image: img})
 }
 
 // cancel 放弃本次会话。
@@ -685,6 +749,7 @@ func (o *Overlay) finish() {
 	o.snapOK = false
 	o.pendingSnapOK = false
 	o.panel = panelNone
+	o.reviewIdx = -1 // 会话结束退回实时画面；历史本身保留供下次回看
 	o.showing.Store(false)
 	// 空闲计时从这一刻起算；定时器只在首次 finish 时挂一次。
 	o.lastFinish = time.Now()
@@ -1127,6 +1192,14 @@ func (o *Overlay) onFrameTimer() {
 
 func (o *Overlay) redraw() {
 	if o.dibPix == nil || len(o.base) == 0 || !o.showing.Load() {
+		return
+	}
+	// 回看模式独占整帧绘制，与实时框选画面完全分离。退出回看后强制下一帧
+	// 整帧重绘：回看期间的落笔范围没记进 paintLast，脏区口径已失效。
+	if o.reviewIdx >= 0 {
+		o.paintKnown = false
+		o.frameDue = false
+		o.redrawReview()
 		return
 	}
 	// 预览状态要在 footprint 之前算：脏矩形得覆盖本帧文字，也要能靠
@@ -1750,6 +1823,15 @@ type snapshot struct {
 func (o *Overlay) cloneShapes() []shape {
 	out := make([]shape, len(o.shapes))
 	copy(out, o.shapes)
+	// 自由笔迹的 points 是切片，浅拷贝会与历史共享底层数组：撤销后用户继续
+	// 画同一笔会写脏历史里的快照。逐条深拷贝这些变长字段。
+	for i := range out {
+		if n := len(out[i].points); n > 0 {
+			pts := make([]pt, n)
+			copy(pts, out[i].points)
+			out[i].points = pts
+		}
+	}
 	return out
 }
 
@@ -1836,9 +1918,24 @@ func (o *Overlay) shapeBounds(s *shape) Rect {
 		return Rect{X: s.x0 - r, Y: s.y0 - r, W: r * 2, H: r * 2}
 	}
 	var r Rect
-	if s.kind == shapeText {
+	switch {
+	case s.kind == shapeText:
 		r = o.textBounds(s)
-	} else {
+	case s.kind == shapePen || s.kind == shapeHighlighter:
+		// 自由笔迹：路径可能拐出首尾两点连成的矩形，按全部采样点取外接框。
+		r = pointsBounds(s.points, s.x0, s.y0, s.x1, s.y1)
+	case s.kind == shapeSpotlight:
+		rad := spotlightRadius(s)
+		r = Rect{X: s.x0 - rad, Y: s.y0 - rad, W: rad * 2, H: rad * 2}
+	case s.kind == shapeArrow:
+		r = normRect(s.x0, s.y0, s.x1, s.y1)
+		if s.bend != 0 {
+			// 弧线偏离直线的最大值就是 bend（在 t=0.5 处取到），
+			// 把弯曲手柄点并入包围盒，否则弧顶溢出：虚线框切掉弧、脏区漏画。
+			h := arrowBendHandle(s)
+			r = unionPt(r, h)
+		}
+	default:
 		r = normRect(s.x0, s.y0, s.x1, s.y1)
 	}
 	pad := s.width
@@ -1857,6 +1954,25 @@ func nearRectBorder(r Rect, x, y, pad int) bool {
 }
 
 // distToSegment 返回点 (px, py) 到线段 (x0,y0)-(x1,y1) 的距离。
+// unionPt 把点并入矩形（最小包围）。
+func unionPt(r Rect, p pt) Rect {
+	if p.x < r.X {
+		r.W += r.X - p.x
+		r.X = p.x
+	}
+	if p.x >= r.X+r.W {
+		r.W = p.x - r.X + 1
+	}
+	if p.y < r.Y {
+		r.H += r.Y - p.y
+		r.Y = p.y
+	}
+	if p.y >= r.Y+r.H {
+		r.H = p.y - r.Y + 1
+	}
+	return r
+}
+
 func distToSegment(px, py, x0, y0, x1, y1 int) float64 {
 	dx := float64(x1 - x0)
 	dy := float64(y1 - y0)
@@ -1884,6 +2000,10 @@ func (o *Overlay) shapeHit(i, x, y int) bool {
 	s := &o.shapes[i]
 	switch s.kind {
 	case shapeLine, shapeArrow:
+		if s.kind == shapeArrow && s.bend != 0 {
+			// 弯箭头贴着曲线命中，直线距离会漏掉弧顶、误收弦线外的区域。
+			return hitCurvedArrow(s, x, y)
+		}
 		return distToSegment(x, y, s.x0, s.y0, s.x1, s.y1) <= float64(s.width)/2+5
 
 	case shapeRect, shapeEllipse:
@@ -1900,6 +2020,24 @@ func (o *Overlay) shapeHit(i, x, y int) bool {
 		// 圆内即命中（含外环与一点容差），不要用外接方框：
 		// 方框的四角明明是背景，点上去却会把序号拖走。
 		return math.Hypot(float64(x-s.x0), float64(y-s.y0)) <= float64(numberRadius(s)+numberOutline+3)
+
+	case shapePen, shapeHighlighter:
+		// 自由笔迹：点到任一段折线的距离够近即命中。
+		tol := float64(s.width)/2 + 4
+		if len(s.points) == 0 {
+			return distToSegment(x, y, s.x0, s.y0, s.x1, s.y1) <= tol
+		}
+		for i := 1; i < len(s.points); i++ {
+			a, b := s.points[i-1], s.points[i]
+			if distToSegment(x, y, a.x, a.y, b.x, b.y) <= tol {
+				return true
+			}
+		}
+		return false
+
+	case shapeSpotlight:
+		// 圆内即命中（选中后可拖动聚光灯圆心）。
+		return math.Hypot(float64(x-s.x0), float64(y-s.y0)) <= float64(spotlightRadius(s)+3)
 
 	default: // 文字 / 马赛克
 		return o.shapeBounds(s).Contains(x, y)
@@ -1929,7 +2067,13 @@ func (o *Overlay) selectShape(i int) {
 	s := &o.shapes[i]
 	o.curColor = s.color
 	if s.width > 0 {
-		o.curWidth = s.width
+		// 荧光笔的宽度写回自己的档位，避免选中一支粗荧光笔后
+		// 把画笔的细线档也带粗。
+		if s.kind == shapeHighlighter {
+			o.curHiWidth = s.width
+		} else {
+			o.curWidth = s.width
+		}
 	}
 	if s.fontSize > 0 {
 		o.curFontSize = s.fontSize
@@ -1970,15 +2114,293 @@ func (o *Overlay) moveShapeTo(x, y int) {
 	s := o.moveOrig
 	s.x0, s.y0 = s.x0+dx, s.y0+dy
 	s.x1, s.y1 = s.x1+dx, s.y1+dy
+	// 自由笔迹的采样点也整体平移，否则移动后只剩首尾在动、路径留在原地。
+	if n := len(s.points); n > 0 {
+		pts := make([]pt, n)
+		for i, p := range s.points {
+			pts[i] = pt{p.x + dx, p.y + dy}
+		}
+		s.points = pts
+	}
 	o.shapes[o.moveIndex] = s
 }
 
 // endShapeMove 结束图形拖动：没真的动过就把刚压的历史弹掉。
 func (o *Overlay) endShapeMove() {
-	if o.moveIndex >= 0 && o.moveIndex < len(o.shapes) && o.shapes[o.moveIndex] == o.moveOrig {
+	if o.moveIndex >= 0 && o.moveIndex < len(o.shapes) && shapeEqual(&o.shapes[o.moveIndex], &o.moveOrig) {
 		o.dropLastHistory()
 	}
 	o.moveIndex = -1
+}
+
+// ===== 选中标注的缩放与弯曲 =====
+
+// shapeGeomRect 图形的几何外接矩形（不含线宽 padding）。
+// 缩放手柄钉在几何角点上，比 shapeBounds（带线宽）更贴近用户看到的形状边缘。
+func (o *Overlay) shapeGeomRect(s *shape) Rect {
+	switch {
+	case s.kind == shapeNumber:
+		r := numberRadius(s) + numberOutline + 2
+		return Rect{X: s.x0 - r, Y: s.y0 - r, W: r * 2, H: r * 2}
+	case s.kind == shapeText:
+		return o.textBounds(s)
+	case s.kind == shapePen || s.kind == shapeHighlighter:
+		return pointsBounds(s.points, s.x0, s.y0, s.x1, s.y1)
+	case s.kind == shapeSpotlight:
+		rad := spotlightRadius(s)
+		return Rect{X: s.x0 - rad, Y: s.y0 - rad, W: rad * 2, H: rad * 2}
+	case s.kind == shapeArrow:
+		r := normRect(s.x0, s.y0, s.x1, s.y1)
+		if s.bend != 0 {
+			r = unionPt(r, arrowBendHandle(s))
+		}
+		return r
+	default:
+		return normRect(s.x0, s.y0, s.x1, s.y1)
+	}
+}
+
+// shapeHandle 是选中标注上的一个可拖控制点：p 是位置，corner 是编号。
+// 角点编号 0=NW 1=NE 2=SW 3=SE；线 / 箭头用 0=起点 1=终点。
+type shapeHandle struct {
+	p      pt
+	corner int
+}
+
+// shapeHandlePts 列出选中标注可拖的控制点。
+//
+// 各类型策略：
+//   - 矩形 / 椭圆 / 马赛克 / 笔迹：几何外接矩形的 4 个角（缩放包围盒）
+//   - 线 / 箭头：两个真实端点（拖哪个端点就移哪个，比拖包围盒直观）
+//   - 文字：只有右下角（文字锚定左上角，拖右下角即改字号）
+//   - 序号 / 聚光灯：圆外接框的 4 个角（从圆心按比例缩放半径）
+func (o *Overlay) shapeHandlePts() []shapeHandle {
+	s := &o.shapes[o.selected]
+	switch s.kind {
+	case shapeLine, shapeArrow:
+		return []shapeHandle{{pt{s.x0, s.y0}, 0}, {pt{s.x1, s.y1}, 1}}
+	case shapeText:
+		r := o.shapeGeomRect(s)
+		return []shapeHandle{{pt{r.X + r.W - 1, r.Y + r.H - 1}, 3}}
+	default:
+		r := o.shapeGeomRect(s)
+		return []shapeHandle{
+			{pt{r.X, r.Y}, 0},
+			{pt{r.X + r.W - 1, r.Y}, 1},
+			{pt{r.X, r.Y + r.H - 1}, 2},
+			{pt{r.X + r.W - 1, r.Y + r.H - 1}, 3},
+		}
+	}
+}
+
+// drawShapeHandles 在选中标注上画缩放控制点与弯曲箭头的中点手柄。
+// 调用前提：o.selected 有效（drawShapeSelection 的调用方已保证）。
+func (o *Overlay) drawShapeHandles() {
+	if o.selected < 0 || o.selected >= len(o.shapes) || o.activeTool != toolNone {
+		return
+	}
+	p := o.screenPainter()
+	for _, h := range o.shapeHandlePts() {
+		r := Rect{X: h.p.x - 3, Y: h.p.y - 3, W: 7, H: 7}
+		p.fillRect(r, colHandleBg)
+		p.strokeRect(r, 1, colHandleEdge)
+	}
+	if s := &o.shapes[o.selected]; s.kind == shapeArrow {
+		bh := arrowBendHandle(s)
+		p.fillCircle(bh.x, bh.y, 5, colHandleEdge)
+		p.fillCircle(bh.x, bh.y, 3, colHandleBg)
+	}
+}
+
+// hitShapeResizeHandle 命中选中标注的控制点，返回编号。
+func (o *Overlay) hitShapeResizeHandle(x, y int) (int, bool) {
+	if o.selected < 0 || o.selected >= len(o.shapes) || o.activeTool != toolNone {
+		return 0, false
+	}
+	for _, h := range o.shapeHandlePts() {
+		if absInt(x-h.p.x) <= handleGrip && absInt(y-h.p.y) <= handleGrip {
+			return h.corner, true
+		}
+	}
+	return 0, false
+}
+
+// hitBendHandle 命中弯曲箭头的中点手柄（命中容差比角点大一档，
+// 弯曲手柄是圆点、目标更小，且点在线中段附近时「弯曲」优先于「移动」）。
+func (o *Overlay) hitBendHandle(x, y int) bool {
+	if o.selected < 0 || o.selected >= len(o.shapes) || o.activeTool != toolNone {
+		return false
+	}
+	s := &o.shapes[o.selected]
+	if s.kind != shapeArrow {
+		return false
+	}
+	bh := arrowBendHandle(s)
+	return absInt(x-bh.x) <= handleGrip+2 && absInt(y-bh.y) <= handleGrip+2
+}
+
+// beginShapeResize 开始拖角点缩放选中标注（历史在开始时压，没动过再弹）。
+func (o *Overlay) beginShapeResize(hwnd uintptr, corner int) {
+	if o.selected < 0 || o.selected >= len(o.shapes) {
+		return
+	}
+	o.pushHistory()
+	o.drag = dragResizeShape
+	o.resizeCorner = corner
+	o.moveIndex = o.selected
+	o.moveOrig = o.shapes[o.selected]
+	procSetCapture.Call(hwnd)
+}
+
+// beginShapeBend 开始拖弯曲手柄改箭头弧度。
+func (o *Overlay) beginShapeBend(hwnd uintptr) {
+	if o.selected < 0 || o.selected >= len(o.shapes) {
+		return
+	}
+	o.pushHistory()
+	o.drag = dragBendShape
+	o.moveIndex = o.selected
+	o.moveOrig = o.shapes[o.selected]
+	procSetCapture.Call(hwnd)
+}
+
+// resizeShapeTo 按光标位置缩放正在拖的标注。所有计算都从 moveOrig 重放
+// （与 moveShapeTo 同思路：累加会把边界夹住的损失带下去，手感对不上）。
+func (o *Overlay) resizeShapeTo(x, y int) {
+	i := o.moveIndex
+	if i < 0 || i >= len(o.shapes) {
+		return
+	}
+	orig := o.moveOrig
+	s := orig
+	// 光标夹回选区内：缩放出的图形不许伸出选区（拖出去就点不回来了）。
+	x = clampInt(x, o.sel.X+1, o.sel.X+o.sel.W-1)
+	y = clampInt(y, o.sel.Y+1, o.sel.Y+o.sel.H-1)
+
+	switch orig.kind {
+	case shapeRect, shapeEllipse, shapeMosaic:
+		// 锚定对角，把拖的角挪到光标处；x0/y0 存储不要求有序（绘制走 normRect）。
+		r := o.shapeGeomRect(&orig)
+		ax, ay := anchorCorner(r, o.resizeCorner)
+		s.x0, s.x1 = ax, x
+		s.y0, s.y1 = ay, y
+
+	case shapePen, shapeHighlighter:
+		// 自由笔迹：以锚角为原点按比例缩放整条路径（拖过的方向放大、反向镜像）。
+		r := o.shapeGeomRect(&orig)
+		ax, ay := anchorCorner(r, o.resizeCorner)
+		fx, fy := axisScale(r, ax, ay, x, y)
+		s.x0 = ax + int(math.Round(float64(orig.x0-ax)*fx))
+		s.y0 = ay + int(math.Round(float64(orig.y0-ay)*fy))
+		s.x1 = ax + int(math.Round(float64(orig.x1-ax)*fx))
+		s.y1 = ay + int(math.Round(float64(orig.y1-ay)*fy))
+		if n := len(orig.points); n > 0 {
+			pts := make([]pt, n)
+			for k, p := range orig.points {
+				pts[k] = pt{
+					ax + int(math.Round(float64(p.x-ax)*fx)),
+					ay + int(math.Round(float64(p.y-ay)*fy)),
+				}
+			}
+			s.points = pts
+		}
+
+	case shapeLine, shapeArrow:
+		// 线 / 箭头拖的是真实端点：哪个端点的手柄被拖就移哪个，另一端钉住。
+		if o.resizeCorner == 0 {
+			s.x0, s.y0 = x, y
+		} else {
+			s.x1, s.y1 = x, y
+		}
+
+	case shapeText:
+		// 文字锚定左上角，拖右下角按距离比例改字号（其余角点不响应）。
+		if o.resizeCorner != 3 {
+			return
+		}
+		r := o.shapeGeomRect(&orig)
+		f := radialScale(r.X, r.Y, r.X+r.W-1, r.Y+r.H-1, x, y)
+		s.fontSize = clampInt(int(math.Round(float64(orig.fontSize)*f)), 8, 128)
+
+	case shapeNumber:
+		// 序号圆心钉住，按比例改字号（半径由字号推出，见 numberRadius）。
+		r := o.shapeGeomRect(&orig)
+		cx, cy := cornerPt(r, o.resizeCorner)
+		f := radialScale(orig.x0, orig.y0, cx, cy, x, y)
+		s.fontSize = clampInt(int(math.Round(float64(orig.fontSize)*f)), 8, 128)
+
+	case shapeSpotlight:
+		// 聚光灯圆心钉住，按比例改半径（x1/y1 相对圆心等比缩放）。
+		r := o.shapeGeomRect(&orig)
+		cx, cy := cornerPt(r, o.resizeCorner)
+		f := radialScale(orig.x0, orig.y0, cx, cy, x, y)
+		s.x1 = s.x0 + int(math.Round(float64(orig.x1-orig.x0)*f))
+		s.y1 = s.y0 + int(math.Round(float64(orig.y1-orig.y0)*f))
+	}
+	o.shapes[i] = s
+}
+
+// bendShapeTo 按光标位置改弯曲箭头的弧高：光标到直线段的有向垂直距离就是 bend。
+func (o *Overlay) bendShapeTo(x, y int) {
+	i := o.moveIndex
+	if i < 0 || i >= len(o.shapes) {
+		return
+	}
+	lim := o.sel.W
+	if o.sel.H > lim {
+		lim = o.sel.H
+	}
+	s := o.moveOrig
+	s.bend = clampInt(arrowBendAt(&o.moveOrig, x, y), -lim, lim)
+	o.shapes[i] = s
+}
+
+// anchorCorner 返回几何矩形的对角锚点（拖 NW 时锚 SE，以此类推）。
+func anchorCorner(r Rect, corner int) (int, int) {
+	ax, ay := r.X+r.W, r.Y+r.H
+	if corner&1 == 1 {
+		ax = r.X
+	}
+	if corner&2 == 2 {
+		ay = r.Y
+	}
+	return ax, ay
+}
+
+// cornerPt 返回几何矩形的第 corner 个角点坐标。
+func cornerPt(r Rect, corner int) (int, int) {
+	x := r.X
+	if corner&1 == 1 {
+		x = r.X + r.W - 1
+	}
+	y := r.Y
+	if corner&2 == 2 {
+		y = r.Y + r.H - 1
+	}
+	return x, y
+}
+
+// axisScale 以 (ax, ay) 为原点，按拖动目标算 x / y 两个方向的比例因子。
+// 原矩形在该方向退化（宽或高为 0）时不缩放（因子 1）。
+func axisScale(r Rect, ax, ay, x, y int) (float64, float64) {
+	fx, fy := 1.0, 1.0
+	if dx := r.X + r.W - ax; dx > 0 {
+		fx = float64(x-ax) / float64(dx)
+	}
+	if dy := r.Y + r.H - ay; dy > 0 {
+		fy = float64(y-ay) / float64(dy)
+	}
+	return fx, fy
+}
+
+// radialScale 以 (cx, cy) 为中心，按「拖前角点距离 → 光标距离」的比例。
+// 距离为 0（光标压在中心）时返回 1，避免除零把半径缩没。
+func radialScale(cx, cy, ox, oy, x, y int) float64 {
+	d0 := math.Hypot(float64(ox-cx), float64(oy-cy))
+	if d0 < 1 {
+		return 1
+	}
+	return math.Hypot(float64(x-cx), float64(y-cy)) / d0
 }
 
 // nextNumber 返回下一个该放的序号。
@@ -1993,6 +2415,57 @@ func (o *Overlay) nextNumber() int {
 		}
 	}
 	return n
+}
+
+// nudgeCursor 用方向键微移系统光标（Ctrl+方向键，框选阶段）。
+// 坐标夹回覆盖层范围内；SetCursorPos 自带派发 WM_MOUSEMOVE，取色镜、
+// 窗口吸附高亮都会跟着光标走。高速连按时鼠标消息可能被系统合并，
+// 主动排一帧保证画面一定跟上。
+func (o *Overlay) nudgeCursor(vk uintptr) {
+	step := 1
+	if keyPressed(vkShift) {
+		step = 10
+	}
+	x, y := o.mouseX, o.mouseY
+	switch vk {
+	case vkLeft:
+		x -= step
+	case vkRight:
+		x += step
+	case vkUp:
+		y -= step
+	case vkDown:
+		y += step
+	}
+	x = clampInt(x, 0, o.bounds.W-1)
+	y = clampInt(y, 0, o.bounds.H-1)
+	if x == o.mouseX && y == o.mouseY {
+		return
+	}
+	procSetCursorPos.Call(uintptr(o.bounds.X+x), uintptr(o.bounds.Y+y))
+	o.requestFrame()
+}
+
+// reorderSelected 把选中的图形在图层顺序里上移（delta<0）或下移（delta>0）。
+//
+// o.shapes 是按绘制顺序排列的切片，末尾在最上层——交换下标就是换层级。
+// 换完让选中跟着图形走（下标变了），撤销压历史：层级也是可撤销的操作。
+func (o *Overlay) reorderSelected(delta int) bool {
+	i := o.selected
+	if i < 0 || i >= len(o.shapes) {
+		return false
+	}
+	j := i + delta
+	if j < 0 || j >= len(o.shapes) {
+		return false // 已在最顶 / 最底，不动也不报错
+	}
+	o.pushHistory()
+	o.shapes[i], o.shapes[j] = o.shapes[j], o.shapes[i]
+	o.selected = j
+	if o.moveIndex == i {
+		o.moveIndex = j
+	}
+	return true
 }
 
 // deleteSelected 删除当前选中的图形，返回是否删掉了东西。
@@ -2042,11 +2515,20 @@ func (o *Overlay) drawShapeSelection(b Rect) {
 		return
 	}
 	o.screenPainter().dashedRect(box, colSelectBox)
+	o.drawShapeHandles()
 	o.drawShapeHint(box)
 }
 
+// shapeHintMessage 选中图形的操作提示文案；箭头额外提示弯曲手柄。
+func (o *Overlay) shapeHintMessage() string {
+	if o.selected >= 0 && o.selected < len(o.shapes) && o.shapes[o.selected].kind == shapeArrow {
+		return shapeHintText + " · 中点圆点拖弯"
+	}
+	return shapeHintText
+}
+
 // shapeHintText 是选中图形后的操作提示。
-const shapeHintText = "拖动移动 · Delete 删除"
+const shapeHintText = "拖动移动 · 角点缩放 · Ctrl+[ ] 层级 · Delete 删除"
 
 // drawShapeHint 在被选中图形下方（放不下则上方）画一条深色提示条。
 // shapeHintRect 返回选中图形旁那个操作提示框的位置与尺寸。
@@ -2057,7 +2539,7 @@ func (o *Overlay) shapeHintRect(b Rect) Rect {
 		fontH = 13
 		padX  = 10
 	)
-	tw, th := o.textSize(shapeHintText, fontH)
+	tw, th := o.textSize(o.shapeHintMessage(), fontH)
 	if tw <= 0 || th <= 0 {
 		return Rect{}
 	}
@@ -2085,7 +2567,7 @@ func (o *Overlay) drawShapeHint(b Rect) {
 	p := o.screenPainter()
 	p.fillRoundRect(box, 4, colHintBg)
 	inner := Rect{X: box.X + padX, Y: box.Y, W: box.W - padX*2, H: box.H}
-	o.drawTextVCentered(p, shapeHintText, inner, fontH, colHintText)
+	o.drawTextVCentered(p, o.shapeHintMessage(), inner, fontH, colHintText)
 }
 
 // clampSpan 把一个跨度为 size 的区间起点限制在 [lo, lo+span] 之内。
@@ -2142,6 +2624,21 @@ func (o *Overlay) onLButtonDown(hwnd uintptr, x, y int) {
 			o.beginFrameDrag(hwnd, m, x, y)
 			return
 		}
+		// 选中标注的控制点 / 弯曲手柄优先于「点图形移动」：
+		// 手柄都压在图形自身上，不先判就永远轮不到缩放 / 弯曲。
+		// 选框控制点已在上面先判（选框缩放优先，二者贴边时选框赢）。
+		if o.activeTool == toolNone {
+			if c, ok := o.hitShapeResizeHandle(x, y); ok {
+				o.beginShapeResize(hwnd, c)
+				o.dragFrom = pt{x, y}
+				return
+			}
+			if o.hitBendHandle(x, y) {
+				o.beginShapeBend(hwnd)
+				o.dragFrom = pt{x, y}
+				return
+			}
+		}
 		if o.sel.Contains(x, y) {
 			switch {
 			case o.activeTool == toolText:
@@ -2183,7 +2680,7 @@ func (o *Overlay) onLButtonDown(hwnd uintptr, x, y int) {
 				o.selected = -1
 				o.pushHistory()
 				o.drag = dragShape
-				o.draft = &shape{
+				draft := &shape{
 					kind:  shapeKindOf(o.activeTool),
 					x0:    x,
 					y0:    y,
@@ -2192,6 +2689,25 @@ func (o *Overlay) onLButtonDown(hwnd uintptr, x, y int) {
 					width: o.curWidth,
 					color: o.curColor,
 				}
+				switch draft.kind {
+				case shapePen, shapeHighlighter:
+					// 自由笔迹：起点先入列，拖动过程持续采样。
+					draft.points = []pt{{x, y}}
+					if draft.kind == shapeHighlighter {
+						// 荧光笔用自己的宽线档（比画笔粗），颜色跟调色板走。
+						draft.width = o.curHiWidth
+					}
+				case shapeSpotlight:
+					// 聚光灯是单焦点：画新的先移除旧的，避免多圆互相覆盖。
+					kept := o.shapes[:0]
+					for _, sp := range o.shapes {
+						if sp.kind != shapeSpotlight {
+							kept = append(kept, sp)
+						}
+					}
+					o.shapes = kept
+				}
+				o.draft = draft
 			default:
 				// 没有激活绘制工具时，点在已有标注上 = 选中并拖动它。
 				// 选中 / 移动 / 删除只有这一个入口，所以刻意不给绘制工具让路：
@@ -2330,6 +2846,12 @@ func (o *Overlay) onMouseMove(x, y int) {
 	before := o.frameKey()
 	o.mouseX, o.mouseY, o.mouseIn = x, y, true
 
+	// 鼠标一动就复位滚轮切层：层级是「光标下的栈」，光标换了栈就该从头数。
+	// 拖拽中不复位（拖选框时滚轮位置无意义且不该抖动）。
+	if o.drag == dragNone && o.snapWheelIdx != 0 {
+		o.snapWheelIdx = 0
+	}
+
 	switch {
 	case o.drag == dragNew:
 		o.sel = normRect(o.dragFrom.x, o.dragFrom.y, x, y)
@@ -2337,9 +2859,21 @@ func (o *Overlay) onMouseMove(x, y int) {
 	case o.drag == dragShape:
 		if o.draft != nil {
 			o.draft.x1, o.draft.y1 = x, y
+			if o.draft.kind == shapePen || o.draft.kind == shapeHighlighter {
+				// 自由笔迹采样：与上一个点距离 >=2px 才记，避免鼠标停留在同一点
+				// 时堆出一长串重复点（既费内存又让逐段 line 白画）。
+				n := len(o.draft.points)
+				if n == 0 || absInt(o.draft.points[n-1].x-x)+absInt(o.draft.points[n-1].y-y) >= 2 {
+					o.draft.points = append(o.draft.points, pt{x, y})
+				}
+			}
 		}
 	case o.drag == dragMoveShape:
 		o.moveShapeTo(x, y)
+	case o.drag == dragResizeShape:
+		o.resizeShapeTo(x, y)
+	case o.drag == dragBendShape:
+		o.bendShapeTo(x, y)
 	case o.drag != dragNone:
 		o.applyDrag(x, y)
 	default:
@@ -2428,7 +2962,7 @@ func (o *Overlay) onLButtonUp(x, y int) {
 			}
 			o.draft = nil
 		}
-	case dragMoveShape:
+	case dragMoveShape, dragResizeShape, dragBendShape:
 		o.drag = dragNone
 		o.endShapeMove()
 	case dragMove,
@@ -2658,9 +3192,19 @@ func (o *Overlay) onPanelClick(pr Rect, x, y int) {
 			}
 		}
 	case panelWidth:
-		for i, w := range annotWidths {
+		// 荧光笔激活时面板切到荧光笔的宽线档，两套线宽分开记忆互不覆盖。
+		widths := annotWidths
+		isHi := o.activeTool == toolHighlighter
+		if isHi {
+			widths = annotHiWidths
+		}
+		for i, w := range widths {
 			if widthRowRect(pr, i).Contains(x, y) {
-				o.curWidth = w
+				if isHi {
+					o.curHiWidth = w
+				} else {
+					o.curWidth = w
+				}
 				break
 			}
 		}
@@ -2681,7 +3225,31 @@ func (o *Overlay) onPanelClick(pr Rect, x, y int) {
 		o.layoutTextInput()
 	}
 	// 选完不关面板：连续比较几个颜色/线宽是常见操作。
+	o.notifyPrefsChange() // 颜色/字号若变了，让宿主落盘；线宽变化只是顺带重存同值
 	o.redraw()
+}
+
+// SetPrefsChangeHook 注册颜色/字号变化回调（宿主在启动时调用一次）。
+func (o *Overlay) SetPrefsChangeHook(fn func(colorRGB uint32, fontSize int)) {
+	o.onPrefsChange = fn
+}
+
+// ApplyAnnotPrefs 把持久化的标注偏好写回覆盖层（宿主在会话开始前调用）。
+// colorRGB 是 0xRRGGBB；0 表示无值不覆盖，fontSize <= 0 同理。
+func (o *Overlay) ApplyAnnotPrefs(colorRGB uint32, fontSize int) {
+	if c, ok := colFromRGB(colorRGB); ok {
+		o.curColor = c
+	}
+	if fontSize > 0 {
+		o.curFontSize = fontSize
+	}
+}
+
+// notifyPrefsChange 把当前颜色/字号报给宿主（若挂了回调）。
+func (o *Overlay) notifyPrefsChange() {
+	if o.onPrefsChange != nil {
+		o.onPrefsChange(rgbOfCol(o.curColor), o.curFontSize)
+	}
 }
 
 func (o *Overlay) onKeyDown(vk uintptr) {
@@ -2698,6 +3266,20 @@ func (o *Overlay) onKeyDown(vk uintptr) {
 		return
 	}
 
+	// 截图历史回看模式（见 history_windows.go）：这一态独占键盘，
+	// Enter 把回看图对应的选区设为当前选区，Esc/PageDown 退回实时画面。
+	if o.reviewIdx >= 0 {
+		switch vk {
+		case vkPrior:
+			o.pageUp()
+		case vkNext, vkEscape:
+			o.pageDown()
+		case vkReturn:
+			o.reviewReSelect()
+		}
+		return
+	}
+
 	ctrl := keyPressed(vkControl)
 	shift := keyPressed(vkShift)
 
@@ -2706,7 +3288,7 @@ func (o *Overlay) onKeyDown(vk uintptr) {
 		case vkC, vkInsert:
 			o.finishWith(ActionCopy)
 		case vkS:
-			o.finishWith(ActionSave)
+			o.finishWith(o.saveAction())
 		case vkZ:
 			if shift {
 				o.redo()
@@ -2722,6 +3304,22 @@ func (o *Overlay) onKeyDown(vk uintptr) {
 			o.sel = Rect{X: 0, Y: 0, W: o.bounds.W, H: o.bounds.H}
 			o.phase = phaseAdjusting
 			o.redraw()
+		case vkOem5:
+			// Ctrl+] 选中标注上移一层（绘制顺序靠后 = 更在上层）
+			if o.reorderSelected(+1) {
+				o.redraw()
+			}
+		case vkOem4:
+			// Ctrl+[ 下移一层
+			if o.reorderSelected(-1) {
+				o.redraw()
+			}
+		case vkLeft, vkRight, vkUp, vkDown:
+			// Ctrl+方向键：微移系统光标做取色微调，任何阶段都生效（取色镜
+			// 在选区调整阶段也跟着光标显示）。移动选区用无 Ctrl 的方向键，
+			// 两个用途的快捷键刻意分开，互不抢。
+			// Shift 步长 10；光标夹回覆盖层范围内。
+			o.nudgeCursor(vk)
 		}
 		return
 	}
@@ -2747,7 +3345,7 @@ func (o *Overlay) onKeyDown(vk uintptr) {
 		}
 		o.cancel()
 	case vkReturn:
-		o.finishWith(ActionCopy)
+		o.finishWith(o.confirmAction())
 	case vkDelete, vkBack:
 		// 删掉选中的标注。Backspace 一并接受：中文输入习惯下两个键都会被按到。
 		if o.deleteSelected() {
@@ -2774,6 +3372,18 @@ func (o *Overlay) onKeyDown(vk uintptr) {
 		o.setTool(toolText)
 	case vkN:
 		o.setTool(toolNumber)
+	case vkB:
+		o.setTool(toolPen)
+	case vkH:
+		o.setTool(toolHighlighter)
+	case vkO:
+		o.setTool(toolSpotlight)
+	case vkPrior:
+		// PageUp 进入回看；没有历史时 pageUp 只重绘，保持实时画面。
+		o.pageUp()
+	case vkNext:
+		// PageDown 在实时画面下重选上次区域（回看态的退出在上方拦截）。
+		o.pageDown()
 	case vkLeft, vkRight, vkUp, vkDown:
 		o.nudge(vk, shift)
 	}
@@ -2861,18 +3471,34 @@ func overlayWndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 		return 0
 
 	case wmLButtonDown:
+		// 回看态：左键等同 Enter（重选该区域），不进框选逻辑。
+		if o.reviewIdx >= 0 {
+			o.reviewReSelect()
+			return 0
+		}
 		o.onLButtonDown(hwnd, lowWord(lParam), highWord(lParam))
 		return 0
 
 	case wmLButtonUp:
+		if o.reviewIdx >= 0 {
+			return 0
+		}
 		o.onLButtonUp(lowWord(lParam), highWord(lParam))
 		return 0
 
 	case wmLButtonDblClk:
+		if o.reviewIdx >= 0 {
+			return 0
+		}
 		o.onLButtonDblClk(lowWord(lParam), highWord(lParam))
 		return 0
 
 	case wmRButtonDown:
+		// 回看态：右键退回实时画面，不取消整个截图会话。
+		if o.reviewIdx >= 0 {
+			o.pageDown()
+			return 0
+		}
 		// 右键取消。Esc 依赖 SetForegroundWindow 成功才收得到键盘消息，
 		// 被前台锁打断时它是唯一出口——没有它用户会被全屏覆盖层困住。
 		o.cancel()
@@ -2883,8 +3509,17 @@ func overlayWndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 		return 0
 
 	case wmMouseWheel:
-		// 高字是有符号的滚轮增量：向前滚为正，放大取色镜。
-		o.zoomPicker(highWord(wParam))
+		// 高字是有符号的滚轮增量：向前滚为正。
+		if keyPressed(vkMenu) {
+			// Alt+滚轮 = 取色镜缩放（滚轮让给窗口切层后挪到这里）。
+			o.zoomPicker(highWord(wParam))
+			return 0
+		}
+		// 普通滚轮 = 切换光标下窗口层级（Snipaste 同款）：往下滚一层层下钻，
+		// 高亮框跟着换窗口。只在框选阶段有意义——吸附高亮只在这个阶段存在。
+		if o.phase == phaseSelecting {
+			o.cycleSnapWheel(highWord(wParam))
+		}
 		return 0
 
 	case wmDestroy:

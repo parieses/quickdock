@@ -30,15 +30,16 @@ var noLayerPaint = os.Getenv("QD_SHOT_NOLAYER") == "1"
 
 func layerPaintEnabled() bool { return !noLayerPaint }
 
-// shapesEqual 比较两份图形表。shape 的字段全是可比较类型（含 string 与 col 数组），
-// 直接用 == 即可；不引入 reflect，也不必在每个改图形的地方手动置脏标记——漏一处
-// 就会画出旧图，深比较是最稳的判据，图形通常只有几十条。
+// shapesEqual 比较两份图形表。
+// shape 大部分字段可比较，但自由笔迹的 points 是切片，不能整体 ==；
+// 逐字段比较并在 points 上做长度+逐点比较。不引入 reflect，也不必在每个改图形的
+// 地方手动置脏标记——漏一处就会画出旧图，深比较是最稳的判据，图形通常只有几十条。
 func shapesEqual(a, b []shape) bool {
 	if len(a) != len(b) {
 		return false
 	}
 	for i := range a {
-		if a[i] != b[i] {
+		if !shapeEqual(&a[i], &b[i]) {
 			return false
 		}
 	}

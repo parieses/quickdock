@@ -17,6 +17,20 @@ import "math"
 // 因此绘制原语只关心这三个字节，alpha 一律写 0xFF。
 type col [3]byte
 
+// rgbOfCol 把 BGR 序的 col 转成 0xRRGGBB（宿主持久化用的表示）。
+func rgbOfCol(c col) uint32 {
+	return uint32(c[2])<<16 | uint32(c[1])<<8 | uint32(c[0])
+}
+
+// colFromRGB 从 0xRRGGBB 还原 BGR 序的 col；0 视为无值返回 false，
+// 避免把「没设置过」误存成纯黑。
+func colFromRGB(rgb uint32) (col, bool) {
+	if rgb == 0 {
+		return col{}, false
+	}
+	return col{byte(rgb), byte(rgb >> 8), byte(rgb >> 16)}, true
+}
+
 // pt 是整数点。
 type pt struct{ x, y int }
 
@@ -46,6 +60,95 @@ func (p *painter) px(x, y int, c col) {
 	p.pix[off+0] = c[0]
 	p.pix[off+1] = c[1]
 	p.pix[off+2] = c[2]
+	p.pix[off+3] = 0xFF
+}
+
+// pxBlend 把 c 以 alpha/255 的不透明度混合到目标像素上（source-over）。
+// 用于荧光笔：叠一层半透明高亮色，底图仍透出来。alpha=255 等价于 px。
+func (p *painter) pxBlend(x, y int, c col, alpha int) {
+	if !p.clip.Empty() && !p.clip.Contains(x, y) {
+		return
+	}
+	tx, ty := x+p.dx, y+p.dy
+	if tx < 0 || ty < 0 || tx >= p.w || ty >= p.h {
+		return
+	}
+	if alpha <= 0 {
+		return
+	}
+	if alpha >= 255 {
+		p.px(x, y, c)
+		return
+	}
+	off := (ty*p.w + tx) << 2
+	a := alpha
+	inv := 255 - a
+	for k := 0; k < 3; k++ {
+		p.pix[off+k] = byte((int(c[k])*a + int(p.pix[off+k])*inv) / 255)
+	}
+	p.pix[off+3] = 0xFF
+}
+
+// lineBlend 是带 alpha 的 line：逐段调用 pxBlend 而非 px。
+func (p *painter) lineBlend(x0, y0, x1, y1, thick int, c col, alpha int) {
+	if thick < 1 {
+		thick = 1
+	}
+	half := (thick - 1) / 2
+	plot := func(x, y int) {
+		for dy := 0; dy < thick; dy++ {
+			for dx := 0; dx < thick; dx++ {
+				p.pxBlend(x+dx-half, y+dy-half, c, alpha)
+			}
+		}
+	}
+	dx := absInt(x1 - x0)
+	dy := -absInt(y1 - y0)
+	sx, sy := -1, -1
+	if x0 < x1 {
+		sx = 1
+	}
+	if y0 < y1 {
+		sy = 1
+	}
+	err := dx + dy
+	for {
+		plot(x0, y0)
+		if x0 == x1 && y0 == y1 {
+			return
+		}
+		e2 := 2 * err
+		if e2 >= dy {
+			err += dy
+			x0 += sx
+		}
+		if e2 <= dx {
+			err += dx
+			y0 += sy
+		}
+	}
+}
+
+// pxDim 把目标像素亮度压到 keep/255（0..255），用于聚光灯圆外压暗。
+func (p *painter) pxDim(x, y int, keep int) {
+	if !p.clip.Empty() && !p.clip.Contains(x, y) {
+		return
+	}
+	tx, ty := x+p.dx, y+p.dy
+	if tx < 0 || ty < 0 || tx >= p.w || ty >= p.h {
+		return
+	}
+	if keep >= 255 {
+		return
+	}
+	off := (ty*p.w + tx) << 2
+	if keep <= 0 {
+		p.pix[off+0], p.pix[off+1], p.pix[off+2] = 0, 0, 0
+	} else {
+		p.pix[off+0] = byte(int(p.pix[off+0]) * keep / 255)
+		p.pix[off+1] = byte(int(p.pix[off+1]) * keep / 255)
+		p.pix[off+2] = byte(int(p.pix[off+2]) * keep / 255)
+	}
 	p.pix[off+3] = 0xFF
 }
 
