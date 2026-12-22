@@ -12,6 +12,7 @@ type outcome struct {
 	action Action
 	rect   Rect
 	image  *Bitmap // 覆盖层已裁剪并合成标注
+	gif    []byte  // GIF 录屏成品（record 链路；此时 image 为 nil）
 }
 
 // Select 抓取整个虚拟桌面、在其上进入框选/标注界面，并返回用户确认的结果。

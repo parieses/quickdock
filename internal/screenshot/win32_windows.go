@@ -48,6 +48,8 @@ var (
 	procDispatchMessageW    = user32.NewProc("DispatchMessageW")
 	procPostQuitMessage     = user32.NewProc("PostQuitMessage")
 	procPostMessageW        = user32.NewProc("PostMessageW")
+	procPeekMessageW        = user32.NewProc("PeekMessageW")
+	procFillRect            = user32.NewProc("FillRect")
 	procSetCapture          = user32.NewProc("SetCapture")
 	procReleaseCapture      = user32.NewProc("ReleaseCapture")
 	procSetTimer            = user32.NewProc("SetTimer")
@@ -334,8 +336,12 @@ const (
 	wmCommand       = 0x0111
 	wmCtlColorEdit  = 0x0133
 	wmNCHitTest     = 0x0084
+	wmQuit          = 0x0012
 	wmApp           = 0x8000
 )
+
+// PeekMessageW
+const pmRemove = 1
 
 // 覆盖层的跨线程命令，落在 WM_APP 段。
 const (

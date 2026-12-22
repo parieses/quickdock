@@ -243,6 +243,16 @@ type Overlay struct {
 	// quickSave 由 SelectQuickSave 设置：本次会话无论 Enter 还是 Ctrl+S，
 	// 收尾动作都当 ActionQuickSave（不弹保存框）。会话结束即清，不跨会话。
 	quickSave bool
+
+	// scrollMode 由 SelectScroll 设置：本次会话是「滚动长截图」链路——
+	// 框选后按 Enter 不进标注，而是隐藏覆盖层、自动滚动拼接（见
+	// scroll_windows.go）。会话结束即清，不跨会话。
+	scrollMode bool
+
+	// recordMode 由 SelectRecord 设置：本次会话是「录屏 GIF」链路——
+	// 框选即录，选区一落定（松开鼠标）就隐藏覆盖层开始抓帧（见
+	// record_windows.go）。会话结束即清，不跨会话。
+	recordMode bool
 }
 
 type overlayCmd struct {
@@ -250,10 +260,12 @@ type overlayCmd struct {
 	bounds Rect
 	// preset 非空时会话一开始就是「选区已定」状态（跳过框选，工具条立即可见）。
 	// 全屏截图走这条路：用户不需要拖拽，抓完屏直接能复制/保存/贴图。
-	preset    Rect
-	quickSave bool // 本次会话 Enter/Ctrl+S 直接落盘（Shift+F1 快速保存）
-	resultCh  chan outcome
-	launch    launchStats
+	preset     Rect
+	quickSave  bool // 本次会话 Enter/Ctrl+S 直接落盘（Shift+F1 快速保存）
+	scrollMode bool // 本次会话是滚动长截图链路（Ctrl+Alt+J）
+	recordMode bool // 本次会话是录屏 GIF 链路（Ctrl+R）
+	resultCh   chan outcome
+	launch     launchStats
 }
 
 type phase uint8
@@ -388,22 +400,34 @@ func (o *Overlay) Start() error {
 // 返回的路径都没有接管，必须在这里 Close——src 的 Pix 可能指向 33MB 的 DIB 内存
 // （4K），漏一次就是一次实打实的泄漏。
 func (o *Overlay) Show(src *Bitmap, bounds Rect, result chan outcome, launch launchStats) {
-	o.show(src, bounds, Rect{}, result, launch, false)
+	o.show(src, bounds, Rect{}, result, launch, false, false, false)
 }
 
 // ShowPreset 同 Show，但会话开始时就把 preset 当作已定选区（跳过框选，
 // 工具条立即可见）。全屏截图这类「不需要用户拖拽」的入口走这条路。
 func (o *Overlay) ShowPreset(src *Bitmap, bounds, preset Rect, result chan outcome, launch launchStats) {
-	o.show(src, bounds, preset, result, launch, false)
+	o.show(src, bounds, preset, result, launch, false, false, false)
 }
 
 // ShowQuickSave 同 Show，但本次会话的 Enter/Ctrl+S 收尾改为直接落盘
 // （Shift+F1 快速保存，不弹保存框）。
 func (o *Overlay) ShowQuickSave(src *Bitmap, bounds Rect, result chan outcome, launch launchStats) {
-	o.show(src, bounds, Rect{}, result, launch, true)
+	o.show(src, bounds, Rect{}, result, launch, true, false, false)
 }
 
-func (o *Overlay) show(src *Bitmap, bounds, preset Rect, result chan outcome, launch launchStats, quickSave bool) {
+// ShowScroll 同 Show，但进入「滚动长截图」模式：框选后按 Enter 开始自动
+// 滚动拼接（Ctrl+Alt+J 链路，见 scroll_windows.go），工具条与标注不可用。
+func (o *Overlay) ShowScroll(src *Bitmap, bounds Rect, result chan outcome, launch launchStats) {
+	o.show(src, bounds, Rect{}, result, launch, false, true, false)
+}
+
+// ShowRecord 同 Show，但进入「录屏 GIF」模式：框选即录，选区一落定
+// 就隐藏覆盖层开始抓帧（Ctrl+R 链路，见 record_windows.go）。
+func (o *Overlay) ShowRecord(src *Bitmap, bounds Rect, result chan outcome, launch launchStats) {
+	o.show(src, bounds, Rect{}, result, launch, false, false, true)
+}
+
+func (o *Overlay) show(src *Bitmap, bounds, preset Rect, result chan outcome, launch launchStats, quickSave, scrollMode, recordMode bool) {
 	// 连按热键时挡掉重复请求：正在用就以「取消」立刻返回，
 	// 不打断已显示的那一次。
 	if !o.showing.CompareAndSwap(false, true) {
@@ -423,7 +447,7 @@ func (o *Overlay) show(src *Bitmap, bounds, preset Rect, result chan outcome, la
 		return
 	}
 
-	o.cmdCh <- &overlayCmd{src: src, bounds: bounds, preset: preset, quickSave: quickSave, resultCh: result, launch: launch}
+	o.cmdCh <- &overlayCmd{src: src, bounds: bounds, preset: preset, quickSave: quickSave, scrollMode: scrollMode, recordMode: recordMode, resultCh: result, launch: launch}
 	procPostMessageW.Call(hwnd, wmOverlayShow, 0, 0)
 }
 
@@ -555,6 +579,8 @@ func (o *Overlay) handleShow(cmd *overlayCmd) {
 	o.hideTextInput()
 	o.resetSession()
 	o.quickSave = cmd.quickSave // 必须在 resetSession 之后：会话级标志，本次生效
+	o.scrollMode = cmd.scrollMode
+	o.recordMode = cmd.recordMode
 	// 预置选区（全屏截图）：resetSession 之后设置，否则会被它清掉。
 	// 必须裁进 bounds —— 覆盖层后续 crop/绘制都以虚拟桌面坐标为准，
 	// 越界的选区会在合成时读写到 DIB 之外。
@@ -1333,15 +1359,22 @@ func (o *Overlay) redraw() {
 		}
 	}
 
-	if o.phase == phaseAdjusting {
-		o.drawToolbar()
-		if o.panel != panelNone {
-			o.drawPanel()
+	if o.scrollMode {
+		// 滚动长截图链路：没有工具条与取色卡，选区就绪后顶部给一条提示。
+		if o.phase == phaseAdjusting {
+			o.drawTopHint("滚动长截图 · Enter 开始拼接 · Esc 取消")
 		}
-	}
+	} else {
+		if o.phase == phaseAdjusting {
+			o.drawToolbar()
+			if o.panel != panelNone {
+				o.drawPanel()
+			}
+		}
 
-	// 取色卡最后画：它要压在选框、工具条、尺寸提示之上，不能被它们盖住。
-	o.drawColorCard()
+		// 取色卡最后画：它要压在选框、工具条、尺寸提示之上，不能被它们盖住。
+		o.drawColorCard()
+	}
 
 	tDrawn := time.Now()
 	if full {
@@ -2763,7 +2796,7 @@ func (o *Overlay) beginFrameDrag(hwnd uintptr, mode dragMode, x, y int) {
 // 「整条 bar 都要消费掉」（含按钮之间的内边距与分隔格）是必须的：
 // 否则点在缝隙上会掉进下面「重开框」的分支，把已有选区清掉。
 func (o *Overlay) onChromeClick(x, y int) bool {
-	if o.phase != phaseAdjusting {
+	if o.phase != phaseAdjusting || o.scrollMode {
 		return false
 	}
 	if o.panel != panelNone {
@@ -2792,7 +2825,7 @@ func (o *Overlay) onChromeClick(x, y int) bool {
 // 与 onChromeClick 的差别：它不会因为「点在面板外」就顺手关面板——
 // 调用它的场景是文字输入中，那里「点空白」要留给「提交输入」。
 func (o *Overlay) onChromeClickIfHit(x, y int) bool {
-	if o.phase != phaseAdjusting {
+	if o.phase != phaseAdjusting || o.scrollMode {
 		return false
 	}
 	if o.panel != panelNone {
@@ -2938,17 +2971,24 @@ func (o *Overlay) onLButtonUp(x, y int) {
 		o.drag = dragNone
 		switch {
 		case o.sel.W >= minSelectExtent && o.sel.H >= minSelectExtent:
-			o.phase = phaseAdjusting
+			// 正常拖出的选区，保持不变。
 		case o.pendingSnapOK:
 			// 按下了但几乎没拖动，且光标下有个可吸附的窗口 → 当作「点选整个窗口」。
 			// 这是窗口吸附的实际生效点：拖 = 自由框选，点一下 = 整个窗口。
 			o.sel = o.pendingSnap
-			o.phase = phaseAdjusting
 		default:
 			// 误触：回到等待框选的状态，不结束会话。
 			o.sel = Rect{}
 			o.phase = phaseSelecting
+			return
 		}
+		if o.recordMode {
+			// 框选即录（Ctrl+R 链路）：选区一落定立刻开始录制，
+			// 不进标注态。startRecording 会在收尾时 deliver，本函数到此为止。
+			o.startRecording()
+			return
+		}
+		o.phase = phaseAdjusting
 	case dragShape:
 		o.drag = dragNone
 		if o.draft != nil {
@@ -3276,6 +3316,21 @@ func (o *Overlay) onKeyDown(vk uintptr) {
 			o.pageDown()
 		case vkReturn:
 			o.reviewReSelect()
+		}
+		return
+	}
+
+	// 滚动长截图模式独占键盘：Enter 启动拼接（在消息线程上同步执行，
+	// 之后的消息由滚动引擎自己泵，见 scroll_windows.go），Esc 取消会话。
+	// 工具条、标注等快捷键在该模式下全部不可用。
+	if o.scrollMode {
+		switch vk {
+		case vkReturn:
+			if o.phase == phaseAdjusting && !o.sel.Empty() {
+				o.startScrollCapture()
+			}
+		case vkEscape:
+			o.cancel()
 		}
 		return
 	}

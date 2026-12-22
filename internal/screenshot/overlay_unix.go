@@ -41,6 +41,11 @@ func (o *Overlay) ShowPreset(src *Bitmap, bounds, preset Rect, result chan outco
 	o.Show(src, bounds, result, launch)
 }
 
+// ShowScroll 同 Show：darwin / linux 尚未实现滚动长截图，直接按取消结束。
+func (o *Overlay) ShowScroll(src *Bitmap, bounds Rect, result chan outcome, launch launchStats) {
+	o.Show(src, bounds, result, launch)
+}
+
 // SetPrefsChangeHook 占位：darwin / linux 没有覆盖层，无偏好可记。
 func (o *Overlay) SetPrefsChangeHook(fn func(colorRGB uint32, fontSize int)) {}
 

@@ -1016,6 +1016,37 @@ func handleQuickSaveHotkey() {
 	go svc.CaptureQuickSave()
 }
 
+// handleScrollCaptureHotkey 滚动长截图热键（Ctrl+Alt+J）：框选后自动滚动拼接长图。
+// 与截图热键同族，转 goroutine 避免占住热键线程。
+func handleScrollCaptureHotkey() {
+	if !services.ScreenshotSupported() {
+		return
+	}
+	svc := appSvc.Load()
+	if svc == nil {
+		return
+	}
+	go svc.CaptureScroll()
+}
+
+// handleRecordHotkey 录屏热键（Ctrl+Alt+R）：二段式——平时按下开始录（框选即录），
+// 录制中再按等于点状态条的停止键（保留已录内容并编码）。热键回调在独立
+// goroutine，与覆盖层消息线程之间用原子标志通信（见 record_windows.go）。
+func handleRecordHotkey() {
+	if !services.ScreenshotSupported() {
+		return
+	}
+	if screenshot.RecordingActive() {
+		screenshot.StopRecording()
+		return
+	}
+	svc := appSvc.Load()
+	if svc == nil {
+		return
+	}
+	go svc.CaptureRecord()
+}
+
 // handlePinClipboardHotkey 剪贴板贴图热键（F3）：把剪贴板里的图片钉到光标处。
 // 读图走 platform 的带保护读取，可能触及延迟渲染，转 goroutine 避免占住热键线程。
 func handlePinClipboardHotkey() {
@@ -1478,6 +1509,21 @@ func registerAllHotkeys(app *application.App) {
 		logger.W("快速保存热键 [Shift+F1] 注册失败（可能被占用）: %v", err)
 	} else {
 		logger.I("快速保存热键 [Shift+F1] 已注册")
+	}
+
+	// 滚动长截图（固定键，不进设置页）：Ctrl+Alt+J 框选后自动滚动拼接长图。
+	// 与截图热键同族，注册失败只记日志，不影响主截图热键。
+	if err := app.GlobalShortcut.Register("Ctrl+Alt+J", handleScrollCaptureHotkey); err != nil {
+		logger.W("滚动长截图热键 [Ctrl+Alt+J] 注册失败（可能被占用）: %v", err)
+	} else {
+		logger.I("滚动长截图热键 [Ctrl+Alt+J] 已注册")
+	}
+
+	// 录屏 GIF（固定键，不进设置页）：Ctrl+Alt+R 框选即录，录制中再按停止。
+	if err := app.GlobalShortcut.Register("Ctrl+Alt+R", handleRecordHotkey); err != nil {
+		logger.W("录屏热键 [Ctrl+Alt+R] 注册失败（可能被占用）: %v", err)
+	} else {
+		logger.I("录屏热键 [Ctrl+Alt+R] 已注册")
 	}
 
 	// 贴图辅助热键（固定键，不进设置页）：F3 从剪贴板贴图、Shift+F3 全部隐藏/显示。

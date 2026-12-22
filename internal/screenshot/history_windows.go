@@ -183,7 +183,7 @@ func (o *Overlay) redrawReview() {
 	total := len(o.recent)
 	n := o.reviewIdx + 1
 	text := fmt.Sprintf("历史 %d/%d · Enter 重选该区域 · PageDown 返回", n, total)
-	o.drawReviewHint(text)
+	o.drawTopHint(text)
 
 	o.flush()
 }
@@ -242,8 +242,9 @@ func blitScaled(dst []byte, dstW, dstH int, src *Bitmap, r Rect) {
 	}
 }
 
-// drawReviewHint 在屏幕顶部画一条回看提示（GDI 文字，复用 sizeHint 的套路）。
-func (o *Overlay) drawReviewHint(text string) {
+// drawTopHint 在屏幕顶部画一条提示（GDI 文字，复用 sizeHint 的套路）。
+// 回看态与滚动长截图模式共用：都是「覆盖层在、但常规工具条不在」的状态。
+func (o *Overlay) drawTopHint(text string) {
 	if o.hMemDC == 0 {
 		return
 	}

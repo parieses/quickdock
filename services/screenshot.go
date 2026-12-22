@@ -165,6 +165,48 @@ func (a *AppService) CaptureQuickSave() *ApiResult {
 	return a.finishCapture(screenshot.SelectQuickSave(screenshotOverlay))
 }
 
+// CaptureScroll 触发一次「滚动长截图」（Ctrl+Alt+J）：框选要拼接的区域后按
+// Enter，覆盖层自动模拟滚动、相邻帧去重拼接成一张长图；拼接完成后
+// Enter 复制到剪贴板 / S 弹保存对话框 / Esc 放弃。
+//
+// 取消语义、阻塞特性与 CaptureSelection 一致。
+func (a *AppService) CaptureScroll() *ApiResult {
+	if screenshotOverlay == nil {
+		return FailMsg("截图功能当前不可用")
+	}
+	a.ensureAnnotPrefs()
+	return a.finishCapture(screenshot.SelectScroll(screenshotOverlay))
+}
+
+// CaptureRecord 触发一次「录屏 GIF」（Ctrl+Alt+R）：覆盖层里框选即录——拖完
+// 框松开鼠标就开始抓帧，状态条显示时长，点击状态条 / 再按 Ctrl+Alt+R / Enter
+// 停止并编码，Esc 放弃。成品 GIF 只能落文件（剪贴板装不下动图），停止后
+// 弹保存对话框。上限 10fps、60s、输出宽 800px（见 record_windows.go）。
+//
+// 取消语义与 CaptureSelection 一致（返回 width/height 为 0）。
+func (a *AppService) CaptureRecord() *ApiResult {
+	if screenshotOverlay == nil {
+		return FailMsg("截图功能当前不可用")
+	}
+	a.ensureAnnotPrefs()
+	res, err := screenshot.SelectRecord(screenshotOverlay)
+	if err != nil {
+		return Fail(err)
+	}
+	if res.Action != screenshot.ActionSave || len(res.GIF) == 0 {
+		return Ok(map[string]int{"width": 0, "height": 0})
+	}
+	path, saveErr := saveGifDialog(a.app, res.GIF)
+	if saveErr != nil {
+		return Fail(saveErr)
+	}
+	if path == "" {
+		return Ok(map[string]any{"width": res.Rect.W, "height": res.Rect.H, "path": ""})
+	}
+	logger.I("[screenshot] GIF 录屏已保存 %dx%d → %s", res.Rect.W, res.Rect.H, path)
+	return Ok(map[string]any{"width": res.Rect.W, "height": res.Rect.H, "path": path})
+}
+
 // finishCapture 是两种截图入口共用的收尾：按用户在工具条上选的动作
 // 复制 / 保存 / 贴图。拆出来是为了避免「全屏截图」把这段再抄一遍——
 // 抄过去之后，保存对话框的行为迟早会只在一处被修，另一处静默落后。
@@ -268,6 +310,28 @@ func saveImageDialog(app *application.App, img image.Image) (string, error) {
 		}
 	}
 	logger.I("[screenshot] 已保存到 %s", path)
+	return path, nil
+}
+
+// saveGifDialog 弹原生保存对话框保存 GIF 录屏成品。与 saveImageDialog
+// 分开：GIF 数据已经编好（编码在 internal/screenshot 的录制收尾里），
+// 这里只负责挑路径落盘，不再二次编码。用户取消返回空串。
+func saveGifDialog(app *application.App, data []byte) (string, error) {
+	if app == nil {
+		return "", errors.New("应用未初始化")
+	}
+	name := "screengif-" + time.Now().Format("20060102-150405") + ".gif"
+	path, err := app.Dialog.SaveFile().
+		SetMessage("保存 GIF 录屏").
+		SetFilename(name).
+		AddFilter("GIF 动图", "*.gif").
+		PromptForSingleSelection()
+	if err != nil || path == "" {
+		return "", nil // 用户取消（部分平台取消返回 error 而非空串）
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		return "", err
+	}
 	return path, nil
 }
 

@@ -87,6 +87,9 @@ type Result struct {
 	Action Action
 	Rect   Rect    // 选区（虚拟桌面坐标系）
 	Bitmap *Bitmap // 已裁剪、已合成标注的位图
+	// GIF 录屏链路的成品字节：非空时 Bitmap 为 nil、Action 恒为 ActionSave
+	// （GIF 动图进不了剪贴板，只有保存一条出路，见 record_windows.go）。
+	GIF []byte
 }
 
 // launchStats 是一次会话「按下热键到看见遮罩」的启动耗时，由 Select 测出来
