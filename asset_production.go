@@ -4,6 +4,8 @@ package main
 
 import (
 	"embed"
+	"fmt"
+	"io/fs"
 	"net/http"
 )
 
@@ -18,5 +20,13 @@ import (
 var distGzAssets embed.FS
 
 func assetHandler() http.Handler {
-	return newGzipAssetHandler(distGzAssets)
+	// embed.FS 里的路径带着 frontend/dist_gz/ 前缀，必须先 Sub 到该目录。
+	// Wails 原生 AssetFileServerFS 会自动定位 index.html 所在目录并 Sub，自定义
+	// handler 不会——漏掉这步时 "/" 查 index.html.gz 失败返回 404，Wails 兜底成
+	// "index.html not found"，生产包启动即白屏（v0.0.72 实测踩过）。
+	sub, err := fs.Sub(distGzAssets, "frontend/dist_gz")
+	if err != nil {
+		panic(fmt.Sprintf("embed frontend/dist_gz: %v", err))
+	}
+	return newGzipAssetHandler(sub)
 }
