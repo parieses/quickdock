@@ -1118,8 +1118,21 @@ defineExpose({
   color: var(--color-text-caption);
 }
 
+/* 连接中的转圈是「还在连」的功能性信号，不是装饰动画。
+   显式 transform-origin：SVG 根元素在 WebView2 下不总是绕 viewBox 中心旋转，
+   缺省时图标会原地漂移甚至看着像没转。 */
 .spin {
+  transform-origin: center;
   animation: sess-spin 900ms linear infinite;
+}
+
+/* Windows 关掉「动画效果」后 WebView2 会报 prefers-reduced-motion，style.css 的
+   全局兜底把所有动画压到 0.01ms/1 次，图标就静止了；这里按同等 !important 豁免。 */
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation-duration: 900ms !important;
+    animation-iteration-count: infinite !important;
+  }
 }
 
 @keyframes sess-spin {
