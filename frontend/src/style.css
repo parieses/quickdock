@@ -639,6 +639,22 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+  /* 转圈是「还在跑」的功能性信号，不是装饰动画：Windows 关掉「动画效果」后
+     WebView2 上报 prefers-reduced-motion，上面的兜底会把所有 spinner 压成
+     0.01ms/1 次而静止，用户只会以为点了没反应。项目里所有 spinner 的类名
+     都含 "spin"（.spin / .sc-spin / .qd-search-spin / .is-spin ……），
+     这里按子串统一豁免，免得每加一个转圈就再来一处局部 @media 打补丁。 */
+  [class*="spin"] {
+    animation-duration: 1s !important;
+    animation-iteration-count: infinite !important;
+  }
+}
+
+/* WebView2 下 SVG 根元素的 transform-origin 不总是 50% 50%，缺省时绕
+   viewBox 左上角转，图标看着「不居中、来回跳」。spinner 都绕自身中心转，
+   统一钉到 center（个别需要别原点的组件自行覆盖）。 */
+[class*="spin"] {
+  transform-origin: center;
 }
 
 /* 全站文本选中色。不给浏览器默认（浅色下是深蓝底白字、深色下是亮蓝，
