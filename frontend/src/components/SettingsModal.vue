@@ -28,7 +28,6 @@ import LogViewer from './LogViewer.vue'
 const NetworkActivityPage = defineAsyncComponent(() => import('./NetworkPage.vue'))
 import ActivityPage from './ActivityPage.vue'
 import RecycleBinPage from './RecycleBinPage.vue'
-import SettingsWinmgr from './SettingsWinmgr.vue'
 import SettingsNotify from './SettingsNotify.vue'
 import SettingsNav from './SettingsNav.vue'
 import SettingsSecurity from './SettingsSecurity.vue'
@@ -146,12 +145,13 @@ const menuItems = computed(() => [
   // 为什么必须在设置里：侧栏可以被裁剪，但这个入口不属于导航项，永远可达。
   { key: 'navigation', label: t('navSettings'), icon: ListOrdered, desc: t('navSettingsDesc') },
   { key: 'hotkeys',    label: t('hotkeySettings'), icon: Keyboard, desc: t('setHotkeysDesc') },
+  // 窗口管理已并入「快捷键设置」的「窗口排版」分段，菜单不再单列；
+  // 旧深链 settings:winmgr / 命令面板的 set-winmgr 经 PAGE_ALIASES 落到这里。
   { key: 'security',   label: t('securityTitle'),  icon: ShieldCheck, desc: t('setSecurityDesc') },
   { key: 'clipboard',  label: t('clipboard'),      icon: Clipboard, desc: t('setClipboardDesc') },
   { key: 'backup',     label: t('setBackup'),      icon: Database,  desc: t('setBackupDesc') },
   { key: 'history',    label: t('setHistory'),     icon: History,   desc: t('setHistoryDesc') },
   { key: 'tools',      label: t('openTool'),       icon: Wrench,    desc: t('toolManageDesc') },
-  { key: 'winmgr',     label: t('winmgr'),         icon: MonitorIcon, desc: t('winmgrDesc') },
   { key: 'notify',     label: t('mon_nf_title'),   icon: Bell,      desc: t('notifyUnifiedDesc') },
   { key: 'ai',         label: t('navAi'),          icon: Bot,       desc: t('aiSettingsDesc') },
 ])
@@ -174,13 +174,12 @@ const PAGE_ALIASES: Record<string, string> = {
   data: 'clipboard', cliprule: 'clipboard',
   storage: 'backup', datasync: 'backup', sync: 'backup', snapshot: 'backup',
   activity: 'history', recycle: 'history',
+  // 窗口管理已并入「快捷键设置」的「窗口排版」分段；旧入口仍直达对应分段。
+  winmgr: 'hotkeys:winmgr',
 }
-function resolvePage(key: string): string {
-  return PAGE_ALIASES[key] ?? key
-}
-
 /**
- * 深链定位：'ai:usage' → 页 ai、页内分段 usage。
+ * 深链定位：'ai:usage' → 页 ai、页内分段 usage；
+ * 旧别名 'winmgr' → 'hotkeys:winmgr'（先整体解析别名，再切分段）。
  *
  * 分隔符用 ':' 而不是 '/':通知中心的 refType 本来就是「settings:xxx」这种冒号式，
  * 复用同一个符号，后端以后推 settings:ai:usage 前端不用改。
@@ -188,8 +187,9 @@ function resolvePage(key: string): string {
  */
 function applyInitialPage(raw?: string) {
   if (!raw) return
-  const idx = raw.indexOf(':')
-  const page = resolvePage(idx < 0 ? raw : raw.slice(0, idx))
+  const full = PAGE_ALIASES[raw] ?? raw
+  const idx = full.indexOf(':')
+  const page = idx < 0 ? full : full.slice(0, idx)
   // 深链可能来自旧版本或手改的 URL：未命中当前菜单就回第一页，
   // 否则右侧没有分支会渲染，只剩一片空白。
   const known = menuItems.value.some((m) => m.key === page) || footerItems.value.some((m) => m.key === page)
@@ -199,7 +199,7 @@ function applyInitialPage(raw?: string) {
     return
   }
   activePage.value = page
-  activeTab.value = idx < 0 ? '' : raw.slice(idx + 1)
+  activeTab.value = idx < 0 ? '' : full.slice(idx + 1)
 }
 
 function menuMatches(m: { key: string; label: string; desc: string }, qLC: string): boolean {
@@ -233,6 +233,8 @@ const settingItemIndex = computed<SettingItemHit[]>(() => {
     { label: t('textSize'), page: 'preferences', anchor: 'pref-scale' },
     { label: t('searchScopeTitle'), page: 'preferences', anchor: 'pref-search-scope' },
     { label: t('showHidden'), page: 'preferences', anchor: 'pref-search-scope' },
+    // 窗口管理已并入快捷键页：搜「窗口排版 / 分屏比例」直接落对应分段。
+    { label: t('winmgr'), page: 'hotkeys', tab: 'winmgr', keywords: [t('hotkeySettings'), t('winmgrLayoutTitle'), t('winmgrRatio')] },
     // AI 权限页三个子页：直接落对应 chip，不再先停在「工具开关」让人自己翻。
     { label: t('aiPermTabTools'), page: 'ai', tab: 'permission:tools', keywords: [t('aiTabPermission')] },
     { label: t('aiPermTabApproval'), page: 'ai', tab: 'permission:approval',
@@ -256,7 +258,10 @@ async function gotoSettingItem(hit: SettingItemHit) {
   if (activePage.value !== hit.page) await selectMenu(hit.page, hit.tab)
   // 同页时 prop 可能已是同一个深链（用户中途在子页切过 tab），watch 不会触发，
   // 直接让子页切到目标分段，避免 prop 往返。
-  else if (hit.tab) aiSettingsRef.value?.navigateTo(hit.tab)
+  else if (hit.tab) {
+    if (hit.page === 'hotkeys') hotkeyRef.value?.navigateTo(hit.tab)
+    else aiSettingsRef.value?.navigateTo(hit.tab)
+  }
   settingsQuery.value = ''
   await nextTick()
   if (!hit.anchor) return
@@ -273,7 +278,7 @@ const menuGroups = computed(() => {
   const defs: { title: string; keys: string[] }[] = [
     { title: t('menuGroupBasics'), keys: ['preferences', 'navigation', 'hotkeys', 'security'] },
     { title: t('menuGroupData'), keys: ['clipboard', 'backup', 'history'] },
-    { title: t('menuGroupService'), keys: ['tools', 'winmgr', 'notify', 'ai'] },
+    { title: t('menuGroupService'), keys: ['tools', 'notify', 'ai'] },
   ]
   return defs
     .map((g) => ({ title: g.title, items: g.keys.map((k) => byKey[k]).filter(Boolean).filter((m) => !qLC || menuMatches(m, qLC)) }))
@@ -374,11 +379,14 @@ async function askDiscardHotkeys(): Promise<boolean> {
 }
 
 async function selectMenu(key: string, sub = '') {
-  const target = resolvePage(key)
+  const full = PAGE_ALIASES[key] ?? key
+  const i = full.indexOf(':')
+  const target = i < 0 ? full : full.slice(0, i)
+  const targetSub = i < 0 ? sub : full.slice(i + 1)
   if (activePage.value === 'hotkeys' && target !== 'hotkeys' && !(await askDiscardHotkeys())) return
   activePage.value = target
   // 手动点菜单 = 「进这一页的默认视图」；带 sub 的搜索直达才恢复指定分段
-  activeTab.value = sub
+  activeTab.value = targetSub
   // 选了就走：过滤条件留着，从设置页返回根菜单时反而要找半天为什么少了一半
   settingsQuery.value = ''
   if (activePage.value) rememberPage(activePage.value)
@@ -1835,7 +1843,7 @@ async function toggleAutoStart() {
             </div>
           </div>
           <div v-else-if="activePage === 'hotkeys'" class="content-page content-left">
-            <HotkeySettings ref="hotkeyRef" />
+            <HotkeySettings ref="hotkeyRef" :tab="activeTab" />
           </div>
           <!-- 安全：启动密码。独立成页而不是塞进「通用」——它改的是入口凭证，
                和主题/语言不是一类东西，且页内要放恢复码这种强提示块。 -->
@@ -2030,10 +2038,6 @@ async function toggleAutoStart() {
           <!-- 打开工具管理 -->
           <div v-else-if="activePage === 'tools'" class="content-page content-left">
             <SettingsTools :visible="activePage === 'tools'" />
-          </div>
-
-          <div v-else-if="activePage === 'winmgr'" class="content-page content-left">
-            <SettingsWinmgr />
           </div>
 
           <!-- 通知：机器人 Webhook 全局配置（监控/定时任务共用一份，页内只控制渠道开关） -->

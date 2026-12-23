@@ -29,7 +29,7 @@ export default {
   setClipboardDesc: '历史保留 / 清理 / 自动规则',
   setBackup: '存储与同步',
   setBackupDesc: '存储位置 / 同步 / 快照',
-  setHotkeysDesc: '全局唤起 / 保存与搜索',
+  setHotkeysDesc: '全局唤起 / 截图录屏 / 窗口排版',
   setHistory: '历史',
   setHistoryDesc: '最近动态 / 回收站',
   settingsSearchPh: '搜索设置项…',

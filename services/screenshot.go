@@ -186,8 +186,8 @@ func (a *AppService) CaptureScroll() *ApiResult {
 	return a.finishCapture(screenshot.SelectScroll(screenshotOverlay))
 }
 
-// CaptureRecord 触发一次「录屏 GIF」（Ctrl+Alt+R）：覆盖层里框选即录——拖完
-// 框松开鼠标就开始抓帧，状态条显示时长，点击状态条 / 再按 Ctrl+Alt+R / Enter
+// CaptureRecord 触发一次「录屏 GIF」（Ctrl+Alt+Shift+R）：覆盖层里框选即录——拖完
+// 框松开鼠标就开始抓帧，状态条显示时长，点击状态条 / 再按 Ctrl+Alt+Shift+R / Enter
 // 停止并编码，Esc 放弃。成品 GIF 只能落文件（剪贴板装不下动图），停止后
 // 弹保存对话框。上限 10fps、60s、输出宽 1440px（见 record_windows.go），
 // 宽度放宽是为教程文字清晰（见 2026-12 清晰度修复）。
@@ -216,7 +216,7 @@ func (a *AppService) CaptureRecord() *ApiResult {
 	return Ok(map[string]any{"width": res.Rect.W, "height": res.Rect.H, "path": path})
 }
 
-// CaptureRecordMp4 触发一次「录屏 MP4」（Ctrl+Alt+M）：交互与 GIF 录屏完全
+// CaptureRecordMp4 触发一次「录屏 MP4」（Ctrl+Alt+Shift+M）：交互与 GIF 录屏完全
 // 相同（框选即录、状态条停止），编码走 Windows Media Foundation 的 H.264
 // 编码器，百万色、体积约为同内容 GIF 的十分之一，教程分享用。成品先落在
 // 临时文件里，停止后弹保存对话框，确认时移动到目标位置。

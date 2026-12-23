@@ -6,6 +6,7 @@ import { Keyboard, X, Copy, Check } from '@lucide/vue'
 import {
   GetHotkeyConfig, GetClipboardHotkeyConfig, GetPaletteHotkeyConfig,
   GetScreenshotHotkeyConfig, GetSshHotkeyConfig, GetEditorHotkeyConfig,
+  GetLockHotkeyConfig, GetRecordGifHotkeyConfig, GetRecordMp4HotkeyConfig,
 } from '../../bindings/quickdock/services/appservice'
 import { unwrap } from '../utils/api'
 import { useToast } from '../composables/useToast'
@@ -48,8 +49,11 @@ async function loadHotkeys() {
     { labelKey: 'clipboardHotkey', get: GetClipboardHotkeyConfig },
     { labelKey: 'paletteHotkey', get: GetPaletteHotkeyConfig },
     { labelKey: 'screenshotHotkey', get: GetScreenshotHotkeyConfig },
+    { labelKey: 'recordGifHotkey', get: GetRecordGifHotkeyConfig },
+    { labelKey: 'recordMp4Hotkey', get: GetRecordMp4HotkeyConfig },
     { labelKey: 'sshHotkey', get: GetSshHotkeyConfig },
     { labelKey: 'editorHotkey', get: GetEditorHotkeyConfig },
+    { labelKey: 'lockHotkey', get: GetLockHotkeyConfig },
   ]
   const rows: Row[] = []
   for (const d of defs) {

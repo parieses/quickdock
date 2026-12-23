@@ -8,7 +8,7 @@
 
 2026-12-23
 
-- New MP4 screen recording (Ctrl+Alt+M): H.264 with accurate colors and roughly one tenth the size of the same GIF, using the same select-and-record flow; GIF output width is raised to 1440px with better downscaling and color mapping so tutorial text stays sharp
+- New MP4 screen recording (Ctrl+Alt+Shift+M): H.264 with accurate colors and roughly one tenth the size of the same GIF, using the same select-and-record flow; GIF output width is raised to 1440px with better downscaling and color mapping so tutorial text stays sharp
 - Faster, more reliable captures: desktop duplication via the GPU is now preferred, so hardware overlay areas such as video no longer turn black; it falls back to the original path automatically if unavailable
 - Knowledge base and AI attachments now accept legacy .doc / .wps Word files: when Word or WPS is installed locally, text is extracted after automatic conversion, and MCP file_read supports them too
 - Better OCR for scanned PDFs: when embedded page images cannot be extracted (CCITT / JBIG2 and similar encodings), the page is rasterized in full before recognition
@@ -20,7 +20,7 @@
 
 2026-12-22
 
-- New GIF screen recording (Ctrl+Alt+R): select a region and it starts the moment you release the mouse; click the status bar or press the hotkey again to stop and auto-encode, with a live frame showing the capture area
+- New GIF screen recording (Ctrl+Alt+Shift+R): select a region and it starts the moment you release the mouse; click the status bar or press the hotkey again to stop and auto-encode, with a live frame showing the capture area
 - New scrolling capture (Ctrl+Alt+J): select a region, scroll with your own mouse wheel, and new content is stitched into one long image with dedup — works on browsers, chat apps, anything
 - Major annotation upgrade: new pen, highlighter and spotlight tools; selected shapes get resize handles, Ctrl+[ ] reorders layers, arrows can be dragged into curves; font sizes up to 9 steps, color and size remembered across sessions, plus JPG export
 - Capture efficiency trio: Shift+F1 saves straight to disk without a dialog, F3 pins the clipboard image onto the screen, PageUp/PageDown reviews the last 8 shots for one-click re-selection

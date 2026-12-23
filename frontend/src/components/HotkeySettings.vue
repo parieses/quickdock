@@ -1,67 +1,156 @@
 <script setup lang="ts">
+/**
+ * 统一的快捷键设置页：用分段把「常用快捷键」与「窗口排版」合在一起。
+ *
+ * 以前拆成 HotkeySettings + SettingsWinmgr 两页，两页各自查重，才出现了
+ * 录屏Ctrl+Alt+R/M 与窗口管理「还原/最小化」互相抢占、启动报注册失败的问题。
+ * 现在所有可改绑热键共用一份状态、一份捕获逻辑、一份查重表，从根上避免撞键。
+ */
 import { logErr } from '../utils/logger'
-import { ref, computed, onMounted, onUnmounted, inject } from 'vue'
+import { ref, computed, onMounted, onUnmounted, inject, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Keyboard, RotateCcw, Monitor, Clipboard, Command, Camera, SquareTerminal, FileCode2, Lock } from '@lucide/vue'
-import { GetHotkeyConfig, SetHotkeyConfig, GetClipboardHotkeyConfig, SetClipboardHotkeyConfig, GetPaletteHotkeyConfig, SetPaletteHotkeyConfig, GetScreenshotHotkeyConfig, SetScreenshotHotkeyConfig, GetSshHotkeyConfig, SetSshHotkeyConfig, GetEditorHotkeyConfig, SetEditorHotkeyConfig, GetLockHotkeyConfig, SetLockHotkeyConfig } from '../../bindings/quickdock/services/appservice'
 import {
-  SuspendHotkeys,
-  ResumeHotkeys,
-} from '../../bindings/quickdock/services/clipboard/clipboardservice'
+  Keyboard, RotateCcw, Monitor, Clipboard, Command, Camera, Video, Film,
+  SquareTerminal, FileCode2, Lock, LayoutGrid,
+} from '@lucide/vue'
+import QdTabs from './QdTabs.vue'
+import {
+  GetHotkeyConfig, SetHotkeyConfig,
+  GetClipboardHotkeyConfig, SetClipboardHotkeyConfig,
+  GetPaletteHotkeyConfig, SetPaletteHotkeyConfig,
+  GetScreenshotHotkeyConfig, SetScreenshotHotkeyConfig,
+  GetSshHotkeyConfig, SetSshHotkeyConfig,
+  GetEditorHotkeyConfig, SetEditorHotkeyConfig,
+  GetLockHotkeyConfig, SetLockHotkeyConfig,
+  GetRecordGifHotkeyConfig, SetRecordGifHotkeyConfig,
+  GetRecordMp4HotkeyConfig, SetRecordMp4HotkeyConfig,
+  GetWinmgrHotkeyConfig, SetWinmgrHotkeyConfig,
+  GetWinmgrRatio, SetWinmgrRatio,
+  GetWinmgrFloatHotkeyConfig, SetWinmgrFloatHotkeyConfig,
+} from '../../bindings/quickdock/services/appservice'
+import { SuspendHotkeys, ResumeHotkeys } from '../../bindings/quickdock/services/clipboard/clipboardservice'
 import { getErrorMessage } from '../utils/error'
 import { unwrap } from '../utils/api'
 import { isAppLocked } from '../utils/appLock'
 import CheatSheetModal from './CheatSheetModal.vue'
+import type { ApiResult } from '../../bindings/quickdock/services/models'
 import type { HotkeyConfig, ToastAPI } from '../types'
 
-import { reportError } from '../utils/reportError'
 const { t } = useI18n()
 const toast = inject<ToastAPI>('toast')!
 
-const currentLabel = ref('Ctrl+Space')
-const currentModifiers = ref(2)
-const currentVk = ref(32)
-const clipLabel = ref('Ctrl+`')
-const clipModifiers = ref(2)
-const clipVk = ref(0xC0)
-const paletteLabel = ref('Ctrl+K')
-const paletteModifiers = ref(2)
-const paletteVk = ref(0x4B)
-// 截图默认 F1：无修饰键，故 modifiers 为 0（后端 parseHotkeySetting 已支持 mods=0）
-const shotLabel = ref('F1')
-const shotModifiers = ref(0)
-const shotVk = ref(0x70)
-// SSH 终端窗口默认 Ctrl+Alt+S：与 tray.go 的 SSH_ACCEL 默认值一致
-const sshLabel = ref('Ctrl+Alt+S')
-const sshModifiers = ref(3)
-const sshVk = ref(0x53)
-// 编辑器窗口默认 Ctrl+Alt+E：与 tray.go 的 EDITOR_ACCEL、hotkeySettings 表一致
-const editorLabel = ref('Ctrl+Alt+E')
-const editorModifiers = ref(3)
-const editorVk = ref(0x45)
-// 启动锁默认 Ctrl+Alt+L：与 tray.go 的默认值、hotkeySettings 表保持一致
-const lockLabel = ref('Ctrl+Alt+L')
-const lockModifiers = ref(3)
-const lockVk = ref(0x4C)
-const capturing = ref<'app' | 'clipboard' | 'palette' | 'screenshot' | 'ssh' | 'editor' | 'lock' | null>(null)
+type TabId = 'main' | 'winmgr'
+const props = defineProps<{ tab?: string }>()
+const activeTab = ref<TabId>(props.tab === 'winmgr' ? 'winmgr' : 'main')
+watch(() => props.tab, (v) => { activeTab.value = v === 'winmgr' ? 'winmgr' : 'main' })
+const tabItems = computed<{ id: TabId; label: string }[]>(() => [
+  { id: 'main', label: t('hotkeyTabMain') },
+  { id: 'winmgr', label: t('hotkeyTabWinmgr') },
+])
+
+interface HotkeyEntry {
+  id: string
+  labelKey: string
+  descKey?: string
+  defMod: number
+  defVK: number
+  mods: number
+  vk: number
+  group: TabId
+  get: () => Promise<ApiResult | null>
+  set: (mods: number, vk: number) => Promise<ApiResult | null>
+}
+
+// 修饰键位掩码与 tray.go 保持一致：Alt=1, Ctrl=2, Shift=4, Win=8。
+const MOD = { ALT: 1, CTRL: 2, SHIFT: 4 }
+const initialEntries: HotkeyEntry[] = [
+  // 主快捷键
+  { id: 'hotkey', labelKey: 'globalActivate', descKey: 'hotkeyDesc', defMod: MOD.CTRL, defVK: 0x20,
+    get: GetHotkeyConfig, set: SetHotkeyConfig, group: 'main' as TabId },
+  { id: 'clipboard_hotkey', labelKey: 'clipboardHotkey', descKey: 'clipboardHotkeyDesc', defMod: MOD.CTRL, defVK: 0xC0,
+    get: GetClipboardHotkeyConfig, set: SetClipboardHotkeyConfig, group: 'main' as TabId },
+  { id: 'palette_hotkey', labelKey: 'paletteHotkey', descKey: 'paletteHotkeyDesc', defMod: MOD.CTRL, defVK: 0x4B,
+    get: GetPaletteHotkeyConfig, set: SetPaletteHotkeyConfig, group: 'main' as TabId },
+  // 截图与录屏
+  { id: 'screenshot_hotkey', labelKey: 'screenshotHotkey', descKey: 'screenshotHotkeyDesc', defMod: 0, defVK: 0x70,
+    get: GetScreenshotHotkeyConfig, set: SetScreenshotHotkeyConfig, group: 'main' as TabId },
+  { id: 'record_gif_hotkey', labelKey: 'recordGifHotkey', descKey: 'recordGifHotkeyDesc',
+    defMod: MOD.CTRL | MOD.ALT | MOD.SHIFT, defVK: 0x52,
+    get: GetRecordGifHotkeyConfig, set: SetRecordGifHotkeyConfig, group: 'main' as TabId },
+  { id: 'record_mp4_hotkey', labelKey: 'recordMp4Hotkey', descKey: 'recordMp4HotkeyDesc',
+    defMod: MOD.CTRL | MOD.ALT | MOD.SHIFT, defVK: 0x4D,
+    get: GetRecordMp4HotkeyConfig, set: SetRecordMp4HotkeyConfig, group: 'main' as TabId },
+  // 独立窗口
+  { id: 'ssh_hotkey', labelKey: 'sshHotkey', descKey: 'sshHotkeyDesc', defMod: MOD.CTRL | MOD.ALT, defVK: 0x53,
+    get: GetSshHotkeyConfig, set: SetSshHotkeyConfig, group: 'main' as TabId },
+  { id: 'editor_hotkey', labelKey: 'editorHotkey', descKey: 'editorHotkeyDesc', defMod: MOD.CTRL | MOD.ALT, defVK: 0x45,
+    get: GetEditorHotkeyConfig, set: SetEditorHotkeyConfig, group: 'main' as TabId },
+  { id: 'lock_hotkey', labelKey: 'lockHotkey', descKey: 'lockHotkeyDesc', defMod: MOD.CTRL | MOD.ALT, defVK: 0x4C,
+    get: GetLockHotkeyConfig, set: SetLockHotkeyConfig, group: 'main' as TabId },
+  // 窗口排版
+  { id: 'winmgr_float_hotkey', labelKey: 'winmgrFloatOpen', defMod: MOD.CTRL | MOD.ALT, defVK: 0x57,
+    get: GetWinmgrFloatHotkeyConfig, set: SetWinmgrFloatHotkeyConfig, group: 'winmgr' as TabId },
+  ...([
+    ['winmgr_left', 'winmgrLeft', 0x25], ['winmgr_right', 'winmgrRight', 0x27],
+    ['winmgr_top', 'winmgrTop', 0x26], ['winmgr_bottom', 'winmgrBottom', 0x28],
+    ['winmgr_tl', 'winmgrTl', 0x31], ['winmgr_tr', 'winmgrTr', 0x32],
+    ['winmgr_bl', 'winmgrBl', 0x33], ['winmgr_br', 'winmgrBr', 0x34],
+    ['winmgr_center', 'winmgrCenter', 0x43], ['winmgr_maximize', 'winmgrMaximize', 0x0D],
+    ['winmgr_restore', 'winmgrRestore', 0x52], ['winmgr_minimize', 'winmgrMinimize', 0x4D],
+    ['winmgr_topmost', 'winmgrTopmost', 0x54],
+    ['winmgr_monitor_prev', 'winmgrMonitorPrev', 0xDB], ['winmgr_monitor_next', 'winmgrMonitorNext', 0xDD],
+  ] as [string, string, number][]).map(([id, labelKey, vk]): HotkeyEntry => ({
+    id, labelKey, defMod: MOD.CTRL | MOD.ALT, defVK: vk, mods: MOD.CTRL | MOD.ALT, vk, group: 'winmgr',
+    get: () => GetWinmgrHotkeyConfig(id, MOD.CTRL | MOD.ALT, vk),
+    set: (m: number, v: number) => SetWinmgrHotkeyConfig(id, m, v),
+  })),
+].map((e): HotkeyEntry => ({ ...e, mods: e.defMod, vk: e.defVK }))
+const entries = ref<HotkeyEntry[]>(initialEntries)
+
+// 固定键位：启动注册，不落库、不可改；一并展示是为了让用户知道「还有哪些键」，
+// 同时也纳入保存查重，避免把可改键设成和它们一样导致抢占。
+const FIXED_KEYS = [
+  { key: 'Shift+F1', mods: MOD.SHIFT, vk: 0x70, labelKey: 'hotkeyQuickSave', descKey: 'hotkeyQuickSaveDesc' },
+  { key: 'Ctrl+Alt+J', mods: MOD.CTRL | MOD.ALT, vk: 0x4A, labelKey: 'hotkeyScrollShot', descKey: 'hotkeyScrollShotDesc' },
+  { key: 'F3', mods: 0, vk: 0x72, labelKey: 'hotkeyPinClip', descKey: 'hotkeyPinClipDesc' },
+  { key: 'Shift+F3', mods: MOD.SHIFT, vk: 0x72, labelKey: 'hotkeyTogglePins', descKey: 'hotkeyTogglePinsDesc' },
+]
+
+const ICONS: Record<string, unknown> = {
+  hotkey: Monitor, clipboard_hotkey: Clipboard, palette_hotkey: Command,
+  screenshot_hotkey: Camera, record_gif_hotkey: Video, record_mp4_hotkey: Film,
+  ssh_hotkey: SquareTerminal, editor_hotkey: FileCode2, lock_hotkey: Lock,
+  winmgr_float_hotkey: LayoutGrid,
+}
+function iconFor(id: string) { return ICONS[id] ?? Monitor }
+
+const MAIN_SECTIONS = [
+  { titleKey: 'hotkeyGroupMain', ids: ['hotkey', 'clipboard_hotkey', 'palette_hotkey'] },
+  { titleKey: 'hotkeyGroupCapture', ids: ['screenshot_hotkey', 'record_gif_hotkey', 'record_mp4_hotkey'] },
+  { titleKey: 'hotkeyGroupWindows', ids: ['ssh_hotkey', 'editor_hotkey', 'lock_hotkey'] },
+]
+const mainSections = computed(() => MAIN_SECTIONS.map((s) => ({
+  titleKey: s.titleKey,
+  items: s.ids.map((id) => entries.value.find((e) => e.id === id)).filter((e): e is HotkeyEntry => !!e),
+})))
+
+const ratio = ref(50)
+const ratioDirty = ref(false)
+const capturing = ref<string | null>(null)
 const showCheatSheet = ref(false)
 const message = ref('')
-// 提示色调：冲突/失败是 err（红），保存成功/恢复默认是 ok（绿）。
-// 旧版一律绿色，结果"热键冲突"这条报错看起来像成功提示。
 const msgTone = ref<'ok' | 'err'>('ok')
 const msgTimer = ref<ReturnType<typeof setTimeout> | null>(null)
 
-type CaptureType = 'app' | 'clipboard' | 'palette' | 'screenshot' | 'ssh' | 'editor' | 'lock'
-// 录制只改本地 ref，落库只在「保存全部」。按热键分别记脏：「恢复默认」是单项
-// 即时落库，只清那一项的脏标记，两种语义不能混；关窗时由父组件据此拦截。
-const dirtyTypes = ref<CaptureType[]>([])
-function markDirty(type: CaptureType) {
-  if (!dirtyTypes.value.includes(type)) dirtyTypes.value = [...dirtyTypes.value, type]
+// 只改本地 ref、落库在「保存全部」；「恢复默认」单项即时落库，只清该项脏标记。
+const dirtyIds = ref<string[]>([])
+function markDirty(id: string) {
+  if (!dirtyIds.value.includes(id)) dirtyIds.value = [...dirtyIds.value, id]
 }
-function clearDirty(type: CaptureType) {
-  dirtyTypes.value = dirtyTypes.value.filter((x) => x !== type)
+function clearDirty(id: string) {
+  dirtyIds.value = dirtyIds.value.filter((x) => x !== id)
 }
-const hasUnsaved = computed(() => dirtyTypes.value.length > 0)
+const hasUnsaved = computed(() => dirtyIds.value.length > 0 || ratioDirty.value)
 
 function clearMsgTimer() {
   if (msgTimer.value !== null) {
@@ -69,65 +158,59 @@ function clearMsgTimer() {
     msgTimer.value = null
   }
 }
-
 function setMsgAndClear(text: string, delay: number, tone: 'ok' | 'err' = 'ok') {
   clearMsgTimer()
   msgTone.value = tone
   message.value = text
   msgTimer.value = setTimeout(() => { message.value = ''; msgTimer.value = null }, delay)
 }
-
-// 保存/恢复默认失败的统一收尾：页内提示 + toast + 日志。
-// 只记日志的话，打包版用户看不到 DevTools，界面上仍是一片「成功」的错觉。
 function onSaveError(e: unknown) {
-  const msg = getErrorMessage(e)
   msgTone.value = 'err'
-  message.value = t('saveFailed2') + ': ' + msg
-  toast.error(msg)
+  message.value = t('saveFailed2') + ': ' + getErrorMessage(e)
+  toast.error(getErrorMessage(e))
   logErr('HotkeySettings', e)
 }
 
 function toVK(e: KeyboardEvent): number | null {
   const map: Record<string, number> = {
-    'Space':0x20,'Enter':0x0D,'Escape':0x1B,'Tab':0x09,
-    'Backspace':0x08,'Delete':0x2E,'Insert':0x2D,
-    'PageUp':0x21,'PageDown':0x22,'Home':0x24,'End':0x23,
-    'ArrowLeft':0x25,'ArrowUp':0x26,'ArrowRight':0x27,'ArrowDown':0x28,
-    'Backquote':0xC0,
-    'F1':0x70,'F2':0x71,'F3':0x72,'F4':0x73,'F5':0x74,'F6':0x75,
-    'F7':0x76,'F8':0x77,'F9':0x78,'F10':0x79,'F11':0x7A,'F12':0x7B,
-    'Digit0':0x30,'Digit1':0x31,'Digit2':0x32,'Digit3':0x33,'Digit4':0x34,
-    'Digit5':0x35,'Digit6':0x36,'Digit7':0x37,'Digit8':0x38,'Digit9':0x39,
+    'Space': 0x20, 'Enter': 0x0D, 'Escape': 0x1B, 'Tab': 0x09,
+    'Backspace': 0x08, 'Delete': 0x2E, 'Insert': 0x2D,
+    'PageUp': 0x21, 'PageDown': 0x22, 'Home': 0x24, 'End': 0x23,
+    'ArrowLeft': 0x25, 'ArrowUp': 0x26, 'ArrowRight': 0x27, 'ArrowDown': 0x28,
+    'Backquote': 0xC0, 'BracketLeft': 0xDB, 'BracketRight': 0xDD,
+    'F1': 0x70, 'F2': 0x71, 'F3': 0x72, 'F4': 0x73, 'F5': 0x74, 'F6': 0x75,
+    'F7': 0x76, 'F8': 0x77, 'F9': 0x78, 'F10': 0x79, 'F11': 0x7A, 'F12': 0x7B,
+    'Digit0': 0x30, 'Digit1': 0x31, 'Digit2': 0x32, 'Digit3': 0x33, 'Digit4': 0x34,
+    'Digit5': 0x35, 'Digit6': 0x36, 'Digit7': 0x37, 'Digit8': 0x38, 'Digit9': 0x39,
   }
   if (e.code.startsWith('Key') && e.code.length === 4) return e.code.charCodeAt(3)
   return map[e.code] ?? null
 }
-
+function vkToName(vk: number): string {
+  const n: Record<number, string> = {
+    0x20: 'Space', 0x0D: 'Enter', 0x1B: 'Esc', 0x09: 'Tab',
+    0x08: 'Backspace', 0x2E: 'Del', 0x2D: 'Ins',
+    0x21: 'PgUp', 0x22: 'PgDn', 0x24: 'Home', 0x23: 'End',
+    0x25: 'Left', 0x26: 'Up', 0x27: 'Right', 0x28: 'Down', 0xC0: '`',
+    0xDB: '[', 0xDD: ']',
+    0x70: 'F1', 0x71: 'F2', 0x72: 'F3', 0x73: 'F4',
+    0x74: 'F5', 0x75: 'F6', 0x76: 'F7', 0x77: 'F8',
+    0x78: 'F9', 0x79: 'F10', 0x7A: 'F11', 0x7B: 'F12',
+    0x30: '0', 0x31: '1', 0x32: '2', 0x33: '3', 0x34: '4',
+    0x35: '5', 0x36: '6', 0x37: '7', 0x38: '8', 0x39: '9',
+    0x41: 'A', 0x42: 'B', 0x43: 'C', 0x44: 'D', 0x45: 'E',
+    0x46: 'F', 0x47: 'G', 0x48: 'H', 0x49: 'I', 0x4A: 'J',
+    0x4B: 'K', 0x4C: 'L', 0x4D: 'M', 0x4E: 'N', 0x4F: 'O',
+    0x50: 'P', 0x51: 'Q', 0x52: 'R', 0x53: 'S', 0x54: 'T',
+    0x55: 'U', 0x56: 'V', 0x57: 'W', 0x58: 'X', 0x59: 'Y', 0x5A: 'Z',
+  }
+  return n[vk] || ''
+}
 function toLabel(mods: number, vk: number): string {
-  const names: [number, string][] = [[2,'Ctrl'],[1,'Alt'],[4,'Shift'],[8,'Win']]
+  const names: [number, string][] = [[MOD.CTRL, 'Ctrl'], [MOD.ALT, 'Alt'], [MOD.SHIFT, 'Shift'], [8, 'Win']]
   const parts = names.filter(([m]) => (mods & m) !== 0).map(([, n]) => n)
   parts.push(vkToName(vk) || `VK_${vk}`)
   return parts.join('+')
-}
-
-function vkToName(vk: number): string {
-  const n: Record<number, string> = {
-    0x20:'Space',0x0D:'Enter',0x1B:'Esc',0x09:'Tab',
-    0x08:'Backspace',0x2E:'Del',0x2D:'Ins',
-    0x21:'PgUp',0x22:'PgDn',0x24:'Home',0x23:'End',
-    0x25:'Left',0x26:'Up',0x27:'Right',0x28:'Down',0xC0:'`',
-    0x70:'F1',0x71:'F2',0x72:'F3',0x73:'F4',
-    0x74:'F5',0x75:'F6',0x76:'F7',0x77:'F8',
-    0x78:'F9',0x79:'F10',0x7A:'F11',0x7B:'F12',
-    0x30:'0',0x31:'1',0x32:'2',0x33:'3',0x34:'4',
-    0x35:'5',0x36:'6',0x37:'7',0x38:'8',0x39:'9',
-    0x41:'A',0x42:'B',0x43:'C',0x44:'D',0x45:'E',
-    0x46:'F',0x47:'G',0x48:'H',0x49:'I',0x4A:'J',
-    0x4B:'K',0x4C:'L',0x4D:'M',0x4E:'N',0x4F:'O',
-    0x50:'P',0x51:'Q',0x52:'R',0x53:'S',0x54:'T',
-    0x55:'U',0x56:'V',0x57:'W',0x58:'X',0x59:'Y',0x5A:'Z',
-  }
-  return n[vk] || ''
 }
 
 // 全局 keydown 监听（不依赖元素焦点）
@@ -135,8 +218,8 @@ function onGlobalKeyDown(e: KeyboardEvent) {
   // 锁定期间设置页被锁层盖着，但这条捕获监听仍在跑：用户在密码框里打的每个键
   // 都会被当成「录制快捷键」写进配置。必须短路。
   if (isAppLocked()) return
-  if (!capturing.value) return
-  const type = capturing.value
+  const id = capturing.value
+  if (!id) return
 
   // Escape 只取消捕获，不关闭页面（不透传到 SettingsModal）
   if (e.code === 'Escape' || e.key === 'Escape') {
@@ -146,7 +229,6 @@ function onGlobalKeyDown(e: KeyboardEvent) {
     ResumeHotkeys()
     return
   }
-
   e.preventDefault()
   e.stopPropagation()
 
@@ -154,32 +236,21 @@ function onGlobalKeyDown(e: KeyboardEvent) {
   if (!vk) {
     // 标点等不支持的键必须收尾：startCapture 已 SuspendHotkeys，直接 return
     // 会让捕获态一直挂着、全局热键一直挂起，之后每次按键都被这里吞掉。
-    // 与上面的 Escape 分支同样退出捕获 + 恢复热键，再提示换键。
     capturing.value = null
     ResumeHotkeys()
     toast.error(t('hotkeyUnsupportedKey'))
     return
   }
-
-  const mods = (e.ctrlKey ? 2 : 0) | (e.altKey ? 1 : 0) | (e.shiftKey ? 4 : 0) | (e.metaKey ? 8 : 0)
+  const mods = (e.ctrlKey ? MOD.CTRL : 0) | (e.altKey ? MOD.ALT : 0) |
+    (e.shiftKey ? MOD.SHIFT : 0) | (e.metaKey ? 8 : 0)
   if ([0x10, 0x11, 0x12, 0x5B, 0x5C].includes(vk)) return
 
-  if (type === 'app') {
-    currentVk.value = vk; currentModifiers.value = mods; currentLabel.value = toLabel(mods, vk)
-  } else if (type === 'clipboard') {
-    clipVk.value = vk; clipModifiers.value = mods; clipLabel.value = toLabel(mods, vk)
-  } else if (type === 'palette') {
-    paletteVk.value = vk; paletteModifiers.value = mods; paletteLabel.value = toLabel(mods, vk)
-  } else if (type === 'screenshot') {
-    shotVk.value = vk; shotModifiers.value = mods; shotLabel.value = toLabel(mods, vk)
-  } else if (type === 'ssh') {
-    sshVk.value = vk; sshModifiers.value = mods; sshLabel.value = toLabel(mods, vk)
-  } else if (type === 'editor') {
-    editorVk.value = vk; editorModifiers.value = mods; editorLabel.value = toLabel(mods, vk)
-  } else if (type === 'lock') {
-    lockVk.value = vk; lockModifiers.value = mods; lockLabel.value = toLabel(mods, vk)
+  const target = entries.value.find((x) => x.id === id)
+  if (target) {
+    target.vk = vk
+    target.mods = mods
+    markDirty(id)
   }
-  markDirty(type)
   capturing.value = null
   ResumeHotkeys()
 }
@@ -187,33 +258,15 @@ function onGlobalKeyDown(e: KeyboardEvent) {
 onMounted(async () => {
   document.addEventListener('keydown', onGlobalKeyDown, true)
   try {
-    const c = unwrap<HotkeyConfig>(await GetHotkeyConfig())
-    if (c) { currentLabel.value = c.label; currentModifiers.value = c.modifiers; currentVk.value = c.vk }
+    const r = unwrap<number>(await GetWinmgrRatio())
+    if (typeof r === 'number') ratio.value = r
   } catch (e) { logErr('HotkeySettings', e) }
-  try {
-    const c = unwrap<HotkeyConfig>(await GetClipboardHotkeyConfig())
-    if (c) { clipLabel.value = c.label; clipModifiers.value = c.modifiers; clipVk.value = c.vk }
-  } catch (e) { logErr('HotkeySettings', e) }
-  try {
-    const c = unwrap<HotkeyConfig>(await GetPaletteHotkeyConfig())
-    if (c) { paletteLabel.value = c.label; paletteModifiers.value = c.modifiers; paletteVk.value = c.vk }
-  } catch (e) { logErr('HotkeySettings', e) }
-  try {
-    const c = unwrap<HotkeyConfig>(await GetScreenshotHotkeyConfig())
-    if (c) { shotLabel.value = c.label; shotModifiers.value = c.modifiers; shotVk.value = c.vk }
-  } catch (e) { logErr('HotkeySettings', e) }
-  try {
-    const c = unwrap<HotkeyConfig>(await GetSshHotkeyConfig())
-    if (c) { sshLabel.value = c.label; sshModifiers.value = c.modifiers; sshVk.value = c.vk }
-  } catch (e) { logErr('HotkeySettings', e) }
-  try {
-    const c = unwrap<HotkeyConfig>(await GetEditorHotkeyConfig())
-    if (c) { editorLabel.value = c.label; editorModifiers.value = c.modifiers; editorVk.value = c.vk }
-  } catch (e) { logErr('HotkeySettings', e) }
-  try {
-    const c = unwrap<HotkeyConfig>(await GetLockHotkeyConfig())
-    if (c) { lockLabel.value = c.label; lockModifiers.value = c.modifiers; lockVk.value = c.vk }
-  } catch (e) { logErr('HotkeySettings', e) }
+  await Promise.all(entries.value.map(async (e) => {
+    try {
+      const c = unwrap<HotkeyConfig>(await e.get())
+      if (c) { e.mods = c.modifiers; e.vk = c.vk }
+    } catch (err) { logErr('HotkeySettings:' + e.id, err) }
+  }))
 })
 
 onUnmounted(() => {
@@ -225,247 +278,209 @@ onUnmounted(() => {
   }
 })
 
-async function startCapture(type: 'app' | 'clipboard' | 'palette' | 'screenshot' | 'ssh' | 'editor' | 'lock') {
-  if (capturing.value === type) {
+async function startCapture(id: string) {
+  if (capturing.value === id) {
     capturing.value = null
     await ResumeHotkeys()
     return
   }
-  capturing.value = type
+  capturing.value = id
   message.value = ''
   await SuspendHotkeys()
 }
 
-async function saveAll() {
-  message.value = ''
-
-  // 七个热键两两查重
-  const pairs = [
-    [currentModifiers.value, currentVk.value],
-    [clipModifiers.value, clipVk.value],
-    [paletteModifiers.value, paletteVk.value],
-    [shotModifiers.value, shotVk.value],
-    [sshModifiers.value, sshVk.value],
-    [editorModifiers.value, editorVk.value],
-    [lockModifiers.value, lockVk.value],
-  ]
+/** 所有可改键 + 固定键一起查重，杜绝跨分段抢占（如录屏撞窗口管理的还原/最小化）。 */
+function findConflict(): boolean {
+  const pairs: [number, number, string][] = entries.value.map((e) => [e.mods, e.vk, e.id])
+  for (const f of FIXED_KEYS) pairs.push([f.mods, f.vk, f.key])
   for (let i = 0; i < pairs.length; i++) {
     for (let j = i + 1; j < pairs.length; j++) {
-      if (pairs[i][0] === pairs[j][0] && pairs[i][1] === pairs[j][1]) {
-        setMsgAndClear(t('hotkeyConflict'), 3000, 'err')
-        return
-      }
+      if (pairs[i][0] === pairs[j][0] && pairs[i][1] === pairs[j][1]) return true
     }
-  }
-
-  try {
-    // 必须 unwrap：后端失败时也只是一个 code!=0 的结果，不抛错就会提示「已保存」。
-    unwrap(await SetHotkeyConfig(currentModifiers.value, currentVk.value))
-    unwrap(await SetClipboardHotkeyConfig(clipModifiers.value, clipVk.value))
-    unwrap(await SetPaletteHotkeyConfig(paletteModifiers.value, paletteVk.value))
-    unwrap(await SetScreenshotHotkeyConfig(shotModifiers.value, shotVk.value))
-    unwrap(await SetSshHotkeyConfig(sshModifiers.value, sshVk.value))
-    unwrap(await SetEditorHotkeyConfig(editorModifiers.value, editorVk.value))
-    unwrap(await SetLockHotkeyConfig(lockModifiers.value, lockVk.value))
-    // 重新注册全局快捷键（含命令面板/SSH/编辑器窗口），使新配置立即生效。
-    await ResumeHotkeys()
-    dirtyTypes.value = []
-    setMsgAndClear(t('hotkeySaved'), 2000)
-  } catch (e) {
-    msgTone.value = 'err'
-    message.value = t('saveFailed2') + ': ' + getErrorMessage(e)
-    reportError(e, 'HotkeySettings')
-  }
-}
-
-async function resetAppDefault() {
-  currentModifiers.value = 2; currentVk.value = 32; currentLabel.value = 'Ctrl+Space'
-  try { unwrap(await SetHotkeyConfig(2, 32)); await ResumeHotkeys(); clearDirty('app'); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
-}
-
-async function resetClipDefault() {
-  clipModifiers.value = 2; clipVk.value = 0xC0; clipLabel.value = 'Ctrl+`'
-  try { unwrap(await SetClipboardHotkeyConfig(2, 0xC0)); await ResumeHotkeys(); clearDirty('clipboard'); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
-}
-
-async function resetPaletteDefault() {
-  paletteModifiers.value = 2; paletteVk.value = 0x4B; paletteLabel.value = 'Ctrl+K'
-  try { unwrap(await SetPaletteHotkeyConfig(2, 0x4B)); await ResumeHotkeys(); clearDirty('palette'); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
-}
-
-async function resetSshDefault() {
-  sshModifiers.value = 3; sshVk.value = 0x53; sshLabel.value = 'Ctrl+Alt+S'
-  try { unwrap(await SetSshHotkeyConfig(3, 0x53)); await ResumeHotkeys(); clearDirty('ssh'); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
-}
-
-async function resetEditorDefault() {
-  editorModifiers.value = 3; editorVk.value = 0x45; editorLabel.value = 'Ctrl+Alt+E'
-  try { unwrap(await SetEditorHotkeyConfig(3, 0x45)); await ResumeHotkeys(); clearDirty('editor'); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
-}
-
-async function resetLockDefault() {
-  lockModifiers.value = 3; lockVk.value = 0x4C; lockLabel.value = 'Ctrl+Alt+L'
-  try { unwrap(await SetLockHotkeyConfig(3, 0x4C)); await ResumeHotkeys(); clearDirty('lock'); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
-}
-
-async function resetScreenshotDefault() {
-  shotModifiers.value = 0; shotVk.value = 0x70; shotLabel.value = 'F1'
-  try { unwrap(await SetScreenshotHotkeyConfig(0, 0x70)); await ResumeHotkeys(); clearDirty('screenshot'); setMsgAndClear(t('restoreOk'), 2000) } catch (e) { onSaveError(e) }
-}
-
-function isDefault(type: 'app' | 'clipboard' | 'palette' | 'screenshot' | 'ssh' | 'editor' | 'lock'): boolean {
-  switch (type) {
-    case 'app': return currentModifiers.value === 2 && currentVk.value === 32
-    case 'clipboard': return clipModifiers.value === 2 && clipVk.value === 0xC0
-    case 'palette': return paletteModifiers.value === 2 && paletteVk.value === 0x4B
-    case 'screenshot': return shotModifiers.value === 0 && shotVk.value === 0x70
-    case 'ssh': return sshModifiers.value === 3 && sshVk.value === 0x53
-    case 'editor': return editorModifiers.value === 3 && editorVk.value === 0x45
-    case 'lock': return lockModifiers.value === 3 && lockVk.value === 0x4C
   }
   return false
 }
 
+async function saveAll() {
+  message.value = ''
+  if (findConflict()) {
+    setMsgAndClear(t('hotkeyConflict'), 3000, 'err')
+    return
+  }
+  try {
+    // 只写改过的项：一次改一个键不必把 25 项全写一遍，也减少失败面。
+    for (const e of entries.value) {
+      if (dirtyIds.value.includes(e.id)) unwrap(await e.set(e.mods, e.vk))
+    }
+    if (ratioDirty.value) unwrap(await SetWinmgrRatio(ratio.value))
+    await ResumeHotkeys()
+    dirtyIds.value = []
+    ratioDirty.value = false
+    setMsgAndClear(t('hotkeySaved'), 2000)
+  } catch (e) {
+    msgTone.value = 'err'
+    message.value = t('saveFailed2') + ': ' + getErrorMessage(e)
+    logErr('HotkeySettings.saveAll', e)
+  }
+}
+
+async function resetOne(id: string) {
+  const e = entries.value.find((x) => x.id === id)
+  if (!e) return
+  e.mods = e.defMod
+  e.vk = e.defVK
+  try {
+    unwrap(await e.set(e.mods, e.vk))
+    await ResumeHotkeys()
+    clearDirty(id)
+    setMsgAndClear(t('restoreOk'), 2000)
+  } catch (err) { onSaveError(err) }
+}
+
+/** 恢复当前分段默认：即时落库，另一分段未保存的改动保留。 */
+async function resetCurrentTab() {
+  const cur = entries.value.filter((e) => e.group === activeTab.value)
+  try {
+    for (const e of cur) {
+      e.mods = e.defMod
+      e.vk = e.defVK
+      unwrap(await e.set(e.mods, e.vk))
+      clearDirty(e.id)
+    }
+    if (activeTab.value === 'winmgr') {
+      ratio.value = 50
+      ratioDirty.value = false
+      unwrap(await SetWinmgrRatio(50))
+    }
+    await ResumeHotkeys()
+    setMsgAndClear(t('restoreOk'), 2000)
+  } catch (e) { onSaveError(e) }
+}
+
+function isDefault(e: HotkeyEntry): boolean {
+  return e.mods === e.defMod && e.vk === e.defVK
+}
+
 // 关窗 / 离开本页时由父组件调用：无未保存改动直接放行，有则弹确认。
-// 卸载本身没法拦，所以真正的拦截点在 SettingsModal 的 close/selectMenu。
 async function confirmDiscard(): Promise<boolean> {
   if (!hasUnsaved.value) return true
   return toast.confirm(t('hotkeyUnsavedConfirm'))
 }
 
-// 暴露 capturing 状态给父组件（SettingsModal）
-defineExpose({ capturing, confirmDiscard })
+defineExpose({ capturing, confirmDiscard, navigateTo: (tab: string) => { activeTab.value = tab === 'winmgr' ? 'winmgr' : 'main' } })
 </script>
 
 <template>
   <div class="hotkey-page">
-    <!-- 页头：标题 + 备忘单入口（备忘单是"看懂这套键"的出口，放在页头而不是页脚，
-         因为它不是保存动作的一部分） -->
     <header class="hk-header">
-      <h3 class="page-title">{{ t('hotkeySettings') }}</h3>
+      <QdTabs v-model="activeTab" :tabs="tabItems" :aria-label="t('hotkeySettings')" />
       <button class="qd-btn qd-btn-ghost" @click="showCheatSheet = true">
         <Keyboard :size="13" />
         <span>{{ t('cheatSheet') }}</span>
       </button>
     </header>
 
-    <!-- 列表而非卡片墙：一行一个热键（图标 / 功能 / 说明 / 键帽 / 重置），
-         6 项一屏看完，改绑时不用在卡片之间跳视线 -->
-    <section class="hk-panel">
-      <div class="hk-panel-head">
-        <span class="hk-panel-title">{{ t('cheatSheetGlobal') }}</span>
-        <span class="hk-panel-hint">{{ t('clickToModify') }}</span>
-      </div>
+    <!-- 常用快捷键：分组列表，一行一个热键（图标 / 名称与说明 / 键帽 / 重置） -->
+    <template v-if="activeTab === 'main'">
+      <section v-for="sec in mainSections" :key="sec.titleKey" class="hk-panel">
+        <div class="hk-panel-head"><span class="hk-panel-title">{{ t(sec.titleKey) }}</span></div>
+        <div v-for="e in sec.items" :key="e.id" class="hk-row" :class="{ capturing: capturing === e.id }">
+          <span class="hk-icon"><component :is="iconFor(e.id)" :size="14" /></span>
+          <div class="hk-text">
+            <span class="hk-name">{{ t(e.labelKey) }}</span>
+            <span v-if="e.descKey" class="hk-desc">{{ t(e.descKey) }}</span>
+          </div>
+          <button class="hk-kbd" :class="{ capturing: capturing === e.id }" :title="t('clickToModify')" @click="startCapture(e.id)">
+            <span v-if="capturing === e.id" class="hk-capturing">{{ t('pressKeys') }}</span>
+            <span v-else class="hk-keys">{{ toLabel(e.mods, e.vk) }}</span>
+          </button>
+          <button class="hk-reset" :class="{ 'is-idle': isDefault(e) }" :title="t('restoreDefault')" @click="resetOne(e.id)">
+            <RotateCcw :size="13" />
+          </button>
+        </div>
+      </section>
 
-      <div class="hk-row" :class="{ capturing: capturing === 'app' }">
-        <span class="hk-icon"><Monitor :size="14" /></span>
-        <span class="hk-name">{{ t('globalActivate') }}</span>
-        <span class="hk-desc" :title="t('hotkeyDesc')">{{ t('hotkeyDesc') }}</span>
-        <button class="hk-kbd" :class="{ capturing: capturing === 'app' }" :title="t('clickToModify')" @click="startCapture('app')">
-          <span v-if="capturing === 'app'" class="hk-capturing">{{ t('pressKeys') }}</span>
-          <span v-else class="hk-keys">{{ currentLabel }}</span>
-        </button>
-        <button class="hk-reset" :class="{ 'is-idle': isDefault('app') }" :title="t('restoreDefault')" @click="resetAppDefault">
-          <RotateCcw :size="13" />
-        </button>
-      </div>
+      <section class="hk-panel">
+        <div class="hk-panel-head">
+          <span class="hk-panel-title">{{ t('hotkeyGroupFixed') }}</span>
+          <span class="hk-panel-hint">{{ t('hotkeyFixedHint') }}</span>
+        </div>
+        <div v-for="f in FIXED_KEYS" :key="f.key" class="hk-row is-fixed">
+          <span class="hk-icon"><Keyboard :size="14" /></span>
+          <div class="hk-text">
+            <span class="hk-name">{{ t(f.labelKey) }}</span>
+            <span class="hk-desc">{{ t(f.descKey) }}</span>
+          </div>
+          <kbd class="hk-kbd hk-kbd-static">{{ f.key }}</kbd>
+          <span class="hk-reset-spacer" />
+        </div>
+      </section>
 
-      <div class="hk-row" :class="{ capturing: capturing === 'clipboard' }">
-        <span class="hk-icon"><Clipboard :size="14" /></span>
-        <span class="hk-name">{{ t('clipboardHotkey') }}</span>
-        <span class="hk-desc" :title="t('clipboardHotkeyDesc')">{{ t('clipboardHotkeyDesc') }}</span>
-        <button class="hk-kbd" :class="{ capturing: capturing === 'clipboard' }" :title="t('clickToModify')" @click="startCapture('clipboard')">
-          <span v-if="capturing === 'clipboard'" class="hk-capturing">{{ t('pressKeys') }}</span>
-          <span v-else class="hk-keys">{{ clipLabel }}</span>
-        </button>
-        <button class="hk-reset" :class="{ 'is-idle': isDefault('clipboard') }" :title="t('restoreDefault')" @click="resetClipDefault">
-          <RotateCcw :size="13" />
-        </button>
-      </div>
+      <p class="hk-tip"><Keyboard :size="14" class="tip-icon" />{{ t('hotkeyTip') }}</p>
+      <p class="hk-tip hk-tip-fallback"><Keyboard :size="14" class="tip-icon" />{{ t('hotkeyFallbackHint') }}</p>
+    </template>
 
-      <div class="hk-row" :class="{ capturing: capturing === 'palette' }">
-        <span class="hk-icon"><Command :size="14" /></span>
-        <span class="hk-name">{{ t('paletteHotkey') }}</span>
-        <span class="hk-desc" :title="t('paletteHotkeyDesc')">{{ t('paletteHotkeyDesc') }}</span>
-        <button class="hk-kbd" :class="{ capturing: capturing === 'palette' }" :title="t('clickToModify')" @click="startCapture('palette')">
-          <span v-if="capturing === 'palette'" class="hk-capturing">{{ t('pressKeys') }}</span>
-          <span v-else class="hk-keys">{{ paletteLabel }}</span>
-        </button>
-        <button class="hk-reset" :class="{ 'is-idle': isDefault('palette') }" :title="t('restoreDefault')" @click="resetPaletteDefault">
-          <RotateCcw :size="13" />
-        </button>
-      </div>
+    <!-- 窗口排版：15 个贴屏动作两列排布，键帽与上面完全同一套 -->
+    <template v-else>
+      <section class="hk-panel">
+        <div class="hk-panel-head"><span class="hk-panel-title">{{ t('winmgrFloatHotkey') }}</span></div>
+        <div v-for="e in entries.filter((x) => x.id === 'winmgr_float_hotkey')" :key="e.id"
+          class="hk-row" :class="{ capturing: capturing === e.id }">
+          <span class="hk-icon"><component :is="iconFor(e.id)" :size="14" /></span>
+          <div class="hk-text">
+            <span class="hk-name">{{ t(e.labelKey) }}</span>
+            <span class="hk-desc">{{ t('winmgrFloatHotkeyDesc') }}</span>
+          </div>
+          <button class="hk-kbd" :class="{ capturing: capturing === e.id }" :title="t('clickToModify')" @click="startCapture(e.id)">
+            <span v-if="capturing === e.id" class="hk-capturing">{{ t('pressKeys') }}</span>
+            <span v-else class="hk-keys">{{ toLabel(e.mods, e.vk) }}</span>
+          </button>
+          <button class="hk-reset" :class="{ 'is-idle': isDefault(e) }" :title="t('restoreDefault')" @click="resetOne(e.id)">
+            <RotateCcw :size="13" />
+          </button>
+        </div>
+      </section>
 
-      <div class="hk-row" :class="{ capturing: capturing === 'screenshot' }">
-        <span class="hk-icon"><Camera :size="14" /></span>
-        <span class="hk-name">{{ t('screenshotHotkey') }}</span>
-        <span class="hk-desc" :title="t('screenshotHotkeyDesc')">{{ t('screenshotHotkeyDesc') }}</span>
-        <button class="hk-kbd" :class="{ capturing: capturing === 'screenshot' }" :title="t('clickToModify')" @click="startCapture('screenshot')">
-          <span v-if="capturing === 'screenshot'" class="hk-capturing">{{ t('pressKeys') }}</span>
-          <span v-else class="hk-keys">{{ shotLabel }}</span>
-        </button>
-        <button class="hk-reset" :class="{ 'is-idle': isDefault('screenshot') }" :title="t('restoreDefault')" @click="resetScreenshotDefault">
-          <RotateCcw :size="13" />
-        </button>
-      </div>
+      <section class="hk-panel">
+        <div class="hk-panel-head">
+          <span class="hk-panel-title">{{ t('winmgrLayoutTitle') }}</span>
+          <span class="hk-panel-hint">{{ t('clickToModify') }}</span>
+        </div>
+        <div class="hk-grid">
+          <div v-for="e in entries.filter((x) => x.group === 'winmgr' && x.id !== 'winmgr_float_hotkey')" :key="e.id"
+            class="hk-row hk-row-grid" :class="{ capturing: capturing === e.id }">
+            <div class="hk-text">
+              <span class="hk-name">{{ t(e.labelKey) }}</span>
+            </div>
+            <button class="hk-kbd hk-kbd-sm" :class="{ capturing: capturing === e.id }" :title="t('clickToModify')" @click="startCapture(e.id)">
+              <span v-if="capturing === e.id" class="hk-capturing">{{ t('pressKeys') }}</span>
+              <span v-else class="hk-keys">{{ toLabel(e.mods, e.vk) }}</span>
+            </button>
+            <button class="hk-reset" :class="{ 'is-idle': isDefault(e) }" :title="t('restoreDefault')" @click="resetOne(e.id)">
+              <RotateCcw :size="13" />
+            </button>
+          </div>
+        </div>
+      </section>
 
-      <div class="hk-row" :class="{ capturing: capturing === 'ssh' }">
-        <span class="hk-icon"><SquareTerminal :size="14" /></span>
-        <span class="hk-name">{{ t('sshHotkey') }}</span>
-        <span class="hk-desc" :title="t('sshHotkeyDesc')">{{ t('sshHotkeyDesc') }}</span>
-        <button class="hk-kbd" :class="{ capturing: capturing === 'ssh' }" :title="t('clickToModify')" @click="startCapture('ssh')">
-          <span v-if="capturing === 'ssh'" class="hk-capturing">{{ t('pressKeys') }}</span>
-          <span v-else class="hk-keys">{{ sshLabel }}</span>
-        </button>
-        <button class="hk-reset" :class="{ 'is-idle': isDefault('ssh') }" :title="t('restoreDefault')" @click="resetSshDefault">
-          <RotateCcw :size="13" />
-        </button>
-      </div>
-
-      <div class="hk-row" :class="{ capturing: capturing === 'editor' }">
-        <span class="hk-icon"><FileCode2 :size="14" /></span>
-        <span class="hk-name">{{ t('editorHotkey') }}</span>
-        <span class="hk-desc" :title="t('editorHotkeyDesc')">{{ t('editorHotkeyDesc') }}</span>
-        <button class="hk-kbd" :class="{ capturing: capturing === 'editor' }" :title="t('clickToModify')" @click="startCapture('editor')">
-          <span v-if="capturing === 'editor'" class="hk-capturing">{{ t('pressKeys') }}</span>
-          <span v-else class="hk-keys">{{ editorLabel }}</span>
-        </button>
-        <button class="hk-reset" :class="{ 'is-idle': isDefault('editor') }" :title="t('restoreDefault')" @click="resetEditorDefault">
-          <RotateCcw :size="13" />
-        </button>
-      </div>
-
-      <!-- 启动锁：未设密码时按下无效（后端不注册），因此描述里点明前置条件 -->
-      <div class="hk-row" :class="{ capturing: capturing === 'lock' }">
-        <span class="hk-icon"><Lock :size="14" /></span>
-        <span class="hk-name">{{ t('lockHotkey') }}</span>
-        <span class="hk-desc" :title="t('lockHotkeyDesc')">{{ t('lockHotkeyDesc') }}</span>
-        <button class="hk-kbd" :class="{ capturing: capturing === 'lock' }" :title="t('clickToModify')" @click="startCapture('lock')">
-          <span v-if="capturing === 'lock'" class="hk-capturing">{{ t('pressKeys') }}</span>
-          <span v-else class="hk-keys">{{ lockLabel }}</span>
-        </button>
-        <button class="hk-reset" :class="{ 'is-idle': isDefault('lock') }" :title="t('restoreDefault')" @click="resetLockDefault">
-          <RotateCcw :size="13" />
-        </button>
-      </div>
-    </section>
+      <section class="hk-panel hk-panel-pad">
+        <div class="hk-panel-head hk-panel-head-flush"><span class="hk-panel-title">{{ t('winmgrRatio') }}</span></div>
+        <div class="wm-ratio">
+          <input v-model.number="ratio" type="range" min="10" max="90" step="1" class="wm-slider" @input="ratioDirty = true" />
+          <span class="wm-ratio-val">{{ ratio }}%</span>
+        </div>
+        <p class="hk-tip">{{ t('winmgrRatioDesc') }}</p>
+        <p class="hk-tip">{{ t('winmgrTip') }}</p>
+      </section>
+    </template>
 
     <div class="hk-actions">
       <button class="qd-btn qd-btn-primary" @click="saveAll">{{ t('saveAll') }}</button>
+      <button class="qd-btn qd-btn-ghost" @click="resetCurrentTab">
+        <RotateCcw :size="13" />{{ t('hotkeyResetCurrent') }}
+      </button>
       <p v-if="message" class="hk-msg" :class="{ 'is-error': msgTone === 'err' }">{{ message }}</p>
     </div>
-
-    <p class="hk-tip">
-      <Keyboard :size="14" class="tip-icon" />
-      {{ t('hotkeyTip') }}
-    </p>
-
-    <!-- 后端注册失败时只会在内存里回退，不会改写库里的配置；此页读的是库，
-         所以显示值可能与真正生效的键不一致，必须明确告知以托盘为准。 -->
-    <p class="hk-tip hk-tip-fallback">
-      <Keyboard :size="14" class="tip-icon" />
-      {{ t('hotkeyFallbackHint') }}
-    </p>
 
     <CheatSheetModal :visible="showCheatSheet" :show-modify="false" @close="showCheatSheet = false" />
   </div>
@@ -479,63 +494,69 @@ defineExpose({ capturing, confirmDiscard })
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  margin-bottom: 14px;
+  margin-bottom: var(--space-4);
 }
-.page-title { margin: 0; font-size: var(--text-lg); font-weight: 600; color: var(--color-text-primary); }
 
-/* 列表容器：细边框 + 圆角，行间用 1px 分隔线而不再各自成卡，密度更高 */
+/* 统一卡片层（card-bg），与设置页其它卡片一致；行间 1px 分隔线而非各自成卡 */
 .hk-panel {
-  background: var(--color-popover-bg);
-  border: 1px solid var(--popover-border-color);
-  border-radius: var(--radius-lg);
+  background: var(--color-card-bg);
+  border: 1px solid var(--card-border-color);
+  border-radius: var(--radius-md);
   overflow: hidden;
+  margin-bottom: var(--space-4);
 }
+.hk-panel-pad { padding: var(--space-4) var(--space-5) var(--space-5); }
 .hk-panel-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-4);
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-3) var(--space-5);
   background: var(--color-bg-secondary);
   border-bottom: 1px solid var(--color-border);
 }
+.hk-panel-head-flush { padding: 0 0 var(--space-3); background: none; border-bottom: none; }
 .hk-panel-title { font-size: var(--text-caption); font-weight: 600; color: var(--color-text-caption); letter-spacing: 0.6px; }
 .hk-panel-hint { font-size: var(--text-caption); color: var(--color-text-caption); }
 
-/* 单行栅格：图标 / 功能名 / 说明（可伸长可省略） / 键帽 / 重置 */
+/* 单行栅格：图标 / 名称+说明 / 键帽 / 重置。说明与名称竖排，比原先横排挤在一起更清楚 */
 .hk-row {
   display: grid;
-  grid-template-columns: 20px 84px minmax(0, 1fr) auto 26px;
+  grid-template-columns: 20px minmax(0, 1fr) auto 26px;
   align-items: center;
-  gap: 10px;
-  padding: 7px var(--space-5);
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5);
   transition: background-color var(--transition-fast);
 }
 .hk-row + .hk-row { border-top: 1px solid var(--color-border); }
 .hk-row:hover { background: var(--color-bg-hover); }
-/* 捕获态：整行点亮，让"正在录哪个键"没有歧义 */
 .hk-row.capturing { background: var(--color-accent-bg); }
+.hk-row.is-fixed { opacity: 0.78; }
 
 .hk-icon { display: inline-flex; align-items: center; justify-content: center; color: var(--color-text-muted); }
 .hk-row.capturing .hk-icon { color: var(--color-accent-ink); }
-.hk-name { font-size: var(--text-md); font-weight: 500; color: var(--color-text-primary); white-space: nowrap; }
-.hk-desc {
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.hk-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.hk-name { font-size: var(--text-md); font-weight: 500; color: var(--color-text-primary); }
+.hk-row.capturing .hk-name { color: var(--color-accent-ink); }
+.hk-desc { font-size: var(--text-sm); color: var(--color-text-muted); }
 
-/* 键帽：等宽 + 2px 下沿（像真键帽）。宽度按内容走，不再整行铺满 */
+/* 15 个布局动作两列紧凑排列，复用同一套行和键帽 */
+.hk-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 680px) { .hk-grid { grid-template-columns: 1fr; } }
+.hk-row-grid { grid-template-columns: minmax(0, 1fr) auto 22px; gap: var(--space-2); padding: var(--space-2) var(--space-4); }
+.hk-row-grid:nth-child(even) { border-left: 1px solid var(--color-border); }
+.hk-row-grid:nth-child(-n+2) { border-top: none; }
+@media (max-width: 680px) { .hk-row-grid:nth-child(even) { border-left: none; } }
+
+/* 键帽：等宽 + 2px 下沿（像真键帽），宽度按内容走 */
 .hk-kbd {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 96px;
+  min-width: 108px;
   height: 26px;
   padding: 0 10px;
-  font-family: 'Consolas', ui-monospace, SFMono-Regular, monospace;
+  font-family: var(--font-mono);
   font-size: var(--text-sm);
   font-weight: 600;
   line-height: 1;
@@ -547,11 +568,12 @@ defineExpose({ capturing, confirmDiscard })
   cursor: pointer;
   transition: border-color var(--transition-fast), background-color var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast);
 }
-.hk-kbd:hover { border-color: var(--color-border-focus); background: var(--color-bg-hover); }
+.hk-kbd-sm { min-width: 94px; }
+.hk-kbd-static { cursor: default; opacity: 0.85; }
+.hk-kbd:hover:not(.hk-kbd-static) { border-color: var(--color-border-focus); background: var(--color-bg-hover); }
 .hk-kbd.capturing {
   border-color: var(--color-accent);
   border-bottom-color: var(--color-accent);
-  /* 捕获态是「按下待录入」，用低透明强调底；废弃的 --color-surface 比卡片还暗，会像挖了个洞。 */
   background: var(--color-accent-bg);
   color: var(--color-accent-ink);
   box-shadow: 0 0 0 2px var(--color-accent-border);
@@ -560,8 +582,7 @@ defineExpose({ capturing, confirmDiscard })
 @keyframes hk-pulse { 0%, 100% { opacity: 1 } 50% { opacity: 0.6 } }
 .hk-capturing { font-family: inherit; font-size: var(--text-xs); font-weight: 500; }
 
-/* 重置：已是默认值时用 visibility 隐藏而不是 display:none ——
-   保留栅格列宽，避免某行"少一个按钮"导致键帽位置左右跳动 */
+/* 重置：已是默认值时用 visibility 隐藏而不是 display:none，保留栅格列宽 */
 .hk-reset {
   display: inline-flex;
   align-items: center;
@@ -573,17 +594,22 @@ defineExpose({ capturing, confirmDiscard })
   color: var(--color-text-muted);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: color var(--transition-fast), background-color var(--transition-fast), opacity var(--transition-fast);
+  transition: color var(--transition-fast), background-color var(--transition-fast);
 }
 .hk-reset:hover { color: var(--color-text-primary); background: var(--color-bg-active); }
 .hk-reset.is-idle { visibility: hidden; }
+.hk-reset-spacer { width: 26px; }
 
-.hk-actions { display: flex; align-items: center; gap: var(--space-5); margin-top: var(--space-5); }
+.wm-ratio { display: flex; align-items: center; gap: var(--space-5); margin-bottom: var(--space-3); }
+.wm-slider { flex: 1; accent-color: var(--color-accent); }
+.wm-ratio-val { font-size: var(--text-md); font-weight: 600; color: var(--color-accent-ink); min-width: 44px; text-align: right; }
+
+.hk-actions { display: flex; align-items: center; gap: var(--space-4); margin-top: var(--space-5); }
 .hk-msg { margin: 0; font-size: var(--text-sm); color: var(--color-success-ink); }
 .hk-msg.is-error { color: var(--color-danger-ink); }
 
 .hk-tip {
-  margin: var(--space-5) 0 0;
+  margin: var(--space-4) 0 0;
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
@@ -592,6 +618,6 @@ defineExpose({ capturing, confirmDiscard })
   line-height: 1.6;
 }
 .tip-icon { flex-shrink: 0; margin-top: 1px; }
-/* 回退提示：与普通说明区分，颜色用 warning 语义色提醒「显示值未必等于生效值」 */
-.hk-tip-fallback { margin-top: var(--space-2); color: var(--color-warning-ink); }
+.hk-panel-pad .hk-tip { margin-top: var(--space-2); }
+.hk-tip-fallback { color: var(--color-warning-ink); }
 </style>

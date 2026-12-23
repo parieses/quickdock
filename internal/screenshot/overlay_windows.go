@@ -253,7 +253,7 @@ type Overlay struct {
 	// 框选即录，选区一落定（松开鼠标）就隐藏覆盖层开始抓帧（见
 	// record_windows.go / record_mp4_windows.go）。会话结束即清，不跨会话。
 	recordMode bool
-	recMp4     bool // recordMode 下再分格式：false = GIF（Ctrl+Alt+R），true = MP4（Ctrl+Alt+M）
+	recMp4     bool // recordMode 下再分格式：false = GIF（Ctrl+Alt+Shift+R），true = MP4（Ctrl+Alt+Shift+M）
 }
 
 // sessionFlags 一次会话的模式标志集合。从前的 show() 收过 3 个位置布尔，
@@ -261,7 +261,7 @@ type Overlay struct {
 type sessionFlags struct {
 	quickSave  bool // Enter/Ctrl+S 直接落盘（Shift+F1 快速保存）
 	scrollMode bool // 滚动长截图链路（Ctrl+Alt+J）
-	recordMode bool // 录屏链路（Ctrl+Alt+R / Ctrl+Alt+M）
+	recordMode bool // 录屏链路（Ctrl+Alt+Shift+R / Ctrl+Alt+Shift+M）
 	recMp4     bool // recordMode 的格式：MP4
 }
 
@@ -430,12 +430,12 @@ func (o *Overlay) ShowScroll(src *Bitmap, bounds Rect, result chan outcome, laun
 }
 
 // ShowRecord 同 Show，但进入「录屏 GIF」模式：框选即录，选区一落定
-// 就隐藏覆盖层开始抓帧（Ctrl+Alt+R 链路，见 record_windows.go）。
+// 就隐藏覆盖层开始抓帧（Ctrl+Alt+Shift+R 链路，见 record_windows.go）。
 func (o *Overlay) ShowRecord(src *Bitmap, bounds Rect, result chan outcome, launch launchStats) {
 	o.show(src, bounds, Rect{}, result, launch, sessionFlags{recordMode: true})
 }
 
-// ShowRecordMp4 同 ShowRecord，但录制格式是 MP4/H.264（Ctrl+Alt+M 链路，
+// ShowRecordMp4 同 ShowRecord，但录制格式是 MP4/H.264（Ctrl+Alt+Shift+M 链路，
 // 见 record_mp4_windows.go）。
 func (o *Overlay) ShowRecordMp4(src *Bitmap, bounds Rect, result chan outcome, launch launchStats) {
 	o.show(src, bounds, Rect{}, result, launch, sessionFlags{recordMode: true, recMp4: true})
@@ -2998,7 +2998,7 @@ func (o *Overlay) onLButtonUp(x, y int) {
 			return
 		}
 		if o.recordMode {
-			// 框选即录（Ctrl+Alt+R / Ctrl+Alt+M 链路）：选区一落定立刻开始
+			// 框选即录（Ctrl+Alt+Shift+R / Ctrl+Alt+Shift+M 链路）：选区一落定立刻开始
 			// 录制，不进标注态。startRecording(Mp4) 会在收尾时 deliver，
 			// 本函数到此为止。
 			if o.recMp4 {

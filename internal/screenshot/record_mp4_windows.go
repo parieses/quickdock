@@ -2,7 +2,7 @@
 
 package screenshot
 
-// 录屏 MP4（Ctrl+Alt+M）：与 GIF 录屏（record_windows.go）同一条「框选即录」
+// 录屏 MP4（Ctrl+Alt+Shift+M）：与 GIF 录屏（record_windows.go）同一条「框选即录」
 // 交互，编码走 Windows Media Foundation 的 H.264 编码器（系统自带，Win8+ 可用），
 // 产出 MP4 文件。GIF 是 256 色、体积大一个数量级的格式，教程分享用 MP4：
 // 百万色、文字清晰、文件小。
@@ -311,7 +311,7 @@ func (wr *mp4Writer) writeFrame(bgra []byte) error {
 	return nil
 }
 
-// ===== 录制编排（Ctrl+Alt+M） =====
+// ===== 录制编排（Ctrl+Alt+Shift+M） =====
 
 // startRecordingMp4 在覆盖层消息线程上同步执行 MP4 录制。调用前提：
 // recordMode && recMp4、选区刚落定（onLButtonUp 的 dragNew 分支保证）。
@@ -475,7 +475,7 @@ func (o *Overlay) startRecordingMp4() {
 	o.deliver(outcome{action: ActionSave, rect: sel, file: tmpPath})
 }
 
-// SelectRecordMp4 抓屏后进入覆盖层的「录屏 MP4」模式（Ctrl+Alt+M 链路）。
+// SelectRecordMp4 抓屏后进入覆盖层的「录屏 MP4」模式（Ctrl+Alt+Shift+M 链路）。
 // 与 SelectRecord 同一模板：抓屏样板重复一份，换一条独立链路。取消语义
 // 与 Select 一致（ActionCancel，err == nil）。成品经 Result.File 交付
 // 临时文件路径——调用方弹保存对话框后把文件移过去，取消保存时负责删除。

@@ -206,11 +206,15 @@ A portable `quickdock-amd64.exe` is also available — put it in any user-writab
 | Clipboard history | `` Ctrl+` `` |
 | Quick note | `Ctrl+Alt+N` |
 | Region screenshot | `F1`, falls back to `Ctrl+Shift+A` |
+| Quick-save screenshot | `Shift+F1` (press `Enter` after capturing to save straight to disk) |
+| Scrolling capture | `Ctrl+Alt+J` |
+| GIF recording | `Ctrl+Alt+Shift+R` |
+| MP4 recording | `Ctrl+Alt+Shift+M` |
 | Window tiling overlay | `Ctrl+Alt+W` |
 | SSH terminal | `Ctrl+Alt+S` |
 | Lock UI | `Ctrl+Alt+L` |
 
-All of these can be changed under Settings → Hotkeys and Settings → Window Management, with live re-registration. Type `cheatsheet` in the palette to see the effective bindings.
+All of these can be changed under Settings → Hotkeys (Common / Window Tiling tabs), with live re-registration. Type `cheatsheet` in the palette to see the effective bindings.
 
 ---
 

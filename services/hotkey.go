@@ -19,13 +19,15 @@ type hotkeySetting struct {
 
 // 热键设置定义
 var hotkeySettings = []hotkeySetting{
-	{"hotkey", 2, 32, "Ctrl+Space"},          // 主热键
-	{"clipboard_hotkey", 2, 0xC0, "Ctrl+`"},  // 剪贴板热键
-	{"palette_hotkey", 2, 0x4B, "Ctrl+K"},    // 命令面板热键
-	{"screenshot_hotkey", 0, 0x70, "F1"},     // 截图热键（无修饰键，故 modifiers 为 0）
-	{"ssh_hotkey", 3, 0x53, "Ctrl+Alt+S"},    // SSH 终端窗口热键（S=SSH）
-	{"editor_hotkey", 3, 0x45, "Ctrl+Alt+E"}, // 编辑器窗口热键（E=Editor，与 N/S 同族）
-	{"lock_hotkey", 3, 0x4C, "Ctrl+Alt+L"},   // 启动锁热键（L=Lock）
+	{"hotkey", 2, 32, "Ctrl+Space"},                    // 主热键
+	{"clipboard_hotkey", 2, 0xC0, "Ctrl+`"},            // 剪贴板热键
+	{"palette_hotkey", 2, 0x4B, "Ctrl+K"},              // 命令面板热键
+	{"screenshot_hotkey", 0, 0x70, "F1"},               // 截图热键（无修饰键，故 modifiers 为 0）
+	{"ssh_hotkey", 3, 0x53, "Ctrl+Alt+S"},              // SSH 终端窗口热键（S=SSH）
+	{"editor_hotkey", 3, 0x45, "Ctrl+Alt+E"},           // 编辑器窗口热键（E=Editor，与 N/S 同族）
+	{"lock_hotkey", 3, 0x4C, "Ctrl+Alt+L"},             // 启动锁热键（L=Lock）
+	{"record_gif_hotkey", 7, 0x52, "Ctrl+Alt+Shift+R"}, // GIF 录屏热键（R=Record）
+	{"record_mp4_hotkey", 7, 0x4D, "Ctrl+Alt+Shift+M"}, // MP4 录屏热键（M=MP4）
 }
 
 // ===== 热键配置 =====
@@ -100,6 +102,26 @@ func (a *AppService) SetLockHotkeyConfig(modifiers, vk int) *ApiResult {
 	return a.setHotkeyConfigByKey("lock_hotkey", modifiers, vk)
 }
 
+// GetRecordGifHotkeyConfig 获取 GIF 录屏热键配置（默认 Ctrl+Alt+Shift+R）
+func (a *AppService) GetRecordGifHotkeyConfig() *ApiResult {
+	return a.getHotkeyConfigByKey("record_gif_hotkey", 7, 0x52, "Ctrl+Alt+Shift+R")
+}
+
+// SetRecordGifHotkeyConfig 设置 GIF 录屏热键配置
+func (a *AppService) SetRecordGifHotkeyConfig(modifiers, vk int) *ApiResult {
+	return a.setHotkeyConfigByKey("record_gif_hotkey", modifiers, vk)
+}
+
+// GetRecordMp4HotkeyConfig 获取 MP4 录屏热键配置（默认 Ctrl+Alt+Shift+M）
+func (a *AppService) GetRecordMp4HotkeyConfig() *ApiResult {
+	return a.getHotkeyConfigByKey("record_mp4_hotkey", 7, 0x4D, "Ctrl+Alt+Shift+M")
+}
+
+// SetRecordMp4HotkeyConfig 设置 MP4 录屏热键配置
+func (a *AppService) SetRecordMp4HotkeyConfig(modifiers, vk int) *ApiResult {
+	return a.setHotkeyConfigByKey("record_mp4_hotkey", modifiers, vk)
+}
+
 // getHotkeyConfigByKey 通用热键配置获取（工厂函数）
 func (a *AppService) getHotkeyConfigByKey(key string, defaultMod, defaultVK int, defaultLabel string) *ApiResult {
 	if r := a.dbOK(); r != nil {
@@ -135,7 +157,7 @@ func (a *AppService) setHotkeyConfigByKey(key string, modifiers, vk int) *ApiRes
 
 // hotkeyLabel 根据修饰键和虚拟键码生成标签
 //
-// 修饰键顺序固定为 Ctrl→Alt→Shift→Win，与前端（HotkeySettings / SettingsWinmgr 的
+// 修饰键顺序固定为 Ctrl→Alt→Shift→Win，与前端（HotkeySettings 的
 // toLabel）、以及 tray.go 里 "Ctrl+Alt+S" 这类常量写法保持一致。反过来的话
 // Ctrl+Alt+N 会显示成 "Alt+Ctrl+N"，同一个键在不同页面写法不同。
 func hotkeyLabel(modifiers, vk int) string {

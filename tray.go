@@ -142,6 +142,8 @@ var (
 	currentSshAccel         string
 	currentEditorAccel      string
 	currentLockAccel        string
+	currentRecordGifAccel   string
+	currentRecordMp4Accel   string
 	currentWinmgrAccels     []string
 	currentWinmgrFloatAccel string
 	accelMu                 sync.Mutex
@@ -809,6 +811,32 @@ func setShotAccel(accel string) {
 	currentShotAccel = accel
 }
 
+// GIF / MP4 录屏热键现在可改绑，与截图/启动锁同样单独存取，
+// 供 registerAllHotkeys 重注册时先注销旧键。
+func getRecordGifAccel() string {
+	accelMu.Lock()
+	defer accelMu.Unlock()
+	return currentRecordGifAccel
+}
+
+func setRecordGifAccel(accel string) {
+	accelMu.Lock()
+	defer accelMu.Unlock()
+	currentRecordGifAccel = accel
+}
+
+func getRecordMp4Accel() string {
+	accelMu.Lock()
+	defer accelMu.Unlock()
+	return currentRecordMp4Accel
+}
+
+func setRecordMp4Accel(accel string) {
+	accelMu.Lock()
+	defer accelMu.Unlock()
+	currentRecordMp4Accel = accel
+}
+
 func getWinmgrAccels() []string {
 	accelMu.Lock()
 	defer accelMu.Unlock()
@@ -1029,7 +1057,7 @@ func handleScrollCaptureHotkey() {
 	go svc.CaptureScroll()
 }
 
-// handleRecordHotkey 录屏热键（Ctrl+Alt+R）：二段式——平时按下开始录（框选即录），
+// handleRecordHotkey 录屏热键（Ctrl+Alt+Shift+R）：二段式——平时按下开始录（框选即录），
 // 录制中再按等于点状态条的停止键（保留已录内容并编码）。热键回调在独立
 // goroutine，与覆盖层消息线程之间用原子标志通信（见 record_windows.go）。
 func handleRecordHotkey() {
@@ -1047,7 +1075,7 @@ func handleRecordHotkey() {
 	go svc.CaptureRecord()
 }
 
-// handleRecordMp4Hotkey MP4 录屏热键（Ctrl+Alt+M）：二段式逻辑与 GIF 热键
+// handleRecordMp4Hotkey MP4 录屏热键（Ctrl+Alt+Shift+M）：二段式逻辑与 GIF 热键
 // 相同，只是格式走 Media Foundation H.264（见 record_mp4_windows.go）。
 // 录制进行中的停止信号是共享的——两个热键都能停当前这一场录制。
 func handleRecordMp4Hotkey() {
@@ -1362,7 +1390,10 @@ func registerAllHotkeys(app *application.App) {
 	// 重注册前先注销上一轮已注册的快捷键，避免修改设置保存后旧热键残留、
 	// 新旧热键同时生效直到进程重启。与 Reregister* 系列保持一致。
 	resetHotkeyWarnings()
-	for _, old := range append([]string{getAppAccel(), getClipAccel(), getPaletteAccel(), getShotAccel(), getSshAccel(), getEditorAccel(), getLockAccel(), getWinmgrFloatAccel()}, getWinmgrAccels()...) {
+	// 固定热键也一并注销：registerAllHotkeys 会在改设置/恢复后重复调用，
+	// 漏注销会让旧回调继续占着键，新一轮 Register 还会报 already registered。
+	fixedAccels := []string{"Shift+F1", "Ctrl+Alt+J", "F3", "Shift+F3"}
+	for _, old := range append(append([]string{getAppAccel(), getClipAccel(), getPaletteAccel(), getShotAccel(), getSshAccel(), getEditorAccel(), getLockAccel(), getRecordGifAccel(), getRecordMp4Accel(), getWinmgrFloatAccel()}, fixedAccels...), getWinmgrAccels()...) {
 		if old != "" {
 			app.GlobalShortcut.Unregister(old)
 		}
@@ -1378,6 +1409,9 @@ func registerAllHotkeys(app *application.App) {
 	editorMods, editorVk := MOD_CONTROL|MOD_ALT, int(0x45)
 	// 启动锁热键默认 Ctrl+Alt+L（L=Lock）。
 	lockMods, lockVk := MOD_CONTROL|MOD_ALT, int(0x4C)
+	// GIF / MP4 录屏默认 Ctrl+Alt+Shift+R / M（多带 Shift 避开窗口管理的还原/最小化）。
+	recordGifMods, recordGifVk := MOD_CONTROL|MOD_ALT|MOD_SHIFT, int(0x52)
+	recordMp4Mods, recordMp4Vk := MOD_CONTROL|MOD_ALT|MOD_SHIFT, int(0x4D)
 	if svc := appSvc.Load(); svc != nil && svc.DB != nil {
 		if raw, err := svc.DB.GetSetting("hotkey"); err == nil && raw != "" {
 			appMods, appVk = parseHotkeySetting(raw)
@@ -1400,6 +1434,12 @@ func registerAllHotkeys(app *application.App) {
 		if raw, err := svc.DB.GetSetting("lock_hotkey"); err == nil && raw != "" {
 			lockMods, lockVk = parseHotkeySetting(raw)
 		}
+		if raw, err := svc.DB.GetSetting("record_gif_hotkey"); err == nil && raw != "" {
+			recordGifMods, recordGifVk = parseHotkeySetting(raw)
+		}
+		if raw, err := svc.DB.GetSetting("record_mp4_hotkey"); err == nil && raw != "" {
+			recordMp4Mods, recordMp4Vk = parseHotkeySetting(raw)
+		}
 	}
 
 	appAccel := modVKToAccelerator(appMods, appVk)
@@ -1409,6 +1449,8 @@ func registerAllHotkeys(app *application.App) {
 	sshAccel := modVKToAccelerator(sshMods, sshVk)
 	editorAccel := modVKToAccelerator(editorMods, editorVk)
 	lockAccel := modVKToAccelerator(lockMods, lockVk)
+	recordGifAccel := modVKToAccelerator(recordGifMods, recordGifVk)
+	recordMp4Accel := modVKToAccelerator(recordMp4Mods, recordMp4Vk)
 
 	// 主窗口热键回调
 	//
@@ -1537,18 +1579,39 @@ func registerAllHotkeys(app *application.App) {
 		logger.I("滚动长截图热键 [Ctrl+Alt+J] 已注册")
 	}
 
-	// 录屏 GIF（固定键，不进设置页）：Ctrl+Alt+R 框选即录，录制中再按停止。
-	if err := app.GlobalShortcut.Register("Ctrl+Alt+R", handleRecordHotkey); err != nil {
-		logger.W("录屏热键 [Ctrl+Alt+R] 注册失败（可能被占用）: %v", err)
+	// 录屏 GIF / MP4（可改绑，默认 Ctrl+Alt+Shift+R / M）：框选即录，录制中再按停止。
+	// 多带一个 Shift 是因为窗口管理的 15 个贴屏默认键占了 Ctrl+Alt+R（还原）与
+	// Ctrl+Alt+M（最小化）；精确组合不同，两套互不抢占。注册失败时回退默认，
+	// 与其他可配置热键一致，不写库。
+	registeredRecordGifAccel := recordGifAccel
+	if err := app.GlobalShortcut.Register(recordGifAccel, handleRecordHotkey); err != nil {
+		logger.W("GIF 录屏热键 [%s] 注册失败: %v，回退到 Ctrl+Alt+Shift+R", recordGifAccel, err)
+		if ferr := app.GlobalShortcut.Register("Ctrl+Alt+Shift+R", handleRecordHotkey); ferr != nil {
+			logger.W("回退热键 Ctrl+Alt+Shift+R 同样注册失败: %v（GIF 录屏快捷键本次不可用）", ferr)
+			registeredRecordGifAccel = ""
+		} else {
+			registeredRecordGifAccel = "Ctrl+Alt+Shift+R"
+		}
+		addHotkeyWarning(recordGifAccel)
 	} else {
-		logger.I("录屏热键 [Ctrl+Alt+R] 已注册")
+		logger.I("GIF 录屏热键 [%s] 已注册", recordGifAccel)
 	}
-	// 录屏 MP4（固定键，不进设置页）：Ctrl+Alt+M，交互同 GIF，编码 H.264。
-	if err := app.GlobalShortcut.Register("Ctrl+Alt+M", handleRecordMp4Hotkey); err != nil {
-		logger.W("录屏热键 [Ctrl+Alt+M] 注册失败（可能被占用）: %v", err)
+	setRecordGifAccel(registeredRecordGifAccel)
+
+	registeredRecordMp4Accel := recordMp4Accel
+	if err := app.GlobalShortcut.Register(recordMp4Accel, handleRecordMp4Hotkey); err != nil {
+		logger.W("MP4 录屏热键 [%s] 注册失败: %v，回退到 Ctrl+Alt+Shift+M", recordMp4Accel, err)
+		if ferr := app.GlobalShortcut.Register("Ctrl+Alt+Shift+M", handleRecordMp4Hotkey); ferr != nil {
+			logger.W("回退热键 Ctrl+Alt+Shift+M 同样注册失败: %v（MP4 录屏快捷键本次不可用）", ferr)
+			registeredRecordMp4Accel = ""
+		} else {
+			registeredRecordMp4Accel = "Ctrl+Alt+Shift+M"
+		}
+		addHotkeyWarning(recordMp4Accel)
 	} else {
-		logger.I("录屏热键 [Ctrl+Alt+M] 已注册")
+		logger.I("MP4 录屏热键 [%s] 已注册", recordMp4Accel)
 	}
+	setRecordMp4Accel(registeredRecordMp4Accel)
 
 	// 贴图辅助热键（固定键，不进设置页）：F3 从剪贴板贴图、Shift+F3 全部隐藏/显示。
 	// 与截图热键同族，注册失败只记日志——它们是锦上添花的入口，不该因为被占用

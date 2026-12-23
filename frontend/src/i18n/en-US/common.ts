@@ -28,7 +28,7 @@ export default {
   setClipboardDesc: 'Retention / cleanup / auto rules',
   setBackup: 'Storage & Sync',
   setBackupDesc: 'Storage location / sync / snapshot',
-  setHotkeysDesc: 'Global summon / save & search',
+  setHotkeysDesc: 'Global summon / capture / window tiling',
   setHistory: 'History',
   setHistoryDesc: 'Activity / recycle bin',
   settingsSearchPh: 'Search settings…',

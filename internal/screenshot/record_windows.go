@@ -2,12 +2,12 @@
 
 package screenshot
 
-// 录屏 GIF（Ctrl+Alt+R）：「框选即录」——覆盖层里拖完框、松开鼠标的瞬间录制就
+// 录屏 GIF（Ctrl+Alt+Shift+R）：「框选即录」——覆盖层里拖完框、松开鼠标的瞬间录制就
 // 开始了，不进标注、不按确认键。录制期间屏幕上只留两样东西：选区外侧的框线
 // 窗（复用滚动长截图的 scrollFrame）和一条状态条（显示时长，点它停止）。
 // 停止方式任意一个都行：
 //
-//	再按 Ctrl+Alt+R   （全局热键二段式：开始 / 停止）
+//	再按 Ctrl+Alt+Shift+R   （全局热键二段式：开始 / 停止）
 //	点击状态条
 //	Enter          停止并编码
 //	Esc            放弃（丢弃已录内容）
@@ -76,7 +76,7 @@ const (
 
 var (
 	recActive      atomic.Bool // 正在录制（含编码阶段）
-	recStopRequest atomic.Bool // Ctrl+Alt+R 二段式停止（tray 置位）
+	recStopRequest atomic.Bool // Ctrl+Alt+Shift+R 二段式停止（tray 置位）
 	recStopClick   atomic.Bool // 状态条点击停止（窗口过程置位）
 )
 
@@ -87,7 +87,7 @@ func RecordingActive() bool { return recActive.Load() }
 // 不在录制时是空操作。
 func StopRecording() { recStopRequest.Store(true) }
 
-// SelectRecord 抓屏后进入覆盖层的「录屏 GIF」模式（Ctrl+Alt+R 链路）。
+// SelectRecord 抓屏后进入覆盖层的「录屏 GIF」模式（Ctrl+Alt+Shift+R 链路）。
 //
 // 与 SelectScroll 同一模板：抓屏样板重复一份，换一条独立链路，不给 F1
 // 主路径添分支。取消语义与 Select 一致（ActionCancel，err == nil）。
@@ -504,7 +504,7 @@ func (o *Overlay) newRecordProgress(region Rect) *recordProg {
 		return nil
 	}
 	p := &recordProg{cls: clsName, hInstance: o.hInstance, w: recordProgW, h: recordProgH}
-	p.line = "录制 0:00 · 点击本条或再按 Ctrl+Alt+R 停止 · Esc 放弃"
+	p.line = "录制 0:00 · 点击本条或再按录屏热键停止 · Esc 放弃"
 
 	px := region.X + (region.W-recordProgW)/2
 	py := region.Y - recordProgH - 12
@@ -530,7 +530,7 @@ func (o *Overlay) newRecordProgress(region Rect) *recordProg {
 
 // update 刷新录制时长。
 func (p *recordProg) update(elapsed time.Duration, frames int) {
-	p.line = fmt.Sprintf("录制 %d:%02d · %d 帧 · 点击本条或再按 Ctrl+Alt+R 停止 · Esc 放弃",
+	p.line = fmt.Sprintf("录制 %d:%02d · %d 帧 · 点击本条或再按录屏热键停止 · Esc 放弃",
 		int(elapsed.Minutes()), int(elapsed.Seconds())%60, frames)
 	procInvalidateRect.Call(p.hwnd, 0, 0)
 }
