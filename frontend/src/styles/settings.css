@@ -938,7 +938,8 @@
 }
 .field-input:focus { border-color: var(--color-border-focus-soft); }
 .field-input::placeholder { color: var(--color-text-disabled); }
-/* Ollama 本机已下载模型快捷选择（SettingsAI 复用） */
+/* 模型输入框 + 下拉：下拉只列已勾选的模型（SettingsAI），
+   候选启用走组件内的 .model-enable-list。 */
 .model-input-wrap { position: relative; display: flex; align-items: center; }
 .model-input-wrap .field-input { flex: 1; padding-right: 30px; }
 .model-caret {
@@ -956,20 +957,11 @@
 .model-option {
   padding: var(--space-3) 9px; border-radius: var(--radius-xs); font-size: var(--text-sm);
   color: var(--color-text-secondary); cursor: pointer; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
 }
 .model-option:hover { background: var(--color-bg-tertiary); color: var(--color-text-primary); }
-.model-option.on { color: var(--color-accent-ink); }
+.model-option.on { background: var(--color-select-bg); color: var(--color-text-primary); }
 .model-option-empty { padding: var(--space-4) 9px; font-size: var(--text-caption); color: var(--color-text-caption); }
-.ollama-model-picks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-top: -2px; }
-.picks-label { font-size: var(--text-caption); color: var(--color-text-caption); }
-.picks-hint { font-size: var(--text-caption); color: var(--color-text-caption); }
-.pick-chip {
-  background: var(--color-bg-tertiary); border: 1px solid var(--color-border); border-radius: var(--radius-full);
-  padding: 3px 10px; font-size: var(--text-xs); color: var(--color-text-secondary);
-  cursor: pointer; font-family: inherit; transition: all 0.12s;
-}
-.pick-chip:hover { border-color: var(--color-accent); color: var(--color-text-primary); }
-.pick-chip.on { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-accent-text); }
 /* 拉取模型列表：非 Ollama 兼容接口用（SettingsAI） */
 .model-fetch-row { display: flex; align-items: center; gap: var(--space-4); margin-top: var(--space-3); flex-wrap: wrap; }
 .model-fetch-btn {

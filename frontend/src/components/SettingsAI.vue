@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, inject } from 'vue'
+import { ref, computed, watch, inject, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Pen, Trash2, Plus, RefreshCw, ChevronDown, ChevronRight, Copy, Eye, EyeOff } from '@lucide/vue'
 import SettingsPrompts from './SettingsPrompts.vue'
@@ -143,20 +143,48 @@ let aiMsgTimer: ReturnType<typeof setTimeout> | null = null
 // modelOptions 模型候选列表，来源有两类：
 //   - Ollama：编辑档案时自动拉本机已下载模型（EnvOllamaModels）；
 //   - 其它兼容接口：用户点「拉取模型列表」后从 /models 拉取（AIFetchModels）。
-// 两路共用同一份候选与下拉，避免维护两套 UI、两种交互。
+// 职责分开：勾选列表决定「这条档案能用哪些模型」，模型输入框旁的下拉只从
+// 已勾选的模型里选「当前用哪个」，两处不互相改写。
 const modelOptions = ref<string[]>([])
 const modelOptionsLoading = ref(false)
 const modelOptionsOpen = ref(false)
 const modelOptionsError = ref('')
+const modelInputWrap = ref<HTMLElement | null>(null)
 
-// filteredModelOptions 下拉内容：已输入则按子串过滤（大小写不敏感），未输入则全列。
-// 这样「点箭头看全部、边打边缩」两种用法都成立。
-const filteredModelOptions = computed(() => {
-  const kw = (aiEditDraft.value?.model || '').trim().toLowerCase()
-  if (!kw || modelOptions.value.includes(aiEditDraft.value?.model || '')) {
-    return modelOptions.value
+// 下拉点击外部 / Esc 关闭。用 mousedown 而不是 click：外部按钮可能拦掉 click 冒泡，
+// 而且按下即收起更符合下拉的即时反馈；触发箭头与选项都在 wrap 内，不会误关。
+function onModelDocMouseDown(e: MouseEvent) {
+  if (modelInputWrap.value && e.target instanceof Node && !modelInputWrap.value.contains(e.target)) {
+    modelOptionsOpen.value = false
   }
-  return modelOptions.value.filter((m) => m.toLowerCase().includes(kw))
+}
+function onModelKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Escape') modelOptionsOpen.value = false
+}
+watch(modelOptionsOpen, (open) => {
+  if (open) {
+    document.addEventListener('mousedown', onModelDocMouseDown)
+    document.addEventListener('keydown', onModelKeyDown)
+  } else {
+    document.removeEventListener('mousedown', onModelDocMouseDown)
+    document.removeEventListener('keydown', onModelKeyDown)
+  }
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', onModelDocMouseDown)
+  document.removeEventListener('keydown', onModelKeyDown)
+})
+
+// 下拉候选：只列已勾选的模型；不在本次拉取结果里但已勾选的自定义模型也列出来。
+const enabledModelOptions = computed(() => {
+  const d = aiEditDraft.value
+  if (!d) return []
+  const ids = new Set((d.models || []).map((m) => m.id))
+  const ordered = modelOptions.value.filter((m) => ids.has(m))
+  for (const id of ids) {
+    if (!ordered.includes(id)) ordered.push(id)
+  }
+  return ordered
 })
 
 function resetModelOptions() {
@@ -165,19 +193,18 @@ function resetModelOptions() {
   modelOptionsOpen.value = false
 }
 
-function onModelFocus() {
-  if (modelOptions.value.length) modelOptionsOpen.value = true
+/** 当前生效模型：modelId 优先于 model（与后端 activeModelEntry 口径一致）。 */
+function isCurrentModel(id: string): boolean {
+  const d = aiEditDraft.value
+  return !!d && (d.modelId || d.model || '') === id
 }
 
+/** 从已勾选模型的下拉里选当前模型：model 与 modelId 一起写，口径与后端一致。 */
 function pickModel(name: string) {
   const d = aiEditDraft.value
   if (!d) return
   d.model = name
-  // 多模型档案里 modelId 优先于 model 解析（activeModelEntry）：顶部下拉选中
-  // 的名字若在勾选列表里就同步 modelId，否则清掉，免得运行期还在用旧勾选。
-  if ((d.models?.length ?? 0) > 0) {
-    d.modelId = (d.models || []).some((m) => m.id === name) ? name : ''
-  }
+  d.modelId = name
   modelOptionsOpen.value = false
 }
 
@@ -206,10 +233,12 @@ function isModelEnabled(id: string): boolean {
 }
 
 /**
- * 勾选 / 取消勾选一个模型。
+ * 勾选 / 取消勾选一个模型：只改启用列表，不碰当前模型（当前模型由下拉选）。
  *
  * 只存 id：窗口与输出上限留空 = 自动（按模型名查能力表）。让用户手填 384K
  * 这类值既没依据，也容易把输入空间挤掉——这是上一轮刚统一的口径。
+ * 取消的正好是当前模型时清掉 modelId/model，让后端按 activeModelEntry
+ * 回退到剩余勾选项，而不是继续用一个已经被禁用的模型。
  */
 function toggleModel(id: string, ev: Event) {
   const d = aiEditDraft.value
@@ -218,19 +247,11 @@ function toggleModel(id: string, ev: Event) {
   const list = [...(d.models || [])]
   if (on) {
     if (!list.some((m) => m.id === id)) list.push({ id } as (typeof list)[number])
-    if (!d.modelId) {
-      d.modelId = id
-      // Model 与 ModelID 同步写：testConnection / AIActiveEndpoint / maxTokens
-      // 推导都直接读 Model，不同步就会拿旧默认名（如 gpt-4o-mini）去测、去推。
-      d.model = id
-    }
   } else {
     const i = list.findIndex((m) => m.id === id)
     if (i >= 0) list.splice(i, 1)
-    if (d.modelId === id) {
-      d.modelId = list[0]?.id || ''
-      if (d.modelId) d.model = d.modelId
-    }
+    if (d.modelId === id) d.modelId = ''
+    if (d.model === id) d.model = ''
   }
   d.models = list
 }
@@ -250,6 +271,7 @@ async function fetchApiModels() {
     )
     const list = res?.models ?? []
     modelOptions.value = list
+    // 拉取后展开下拉（只列已勾选项，没勾过时列表自动隐藏），保持原来的交互节奏
     modelOptionsOpen.value = list.length > 0
     if (!list.length) modelOptionsError.value = t('aiNoModelsFound')
   } catch (e: any) {
@@ -1313,34 +1335,30 @@ watch(() => props.visible, (v) => {
         </div>
         <label class="field">
           <span class="field-label">{{ t('aiModel') }}</span>
-          <!-- 输入框 + 显式下拉。原生 datalist 必须聚焦后输入才过滤，
-               WebView2 上体验不可靠，故自己做一个「点箭头即出全部」的列表。 -->
-          <div class="model-input-wrap">
+          <!-- 手填模型名 + 下拉选择当前模型：下拉只列下方已勾选的模型，
+               所以先勾选用哪些，再从这里切当前用哪个，互不干扰。 -->
+          <div ref="modelInputWrap" class="model-input-wrap">
             <input
               v-model="aiEditDraft.model"
               type="text"
               class="field-input"
               :placeholder="aiEditDraft.provider === 'ollama' ? t('aiModelPlaceholderOllama') : 'gpt-4o-mini / deepseek-chat'"
-              @focus="onModelFocus"
             />
             <button
-              v-if="modelOptions.length"
+              v-if="enabledModelOptions.length"
               type="button"
               class="model-caret"
-              :title="t('aiFetchModels')"
+              :title="t('aiSwitchModel')"
               @click.prevent="modelOptionsOpen = !modelOptionsOpen"
             ><ChevronDown :size="12" /></button>
-            <div v-if="modelOptionsOpen && modelOptions.length" class="model-dropdown">
+            <div v-if="modelOptionsOpen && enabledModelOptions.length" class="model-dropdown">
               <div
-                v-for="m in filteredModelOptions"
+                v-for="m in enabledModelOptions"
                 :key="m"
                 class="model-option"
-                :class="{ on: aiEditDraft.model === m }"
+                :class="{ on: isCurrentModel(m) }"
                 @mousedown.prevent="pickModel(m)"
               >{{ m }}</div>
-              <div v-if="!filteredModelOptions.length" class="model-option-empty">
-                {{ t('aiNoMatchingModel') }}
-              </div>
             </div>
           </div>
           <!-- 非 Ollama：从兼容接口拉取模型列表。Ollama 已在编辑时自动拉本机模型，无需此按钮。 -->
@@ -1360,33 +1378,22 @@ watch(() => props.visible, (v) => {
             </span>
           </div>
         </label>
-        <!-- 多模型（方案 A）：同一条接入下可启用多个模型。
-             只影响「这条档案能用哪些模型」，当前用哪个仍由上面的输入框决定
-             （选中项写入 modelId）；一个都不勾时行为与旧版完全一致。 -->
-        <div v-if="modelOptions.length > 1" class="field">
+        <!-- 勾选只管「这条档案能用哪些模型」，不碰当前模型；
+             当前模型由上面模型框旁的下拉从已勾选项里选。一个都不勾时仍用手填的模型。 -->
+        <div
+          v-if="modelOptions.length || (aiEditDraft.provider === 'ollama' && (modelOptionsLoading || !modelOptions.length))"
+          class="field"
+        >
           <span class="field-label">{{ t('aiModelsEnabled') }}</span>
-          <div class="model-enable-list">
+          <div v-if="modelOptions.length" class="model-enable-list">
             <label v-for="m in modelOptions" :key="'en-' + m" class="model-enable-item">
               <input type="checkbox" :checked="isModelEnabled(m)" @change="toggleModel(m, $event)" />
-              <span class="model-enable-name">{{ m }}</span>
+              <span class="model-enable-name" :title="m">{{ m }}</span>
             </label>
           </div>
-          <p class="ai-field-hint">{{ t('aiModelsEnabledHint') }}</p>
-        </div>
-        <div v-if="aiEditDraft.provider === 'ollama'" class="ollama-model-picks">
-          <template v-if="modelOptions.length">
-            <span class="picks-label">{{ t('aiOllamaLocalModels') }}</span>
-            <button
-              v-for="m in modelOptions"
-              :key="m"
-              type="button"
-              class="pick-chip"
-              :class="{ on: aiEditDraft.model === m }"
-              @click="aiEditDraft.model = m"
-            >{{ m }}</button>
-          </template>
-          <span v-else-if="modelOptionsLoading" class="picks-hint">{{ t('aiOllamaLoading') }}</span>
-          <span v-else class="picks-hint">{{ t('aiOllamaNoModels') }}</span>
+          <span v-else-if="modelOptionsLoading" class="ai-field-hint">{{ t('aiOllamaLoading') }}</span>
+          <span v-else class="ai-field-hint">{{ t('aiOllamaNoModels') }}</span>
+          <p v-if="modelOptions.length" class="ai-field-hint">{{ t('aiModelsEnabledHint') }}</p>
         </div>
         <div class="field-row">
           <label class="field field-half">
@@ -1651,12 +1658,12 @@ watch(() => props.visible, (v) => {
 /* 单条费用开关：插在用量面板标题行下方，补一点上间距免得贴着标题。
    只写在本 SFC 的 scoped 块里，不改全局 settings.css。 */
 .ai-cost-pref { margin-top: var(--space-4); }
-/* 多模型勾选列表：模型名可能几十个且很长（open_/trae- 前缀），
-   不限高就是截图里那种一片乱麻。限高 + 滚动 + 两列。 */
+/* 模型候选列表：模型名可能几十个且很长（open_/trae- 前缀），
+   限高 + 滚动 + 两列；这里只管启用，当前模型走上方下拉，故不做选中高亮。 */
 .model-enable-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: var(--space-1) var(--space-3);
+  gap: var(--space-1) var(--space-2);
   max-height: 180px;
   overflow-y: auto;
   padding: var(--space-2);
@@ -1669,6 +1676,8 @@ watch(() => props.visible, (v) => {
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-xs);
   cursor: pointer;
 }
 .model-enable-name {
