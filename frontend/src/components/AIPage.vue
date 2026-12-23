@@ -29,7 +29,6 @@ import AiRoundBar from './AiRoundBar.vue'
 import AiSchedRunBar from './AiSchedRunBar.vue'
 import ScheduleRunHistoryDialog from './ScheduleRunHistoryDialog.vue'
 import AiJobsBar from './AiJobsBar.vue'
-import AiJobDoneCard from './AiJobDoneCard.vue'
 import AiApprovalBar from './AiApprovalBar.vue'
 import AiApprovalRulesDialog from './AiApprovalRulesDialog.vue'
 import AiClarifyCard from './AiClarifyCard.vue'
@@ -87,7 +86,7 @@ import type { PendingImage, ToastAPI } from '../types'
 import type { AIProfile } from '../../bindings/quickdock/services/ai/models'
 import type { AIConvHit, AIHooksInfo, AIProfilesResult } from '../types/ai'
 import type {
-  AIArtifact, AICheckpointDiffView, AICheckpointView, AIConnector, AIConversation, AIJobDoneEvent, AIJobRow, AIMessage, AIMsgImage,
+  AIArtifact, AICheckpointDiffView, AICheckpointView, AIConnector, AIConversation, AIJobRow, AIMessage, AIMsgImage,
   AIRuleFile, AISkill, AISpace, AIToolCall, OutlineItem, AIPrompt, AIMentionItem,
 } from '../types/ai'
 import { artifactsFromCalls, artifactsOf, shortPath, toolList } from '../utils/aiTools'
@@ -136,7 +135,6 @@ import {
   AIGetExtServers,
   AISetExtServerEnabled,
   AIJobsList,
-  AIJobLog,
   AISessionTimeline,
 } from '../../bindings/quickdock/services/ai/aiservice'
 import { PickFolderPath } from '../../bindings/quickdock/services/plugin/pluginservice'
@@ -2259,63 +2257,38 @@ function openJobsAt(id: string) {
   void refreshJobBadge()
 }
 
-// ---- 后台任务完成卡 ----
-// 事件只负责「有一件事刚结束」；这张卡不再另存一份任务状态，
-// 状态/命令/退出码都由事件带来，日志摘要异步补。刷新页面后卡片消失，
-// 但通知中心和后台任务面板仍在，历史结果不会丢。
-const jobDoneCards = ref<AIJobDoneEvent[]>([])
-const currentJobDoneCards = computed(() => jobDoneCards.value.filter((c) => c.convId === activeId.value))
+// ---- 后台任务结束事件 ----
+// 只负责刷新徽标与横条；任务结果与「让 AI 接着分析」统一收进后台任务面板，
+// 不再在输入框上方另起一张完成卡。刷新后历史结果仍在面板里。
 let offJobDone: (() => void) | null = null
-
-function onJobDoneEvent(ev: any) {
-  const data = (ev?.data ?? ev) as AIJobDoneEvent
-  if (!data?.id) return
+function onJobDoneEvent() {
   void refreshJobBadge()
-  if (!data.convId) return
-  if (!jobDoneCards.value.some((x) => x.id === data.id)) {
-    jobDoneCards.value = [data, ...jobDoneCards.value].slice(0, 6)
-  }
-  void fillJobDoneLogTail(data.id)
-}
-
-async function fillJobDoneLogTail(id: string) {
-  try {
-    const res = unwrap<{ output: string; truncated: boolean }>(await AIJobLog(id))
-    const card = jobDoneCards.value.find((x) => x.id === id)
-    if (card && !card.errMsg) card.logTail = (res?.output || '').trim().slice(-600)
-  } catch (e) {
-    logErr('ai:jobLogTail', e)
-  }
-}
-
-function dismissJobDoneCard(id: string) {
-  jobDoneCards.value = jobDoneCards.value.filter((x) => x.id !== id)
 }
 
 /**
- * 完成卡主按钮：把结果交回原会话，让 AI 接着做。
+ * 后台任务面板里的「让 AI 接着分析」：把结果交回原会话，让 AI 接着做。
  * 与 continueGeneration 同款「借输入框」写法，send() 组装完会自己清空 input；
  * 用户正在打的草稿先收起来，send 取走触发词后立刻还回去。
  */
-async function continueFromJob(card: AIJobDoneEvent) {
+async function continueFromJob(job: { id: string; status: string; exitCode: number; command: string }) {
   const draft = input.value
   try {
-    if (card.convId && card.convId !== activeId.value) await focusConv(card.convId)
     await nextTick()
     if (runOf(activeId.value)) {
       toast.error(t('aiSameConvRunning'))
       return
     }
-    const status = card.status === 'failed'
+    const status = job.status === 'failed'
       ? t('aiJobFailed')
-      : card.status === 'killed'
+      : job.status === 'killed'
         ? t('aiJobKilled')
         : t('aiJobDone')
-    input.value = t('aiJobDonePrompt', { id: card.id, status, exit: card.exitCode, command: card.command })
+    input.value = t('aiJobDonePrompt', { id: job.id, status, exit: job.exitCode, command: job.command })
     const sending = send()
     input.value = draft
     await sending
-    dismissJobDoneCard(card.id)
+    jobsOpen.value = false
+    jobsFocus.value = ''
   } catch (e) {
     input.value = draft
     reportError(e, 'AIPage.continueFromJob')
@@ -3158,7 +3131,7 @@ onMounted(async () => {
     m.completion_tokens = (Number(m.completion_tokens) || 0) + (Number(d.completion) || 0)
     m.cached_tokens = (Number(m.cached_tokens) || 0) + (Number(d.cached) || 0)
   })
-  // 后台任务结束：通知只负责叫人回来，这条事件把结果投回原会话的完成卡。
+  // 后台任务结束：即时刷新徽标与横条，具体结果到后台任务面板看。
   offJobDone = Events.On('ai:job-done', onJobDoneEvent)
   // 定时任务在 Go 侧无头跑完：它不走 SSE，ai:conv 事件收不到（执行用的是 nullSink），
   // 所以新的空间/会话必须靠这条事件主动拉一次，否则侧栏一直停在进页面时的快照。
@@ -3350,6 +3323,7 @@ onUnmounted(() => {
         :focus="jobsFocus"
         @close="jobsOpen = false; jobsFocus = ''"
         @changed="refreshJobBadge"
+        @continue="continueFromJob"
       />
 
       <!-- 摘要：绝对定位挂在 .ai-main 上（它已是 position: relative）。
@@ -3669,17 +3643,6 @@ onUnmounted(() => {
              点开就是后台任务面板（日志 / 终止都在那里）。
              计时由 AiJobsBar 自持，父页只传列表、不跟着每秒重渲染。 -->
         <AiJobsBar :jobs="runningJobList" :active="pageActive" @toggle="toggleJobs" />
-
-        <!-- 后台任务完成卡：任务结束和对话轮次无关，靠 ai:job-done 事件投回原会话。
-             放在输入框上方而不是消息列表里——它不是一条新发言，是一个待处理的结果。 -->
-        <AiJobDoneCard
-          v-for="card in currentJobDoneCards"
-          :key="card.id"
-          :job="card"
-          @continue="continueFromJob(card)"
-          @open-log="openJobsAt(card.id)"
-          @dismiss="dismissJobDoneCard(card.id)"
-        />
 
         <!-- 等待插入的消息：后端回执（inject_ack）之前这句话谁都还没看到，
              必须有这个落点——否则用户会以为没发出去，然后连按几次回车。 -->

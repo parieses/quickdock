@@ -147,8 +147,39 @@ const workspaceOptions = computed<WorkspaceOption[]>(() => {
 const hasRealWorkspaces = computed(() =>
   workspaceOptions.value.some((o) => o.value !== WORKSPACE_ALL && o.value !== WORKSPACE_NONE),
 )
-function onWorkspaceChange(e: Event) {
-  emit('update:workspaceFilter', (e.target as HTMLSelectElement).value)
+const curWorkspaceOpt = computed<WorkspaceOption>(() => {
+  const cur = (props.workspaceFilter || '').trim()
+  const key = cur && cur !== WORKSPACE_ALL && cur !== WORKSPACE_NONE ? workspaceKey(cur) : (cur || WORKSPACE_ALL)
+  return workspaceOptions.value.find((o) => o.value === key) || workspaceOptions.value[0]
+})
+
+// 自建下拉，不用原生 <select>：WebView2 的原生下拉弹层在深色主题下仍按系统浅色绘制，
+// 展开就是一块白板（与 AiHero 的归属空间下拉同理）。菜单 Teleport 到 body + fixed，
+// 否则会被 .ai-sidebar 的 overflow:hidden 裁掉。
+const wsPickEl = ref<HTMLElement | null>(null)
+const wsMenuEl = ref<HTMLElement | null>(null)
+const wsMenu = ref<{ x: number; y: number; width: number; maxHeight: number } | null>(null)
+function toggleWsPick() {
+  if (wsMenu.value) { wsMenu.value = null; return }
+  const el = wsPickEl.value
+  if (!el) return
+  const r = el.getBoundingClientRect()
+  wsMenu.value = {
+    x: r.left,
+    y: r.bottom + 4,
+    width: r.width,
+    maxHeight: Math.min(260, Math.max(120, window.innerHeight - r.bottom - 12)),
+  }
+}
+function pickWorkspace(v: string) {
+  wsMenu.value = null
+  emit('update:workspaceFilter', v)
+}
+function onWsDocDown(e: MouseEvent) {
+  if (!wsMenu.value) return
+  const t = e.target
+  if (t instanceof Node && (wsPickEl.value?.contains(t) || wsMenuEl.value?.contains(t))) return
+  wsMenu.value = null
 }
 
 type TaskGroup = WorkspaceGroup<AIConversation>
@@ -354,17 +385,27 @@ const ctxItems = computed<CtxItem[]>(() => {
 // Esc 关菜单是最容易想到的一手；滚动也关——菜单是 fixed 定位，
 // 列表一动它就悬在别的行上了，继续留着只会点错。
 function onCtxKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && ctx.value) closeCtx()
+  if (e.key === 'Escape') {
+    if (ctx.value) closeCtx()
+    if (wsMenu.value) wsMenu.value = null
+  }
+}
+// 菜单是 fixed 定位，滚动/缩放时列表一动就悬在别的行上，一起收掉
+function closeFloating() {
+  closeCtx()
+  wsMenu.value = null
 }
 onMounted(() => {
+  document.addEventListener('mousedown', onWsDocDown)
   document.addEventListener('keydown', onCtxKeydown)
-  window.addEventListener('resize', closeCtx)
-  window.addEventListener('scroll', closeCtx, true)
+  window.addEventListener('resize', closeFloating)
+  window.addEventListener('scroll', closeFloating, true)
 })
 onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', onWsDocDown)
   document.removeEventListener('keydown', onCtxKeydown)
-  window.removeEventListener('resize', closeCtx)
-  window.removeEventListener('scroll', closeCtx, true)
+  window.removeEventListener('resize', closeFloating)
+  window.removeEventListener('scroll', closeFloating, true)
 })
 </script>
 
@@ -381,12 +422,40 @@ onBeforeUnmount(() => {
       :placeholder="t('aiSearchConvPh')"
       @update:model-value="emit('update:convQuery', $event)"
     />
-    <div v-if="hasRealWorkspaces" class="ai-ws-filter" :title="t('aiWorkspaceFilterTip')">
+    <button
+      v-if="hasRealWorkspaces"
+      ref="wsPickEl"
+      type="button"
+      :class="['ai-ws-filter', { 'is-open': !!wsMenu }]"
+      :title="t('aiWorkspaceFilterTip')"
+      :aria-expanded="!!wsMenu"
+      @click="toggleWsPick"
+    >
       <FolderOpen :size="12" class="ai-ws-filter-ico" />
-      <select class="ai-ws-select" :value="workspaceFilter" @change="onWorkspaceChange">
-        <option v-for="opt in workspaceOptions" :key="opt.value" :value="opt.value">{{ opt.label }} · {{ opt.count }}</option>
-      </select>
-    </div>
+      <span class="ai-ws-filter-label">{{ curWorkspaceOpt.label }} · {{ curWorkspaceOpt.count }}</span>
+      <ChevronDown :size="11" class="ai-ws-filter-caret" />
+    </button>
+    <Teleport to="body">
+      <!-- 运行时按触发按钮的 rect 定位（唯一内联样式来源） -->
+      <div
+        v-if="wsMenu"
+        ref="wsMenuEl"
+        class="ai-ws-menu"
+        :style="{ left: wsMenu.x + 'px', top: wsMenu.y + 'px', minWidth: wsMenu.width + 'px', maxHeight: wsMenu.maxHeight + 'px' }"
+        @click.stop
+      >
+        <button
+          v-for="opt in workspaceOptions"
+          :key="opt.value"
+          type="button"
+          :class="['ai-ws-menu-item', { 'is-sel': opt.value === curWorkspaceOpt.value }]"
+          @click="pickWorkspace(opt.value)"
+        >
+          <span class="ai-ws-menu-label">{{ opt.label }}</span>
+          <span class="ai-ws-menu-count">{{ opt.count }}</span>
+        </button>
+      </div>
+    </Teleport>
     <div class="ai-conv-list">
       <!-- 星标：横切任务与空间，所以单独一组放最上面。
            原位置不移走 —— 星标是快捷入口，不是搬进收藏夹。 -->
@@ -904,8 +973,12 @@ onBeforeUnmount(() => {
   margin: var(--space-3) var(--space-4) var(--space-1);
 }
 
-/* 工作区筛选：侧栏头部下拉，按会话实际目录过滤整份列表 */
+/* 工作区筛选：侧栏头部下拉，按会话实际目录过滤整份列表。
+   不用原生 <select>（WebView2 下拉弹层跟随系统浅色，深色下是白板）；菜单
+   Teleport 到 body，避免被 .ai-sidebar 的 overflow:hidden 裁掉。 */
 .ai-ws-filter {
+  box-sizing: border-box;
+  width: calc(100% - 2 * var(--space-4));
   display: flex; align-items: center; gap: var(--space-2);
   margin: var(--space-2) var(--space-4) var(--space-1);
   padding: 0 var(--space-3);
@@ -914,14 +987,37 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-sm);
   background: var(--color-bg-secondary);
   color: var(--color-text-secondary);
+  font-family: inherit; font-size: var(--text-caption);
+  text-align: left; cursor: pointer;
+}
+.ai-ws-filter:hover, .ai-ws-filter.is-open {
+  color: var(--color-text-primary);
+  border-color: var(--color-border-light);
 }
 .ai-ws-filter-ico { flex-shrink: 0; opacity: 0.75; }
-.ai-ws-select {
-  flex: 1; min-width: 0; height: 100%;
-  border: none; background: transparent; outline: none;
-  color: var(--color-text-secondary); font-family: inherit; font-size: var(--text-caption);
-  cursor: pointer;
+.ai-ws-filter-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-ws-filter-caret { flex-shrink: 0; opacity: 0.6; }
+.ai-ws-menu {
+  position: fixed; z-index: var(--z-dropdown);
+  display: flex; flex-direction: column; gap: var(--space-1);
+  padding: 5px;
+  overflow-y: auto;
+  background: var(--color-popover-bg);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+  box-shadow: 0 10px 28px var(--color-bg-overlay);
 }
+.ai-ws-menu-item {
+  display: flex; align-items: center; gap: var(--space-3);
+  width: 100%; min-height: 28px; padding: 0 var(--space-3);
+  border: none; border-radius: var(--radius-sm); background: none;
+  color: var(--color-text-secondary); font-family: inherit; font-size: var(--text-caption);
+  text-align: left; cursor: pointer;
+}
+.ai-ws-menu-item:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.ai-ws-menu-item.is-sel { background: var(--color-select-bg); color: var(--color-accent-ink); }
+.ai-ws-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-ws-menu-count { flex-shrink: 0; font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
 /* 工作区组标题：比「任务 / 空间」低一级，用更轻的字重与缩进区分层级 */
 .ai-group-head-ws {
   padding: var(--space-2) 10px var(--space-1) 18px;

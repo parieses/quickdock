@@ -10,7 +10,7 @@
  */
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { X } from '@lucide/vue'
+import { Sparkles, X } from '@lucide/vue'
 import { AIJobKill, AIJobLog, AIJobsKillAll, AIJobsList } from '../../bindings/quickdock/services/ai/aiservice'
 import { unwrap } from '../utils/api'
 import { useToast } from '../composables/useToast'
@@ -46,6 +46,8 @@ const emit = defineEmits<{
   (e: 'close'): void
   /** 任务状态变了（终止成功）：页面上的徽标与输入框上方横条要立刻跟着更新 */
   (e: 'changed'): void
+  /** 把这条任务的结果交回原会话，让 AI 接着分析 */
+  (e: 'continue', job: AIJobView): void
 }>()
 
 const { t } = useI18n()
@@ -310,6 +312,14 @@ onUnmounted(stopPoll)
           </div>
           <div class="ai-job-acts">
             <button
+              v-if="!j.running"
+              class="ai-job-act is-continue"
+              :title="t('aiJobContinueTip')"
+              @click="emit('continue', j)"
+            >
+              <Sparkles :size="11" />{{ t('aiJobContinue') }}
+            </button>
+            <button
               v-if="j.logExists"
               class="ai-job-act"
               :disabled="logBusy && openLog === j.id"
@@ -545,6 +555,9 @@ onUnmounted(stopPoll)
 }
 
 .ai-job-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   padding: 1px var(--space-3);
   border: none;
   border-radius: var(--radius-xs);
@@ -560,6 +573,14 @@ onUnmounted(stopPoll)
   color: var(--color-accent-ink);
   background: var(--color-bg-active);
 }
+
+/* 已结束任务的「让 AI 接着分析」：面板里唯一的主操作，平时就用强调色，
+   不用等 hover 才发现它能点；尺寸仍压在文字按钮档，不挤占命令显示宽度。 */
+.ai-job-act.is-continue {
+  color: var(--color-accent-ink);
+  background: var(--color-accent-bg);
+}
+.ai-job-act.is-continue:hover { background: var(--color-select-bg); }
 
 .ai-job-act:disabled {
   color: var(--color-text-disabled);

@@ -60,8 +60,8 @@ export function fmtCost(n: number): string {
  *   <1h   → 「5m12s」（分:秒，秒补零）
  *   否则  → 「1h20m」
  *
- * 此前逐字重复在 AIPage / AiJobsBar / AiRoundBar / AiJobDoneCard 四处，
- * 同一任务在横条、计时条、统计行、完成卡片上必须显示同一个时长。
+ * 此前逐字重复在 AIPage / AiJobsBar / AiRoundBar 三处，
+ * 同一任务在横条、计时条、统计行上必须显示同一个时长。
  * 注意与 utils/ssh 的 formatDuration 语义不同：那个是终端会话存活时长
  * （按秒取整、带「天」档），这里要给毫秒级任务保留精度，不要合并。
  */
