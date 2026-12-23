@@ -499,6 +499,13 @@ watch(hasImages, (val) => {
 // 「旧记录的文本命中」与「最近记录的拼音命中」同时可用。
 const baseEntries = ref<ClipboardEntry[]>([])
 
+// 列表顺序统一口径：置顶优先 + 最近使用时间倒序（与 DB 层 ORDER BY 一致）。
+// 重复复制同一内容时后端会递增 copy_count 并刷新 created_at，前端必须同步
+// 时间戳并重排，否则用户看到的就是「次数变了、时间没变、还停在老位置」。
+function compareClipboardEntries(a: ClipboardEntry, b: ClipboardEntry): number {
+  return (b.isPinned - a.isPinned) || (b.createdAt - a.createdAt)
+}
+
 let entriesLoadGen = 0
 // 收藏分页：后端按 is_pinned 逐页取（每页 50），不再一次拉全量 5000 条全文。
 const PINNED_PAGE_SIZE = 50
@@ -549,7 +556,7 @@ async function loadEntries() {
         if (!seen.has(e.id)) { seen.add(e.id); merged.push(e) }
       }
       // 合并后重排：命中项不能一律压在基础集合前面，顺序仍是置顶优先 + 时间倒序。
-      merged.sort((a, b) => (b.isPinned - a.isPinned) || (b.createdAt - a.createdAt))
+      merged.sort(compareClipboardEntries)
       entries.value = merged
     }
     // 不再预加载所有图片 — 由 IntersectionObserver 懒加载
@@ -679,6 +686,9 @@ async function handleCopy(entry: ClipboardEntry) {
       const target = entries.value.find(e => e.id === entry.id)
         || baseEntries.value.find(e => e.id === entry.id)
       if (target) target.copyCount = (target.copyCount || 0) + 1
+      // 后端 IncrementClipboardCopyCount 同时刷新 created_at（重新使用=最新），
+      // 立刻对齐时间与位置，不用等 30s 轮询或下次打开窗口。
+      void pollRefresh()
     }
   } catch (e) {
     if (toast?.error) {
@@ -1267,9 +1277,9 @@ function closeMenus() { closeMoreMenu(); closeTopMenus() }
 // 首次挂载时 onMounted 与 onActivated 都会触发，重复注册会出现两个 30s 轮询、
 // 两次事件回调，还会在别的页面响应本页的 keydown / click。
 // ---- 轮询 ----
-// 只拉最近 200 条，且只更新列表里已有条目的可变元数据（copyCount / 置顶 / 备注），
+// 只拉最近 200 条，且只更新列表里已有条目的可变元数据（copyCount / 置顶 / 备注 / createdAt），
 // 不整表替换：整表替换会把滚动位置、展开态、图片缓存一起重置，还要把 1000 条全文
-// 重新读一遍。新出现的条目单独插到头部即可。
+// 重新读一遍。新出现的条目单独并入头部即可。
 const POLL_LIMIT = 200
 async function pollRefresh() {
   if (document.hidden) return
@@ -1283,13 +1293,19 @@ async function pollRefresh() {
     if (!latest.length) return
     const byId = new Map<string, ClipboardEntry>(entries.value.map(e => [e.id, e]))
     let changed = false
+    let orderChanged = false
     for (const fresh of latest) {
       const cur = byId.get(fresh.id)
       if (!cur) continue
-      if (cur.copyCount !== fresh.copyCount || cur.isPinned !== fresh.isPinned || cur.note !== fresh.note) {
+      // createdAt 也是可变元数据：重复复制同一内容 / 从历史再次复制时，
+      // 后端会递增 copy_count 并把 created_at 刷成当前时间，代表「最近使用」。
+      if (cur.copyCount !== fresh.copyCount || cur.isPinned !== fresh.isPinned ||
+          cur.note !== fresh.note || cur.createdAt !== fresh.createdAt) {
+        if (cur.isPinned !== fresh.isPinned || cur.createdAt !== fresh.createdAt) orderChanged = true
         cur.copyCount = fresh.copyCount
         cur.isPinned = fresh.isPinned
         cur.note = fresh.note
+        cur.createdAt = fresh.createdAt
         changed = true
       }
       // 图片的 textContent 会被后台 OCR 事后写入（识别截图里的字，供搜索命中），
@@ -1306,21 +1322,24 @@ async function pollRefresh() {
     if (!searchQuery.value.trim()) {
       const fresh = latest.filter(f => !byId.has(f.id))
       if (fresh.length) {
-        insertAtHead(fresh)
+        // latest 是「置顶优先 + 时间倒序」，逐条 unshift 会反转顺序，先整体倒序再铺到头部。
+        const head = [...fresh].reverse()
+        entries.value = [...head, ...entries.value]
+        baseEntries.value = [...head, ...baseEntries.value]
         changed = true
+        orderChanged = true
       }
+    }
+    // 时间戳 / 置顶变了要跟着挪位置：否则只是次数+1、时间没刷新、还停在老一行。
+    // 统一按同一口径重排，未出现在 latest 里的旧条目时间戳不变，排序依然自洽。
+    if (orderChanged) {
+      entries.value = [...entries.value].sort(compareClipboardEntries)
+      baseEntries.value = [...baseEntries.value].sort(compareClipboardEntries)
     }
     if (changed) void loadTotal()
   } catch (e) {
     logErr('ClipboardPanel.pollRefresh', e) // 轮询失败静默：下一轮会再试，不打断界面
   }
-}
-
-function insertAtHead(fresh: ClipboardEntry[]) {
-  // latest 是「置顶优先 + 时间倒序」，逐条 unshift 会反转顺序，先整体倒序再铺到头部。
-  const head = [...fresh].reverse()
-  entries.value = [...head, ...entries.value]
-  baseEntries.value = [...head, ...baseEntries.value]
 }
 
 function attachGlobal() {
