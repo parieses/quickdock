@@ -17,6 +17,9 @@ website/
 ├── tools/
 │   ├── bump.py         # 发版：改版本号 + 滚动更新日志
 │   └── check-parity.py # 校验中英两页结构没走偏
+├── robots.txt          # 允许全站抓取 + 指向 sitemap.xml
+├── sitemap.xml         # 四个页面的静态站点地图
+├── llms.txt            # 面向 AI 搜索 / 生成引擎的产品事实源
 └── README.md
 ```
 
@@ -71,7 +74,7 @@ python tools/check-parity.py   # 结构一致返回 0，分叉会指出第几个
 
 - 两页的元素顺序必须完全一致，包括语言切换那两个链接（都是一对 `<a>`，当前语言带 `class="on"` 与 `aria-current`）。
 - 路径：英文页在子目录里，资源引用写 `../assets/…`，同目录页面互链写相对名。
-- 每个页面都有三条 `hreflang`（`zh-CN` / `en` / `x-default`），指到对方语言的同一页。
+- 每个页面都有三条 `hreflang`（`zh-CN` / `en` / `x-default`）与一条 `canonical`，均用绝对地址，和 `og:url` / `sitemap.xml` 保持同一套 URL。
 - 语言切换**不做自动跳转**：URL 已经表明语言，再按 `localStorage` 自动跳会让想切回去的人摸不着头脑。
 - 英文排版在 `style.css` 末尾的 `:lang(en)` 一节单独覆盖：中文用 `em` 控行宽，英文用 `ch`；工具清单的名称列加宽到 176px，否则 `Command palette` 会折行。
 - `main.js` 里主题按钮的 `title` 跟着 `<html lang>` 走，不用为英文单独写一份脚本。
@@ -193,7 +196,7 @@ python -m http.server 8080
 
 - 触发：push 到 `main` 且改动落在 `website/**`，或手动 Run workflow。
 - 首次需在仓库 **Settings → Pages → Source** 选 **GitHub Actions**。
-- 自定义域名：在 `website/` 下放 `CNAME`（内容只写域名），再到域名服务商加 CNAME 记录指向 `parieses.github.io`。加域名后记得把 `hreflang` 从相对路径换成绝对地址。
+- 自定义域名：在 `website/` 下放 `CNAME`（内容只写域名），再到域名服务商加 CNAME 记录指向 `parieses.github.io`。加域名后把 `canonical` / `og:url` / `og:image` / `twitter:image` / `hreflang` / `sitemap.xml` / `robots.txt` / `llms.txt` 以及 JSON-LD 里的 `https://parieses.github.io/quickdock` 统一换成新域名。
 
 ## 增删说明页章节时
 

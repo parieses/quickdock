@@ -1,0 +1,26 @@
+# 快启坞 QuickDock
+
+> 免费开源的 Windows 桌面效率工具与开发环境管理器，基于 Go + Vue 3 + Wails v3 构建。单文件安装、无需管理员权限、数据默认留在本机。
+> Free and open-source Windows desktop productivity tool and development environment manager, built with Go, Vue 3 and Wails v3. Single-file installer, no admin rights, data stays local by default.
+
+## Key facts / 核心事实
+- 平台 / Platform: Windows 10 1809+ / Windows 11 (requires WebView2). darwin arm64/amd64 builds exist but macOS coverage is incomplete.
+- 许可 / License: MIT
+- 安装 / Install: < 50 MB, installs to `%LOCALAPPDATA%\Programs\快启坞` for the current user; no registry writes, no UAC prompt.
+- 数据 / Data: defaults to `~/.quickdock` (database, clipboard images, plugins, logs). No background sync; network requests only occur when the user configures WebDAV or calls an AI endpoint.
+- 源码 / Source: https://github.com/parieses/quickdock
+- 下载 / Download: https://github.com/parieses/quickdock/releases/latest
+- 插件市场 / Plugins: https://github.com/parieses/quickdock-plugins
+
+## Capabilities / 主要功能
+- 资源树、命令面板、剪贴板历史、书签、笔记、待办、知识库、密码库、截图与窗口排版
+- 30+ 运行时与开发环境管理（Node.js / PHP / Go / Python / Git / Ollama 等）、下载器、SSH 终端
+- 定时任务、脚本任务、系统监控、Git 面板、AI 助手（支持本地 Ollama 与 OpenAI 兼容接口）、插件系统
+- Resource tree, command palette, clipboard history, bookmarks, notes, todos, knowledge base, password vault, screenshots and window tiling; 30+ runtime managers, downloader, SSH terminal; schedules, script tasks, monitors, Git panel, AI assistant (local Ollama and OpenAI-compatible APIs), plugin system.
+
+## Pages / 页面
+- 中文首页 (Chinese home): https://parieses.github.io/quickdock/
+- 中文使用说明 (Chinese guide): https://parieses.github.io/quickdock/guide.html
+- English home: https://parieses.github.io/quickdock/en/
+- English guide: https://parieses.github.io/quickdock/en/guide.html
+- Sitemap: https://parieses.github.io/quickdock/sitemap.xml

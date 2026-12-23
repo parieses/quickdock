@@ -7,13 +7,35 @@
 <meta name="description" content="QuickDock guide: installation, interface, hotkeys, resources, command palette, clipboard, screenshots, notes, todos, monitors, schedules, script tasks, knowledge base, bookmarks, netdisk, Git, plugins, runtimes, downloader, AI, DeepSeek Harness, SSH, backup, troubleshooting, the startup lock and the password vault.">
 <meta name="theme-color" content="#080c15">
 <link rel="icon" href="../assets/img/favicon-64.png">
-<link rel="alternate" hreflang="zh-CN" href="../guide.html">
-<link rel="alternate" hreflang="en" href="guide.html">
-<link rel="alternate" hreflang="x-default" href="../guide.html">
+<link rel="canonical" href="https://parieses.github.io/quickdock/en/guide.html">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Guide — 快启坞 QuickDock">
+<meta property="og:description" content="QuickDock guide: installation, interface, hotkeys, resources, command palette, clipboard, runtimes, Git, plugins, AI, SSH, backup and troubleshooting.">
+<meta property="og:url" content="https://parieses.github.io/quickdock/en/guide.html">
+<meta property="og:image" content="https://parieses.github.io/quickdock/assets/img/ui-main.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Guide — 快启坞 QuickDock">
+<meta name="twitter:description" content="From installation to everyday use: interface, hotkeys, runtime management, AI assistant, plugins and troubleshooting.">
+<meta name="twitter:image" content="https://parieses.github.io/quickdock/assets/img/ui-main.png">
+<link rel="alternate" hreflang="zh-CN" href="https://parieses.github.io/quickdock/guide.html">
+<link rel="alternate" hreflang="en" href="https://parieses.github.io/quickdock/en/guide.html">
+<link rel="alternate" hreflang="x-default" href="https://parieses.github.io/quickdock/guide.html">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../assets/css/style.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "QuickDock Guide",
+  "description": "Complete QuickDock guide: installation, interface, hotkeys, runtime management, AI assistant, plugins and troubleshooting.",
+  "inLanguage": "en",
+  "url": "https://parieses.github.io/quickdock/en/guide.html",
+  "isPartOf": { "@type": "WebSite", "name": "QuickDock", "url": "https://parieses.github.io/quickdock/en/" },
+  "about": { "@type": "SoftwareApplication", "name": "QuickDock" }
+}
+</script>
 </head>
 <body>
 
@@ -123,7 +145,7 @@
             <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>N</kbd> quick notes</li>
             <li><kbd>F1</kbd> region screenshot, falling back to <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>A</kbd> when it's taken</li>
             <li><kbd>Shift</kbd><kbd>F1</kbd> quick-save screenshot — press <kbd>Enter</kbd> after capturing and it lands on disk directly</li>
-            <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>J</kbd> scrolling capture, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>R</kbd> GIF recording</li>
+            <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>J</kbd> scrolling capture, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>R</kbd> GIF recording, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>M</kbd> MP4 recording</li>
             <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>W</kbd> window tiling overlay, plus 15 more snap hotkeys under Settings → Window Management</li>
             <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>S</kbd> SSH terminal</li>
             <li><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>E</kbd> Editor</li>
@@ -193,6 +215,7 @@
             <li><kbd>PageUp</kbd> / <kbd>PageDown</kbd> review the last 8 captures; <kbd>Enter</kbd> re-selects that shot's region for editing.</li>
             <li><b>Scrolling capture</b> <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>J</kbd>: draw a region, press <kbd>Enter</kbd>, then scroll with your own mouse wheel — new content is stitched into one long image automatically. Works on browsers, chat apps, anything. Finish with <kbd>Enter</kbd> (copy) / <kbd>S</kbd> (save) / <kbd>Esc</kbd> (discard).</li>
             <li><b>GIF recording</b> <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>R</kbd>: select a region and recording starts the moment you release the mouse; click the status bar or press the hotkey again to stop and auto-encode. Press <kbd>Esc</kbd> to discard.</li>
+            <li><b>MP4 recording</b> <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>M</kbd>: same flow as GIF recording, encoded as H.264 video with more accurate colors and much smaller files; either hotkey stops the recording in progress.</li>
             <li>Common keys: <kbd>Enter</kbd> or <kbd>Ctrl</kbd><kbd>C</kbd> copies, <kbd>Ctrl</kbd><kbd>S</kbd> saves, <kbd>Ctrl</kbd><kbd>Z</kbd> undoes, <kbd>R</kbd><kbd>E</kbd><kbd>A</kbd><kbd>L</kbd><kbd>M</kbd><kbd>T</kbd> switch tools, <kbd>Esc</kbd> steps back out; <kbd>Shift</kbd><kbd>F1</kbd> quick-saves — press <kbd>Enter</kbd> after capturing and it goes straight to disk.</li>
           </ul>
         </section>

@@ -3,23 +3,75 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>快启坞 QuickDock — everything you build with, in one window</title>
+<title>QuickDock — Windows Desktop Productivity &amp; Development Environment Manager</title>
 <meta name="description" content="A Windows desktop tool. Resource tree, command palette, clipboard, runtime environment management, a downloader, screenshots and window tiling, SSH terminal, AI assistant. Single-file installer, no admin rights, data stays local.">
 <meta name="theme-color" content="#080c15">
 <link rel="icon" href="../assets/img/favicon-64.png">
 <link rel="apple-touch-icon" href="../assets/img/apple-touch-icon.png">
+<link rel="canonical" href="https://parieses.github.io/quickdock/en/">
 <meta property="og:type" content="website">
-<meta property="og:title" content="快启坞 QuickDock — everything you build with, in one window">
+<meta property="og:title" content="QuickDock — Windows Desktop Productivity &amp; Development Environment Manager">
 <meta property="og:description" content="Resource tree, command palette, clipboard, runtime management, a downloader, screenshots and window tiling, SSH and AI. Single-file installer, all data local.">
-<meta property="og:image" content="../assets/img/ui-main.png">
-<link rel="alternate" hreflang="zh-CN" href="../index.html">
-<link rel="alternate" hreflang="en" href="index.html">
-<link rel="alternate" hreflang="x-default" href="../index.html">
+<meta property="og:url" content="https://parieses.github.io/quickdock/en/">
+<meta property="og:image" content="https://parieses.github.io/quickdock/assets/img/ui-main.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="QuickDock — Windows Desktop Productivity Tool">
+<meta name="twitter:description" content="Resource tree, command palette, runtime management, AI assistant. Single-file installer, data stays local.">
+<meta name="twitter:image" content="https://parieses.github.io/quickdock/assets/img/ui-main.png">
+<link rel="alternate" hreflang="zh-CN" href="https://parieses.github.io/quickdock/">
+<link rel="alternate" hreflang="en" href="https://parieses.github.io/quickdock/en/">
+<link rel="alternate" hreflang="x-default" href="https://parieses.github.io/quickdock/">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../assets/css/style.css">
 <script src="../assets/js/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "QuickDock (快启坞)",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "Windows 10, Windows 11",
+  "url": "https://parieses.github.io/quickdock/en/",
+  "downloadUrl": "https://github.com/parieses/quickdock/releases/latest",
+  "license": "https://opensource.org/licenses/MIT",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "description": "Free and open-source Windows desktop productivity tool and development environment manager: resource tree, command palette, clipboard history, 30+ runtime managers, downloader, SSH terminal and AI assistant. Single-file installer, no admin rights, data stays local.",
+  "featureList": ["Resource tree", "Command palette", "Clipboard history", "Runtime management", "Downloader", "Screenshots and window tiling", "SSH terminal", "AI assistant", "Git panel", "Plugin system"],
+  "isAccessibleForFree": true,
+  "softwareHelp": "https://parieses.github.io/quickdock/en/guide.html",
+  "sameAs": ["https://github.com/parieses/quickdock"]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Does it need admin rights?",
+      "acceptedAnswer": { "@type": "Answer", "text": "No. The installer puts the program in %LOCALAPPDATA%\\Programs\\快启坞, and runtimes and data stay in your user folder — no registry writes, no UAC prompt. For the same reason, installing by hand into C:\\Program Files breaks auto-update, because there is no write permission and you'd have to overwrite it manually." }
+    },
+    {
+      "@type": "Question",
+      "name": "Where is my data, and does it get uploaded?",
+      "acceptedAnswer": { "@type": "Answer", "text": "In ~/.quickdock by default: the database, clipboard images, plugins and logs. Nothing syncs in the background; network requests only happen when you configure WebDAV or call an AI endpoint. If space runs short, move the whole directory to another drive under Settings → Storage & Sync." }
+    },
+    {
+      "@type": "Question",
+      "name": "Does uninstalling delete my data?",
+      "acceptedAnswer": { "@type": "Answer", "text": "No. Uninstalling removes the program and its registry entry; ~/.quickdock stays. Reinstall and everything is where you left it. Delete the folder yourself once you're sure you don't need it." }
+    },
+    {
+      "@type": "Question",
+      "name": "Is macOS supported?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Each release ships darwin arm64 and amd64 builds, but development and testing happen on Windows, so coverage on macOS is incomplete — please file an issue if you hit something. There is no Developer ID signature yet, so the first launch has to be allowed in System Settings." }
+    }
+  ]
+}
+</script>
 </head>
 <body>
 
@@ -464,6 +516,24 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">MP4 recording, sharper GIFs, and .doc / scanned PDF support in the knowledge base</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>New MP4 screen recording (Ctrl+Alt+M): H.264 with accurate colors and roughly one tenth the size of the same GIF, using the same select-and-record flow; GIF output width is raised to 1440px with better downscaling and color mapping so tutorial text stays sharp</li>
+          <li>Faster, more reliable captures: desktop duplication via the GPU is now preferred, so hardware overlay areas such as video no longer turn black; it falls back to the original path automatically if unavailable</li>
+          <li>Knowledge base and AI attachments now accept legacy .doc / .wps Word files: when Word or WPS is installed locally, text is extracted after automatic conversion, and MCP file_read supports them too</li>
+          <li>Better OCR for scanned PDFs: when embedded page images cannot be extracted (CCITT / JBIG2 and similar encodings), the page is rasterized in full before recognition</li>
+          <li>Copying the same clipboard item again now updates its copy count, timestamp and list position together instead of leaving it in the old spot</li>
+          <li>Fixed Windows frpc updates failing with "being used by another process"; the Git sidebar badge no longer counts the system and managed copies as two versions, and the Git status table warns about PATH conflicts</li>
+          <li>AI Settings now separates enabling models (checkboxes) from picking the active one (dropdown lists checked models only, closes on outside click or Esc); "Ask AI to continue" moves into the background jobs panel, and the sidebar dropdown no longer renders a white popup in dark mode</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.73</span>
+          <span class="log-date">2026-12-22</span>
           <span class="log-title">Capture trio complete: GIF recording, scrolling capture and annotation upgrades</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -507,21 +577,6 @@
           <li>Fixed the lost styling on the OCR / MCP / WebDAV panels in Environment Manager: an earlier page split left their styles on the parent component, making the three panels render incorrectly; they are restored now</li>
           <li>AI task durations are now consistent: the same task shows one duration across the job bar, timer bar, stats row and completion card, with millisecond precision for short tasks and minute/second or hour/minute display for long ones</li>
           <li>Fixed scrambled worksheet order when reading xlsx files, and reused compiled regular expressions in version probes and symbol search to cut resource use during long-running sessions</li>
-        </ul>
-      </details>
-
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.70</span>
-          <span class="log-date">2026-12-19</span>
-          <span class="log-title">Log page switches no longer stall; lighter link checks and monitoring</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>Closing Settings or switching pages from the log page no longer hitches: it loads the latest 300 lines by default with a "Load 300 earlier lines" button at the top, and the per-line hover copy button is gone — drag-select log text and press Ctrl+C instead</li>
-          <li>The memory diagnostics panel stops polling while collapsed, and refreshing memory readings no longer pauses the backend; the log toolbar adds "Capture heap profile" to save a one-shot heap profile for tracing where memory objects come from</li>
-          <li>Bookmark dead-link checks use much less memory and CPU: content comparison runs in a single pass and HTTPS certificate validation results are cached per host, so leaving the app running no longer keeps costing resources</li>
-          <li>Background loops are lighter: process monitoring uses the native snapshot API with a 5-second cache, DNS lookups get a short-lived cache, and SSH idles without allocating; one-off AI questions can override the model per request, and SSH session events / batch dialog display issues are fixed</li>
         </ul>
       </details>
           </div>

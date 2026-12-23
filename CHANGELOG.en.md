@@ -4,6 +4,18 @@
 >
 > Release convention: add a `## vX.Y.Z` section per release (heading exactly matches the tag), optional `YYYY-MM-DD` date line, then `- ` bullets written as user-facing feature descriptions. Historical sections are append-only.
 
+## v0.0.74
+
+2026-12-23
+
+- New MP4 screen recording (Ctrl+Alt+M): H.264 with accurate colors and roughly one tenth the size of the same GIF, using the same select-and-record flow; GIF output width is raised to 1440px with better downscaling and color mapping so tutorial text stays sharp
+- Faster, more reliable captures: desktop duplication via the GPU is now preferred, so hardware overlay areas such as video no longer turn black; it falls back to the original path automatically if unavailable
+- Knowledge base and AI attachments now accept legacy .doc / .wps Word files: when Word or WPS is installed locally, text is extracted after automatic conversion, and MCP file_read supports them too
+- Better OCR for scanned PDFs: when embedded page images cannot be extracted (CCITT / JBIG2 and similar encodings), the page is rasterized in full before recognition
+- Copying the same clipboard item again now updates its copy count, timestamp and list position together instead of leaving it in the old spot
+- Fixed Windows frpc updates failing with "being used by another process"; the Git sidebar badge no longer counts the system and managed copies as two versions, and the Git status table warns about PATH conflicts
+- AI Settings now separates enabling models (checkboxes) from picking the active one (dropdown lists checked models only, closes on outside click or Esc); "Ask AI to continue" moves into the background jobs panel, and the sidebar dropdown no longer renders a white popup in dark mode
+
 ## v0.0.73
 
 2026-12-22

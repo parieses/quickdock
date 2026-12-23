@@ -3,23 +3,75 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>快启坞 QuickDock — 把开发要用的东西收进一个窗口</title>
+<title>快启坞 QuickDock — Windows 桌面效率工具与开发环境管理器</title>
 <meta name="description" content="Windows 桌面工具。资源树、命令面板、剪贴板、运行时环境管理、下载器、截图与窗口排版、SSH 终端、AI 助手。单文件安装，不需要管理员权限，数据留在本机。">
 <meta name="theme-color" content="#080c15">
 <link rel="icon" href="assets/img/favicon-64.png">
 <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
+<link rel="canonical" href="https://parieses.github.io/quickdock/">
 <meta property="og:type" content="website">
-<meta property="og:title" content="快启坞 QuickDock — 把开发要用的东西收进一个窗口">
+<meta property="og:title" content="快启坞 QuickDock — Windows 桌面效率工具与开发环境管理器">
 <meta property="og:description" content="资源树、命令面板、剪贴板、运行时管理、下载器、截图与窗口排版、SSH 与 AI。单文件安装，数据全在本机。">
-<meta property="og:image" content="assets/img/ui-main.png">
-<link rel="alternate" hreflang="zh-CN" href="index.html">
-<link rel="alternate" hreflang="en" href="en/index.html">
-<link rel="alternate" hreflang="x-default" href="index.html">
+<meta property="og:url" content="https://parieses.github.io/quickdock/">
+<meta property="og:image" content="https://parieses.github.io/quickdock/assets/img/ui-main.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="快启坞 QuickDock — Windows 桌面效率工具">
+<meta name="twitter:description" content="资源树、命令面板、运行时管理、AI 助手，单文件安装，数据留在本机。">
+<meta name="twitter:image" content="https://parieses.github.io/quickdock/assets/img/ui-main.png">
+<link rel="alternate" hreflang="zh-CN" href="https://parieses.github.io/quickdock/">
+<link rel="alternate" hreflang="en" href="https://parieses.github.io/quickdock/en/">
+<link rel="alternate" hreflang="x-default" href="https://parieses.github.io/quickdock/">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="assets/css/style.css">
 <script src="assets/js/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "快启坞 QuickDock",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "Windows 10, Windows 11",
+  "url": "https://parieses.github.io/quickdock/",
+  "downloadUrl": "https://github.com/parieses/quickdock/releases/latest",
+  "license": "https://opensource.org/licenses/MIT",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "description": "免费开源的 Windows 桌面效率工具与开发环境管理器：资源树、命令面板、剪贴板历史、30+ 运行时管理、下载器、SSH 终端与 AI 助手。单文件安装，无需管理员权限，数据留在本机。",
+  "featureList": ["资源树", "命令面板", "剪贴板历史", "运行时环境管理", "下载器", "截图与窗口排版", "SSH 终端", "AI 助手", "Git 面板", "插件系统"],
+  "isAccessibleForFree": true,
+  "softwareHelp": "https://parieses.github.io/quickdock/guide.html",
+  "sameAs": ["https://github.com/parieses/quickdock"]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "需要管理员权限吗？",
+      "acceptedAnswer": { "@type": "Answer", "text": "不需要。安装器把程序装到 %LOCALAPPDATA%\\Programs\\快启坞，运行时和数据都放在用户目录，不写注册表、不弹 UAC。也正因为如此，如果手动把程序装到 C:\\Program Files，自动更新会因为没有写权限而失败，只能手动覆盖。" }
+    },
+    {
+      "@type": "Question",
+      "name": "数据存在哪里？会上传吗？",
+      "acceptedAnswer": { "@type": "Answer", "text": "默认在 ~/.quickdock，包括数据库、剪贴板图片、插件和日志。应用不做任何后台同步，只有你主动配置 WebDAV 或调用 AI 接口时才会产生网络请求。空间不够时可以在「设置 → 存储与同步」把整个目录搬到别的盘。" }
+    },
+    {
+      "@type": "Question",
+      "name": "卸载会删掉我的数据吗？",
+      "acceptedAnswer": { "@type": "Answer", "text": "不会。卸载只移除程序和注册表项，~/.quickdock 保留。重装后数据还在原处；确定不需要了再手动删这个目录。" }
+    },
+    {
+      "@type": "Question",
+      "name": "支持 macOS 吗？",
+      "acceptedAnswer": { "@type": "Answer", "text": "每个版本会产出 darwin arm64 与 amd64 两个包，但主力开发和测试都在 Windows 上，macOS 侧的功能覆盖不完整，遇到问题请提 Issue。目前没有 Developer ID 签名，首次打开需要在系统设置里放行。" }
+    }
+  ]
+}
+</script>
 </head>
 <body>
 
@@ -464,6 +516,24 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">MP4 录屏与更清晰的 GIF，老版 Word、扫描 PDF 都能进知识库</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>新增 MP4 录屏（Ctrl+Alt+M）：H.264 编码、色彩更准、体积约为同内容 GIF 的十分之一，框选即录的交互与 GIF 一致；GIF 录屏输出宽度放宽到 1440px 并改进缩放与色阶映射，教程文字不再发虚</li>
+          <li>截图更快更稳：默认优先走显卡桌面复制抓屏，视频等硬件叠加区域不再抓出黑块，失败自动回退原路径，无需手动设置</li>
+          <li>知识库与 AI 附件支持 .doc / .wps 老版 Word：本机装了 Word / WPS 就自动转换后抽取正文，MCP 读取文件也一并支持</li>
+          <li>扫描 PDF 识别补齐：内嵌图像抽不出来时改为整页渲染再 OCR，CCITT / JBIG2 等编码的扫描件也能读出文字</li>
+          <li>剪贴板历史重复复制同一内容时，次数、时间与列表位置一起更新，不再停在老位置</li>
+          <li>修复 Windows 更新 frpc 时「文件被另一个进程占用」；Git 更新后侧栏角标不再把系统版和托管版算成 2，并在 Git 状态表提示 PATH 冲突</li>
+          <li>AI 设置里勾选只管启用模型、模型框下拉只列已勾选项，点外面或按 Esc 即收起；后台任务「让 AI 接着分析」收进任务面板，侧栏下拉在深色主题下不再弹白板</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.73</span>
+          <span class="log-date">2026-12-22</span>
           <span class="log-title">截图三件套补齐：GIF 录屏、滚动长截图与标注大升级</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -507,21 +577,6 @@
           <li>修复环境管理页 OCR / MCP / WebDAV 三块界面样式丢失：此前拆分页面时把样式留在了父组件，导致这三块显示错乱，现已恢复</li>
           <li>AI 任务耗时显示统一：同一个任务在横条、计时条、统计行和完成卡片上不再出现两个不同的时长，短任务保留毫秒精度、长任务按分秒或时分显示</li>
           <li>修复读取 xlsx 时多张工作表顺序错乱的问题；环境版本探测与符号检索里反复使用的正则改为一次编译复用，长时间挂机更省资源</li>
-        </ul>
-      </details>
-
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.70</span>
-          <span class="log-date">2026-12-19</span>
-          <span class="log-title">日志页切页不再卡顿，死链检查与进程监控更轻</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>日志页关闭设置、切到别的页面不再卡一下：默认只读最近 300 行，顶部可点「加载更早 300 行」往回翻；每行去掉悬浮复制按钮，直接拖选日志文本 Ctrl+C 复制</li>
-          <li>内存诊断面板折叠时不再轮询，刷新内存读数不再暂停后台；日志页工具栏新增「抓取堆快照」，一键保存堆 profile 定位内存占用来源</li>
-          <li>书签死链检查更省内存与 CPU：正文变化比对改单趟处理、HTTPS 证书验证结果按站点缓存，长时间挂机不再持续吃资源</li>
-          <li>后台常驻任务更轻：进程监控改用系统原生枚举并缓存 5 秒、DNS 解析短时缓存、SSH 空闲不再空转；一次性 AI 问答支持按请求指定模型，并修复 SSH 会话事件与批量窗口的显示问题</li>
         </ul>
       </details>
           </div>
