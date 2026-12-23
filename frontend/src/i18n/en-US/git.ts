@@ -6,6 +6,7 @@ export default {
   ghAccelOn: 'GitHub download acceleration enabled',
   ghAccelOff: 'GitHub download acceleration disabled',
   gitStatus: 'Git status',
+  gitPathConflict: 'Two Git installations detected: system ({systemPath}) and QuickDock managed ({portablePath}). "where git" currently resolves to {activePath}. To use the managed copy, remove or move the system Git entry down in Windows Environment Variables (may require admin rights), or uninstall the old system Git.',
   gitVersion: 'Git version',
   gitPath: 'Git path',
   gitSshOk: 'SSH private key configured',

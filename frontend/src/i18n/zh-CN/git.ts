@@ -6,6 +6,7 @@ export default {
   ghAccelOn: '已开启 GitHub 下载加速',
   ghAccelOff: '已关闭 GitHub 下载加速',
   gitStatus: 'Git 状态',
+  gitPathConflict: '检测到两份 Git：系统安装版（{systemPath}）与 QuickDock 托管版（{portablePath}）。当前 where git 命中 {activePath}；若想使用托管版，请在系统环境变量中删除或后置系统 Git 路径（可能需要管理员权限），或卸载旧版系统 Git。',
   gitVersion: 'Git 版本',
   gitPath: 'Git 路径',
   gitSshOk: '已配置 SSH 私钥',
