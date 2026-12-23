@@ -66,7 +66,7 @@ const KB_PICK_FILTER = [
   '*.cpp', '*.hpp', '*.cc', '*.rs', '*.rb', '*.swift', '*.dart',
   '*.lua', '*.pl', '*.sh', '*.bash', '*.ps1', '*.bat', '*.cmd',
   '*.sql', '*.vue', '*.svelte', '*.scala', '*.groovy', '*.r',
-  '*.docx', '*.xlsx', '*.pdf',
+  '*.docx', '*.doc', '*.wps', '*.xlsx', '*.pdf',
   // 图片走内建 OCR 解析（png/jpg/jpeg），扩展名与 internal/kb.imageExts 对齐。
   '*.png', '*.jpg', '*.jpeg',
 ].join(';')

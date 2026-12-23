@@ -79,6 +79,8 @@ var plainTextExts = map[string]bool{
 var SupportedExts = map[string]bool{
 	".md": true, ".markdown": true,
 	".docx": true,
+	".doc":  true, // 老格式，走本机 Word/WPS 转换（doc_convert.go）
+	".wps":  true, // 同上
 	".xlsx": true,
 	".pdf":  true,
 }
@@ -123,8 +125,13 @@ func ParseFile(path string) (*Document, error) {
 		doc, err = parsePDF(path)
 	case imageExts[ext]:
 		doc, err = parseImage(path)
-	case ext == ".doc" || ext == ".xls" || ext == ".ppt" || ext == ".pptx" || ext == ".wps" || ext == ".et":
-		// 老二进制格式（OLE2）与演示文稿，纯 Go 没有可靠的抽取路径。
+	case ext == ".doc" || ext == ".wps":
+		// 老二进制格式（OLE2）纯 Go 没有可靠的抽取路径，借本机已装的
+		// Word/WPS 转成 docx 再解析（见 doc_convert.go）；没有工具时
+		// 带上原因提示另存。
+		doc, err = parseLegacyWord(path, ext)
+	case ext == ".xls" || ext == ".et" || ext == ".ppt" || ext == ".pptx":
+		// 表格与演示文稿的老格式暂无转换链路，仍请用户另存。
 		return nil, fmt.Errorf("%w: %s 请另存为 %s", ErrUnsupported, ext, modernExt(ext))
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrUnsupported, ext)

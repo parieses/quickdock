@@ -1,10 +1,13 @@
 package kb
 
-// 无文本层 PDF 的兜底：把页面里嵌的整页图像抽出来逐页 OCR。
+// 无文本层 PDF 的兜底：先抽页面里嵌的整页图像逐页 OCR（快、零依赖）；
+// 内嵌图像抽不出来（CCITT/JBIG2/JPX 等编码）或识别为空时，退到
+// pdf_render.go 的「整页渲染」——把页面按显示效果栅格化成 PNG 再 OCR。
 //
 // 不引 poppler / MuPDF：这台机器上 pdftoppm 并不总有，引 cgo 渲染库又会
 // 把跨平台分发搞复杂。pdfcpu 是纯 Go，能直接拿到 DCTDecode(整页 JPEG)
-// 和 Flate 位图，按面积挑出页面主图即可覆盖绝大多数扫描件。
+// 和 Flate 位图，按面积挑出页面主图即可覆盖相当一部分扫描件；其余
+// 编码交给渲染兜底（Windows 用系统自带 WinRT，装了 poppler 的机器优先）。
 import (
 	"context"
 	"errors"
@@ -99,6 +102,36 @@ func pdfOCRPageTexts(ctx context.Context, path string, maxPages int) ([]ocrPageT
 		out = append(out, ocrPageText{Page: page, Text: text})
 	}
 	if len(out) == 0 {
+		// 内嵌图像一条没收成（CCITT/JBIG2/JPX 等编码 pdfcpu 抽不出，或
+		// 抽出的图识别为空）——换「整页渲染」兜底：按显示效果栅格化，
+		// 不再依赖页面图像的编码方式。渲染器缺失/失败则维持原错误。
+		rdir, rpages, rerr := renderPDFPagesToPNG(ctx, path, maxPages)
+		if rerr == nil {
+			defer os.RemoveAll(rdir)
+			for _, img := range rpages {
+				if maxPages > 0 && len(out) >= maxPages {
+					truncated = true
+					break
+				}
+				res, oerr := recognize(ctx, img)
+				if oerr != nil {
+					// 引擎没就绪要让上层说出来，否则用户只会看到「解析失败」，
+					// 不知道去环境管理页准备模型。
+					if errors.Is(oerr, ErrOCRUnavailable) {
+						return nil, truncated, oerr
+					}
+					continue
+				}
+				text := strings.TrimSpace(res.Text)
+				if text == "" {
+					continue
+				}
+				out = append(out, ocrPageText{Page: pngPageNum(img), Text: text})
+			}
+			if len(out) > 0 {
+				return out, truncated, nil
+			}
+		}
 		return nil, truncated, ErrNoText
 	}
 	return out, truncated, nil

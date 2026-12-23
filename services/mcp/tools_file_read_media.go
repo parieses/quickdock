@@ -135,6 +135,45 @@ func readStructuredFile(path string, size int64) (res any, handled bool, err err
 		}
 		return out, true, nil
 
+	case ext == ".doc" || ext == ".wps":
+		// 老版 Word：本机没有可靠的纯 Go 抽取路径，借 kb 的本地转换链
+		//（Windows 走 Word/WPS COM，非 Windows 走 LibreOffice）转成 docx
+		// 再抽正文。没装转换工具时报错信息会说明原因并建议另存。
+		if size > binaryReadMaxContainer {
+			return nil, true, fmt.Errorf("%s 有 %dMB，超过 %dMB 上限", filepath.Base(path), size>>20, binaryReadMaxContainer>>20)
+		}
+		doc, perr := ikb.ParseFile(path)
+		if perr != nil {
+			return nil, true, fmt.Errorf("读取 %s 失败：%v", ext, perr)
+		}
+		var b strings.Builder
+		for _, blk := range doc.Blocks {
+			if strings.TrimSpace(blk.Heading) != "" {
+				b.WriteString(blk.Heading + "\n")
+			}
+			if strings.TrimSpace(blk.Text) != "" {
+				b.WriteString(blk.Text + "\n")
+			}
+		}
+		text := strings.TrimSpace(b.String())
+		if text == "" {
+			return nil, true, fmt.Errorf("%s 里没有抽到文本内容（可能是空文档或纯图片排版）", filepath.Base(path))
+		}
+		if len([]rune(text)) > binaryReadMaxChars {
+			text = string([]rune(text)[:binaryReadMaxChars])
+		}
+		out := map[string]any{
+			"path":    path,
+			"type":    "doc",
+			"chars":   len([]rune(text)),
+			"content": text,
+		}
+		if len([]rune(text)) >= binaryReadMaxChars {
+			out["truncated"] = true
+			out["truncatedNote"] = fmt.Sprintf("文本超过 %d 字已截断", binaryReadMaxChars)
+		}
+		return out, true, nil
+
 	case ext == ".docx" || ext == ".pptx" || ext == ".xlsx":
 		if size > binaryReadMaxContainer {
 			return nil, true, fmt.Errorf("%s 有 %dMB，超过 %dMB 上限", filepath.Base(path), size>>20, binaryReadMaxContainer>>20)

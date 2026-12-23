@@ -32,7 +32,7 @@ const SUPPORTED_EXTS = [
   '.cpp', '.hpp', '.cc', '.rs', '.rb', '.swift', '.dart',
   '.lua', '.pl', '.sh', '.bash', '.ps1', '.bat', '.cmd',
   '.sql', '.vue', '.svelte', '.scala', '.groovy', '.r',
-  '.docx', '.xlsx', '.pdf',
+  '.docx', '.doc', '.wps', '.xlsx', '.pdf',
 ]
 const FILE_FILTER = SUPPORTED_EXTS.map((e) => '*' + e).join(';')
 

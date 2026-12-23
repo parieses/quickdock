@@ -462,7 +462,9 @@ func describeParseErr(err error) string {
 	case errors.Is(err, ikb.ErrNoText):
 		// 左栏一行只放得下二十来个字，前半句「没有文本」是现象，后半句
 		// 「怎么办」才是办法，所以把办法压进同一句、别让它被省略号吃掉。
-		return "疑似扫描件，OCR 未抽出文字（请在环境管理 → OCR 文字识别 中检查引擎）"
+		// 走到这里说明渲染兜底也没识别出文字：多数是引擎问题，少数是
+		// 文件本身没有清晰文字（模糊传真件），两句话都交代。
+		return "疑似扫描件，OCR 未识别出文字（请到环境管理 → OCR 文字识别 检查引擎；若文件本身模糊则难以识别）"
 	default:
 		return err.Error()
 	}
