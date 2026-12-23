@@ -221,7 +221,9 @@ const sidebarGroups = computed(() => {
         name: r.name,
         avatar: avatarIcon(r.id),
         color: avatarColor(r.id),
-        count: r.installed.length,
+        // 单版本运行时（git/gh/frpc 等）固定目录、装新即覆盖，同时探到系统 PATH 版时
+        // 角标只表示「装没装」，不要把便携版 + 系统版算成 2 份可切换版本。
+        count: r.singleVersion ? Math.min(r.installed.length, 1) : r.installed.length,
         running: r.hasService && (runningCache[r.id] ?? false),
         active: selectedId.value === r.id,
       }))
@@ -2039,6 +2041,20 @@ async function installSingleLatest(r: RuntimeInfo) {
 // ---- Git 状态表：逻辑已抽到 composables/useEnvGit ----
 const { gitInfo, gitRows, loadGitInfo, sshStatusClass, sshResultText } = useEnvGit({ selectedId })
 
+// 系统安装版 Git 与 QuickDock 托管版并存时，安装器写的机器级 PATH 通常排在用户级之前，
+// 于是更新完 git 后 where git 仍指向旧系统版。角标已按单版本口径只算 1，这里如实提示冲突。
+const gitPathConflict = computed(() => {
+  if (selectedId.value !== 'git' || !gitInfo.value) return null
+  const portable = selected.value?.installed.find((i) => i.scope === 'portable')
+  const system = selected.value?.installed.find((i) => i.scope === 'system')
+  if (!portable || !system) return null
+  return {
+    systemPath: system.path,
+    portablePath: portable.path,
+    activePath: gitInfo.value.path || system.path,
+  }
+})
+
 // ---- Everything 文件搜索：逻辑已抽到 composables/useEnvEverything ----
 // 启停/安装后要刷新侧栏绿点，这一步依赖本页的运行时缓存，用回调注入。
 const {
@@ -3090,6 +3106,10 @@ const dialogCtx = reactive({
               <span class="g-path" v-else>—</span>
               <span class="g-result" :title="row.result">{{ row.result }}</span>
             </div>
+          </div>
+          <div v-if="gitPathConflict" class="port-conflict-banner git-conflict-banner">
+            <span class="pc-icon"><AlertTriangle :size="14" /></span>
+            <span>{{ t('gitPathConflict', gitPathConflict) }}</span>
           </div>
         </section>
 
@@ -4167,6 +4187,9 @@ const dialogCtx = reactive({
   line-height: 1.5;
 }
 .dark .port-conflict-banner { color: var(--color-warning-ink); }
+/* Git 冲突提示含三条长路径，换行时图标固定在首行 */
+.git-conflict-banner { align-items: flex-start; }
+.git-conflict-banner .pc-icon { display: flex; flex: none; margin-top: 2px; }
 .pc-icon { font-size: var(--text-base); line-height: 1; }
 .svc-port-link {
   padding: 0;

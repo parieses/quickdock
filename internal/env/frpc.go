@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
 
 	"quickdock/internal/logger"
 	"quickdock/internal/platform"
@@ -184,11 +185,44 @@ func (f *FrpcRuntime) Install(ctx context.Context, version string, cb InstallCal
 		return fmt.Errorf("下载 frpc 失败: %w（当前版本未受影响）", err)
 	}
 	defer os.Remove(zipPath)
+	// 先解压到同卷暂存区并校验 exe：下载/解压失败时不动正在运行的 frpc，
+	// 也就不打断用户当前隧道（与 Ollama 升级同口径）。
+	staging, err := os.MkdirTemp(filepath.Dir(f.baseDir), ".frpc-staging-*")
+	if err != nil {
+		return fmt.Errorf("创建临时目录失败: %w（当前版本未受影响）", err)
+	}
+	defer os.RemoveAll(staging)
 	if cb.OnStage != nil {
 		cb.OnStage("extract", "正在解压 frpc…")
 	}
 	if cb.OnLog != nil {
 		cb.OnLog("解压 frpc 到 " + f.baseDir)
+	}
+	if err := Extract(ctx, zipPath, staging); err != nil {
+		return fmt.Errorf("解压 frpc 失败: %w（当前版本未受影响）", err)
+	}
+	if _, err := os.Stat(filepath.Join(staging, filepath.Base(f.ExeFor("")))); err != nil {
+		return fmt.Errorf("解压完成但未找到 %s（当前版本未受影响）", f.ExeFor(""))
+	}
+
+	// ---- 校验通过，开始替换 ----
+	// Windows 上正在运行的 frpc.exe 被内核锁住，直接覆盖会报 "being used by another process"。
+	// 先停本会话拉起的实例，再按完整路径兜底清掉外部/残留实例，并等文件锁真正释放。
+	if cb.OnStage != nil {
+		cb.OnStage("install", "正在替换程序文件…")
+	}
+	wasRunning := f.Status("").Running
+	if wasRunning {
+		_ = f.Stop("")
+	}
+	killed := killProcessesByExe(f.ExeFor(""))
+	if wasRunning || killed > 0 {
+		if cb.OnLog != nil {
+			cb.OnLog("检测到 frpc 正在运行，已先停止；更新完成后请重新启动服务")
+		}
+	}
+	if !waitFileUnlocked(f.ExeFor(""), 5*time.Second) {
+		return fmt.Errorf("frpc 仍在运行，无法替换程序文件（请手动停止后重试，当前版本未受影响）")
 	}
 	if err := Extract(ctx, zipPath, f.baseDir); err != nil {
 		return fmt.Errorf("解压 frpc 失败: %w（当前版本未受影响）", err)
@@ -214,6 +248,32 @@ func (f *FrpcRuntime) Install(ctx context.Context, version string, cb InstallCal
 		}
 	}
 	return nil
+}
+
+// waitFileUnlocked 轮询确认目标 exe 的文件锁已释放。
+//
+// TerminateProcess / taskkill 是异步生效的，进程退出可能比调用返回晚几百毫秒；
+// 用只写打开（O_WRONLY 但不带 O_TRUNC）探测锁，成功即关，绝不会改动文件内容。
+// 目标尚不存在（全新安装）视为未锁定。
+func waitFileUnlocked(path string, timeout time.Duration) bool {
+	if runtime.GOOS != "windows" {
+		return true
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		f, err := os.OpenFile(path, os.O_WRONLY, 0)
+		if err == nil {
+			_ = f.Close()
+			return true
+		}
+		if os.IsNotExist(err) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
 }
 
 // ensureConfig 若 frpc.toml 不存在则写入最小可用模板（连接远端 frps 的占位配置）。
