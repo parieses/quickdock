@@ -111,6 +111,19 @@ func captureRect(r Rect) (*Bitmap, error) {
 		return nil, fmt.Errorf("screenshot: SelectObject 失败")
 	}
 
+	b := &Bitmap{W: r.W, H: r.H, Pix: unsafe.Slice((*byte)(pixels), r.W*r.H*4)}
+	b.release = func() { procDeleteObject.Call(hBitmap) }
+
+	// DDA 优先（见 dda_capture_windows.go）：显卡合成输出直接复制，比 BitBlt
+	// 快一个量级，且能抓到 MPO 硬件叠加面（BitBlt 下表现为视频区域黑块）。
+	// DIB 只负责提供一块已分配的像素内存，两条路径写的是同一块内存，
+	// 所以调用方拿到的 Bitmap 语义完全不变。
+	if ddaFillPixels(r, pixels) {
+		procSelectObject.Call(hMemDC, oldBitmap)
+		procDeleteDC.Call(hMemDC)
+		return b, nil
+	}
+
 	// CAPTUREBLT 让分层窗口（部分悬浮窗、其他截图工具的选区层）也一并抓进来。
 	// 覆盖层自身的显示必然发生在抓屏之后（见 SelectionOrErr），因此不会被拍进来。
 	// 实测这个标志对性能没有影响（带与不带都在噪声内），不用为了速度去掉。
@@ -125,7 +138,7 @@ func captureRect(r Rect) (*Bitmap, error) {
 	procSelectObject.Call(hMemDC, oldBitmap)
 	procDeleteDC.Call(hMemDC)
 	if ok == 0 {
-		procDeleteObject.Call(hBitmap)
+		b.Close()
 		return nil, fmt.Errorf("screenshot: BitBlt 失败")
 	}
 
@@ -134,8 +147,5 @@ func captureRect(r Rect) (*Bitmap, error) {
 	// 上一帧的残留（表现为截图里混入旧画面）。
 	procGdiFlush.Call()
 
-	n := r.W * r.H * 4
-	b := &Bitmap{W: r.W, H: r.H, Pix: unsafe.Slice((*byte)(pixels), n)}
-	b.release = func() { procDeleteObject.Call(hBitmap) }
 	return b, nil
 }

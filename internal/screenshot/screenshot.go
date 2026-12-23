@@ -15,6 +15,7 @@ package screenshot
 import (
 	"errors"
 	"image"
+	"sync/atomic"
 	"time"
 	"unsafe"
 )
@@ -29,6 +30,23 @@ type Rect struct {
 
 // Empty 报告矩形是否没有面积。
 func (r Rect) Empty() bool { return r.W <= 0 || r.H <= 0 }
+
+// captureBackend 抓屏后端选择（"auto"/"dda"/"gdi"），见 SetCaptureBackend。
+// 平台无关存放：只有 Windows 实现读它（dda_capture_windows.go），其余平台
+// 抓屏本来就不可用。
+var captureBackend atomic.Value
+
+// SetCaptureBackend 设置抓屏后端。"auto"（默认）：Windows 上每输出优先走
+// DXGI Desktop Duplication，任何失败静默回退 BitBlt；"dda" / "gdi" 强制指定，
+// 供诊断与一键回退；其他值一律按 auto 处理。修改即时生效。
+func SetCaptureBackend(mode string) {
+	switch mode {
+	case "dda", "gdi":
+		captureBackend.Store(mode)
+	default:
+		captureBackend.Store("auto")
+	}
+}
 
 // Bitmap 是 top-down 排列的 32 位 BGRA 位图，内存布局与 GDI 的 BI_RGB 32bpp 一致。
 // 每像素 4 字节，顺序为 B、G、R、A。
@@ -90,6 +108,10 @@ type Result struct {
 	// GIF 录屏链路的成品字节：非空时 Bitmap 为 nil、Action 恒为 ActionSave
 	// （GIF 动图进不了剪贴板，只有保存一条出路，见 record_windows.go）。
 	GIF []byte
+	// MP4 录屏链路的成品临时文件：非空时语义同 GIF，但内容已经在磁盘上，
+	// 调用方弹保存对话框后把文件移动过去；取消保存时负责删除该临时文件
+	// （见 record_mp4_windows.go）。
+	File string
 }
 
 // launchStats 是一次会话「按下热键到看见遮罩」的启动耗时，由 Select 测出来

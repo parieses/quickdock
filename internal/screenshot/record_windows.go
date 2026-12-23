@@ -17,9 +17,11 @@ package screenshot
 // GIF 不进剪贴板——CF_DIB 只装得下静态位图，动图走文件是唯一正道。
 //
 // 编码器：纯 Go 标准库 image/gif，零外部依赖。调色板用中位切分法从首帧
-// 提取 256 色，后续帧按最近邻映射（5:5:5 三级 LUT 缓存）；录屏内容以
-// 平面 UI 为主，首帧调色板基本够用。帧内存按缩放后的调色板图存放
-// （800px 宽约 0.4MB/帧，60s 上限峰值 ~240MB），远小于原始 BGRA。
+// 提取 256 色，后续帧按精确 24 位色最近邻映射（结果缓存）；录屏内容以
+// 平面 UI 为主，首帧调色板基本够用。清晰度三要素：输出宽度上限 1440
+// （常见教程区域 1:1 不缩放）、缩放走盒式均值（保文字抗锯齿）、精确色
+// 映射（字缘灰阶不被归并）。帧内存按缩放后的调色板图存放，预算
+// recordMaxFrameBytes（800MB）兜底。
 //
 // 与滚动长截图（scroll_windows.go）同一条工程路线：抓帧、拼接引擎、
 // 小窗全部跑在覆盖层消息线程上，靠嵌套 PeekMessage 泵绘制，不新增 OS 线程
@@ -49,9 +51,16 @@ const (
 	recordFrameInterval = 100 * time.Millisecond
 	// recordGifDelay GIF 帧延迟单位是 10ms，100ms → 10。
 	recordGifDelay = 10
-	// recordMaxW 输出帧最大宽度：超过就等比缩小。GIF 是动图演示用途，
-	// 800px 宽兼顾清晰度与体积/内存。
-	recordMaxW = 800
+	// recordMaxW 输出帧最大宽度：超过就等比缩小。教程录屏的核心诉求是
+	// 「文字看得清」——800px 会把 1300px 的选区缩到 62%，细字直接糊掉，
+	// 这里放宽到 1440：常见窗口区域录出来 1:1 不缩放；再大的全屏录制
+	// 由盒式均值缩放兜底（见 downscaleBGRA）。代价是文件变大（宽 1440
+	// 的 GIF 单帧 LZW 后 ~1MB 起），动图分享场景请选区小一点。
+	recordMaxW = 1440
+	// recordMaxFrameBytes 已存帧的字节预算：分辨率 × 时长双上限之外的
+	// 第三道保险（超高选区 × 长时间会同时顶满前两个），到顶自动停止
+	// 并保留已录内容编码，防止忘按停止键把内存吃穿。
+	recordMaxFrameBytes = 800 << 20 // 800 MB（调色板图 ≈ 1.3MB/帧 @1440×900）
 	// recordMaxDuration 录制时长上限：防忘按停止键把内存吃穿。
 	recordMaxDuration = 60 * time.Second
 	// recordMaxFrames 帧数上限（与时长上限双保险）。
@@ -155,11 +164,18 @@ func (o *Overlay) startRecording() {
 	// 停止/放弃按键沿检测：松开鼠标开始录制，此刻键盘干净，但仍按沿处理
 	// （循环里可能连续多帧读到同一按下状态）。
 	escDown, retDown := false, false
+	storedBytes := 0 // 已存帧总字节（调色板图），预算见 recordMaxFrameBytes
 	start := time.Now()
 	next := start.Add(recordFrameInterval)
 	stopped := false // true = 保留并编码；false = Esc 放弃
 	for time.Since(start) < recordMaxDuration && len(frames) < recordMaxFrames {
 		pumpMessages()
+		if storedBytes >= recordMaxFrameBytes {
+			// 内存预算到顶：按正常停止处理，保住已录内容。
+			logger.W("[screenshot] 录屏帧内存达到预算（%d MB），自动停止", storedBytes>>20)
+			stopped = true
+			break
+		}
 		if recStopRequest.Swap(false) || recStopClick.Swap(false) {
 			stopped = true
 			break
@@ -196,6 +212,7 @@ func (o *Overlay) startRecording() {
 		} else {
 			frames = append(frames, frame)
 			delays = append(delays, recordGifDelay)
+			storedBytes += len(frame.Pix)
 		}
 		if prog != nil {
 			if s := int(time.Since(start).Seconds()); s > 0 && s != prog.lastSec {
@@ -255,7 +272,7 @@ type recorder struct {
 	outW   int  // 输出帧宽（≤ recordMaxW）
 	outH   int  // 输出帧高（等比缩放）
 	pal    color.Palette
-	lut    map[uint32]uint8 // 5:5:5 RGB → 调色板下标
+	cache  map[uint32]uint8 // 精确 24 位 RGB → 调色板下标缓存
 }
 
 func newRecorder(sel Rect) *recorder {
@@ -285,24 +302,48 @@ func (r *recorder) grab() (*image.Paletted, error) {
 	}
 	if r.pal == nil {
 		r.pal = medianCutPalette(src, r.outW, r.outH, 256)
-		r.lut = make(map[uint32]uint8, 4096)
+		r.cache = make(map[uint32]uint8, 1<<14)
 	}
 	img := image.NewPaletted(image.Rect(0, 0, r.outW, r.outH), r.pal)
-	mapToPalette(src, img.Pix, r.pal, r.lut)
+	mapToPalette(src, img.Pix, r.pal, r.cache)
 	return img, nil
 }
 
-// downscaleBGRA 最近邻缩小 BGRA 像素。录屏动图对缩放质量不敏感，
-// 最近邻的成本优势（零分配、一次遍历）值得。
+// downscaleBGRA 盒式均值缩小 BGRA 像素：每个目标像素取源图对应矩形块内
+// 全部像素的平均值。文字抗锯齿的中间灰全靠这些过渡色——最近邻缩放按
+// 跳格采样，细笔画和字缘灰阶会被整行整列地随机抹掉（教程录屏「看不清」
+// 的元凶之一）；均值缩放保得住笔画。成本略高，一帧几毫秒，可接受。
+// 调用约定：dw ≤ sw、dh ≤ sh（只缩小不放大）。
 func downscaleBGRA(src []byte, sw, sh, dw, dh int) []byte {
 	dst := make([]byte, dw*dh*4)
 	for y := 0; y < dh; y++ {
-		sy := y * sh / dh
-		srow := src[sy*sw*4 : (sy+1)*sw*4]
-		drow := dst[y*dw*4 : (y+1)*dw*4]
+		sy0 := y * sh / dh
+		sy1 := (y + 1) * sh / dh
+		if sy1 <= sy0 {
+			sy1 = sy0 + 1
+		}
 		for x := 0; x < dw; x++ {
-			sx := x * sw / dw
-			copy(drow[x*4:x*4+4], srow[sx*4:sx*4+4])
+			sx0 := x * sw / dw
+			sx1 := (x + 1) * sw / dw
+			if sx1 <= sx0 {
+				sx1 = sx0 + 1
+			}
+			var rb, gb, bb uint32
+			for sy := sy0; sy < sy1; sy++ {
+				row := src[sy*sw*4:]
+				for sx := sx0; sx < sx1; sx++ {
+					o := sx * 4
+					bb += uint32(row[o])
+					gb += uint32(row[o+1])
+					rb += uint32(row[o+2])
+				}
+			}
+			n := uint32((sy1 - sy0) * (sx1 - sx0))
+			d := dst[(y*dw+x)*4:]
+			d[0] = uint8(bb / n)
+			d[1] = uint8(gb / n)
+			d[2] = uint8(rb / n)
+			d[3] = 255
 		}
 	}
 	return dst
@@ -385,17 +426,19 @@ func medianCutPalette(pix []byte, w, h, maxColors int) color.Palette {
 	return pal
 }
 
-// mapToPalette 把 BGRA 像素映射成调色板下标。用 5:5:5 三级键做 LUT 缓存：
-// 同一色只算一次最近邻（中位切分的调色板里常见色往往精确命中桶均值）。
-func mapToPalette(src, dst []byte, pal color.Palette, lut map[uint32]uint8) {
+// mapToPalette 把 BGRA 像素映射成调色板下标。缓存键用精确 24 位 RGB：
+// 早期版本用 5:5:5 粗键（每通道只留 5 位），相邻的两级文字灰被归并成
+// 同一色，字缘直接发虚——教程录屏的清晰度杀手。精确键下同一色仍只算
+// 一次最近邻（UI 内容唯一色数通常几千，缓存内存可忽略）。
+func mapToPalette(src, dst []byte, pal color.Palette, cache map[uint32]uint8) {
 	pi := 0
 	for o := 0; o+3 < len(src); o, pi = o+4, pi+1 {
 		b, g, r := src[o], src[o+1], src[o+2]
-		key := uint32(r>>3)<<10 | uint32(g>>3)<<5 | uint32(b>>3)
-		idx, ok := lut[key]
+		key := uint32(r)<<16 | uint32(g)<<8 | uint32(b)
+		idx, ok := cache[key]
 		if !ok {
 			idx = nearestPaletteIndex(pal, r, g, b)
-			lut[key] = idx
+			cache[key] = idx
 		}
 		dst[pi] = idx
 	}

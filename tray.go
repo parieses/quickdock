@@ -1047,6 +1047,24 @@ func handleRecordHotkey() {
 	go svc.CaptureRecord()
 }
 
+// handleRecordMp4Hotkey MP4 录屏热键（Ctrl+Alt+M）：二段式逻辑与 GIF 热键
+// 相同，只是格式走 Media Foundation H.264（见 record_mp4_windows.go）。
+// 录制进行中的停止信号是共享的——两个热键都能停当前这一场录制。
+func handleRecordMp4Hotkey() {
+	if !services.ScreenshotSupported() {
+		return
+	}
+	if screenshot.RecordingActive() {
+		screenshot.StopRecording()
+		return
+	}
+	svc := appSvc.Load()
+	if svc == nil {
+		return
+	}
+	go svc.CaptureRecordMp4()
+}
+
 // handlePinClipboardHotkey 剪贴板贴图热键（F3）：把剪贴板里的图片钉到光标处。
 // 读图走 platform 的带保护读取，可能触及延迟渲染，转 goroutine 避免占住热键线程。
 func handlePinClipboardHotkey() {
@@ -1524,6 +1542,12 @@ func registerAllHotkeys(app *application.App) {
 		logger.W("录屏热键 [Ctrl+Alt+R] 注册失败（可能被占用）: %v", err)
 	} else {
 		logger.I("录屏热键 [Ctrl+Alt+R] 已注册")
+	}
+	// 录屏 MP4（固定键，不进设置页）：Ctrl+Alt+M，交互同 GIF，编码 H.264。
+	if err := app.GlobalShortcut.Register("Ctrl+Alt+M", handleRecordMp4Hotkey); err != nil {
+		logger.W("录屏热键 [Ctrl+Alt+M] 注册失败（可能被占用）: %v", err)
+	} else {
+		logger.I("录屏热键 [Ctrl+Alt+M] 已注册")
 	}
 
 	// 贴图辅助热键（固定键，不进设置页）：F3 从剪贴板贴图、Shift+F3 全部隐藏/显示。

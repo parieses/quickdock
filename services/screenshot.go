@@ -13,6 +13,7 @@ import (
 	"image"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -34,8 +35,9 @@ const ScreenshotSaveDirKey = "screenshot_save_dir"
 // 截图标注偏好设置键（internal：仅后端读写，不进设置页）。颜色存 "#RRGGBB"，
 // 字号存十进制像素高度；工具条上改完即落盘，下次截图（含应用重启后）继续用。
 const (
-	screenshotAnnotColorKey    = "screenshot_annot_color"
-	screenshotAnnotFontSizeKey = "screenshot_annot_fontsize"
+	screenshotAnnotColorKey     = "screenshot_annot_color"
+	screenshotAnnotFontSizeKey  = "screenshot_annot_fontsize"
+	screenshotCaptureBackendKey = "screenshot_capture_backend"
 )
 
 // annotPrefsOnce 保证偏好只从库恢复一次；之后以覆盖层内存值为准（回调写穿库）。
@@ -59,6 +61,12 @@ func (a *AppService) ensureAnnotPrefs() {
 			if fs, perr := strconv.Atoi(strings.TrimSpace(v)); perr == nil {
 				screenshotOverlay.ApplyAnnotPrefs(0, fs)
 			}
+		}
+		// 抓屏后端：默认 auto（DDA 优先、失败回退 BitBlt）。设置成 gdi 可
+		// 一键回到旧路径排查问题，改完重启应用生效（internal 键，无 UI 入口，
+		// 属诊断开关，故随偏好一起只读一次）。
+		if v, err := a.DB.GetSetting(screenshotCaptureBackendKey); err == nil && strings.TrimSpace(v) != "" {
+			screenshot.SetCaptureBackend(strings.TrimSpace(v))
 		}
 	})
 }
@@ -181,7 +189,8 @@ func (a *AppService) CaptureScroll() *ApiResult {
 // CaptureRecord 触发一次「录屏 GIF」（Ctrl+Alt+R）：覆盖层里框选即录——拖完
 // 框松开鼠标就开始抓帧，状态条显示时长，点击状态条 / 再按 Ctrl+Alt+R / Enter
 // 停止并编码，Esc 放弃。成品 GIF 只能落文件（剪贴板装不下动图），停止后
-// 弹保存对话框。上限 10fps、60s、输出宽 800px（见 record_windows.go）。
+// 弹保存对话框。上限 10fps、60s、输出宽 1440px（见 record_windows.go），
+// 宽度放宽是为教程文字清晰（见 2026-12 清晰度修复）。
 //
 // 取消语义与 CaptureSelection 一致（返回 width/height 为 0）。
 func (a *AppService) CaptureRecord() *ApiResult {
@@ -204,6 +213,41 @@ func (a *AppService) CaptureRecord() *ApiResult {
 		return Ok(map[string]any{"width": res.Rect.W, "height": res.Rect.H, "path": ""})
 	}
 	logger.I("[screenshot] GIF 录屏已保存 %dx%d → %s", res.Rect.W, res.Rect.H, path)
+	return Ok(map[string]any{"width": res.Rect.W, "height": res.Rect.H, "path": path})
+}
+
+// CaptureRecordMp4 触发一次「录屏 MP4」（Ctrl+Alt+M）：交互与 GIF 录屏完全
+// 相同（框选即录、状态条停止），编码走 Windows Media Foundation 的 H.264
+// 编码器，百万色、体积约为同内容 GIF 的十分之一，教程分享用。成品先落在
+// 临时文件里，停止后弹保存对话框，确认时移动到目标位置。
+//
+// 取消语义与 CaptureSelection 一致（返回 width/height 为 0）。
+func (a *AppService) CaptureRecordMp4() *ApiResult {
+	if screenshotOverlay == nil {
+		return FailMsg("截图功能当前不可用")
+	}
+	a.ensureAnnotPrefs()
+	res, err := screenshot.SelectRecordMp4(screenshotOverlay)
+	if err != nil {
+		return Fail(err)
+	}
+	if res.Action != screenshot.ActionSave || res.File == "" {
+		// 覆盖层取消路径已删临时文件；这里只处理意外残留。
+		if res.File != "" {
+			os.Remove(res.File)
+		}
+		return Ok(map[string]int{"width": 0, "height": 0})
+	}
+	path, saveErr := saveMp4Dialog(a.app, res.File)
+	if saveErr != nil {
+		os.Remove(res.File)
+		return Fail(saveErr)
+	}
+	if path == "" {
+		os.Remove(res.File) // 用户取消保存：临时文件不留
+		return Ok(map[string]any{"width": res.Rect.W, "height": res.Rect.H, "path": ""})
+	}
+	logger.I("[screenshot] MP4 录屏已保存 %dx%d → %s", res.Rect.W, res.Rect.H, path)
 	return Ok(map[string]any{"width": res.Rect.W, "height": res.Rect.H, "path": path})
 }
 
@@ -331,6 +375,47 @@ func saveGifDialog(app *application.App, data []byte) (string, error) {
 	}
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		return "", err
+	}
+	return path, nil
+}
+
+// saveMp4Dialog 弹原生保存对话框保存 MP4 录屏成品。与 GIF 不同，MP4 在录制
+// 收尾时已经 Finalize 成完整文件（临时目录），这里只负责挑目标路径并移动
+// 过去——不读进内存（几十 MB 的视频没必要），同盘 rename 是零拷贝；跨盘
+// （如临时目录在 C: 而保存到 D:）时回退到复制。用户取消返回空串。
+func saveMp4Dialog(app *application.App, tmpPath string) (string, error) {
+	if app == nil {
+		return "", errors.New("应用未初始化")
+	}
+	name := "screenmp4-" + time.Now().Format("20060102-150405") + ".mp4"
+	path, err := app.Dialog.SaveFile().
+		SetMessage("保存 MP4 录屏").
+		SetFilename(name).
+		AddFilter("MP4 视频", "*.mp4").
+		PromptForSingleSelection()
+	if err != nil || path == "" {
+		return "", nil // 用户取消（部分平台取消返回 error 而非空串）
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		// 跨卷移动：rename 会失败（EXDEV），复制后删除源文件兜底。
+		src, rerr := os.Open(tmpPath)
+		if rerr != nil {
+			return "", rerr
+		}
+		defer src.Close()
+		dst, cerr := os.Create(path)
+		if cerr != nil {
+			return "", cerr
+		}
+		_, cerr = io.Copy(dst, src)
+		if cl := dst.Close(); cerr == nil {
+			cerr = cl
+		}
+		if cerr != nil {
+			os.Remove(path)
+			return "", cerr
+		}
+		os.Remove(tmpPath)
 	}
 	return path, nil
 }
