@@ -64,9 +64,12 @@ function doneCount(card: { items: Array<{ status: string }> }): number {
         @click.stop.prevent="emit('approve')"
       >{{ t('aiPlanApprove') }}</button>
       <!-- 清单还没做完（被预算/轮次/超时拦下，doing 已收成 stopped）：
-           不用让用户自己想起要打「继续」，直接点这里发一句纯续跑指令。 -->
+           不用让用户自己想起要打「继续」，直接点这里发一句纯续跑指令。
+           口径与后端 pendingPlanCount 一致：plan_update 的合法状态是
+           todo/pending/doing/done/failed，加上收口时的 stopped，凡非 done
+           都算未完成；只认 pending/stopped 会让 todo/failed 被拦下时漏掉按钮。 -->
       <button
-        v-if="interactive && card.items.some((i) => i.status === 'pending' || i.status === 'stopped')"
+        v-if="interactive && card.items.some((i) => i.status !== 'done')"
         type="button"
         class="ai-plan-act"
         @click.stop.prevent="emit('resume')"

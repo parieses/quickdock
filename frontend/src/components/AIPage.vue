@@ -44,7 +44,7 @@ import { useAiAttachments } from '../composables/useAiAttachments'
 import { useAiAttachedFiles, hasDocFiles, type AttachedFile } from '../composables/useAiAttachedFiles'
 import { useAiMention } from '../composables/useAiMention'
 import { useAiRuns } from '../composables/useAiRuns'
-import type { PlanCardState } from '../composables/useAiRuns'
+import type { PendingInject, PlanCardState } from '../composables/useAiRuns'
 import { useAiSlashSkill } from '../composables/useAiSlashSkill'
 import { useAiCheckpoints } from '../composables/useAiCheckpoints'
 import { useAiWorktree } from '../composables/useAiWorktree'
@@ -804,6 +804,23 @@ const {
 // —— 插入文件（本地文档 → 后端按后缀解析成文本）——
 const { attachedFiles, pickFiles: pickAttachedFiles, addDroppedFiles, removeFile: removeAttachedFile } = useAiAttachedFiles({ toast, t })
 
+// 运行中只收纯文字：文档/图片/选文件通道都过不了「插进已开始那一轮」的闸门。
+// 两个附件 composable 本身不知道 streaming，统一在页面这一层拦住，
+// 否则用户粘贴的文档会静默留在输入框被带到下一条消息。
+function rejectFileWhileStreaming(): boolean {
+  if (!streamingHere.value) return false
+  toast.error(t('aiInjectTextOnly'))
+  return true
+}
+function onPickAttachedFiles() {
+  if (rejectFileWhileStreaming()) return
+  void pickAttachedFiles()
+}
+function onOpenFilePicker() {
+  if (rejectFileWhileStreaming()) return
+  openFilePicker()
+}
+
 // 粘贴 / 拖入文档文件 → 走插入文件通道；图片 / 纯文本仍交回原 handler。
 // WebView 里粘贴的 File 没有本地路径，只有字节，所以读成 data URL 发给后端临时落盘解析。
 // 注意 preventDefault 必须在同步阶段做——FileReader 是异步的，等读完再拦就晚了。
@@ -815,10 +832,17 @@ function onPasteWithDocs(e: ClipboardEvent) {
       if (f) files.push(f)
     }
   }
-  if (files.length && hasDocFiles(files)) {
-    e.preventDefault()
-    // 文档进插入文件通道；addDroppedFiles 内部已处理读取失败与提示。
-    void addDroppedFiles(files)
+  if (files.length) {
+    if (streamingHere.value) {
+      e.preventDefault()
+      rejectFileWhileStreaming()
+      return
+    }
+    if (hasDocFiles(files)) {
+      e.preventDefault()
+      // 文档进插入文件通道；addDroppedFiles 内部已处理读取失败与提示。
+      void addDroppedFiles(files)
+    }
   }
   // 同一批里夹带的图片交回图片附件通道，别被文档通道一起吞掉。
   // onInputPaste 只看 image/*，纯图片/纯文本路径与原来完全一致。
@@ -826,9 +850,16 @@ function onPasteWithDocs(e: ClipboardEvent) {
 }
 function onDropWithDocs(e: DragEvent) {
   const files = Array.from(e.dataTransfer?.files ?? [])
-  if (files.length && hasDocFiles(files)) {
-    e.preventDefault()
-    void addDroppedFiles(files)
+  if (files.length) {
+    if (streamingHere.value) {
+      e.preventDefault()
+      rejectFileWhileStreaming()
+      return
+    }
+    if (hasDocFiles(files)) {
+      e.preventDefault()
+      void addDroppedFiles(files)
+    }
   }
   // 同上：文档已收下，图仍走原图片附件通道。
   onInputDrop(e)
@@ -2729,9 +2760,11 @@ const {
   queueInjectText,
   pendingInjectsHere,
   rushInject,
+  updateInjectText,
   cancelInject,
   runIds,
   forgetRun,
+  ctxRefreshTick,
 } = useAiRuns({
   activeId, conversations, messages, runs, draftRunId,
   input, attachments, attachedFiles, mentions, lastMentions, pickedSkills, lastSkills, stripSkillTokens,
@@ -2751,6 +2784,36 @@ const {
   toast, t, openSettings: () => emit('open-settings', 'ai:model'), retryPending, pageActive, plusOpen,
 })
 
+// 「等待插入」横条上的就地编辑：改完继续排着，不必撤回再重打一遍。
+const editingInjectId = ref('')
+const editingInjectText = ref('')
+const injectEditRef = ref<HTMLTextAreaElement | HTMLTextAreaElement[] | null>(null)
+function startEditInject(p: PendingInject) {
+  editingInjectId.value = p.id
+  editingInjectText.value = p.text
+  nextTick(() => {
+    const el = Array.isArray(injectEditRef.value) ? injectEditRef.value[0] : injectEditRef.value
+    el?.focus()
+    el?.select()
+  })
+}
+function stopEditInject() {
+  editingInjectId.value = ''
+  editingInjectText.value = ''
+}
+async function saveEditInject(p: PendingInject) {
+  if (await updateInjectText(p, editingInjectText.value)) stopEditInject()
+}
+function onEditInjectKey(e: KeyboardEvent, p: PendingInject) {
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    stopEditInject()
+  } else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault()
+    void saveEditInject(p)
+  }
+}
+
 // ---- 保活（KeepAlive）后的可见性 ----
 // 本页被 App 的 KeepAlive 白名单留住：切到别的导航页时组件只是 deactivate，
 // 正在进行的 fetch 流和已生成的文字都还在（以前是销毁 → onUnmounted 里 abort →
@@ -2758,6 +2821,28 @@ const {
 // 生成中 = 转圈，已生成且用户还没回来 = 未读点。
 // pageActive 的定义在文件前部：useAiRuns 的 deps 里要用它（见下方调用点）。
 watch(streaming, (v) => { aiGenerating.value = v })
+
+// 流式期上下文水位环：每轮工具结果/压缩落库后收一次刷新信号，节流到最多 2 秒一次，
+// 避免一轮里几十个工具结果把 AIContextStats 打爆；轮末仍由 runs.length 的 watch 兜底。
+let ctxThrottleTimer: ReturnType<typeof setTimeout> | null = null
+let ctxLastRefresh = 0
+watch(ctxRefreshTick, () => {
+  if (!activeId.value || !streamingHere.value) return
+  const wait = 2000 - (Date.now() - ctxLastRefresh)
+  if (wait <= 0) {
+    ctxLastRefresh = Date.now()
+    void refreshCtxPercent(activeId.value)
+    return
+  }
+  if (ctxThrottleTimer) return
+  ctxThrottleTimer = setTimeout(() => {
+    ctxThrottleTimer = null
+    const cid = activeId.value
+    if (!cid || !streamingHere.value) return
+    ctxLastRefresh = Date.now()
+    void refreshCtxPercent(cid)
+  }, wait)
+})
 
 // 告诉后端「AI 页是不是在前台」。
 //
@@ -3443,7 +3528,7 @@ onUnmounted(() => {
         @remove-mention="removeMention"
         @pick-mention="pickMention"
         @pick-dir="pickNewTaskDir"
-        @open-file-picker="openFilePicker"
+        @open-file-picker="onOpenFilePicker"
         @toggle-url="toggleUrlInput"
         @fill-tip="fillHeroTip"
         @shuffle-tips="shuffleHeroTips"
@@ -3452,7 +3537,7 @@ onUnmounted(() => {
         @pick-skill="onPickSkill"
         @pick-prompt="onPickPrompt"
         @pick-file="onPickFile"
-        @pick-local-file="pickAttachedFiles"
+        @pick-local-file="onPickAttachedFiles"
         @manage-prompts="managePrompts"
         @update:skills="onSkillsChange"
         @toggle-connector="toggleConnector"
@@ -3666,23 +3751,53 @@ onUnmounted(() => {
              必须有这个落点——否则用户会以为没发出去，然后连按几次回车。 -->
         <div v-if="pendingInjectsHere.length" class="ai-inject-queue">
           <div v-for="p in pendingInjectsHere" :key="p.id" class="ai-inject-item">
-            <span class="ai-inject-dot" />
-            <span class="ai-inject-text" :title="p.text">{{ p.text }}</span>
-            <span class="ai-inject-hint">{{ t('aiInjectWaiting') }}</span>
-            <!-- 不等模型写完手上的这段：一句话打断，让它马上接这句话。 -->
-            <button
-              class="ai-inject-rush"
-              :disabled="p.rushed"
-              :title="t('aiInjectSendNowTip')"
-              @click="rushInject(p)"
-            >{{ p.rushed ? t('aiInjectRushing') : t('aiInjectSendNow') }}</button>
-            <!-- 撤回：话退回输入框，可改完再发。已发送（在后端队列里）的也允许点，
-                 由 cancelInject 去请后端摘除；摘不掉会提示「已被接走」。 -->
-            <button
-              class="ai-inject-cancel"
-              :title="t('aiInjectCancelTip')"
-              @click="cancelInject(p)"
-            >{{ t('aiInjectCancel') }}</button>
+            <!-- 就地修改：改完继续排着，保留「立即发送 / 撤回」不用重打一遍 -->
+            <template v-if="editingInjectId === p.id">
+              <span class="ai-inject-dot" />
+              <textarea
+                ref="injectEditRef"
+                v-model="editingInjectText"
+                class="ai-inject-edit"
+                rows="1"
+                :placeholder="t('aiInjectEditPlaceholder')"
+                @keydown="onEditInjectKey($event, p)"
+              />
+              <button
+                class="ai-inject-rush"
+                :title="t('aiInjectSaveTip')"
+                @click="saveEditInject(p)"
+              >{{ t('aiInjectSave') }}</button>
+              <button
+                class="ai-inject-cancel"
+                :title="t('aiInjectCancelEditTip')"
+                @click="stopEditInject()"
+              >{{ t('aiInjectCancelEdit') }}</button>
+            </template>
+            <template v-else>
+              <span class="ai-inject-dot" />
+              <span class="ai-inject-text" :title="p.text">{{ p.text }}</span>
+              <span class="ai-inject-hint">{{ t('aiInjectWaiting') }}</span>
+              <button
+                class="ai-inject-modify"
+                :disabled="p.rushed"
+                :title="t('aiInjectEditTip')"
+                @click="startEditInject(p)"
+              >{{ t('aiInjectEdit') }}</button>
+              <!-- 不等模型写完手上的这段：一句话打断，让它马上接这句话。 -->
+              <button
+                class="ai-inject-rush"
+                :disabled="p.rushed"
+                :title="t('aiInjectSendNowTip')"
+                @click="rushInject(p)"
+              >{{ p.rushed ? t('aiInjectRushing') : t('aiInjectSendNow') }}</button>
+              <!-- 撤回：话退回输入框。已发送（在后端队列里）的也允许点，
+                   由 cancelInject 去请后端摘除；摘不掉会提示「已被接走」。 -->
+              <button
+                class="ai-inject-cancel"
+                :title="t('aiInjectCancelTip')"
+                @click="cancelInject(p)"
+              >{{ t('aiInjectCancel') }}</button>
+            </template>
           </div>
         </div>
 
@@ -3768,13 +3883,13 @@ onUnmounted(() => {
         @stop="stop"
         @paste="onPasteWithDocs"
         @drop="onDropWithDocs"
-        @open-file-picker="openFilePicker"
+        @open-file-picker="onOpenFilePicker"
         @toggle-url="toggleUrlInput"
         @toggle-plus="togglePlus"
         @pick-skill="onPickSkill"
         @pick-prompt="onPickPrompt"
         @pick-file="onPickFile"
-        @pick-local-file="pickAttachedFiles"
+        @pick-local-file="onPickAttachedFiles"
         @manage-prompts="managePrompts"
         @update:skills="onSkillsChange"
         @toggle-connector="toggleConnector"
@@ -4013,11 +4128,44 @@ onUnmounted(() => {
 
 .ai-inject-hint { flex: 0 0 auto; color: var(--color-text-secondary); font-size: var(--text-xs); }
 
+/* 就地编辑：与正文同宽的迷你输入框，Enter 保存 / Shift+Enter 换行 / Esc 取消 */
+.ai-inject-edit {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 24px;
+  max-height: 120px;
+  padding: 2px 6px;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  font: inherit;
+  line-height: 1.4;
+  resize: vertical;
+}
+
+.ai-inject-edit:focus { outline: none; border-color: var(--color-border-focus); }
+
+/* 「修改」：和「撤回」同族的次要动作，靠右与「立即发送」成组 */
+.ai-inject-modify {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 1px 7px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.ai-inject-modify:hover:not(:disabled) { background: var(--color-bg-tertiary); color: var(--color-text-primary); }
+.ai-inject-modify:disabled { color: var(--color-text-muted); cursor: default; }
+
 /* 「立即发送」：一条轻量文字按钮，不抢「等待插入」那句状态提示的注意力。
    它是可选动作（默认会自己接走），所以不做成 primary 按钮。 */
 .ai-inject-rush {
   flex: 0 0 auto;
-  margin-left: auto;
   padding: 1px 7px;
   border: none;
   border-radius: var(--radius-sm);

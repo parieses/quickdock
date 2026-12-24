@@ -1722,17 +1722,30 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 				if remain := time.Until(dl); remain > 0 && remain <= agentWrapUpLead {
 					deadlineWarned = true
 					toolsClosed = true
-					messages = append(messages, map[string]interface{}{
-						"role": "user",
-						"content": "（系统提示）本子任务剩余的运行时间不足 " + fmtRemain(remain) +
+					pending := pendingPlan()
+					params := map[string]any{"remain": fmtRemain(remain)}
+					msg := fmt.Sprintf("本次提问剩余时间不足 %s，已要求它收尾", fmtRemain(remain))
+					wrapUp := "（系统提示）本次提问剩余的运行时间不足 " + fmtRemain(remain) +
+						"，工具已收回。请立即停止检索，用**已经查到的信息**输出结论，" +
+						"写清已完成哪些、剩下哪些、卡在哪一步。" + planWrapUpHint(pending)
+					if req.Fresh {
+						// 子 agent 看不到用户，不能提示「发继续」；params.sub 让前端选子任务文案。
+						params["sub"] = true
+						msg = fmt.Sprintf("子任务剩余时间不足 %s，已要求它收尾", fmtRemain(remain))
+						wrapUp = "（系统提示）本子任务剩余的运行时间不足 " + fmtRemain(remain) +
 							"，工具已收回。请立即停止检索，用**已经查到的信息**输出结论，" +
-							"并注明哪些部分没有覆盖到。" + planWrapUpHint(pendingPlan()),
+							"并注明哪些部分没有覆盖到。" + planWrapUpHint(pending)
+					} else if pending > 0 {
+						params["pending"] = pending
+						msg += planWrapUpFallback(pending)
+					}
+					messages = append(messages, map[string]interface{}{
+						"role":    "user",
+						"content": wrapUp,
 					})
-					sink.Event("notice", aiEvent("", aiEvtDeadlineWrapUp,
-						map[string]any{"remain": fmtRemain(remain)},
-						fmt.Sprintf("子任务剩余时间不足 %s，已要求它收尾", fmtRemain(remain))))
-					logger.I("[ai] 子 agent 接近硬超时，提前收尾 conv=%s node=%s 剩余=%s",
-						res.ConvID, sc.CurrentNodeID(), fmtRemain(remain))
+					sink.Event("notice", aiEvent("", aiEvtDeadlineWrapUp, params, msg))
+					logger.I("[ai] 接近硬超时，提前收尾 conv=%s node=%s 剩余=%s 子任务=%v",
+						res.ConvID, sc.CurrentNodeID(), fmtRemain(remain), req.Fresh)
 				}
 			}
 		}

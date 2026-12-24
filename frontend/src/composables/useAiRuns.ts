@@ -146,6 +146,9 @@ export function useAiRuns(deps: AiRunsDeps) {
   } = deps
 
   let runSeq = 0
+  // 上下文水位环的刷新信号：每轮工具结果/压缩落库后 +1，由页面节流重算
+  // （流式期间只在轮末刷新，不逐 token 打后端）。
+  const ctxRefreshTick = ref(0)
   // 上一次发出的插入文件：重试时输入框已清空，从这里沿用（同 lastMentions）。
   // 重试沿用：只需 path/name（发给后端的就是这两个字段），不带前端展示用的 id。
   let lastAttachedFiles: { path: string; name: string; content?: string }[] = []
@@ -348,9 +351,17 @@ export function useAiRuns(deps: AiRunsDeps) {
     const raw = stripSkillTokens(input.value)
     const text = /^[\s/／]*$/.test(raw) ? '' : raw
     if (!text) return
-    // 图片与技能要跟着「一条新消息」做上下文组装（过闸门、落盘、拼技能提示），
-    // 塞不进已经跑起来的那一轮。按钮在流式期已经禁用，这里只是兜底（键盘路径）。
-    if (attachments.value.length || pickedSkills.value.length) {
+    // 图片、插入文件、@ 引用与技能要跟着「一条新消息」做上下文组装
+    // （过闸门、落盘、展开文档、拼技能提示），塞不进已经跑起来的那一轮。
+    // 漏检 attachedFiles 会让文档静默留在输入框被带到下一条；漏检 mentions
+    // 更糟——清空了 chip 却没把引用送进这一轮上下文。
+    // 按钮在流式期已禁用，这里兜底键盘路径。
+    if (
+      attachments.value.length ||
+      attachedFiles.value.length ||
+      mentions.value.length ||
+      pickedSkills.value.length
+    ) {
       toast.error(t('aiInjectTextOnly'))
       return
     }
@@ -360,6 +371,7 @@ export function useAiRuns(deps: AiRunsDeps) {
     // 立刻清空输入框：字已经交出去了，留在框里会让下一次回车重复发送。
     input.value = ''
     attachments.value = []
+    attachedFiles.value = []
     mentions.value = []
   }
 
@@ -434,12 +446,45 @@ export function useAiRuns(deps: AiRunsDeps) {
     }
   }
 
+  /** 「等待插入」横条上的就地修改：改完继续排着，或再点「立即发送」。
+   *
+   *  没点过「立即发送」的：话只在本地账上，直接改 p.text 即可。
+   *  点过的：话已进后端队列，用同一个 id 再 POST 一次（不带 immediate）——
+   *  services/ai/ai_inject.go 的 push 对同 id 只更新文本、不重复入队，
+   *  所以不必先撤回再重发。已被接走时后端返回 Queued=false，如实提示改不了。 */
+  async function updateInjectText(p: PendingInject, text: string): Promise<boolean> {
+    const body = text.trim()
+    if (!body) {
+      toast.error(t('aiInjectEditEmpty'))
+      return false
+    }
+    if (body === p.text) return true
+    if (p.sent) {
+      const run = runs.value.find((r) => r.rid === p.rid)
+      const convId = run?.convId
+      if (!convId) return false
+      try {
+        const resp = await postStream('/ai/inject', { convId, id: p.id, message: body })
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+        const data = await resp.json().catch(() => null)
+        if (data && data.queued === false) {
+          toast.error(t('aiInjectEditGone'))
+          return false
+        }
+      } catch {
+        toast.error(t('aiInjectEditGone'))
+        return false
+      }
+    }
+    p.text = body
+    return true
+  }
+
   /** 「等待插入」横条上的撤回：把话退回输入框（可编辑后重发）。
    *
    *  没点过「立即发送」的：话只在本地账上，摘掉就行，纯前端。
    *  点过的：话已经在后端队列里，要先请后端摘除——摘不掉说明已被接走
-   *  （成了对话的一部分），如实告诉用户撤不回。
-   *  「再次编辑」不单独做入口：撤回本身就把字放回输入框了，编辑和重发是同一步。 */
+   *  （成了对话的一部分），如实告诉用户撤不回。 */
   async function cancelInject(p: PendingInject) {
     if (p.sent) {
       const run = runs.value.find((r) => r.rid === p.rid)
@@ -957,6 +1002,9 @@ export function useAiRuns(deps: AiRunsDeps) {
                 void loadCheckpoints(run.convId)
               }
             }
+            // 一轮工具结果已落库：让水位环在流式期间也能往上走，
+            // 不必等到整轮结束（页面侧做节流）。
+            ctxRefreshTick.value++
             break
           }
           case 'spawn_progress': {
@@ -1071,6 +1119,7 @@ export function useAiRuns(deps: AiRunsDeps) {
               // 会被重建，进度动画从头闪一下。
               Object.assign(last, patch, { phase: 'done' })
             }
+            if (data.phase === 'done') ctxRefreshTick.value++
             break
           }
           case 'notice': {
@@ -1448,9 +1497,12 @@ export function useAiRuns(deps: AiRunsDeps) {
     queueInjectText,
     /** 「等待插入」横条上的立即发送 */
     rushInject,
+    /** 「等待插入」横条上的就地修改 */
+    updateInjectText,
     /** 「等待插入」横条上的撤回：退回输入框，可编辑后重发 */
     cancelInject,
     pendingInjects,
     pendingInjectsHere,
+    ctxRefreshTick,
   }
 }

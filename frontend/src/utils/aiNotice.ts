@@ -16,9 +16,11 @@ const AI_EVENT_I18N: Record<string, string> = {
   budgetWrapUp: 'aiNoticeBudgetWrapUp',
   budgetWrapUpSub: 'aiNoticeBudgetWrapUpSub',
   deadlineWrapUp: 'aiNoticeDeadlineWrapUp',
+  deadlineWrapUpSub: 'aiNoticeDeadlineWrapUpSub',
   overflowCompacted: 'aiNoticeOverflowCompacted',
   reasoningOnly: 'aiNoticeReasoningOnly',
   noProgress: 'aiNoticeNoProgress',
+  toolErrors: 'aiNoticeToolErrors',
   roundLimit: 'aiNoticeRoundLimit',
   attachRejected: 'aiNoticeAttachRejected',
   mentionsRejected: 'aiNoticeMentionsRejected',
@@ -75,7 +77,11 @@ export function aiEventText(data: AiEventPayload | null | undefined, t: Translat
   }
   // 兼容只下发 count 的老事件（wireTrimmed）。
   if (code === 'wireTrimmed' && params.n === undefined) params.n = Number(data.count) || 0
-  const text = t(key, params)
+  // 超时收尾同时服务于主对话与子 agent，params.sub 区分两种话术。
+  const resolvedKey = code === 'deadlineWrapUp' && params.sub
+    ? AI_EVENT_I18N.deadlineWrapUpSub
+    : key
+  const text = t(resolvedKey, params)
   // 收尾时清单还有未完成项：补一句「怎么接着做」，让用户不必自己想起要打「继续」。
   // 后端只在主对话的收尾事件里带 pending，子 agent 不会带。
   const pending = Number(params.pending) || 0
