@@ -32,30 +32,38 @@ type aiModelMaxOutput struct {
 
 var aiModelMaxOutputs = []aiModelMaxOutput{
 	// OpenAI
-	{[]string{"gpt-5", "o3", "o4"}, 32768},
+	{[]string{"gpt-6", "gpt-5", "o3", "o4"}, 32768},
 	{[]string{"gpt-4.1"}, 16384},
 	{[]string{"gpt-4o", "gpt-4o-mini", "chatgpt-4o"}, 16384},
 	{[]string{"gpt-4-turbo", "gpt-4-1106", "gpt-4-0125"}, 4096},
 	{[]string{"gpt-4"}, 8192},
 	{[]string{"gpt-3.5"}, 4096},
 	// Anthropic（claude 的 max_tokens 必须显式给，且是硬上限）
+	{[]string{"claude-5", "claude-sonnet-5", "claude-opus-5", "claude-haiku-5", "claude-fable"}, 32768},
 	{[]string{"claude-4", "claude-sonnet-4", "claude-opus-4", "claude-3-7"}, 32768},
 	{[]string{"claude-3-5"}, 8192},
 	{[]string{"claude-3"}, 4096},
 	// DeepSeek：thinking 与正文共用输出预算，reasoner 尤其要留够。
 	// v4 系列是 1M 窗口 + 默认开思考，8192 不够写长文档（思考先吃掉一半），
 	// 按官方建议给 32768——窗口 1M 时 /4 的夹逼也不会削它。
-	{[]string{"deepseek-v4"}, 32768},
+	{[]string{"deepseek-v4", "deepseek-flash"}, 32768},
 	{[]string{"deepseek-reasoner", "deepseek-r1"}, 8192},
 	{[]string{"deepseek"}, 8192},
 	// Google
-	{[]string{"gemini-2.5"}, 65536},
+	{[]string{"gemini-4-argon", "gemini-4-carbon"}, 32768},
+	{[]string{"gemini-4", "gemini-3", "gemini-2.5"}, 65536},
 	{[]string{"gemini-2"}, 8192},
 	{[]string{"gemini-1.5"}, 8192},
 	// 国产系列
+	{[]string{"qwen3.5", "qwen3.6", "qwen3.7", "qwen3.8", "qwen4"}, 32768},
 	{[]string{"qwen", "qwq"}, 8192},
+	{[]string{"kimi-k3"}, 32768},
 	{[]string{"kimi", "moonshot"}, 8192},
+	{[]string{"glm-5"}, 32768},
 	{[]string{"glm"}, 4096},
+	{[]string{"hy4"}, 32768},
+	{[]string{"minimax-m3", "minimax-m4"}, 32768},
+	{[]string{"step-5"}, 32768},
 	{[]string{"ernie", "hunyuan", "doubao", "spark"}, 8192},
 	// 开源
 	{[]string{"llama-3", "llama3"}, 8192},

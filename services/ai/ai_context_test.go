@@ -16,6 +16,8 @@ func TestContextWindowOf(t *testing.T) {
 		want  int
 	}{
 		{"deepseek-v4-flash", 1000000},
+		{"deepseek-v4.1-flash-1214", 1000000},
+		{"opencode-go/deepseek-v4.1-flash-1214", 1000000},
 		{"deepseek-chat", 128000},
 		{"gpt-5.4-mini", 400000},
 		{"gpt-5.4", 1050000},
@@ -25,6 +27,18 @@ func TestContextWindowOf(t *testing.T) {
 		{"qwen3-max", 262144},
 		{"glm-5.2-flash", 1048576},
 		{"kimi-k2.6", 262144},
+		// 2026-12 新增：混元 Hy4 / 星辰 Xing4.1 / DeepSeek Flash 新名
+		{"hy4-flash", 1048576},
+		{"hy4-preview", 1048576},
+		{"xing4.1-preview", 1000000},
+		{"api-maas-teleai-com/xing4.1-preview", 1000000},
+		{"deepseek-flash", 1048576},
+		{"gpt-6-astra", 1050000},
+		{"gemini-4-argon", 1048576},
+		{"claude-opus-5-6", 1000000},
+		{"glm-5.4", 1000000},
+		{"qwen4-max", 1000000},
+		{"step-5", 1000000},
 		{"mystery-model-9000", aiContextDefaultWindow},
 		{"", aiContextDefaultWindow},
 	}

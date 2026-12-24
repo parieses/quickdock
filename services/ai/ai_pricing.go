@@ -90,7 +90,8 @@ var aiPriceRules = []priceRule{
 	// DeepSeek（美元刊例，工作日 UTC 01–04 / 06–10 为峰时，价格翻倍）
 	// 2026-11 官方价：flash 0.15/0.003/0.60，v4-pro 0.66/0.022/1.98（谷时）
 	{"deepseek-flash", usdPrice(0.15, 0.003, 0.60, 2)},
-	{"deepseek-v4-flash", usdPrice(0.15, 0.003, 0.60, 2)}, // 旧名，官方仍路由到 flash 同价计费
+	{"deepseek-v4.1-flash", usdPrice(0.15, 0.003, 0.60, 2)}, // 2026-09 起的带版本号写法
+	{"deepseek-v4-flash", usdPrice(0.15, 0.003, 0.60, 2)},   // 旧名，官方仍路由到 flash 同价计费
 	{"deepseek-v4-pro", usdPrice(0.66, 0.022, 1.98, 2)},
 	// 下面三条官方已于 2026-07-24 停用，只为历史明细还能算出钱
 	{"deepseek-reasoner", cnyPrice(4.0, 1.0, 16.0)},
@@ -103,20 +104,67 @@ var aiPriceRules = []priceRule{
 	{"agnes-2.5-pro-beta", usdPrice(0.10, 0.01, 0.30, 0)},
 	{"agnes-2.5-pro", usdPrice(0.45, 0.045, 0.90, 0)},
 	{"agnes-3.0-pro", usdPrice(0.45, 0.045, 0.90, 0)},
-	// OpenAI
+	// OpenAI（2026-12 刊例，单位美元/百万 token）
+	{"gpt-5.6-luna", usdPrice(0.2, 0.02, 1.2, 0)},
+	{"gpt-6.1-terra", usdPrice(1.0, 0.05, 5.0, 0)},
+	{"gpt-6-astra", usdPrice(10.0, 1.0, 50.0, 0)},
+	{"gpt-6-luna", usdPrice(0.1, 0.01, 0.5, 0)},
+	{"gpt-6-sol", usdPrice(2.0, 0.2, 10.0, 0)},
+	{"gpt-6", usdPrice(2.0, 0.2, 10.0, 0)},
+	{"gpt-5.4-mini", usdPrice(0.75, 0.075, 4.5, 0)},
+	{"gpt-5.4-nano", usdPrice(0.2, 0.02, 1.25, 0)},
+	{"gpt-5.4", usdPrice(2.5, 0.25, 15.0, 0)},
+	{"gpt-5.5", usdPrice(5.0, 0.5, 30.0, 0)},
+	{"gpt-5.6", usdPrice(5.0, 0.5, 30.0, 0)},
 	{"gpt-4o-mini", cnyPrice(1.1, 0.55, 4.3)},
 	{"gpt-4o", cnyPrice(18.0, 9.0, 72.0)},
 	{"gpt-4.1-mini", cnyPrice(2.8, 1.4, 11.0)},
 	{"gpt-4.1", cnyPrice(14.0, 7.0, 56.0)},
 	{"o3-mini", cnyPrice(7.5, 3.75, 30.0)},
 	{"o1-mini", cnyPrice(7.5, 3.75, 30.0)},
-	// Anthropic
+	// Anthropic（含 2026 年新版本；claude-opus-4-5 起官方已从 15/75 降到 5/25，
+	// 必须用更长前缀盖过旧条目，否则会被按历史高价计费）
+	{"claude-opus-4-5", usdPrice(5.0, 0.5, 25.0, 0)},
+	{"claude-opus-4-6", usdPrice(5.0, 0.5, 25.0, 0)},
+	{"claude-opus-4-7", usdPrice(5.0, 0.5, 25.0, 0)},
+	{"claude-opus-4-8", usdPrice(5.0, 0.5, 25.0, 0)},
+	{"claude-opus-5-5", usdPrice(4.0, 0.2, 20.0, 0)},
+	{"claude-opus-5-6", usdPrice(4.0, 0.2, 20.0, 0)},
+	{"claude-opus-5", usdPrice(5.0, 0.5, 25.0, 0)},
+	{"claude-sonnet-4-5", usdPrice(3.0, 0.3, 15.0, 0)},
+	{"claude-sonnet-4-6", usdPrice(3.0, 0.3, 15.0, 0)},
+	{"claude-sonnet-5-5", usdPrice(2.0, 0.1, 10.0, 0)},
+	{"claude-sonnet-5-6", usdPrice(2.0, 0.1, 10.0, 0)},
+	{"claude-sonnet-5", usdPrice(2.0, 0.2, 10.0, 0)},
+	{"claude-haiku-4-5", usdPrice(1.0, 0.1, 5.0, 0)},
+	{"claude-haiku-5-5", usdPrice(0.1, 0.01, 0.5, 0)},
+	{"claude-fable-5-1", usdPrice(10.0, 0.25, 50.0, 0)},
+	{"claude-fable-5-2", usdPrice(8.0, 0.2, 40.0, 0)},
+	{"claude-fable-5", usdPrice(10.0, 1.0, 50.0, 0)},
 	{"claude-3-5-haiku", cnyPrice(5.8, 0.58, 29.0)},
 	{"claude-3-5-sonnet", cnyPrice(21.0, 2.1, 105.0)},
 	{"claude-sonnet-4", cnyPrice(21.0, 2.1, 105.0)},
 	{"claude-opus-4", cnyPrice(105.0, 10.5, 525.0)},
 	{"claude-haiku-4", cnyPrice(5.8, 0.58, 29.0)},
+	// Google（2026-12 刊例）
+	{"gemini-3.5-flash", usdPrice(1.5, 0.15, 7.5, 0)},
+	{"gemini-3.8-flash", usdPrice(1.5, 0.15, 7.5, 0)},
+	{"gemini-3-flash", usdPrice(0.5, 0.05, 3.0, 0)},
+	{"gemini-3-pro", usdPrice(2.0, 0.2, 12.0, 0)},
+	{"gemini-4-argon", usdPrice(4.0, 0.2, 20.0, 0)},
+	{"gemini-4-hydrogen", usdPrice(1.5, 0.075, 7.5, 0)},
+	{"gemini-4-neon", usdPrice(3.0, 0.15, 15.0, 0)},
+	{"gemini-2.5-flash-lite", usdPrice(0.1, 0.01, 0.4, 0)},
+	{"gemini-2.5-flash", usdPrice(0.3, 0.03, 2.5, 0)},
+	{"gemini-2.5-pro", usdPrice(1.25, 0.125, 10.0, 0)},
+	// xAI
+	{"grok-4.7", usdPrice(2.0, 0.5, 6.0, 0)},
+	{"grok-4.6", usdPrice(2.0, 0.5, 6.0, 0)},
+	{"grok-4.5", usdPrice(2.0, 0.3, 6.0, 0)},
+	{"grok-4.3", usdPrice(1.25, 0.2, 2.5, 0)},
 	// 阿里通义
+	{"qwen4-max", usdPrice(1.413, 0.071, 4.24, 0)},
+	{"qwen3.8-max", usdPrice(2.0, 0.25, 6.0, 0)},
 	{"qwen-max", cnyPrice(8.4, 0.0, 25.2)},
 	{"qwen-plus", cnyPrice(0.8, 0.0, 2.0)},
 	{"qwen-turbo", cnyPrice(0.3, 0.0, 0.6)},
@@ -124,6 +172,10 @@ var aiPriceRules = []priceRule{
 	{"qwen-flash", cnyPrice(0.2, 0.0, 1.0)},
 	{"qwen2.5", cnyPrice(0.8, 0.0, 2.0)},
 	// 智谱 GLM
+	{"glm-5.3-flash", usdPrice(0.15, 0.03, 0.5, 0)},
+	{"glm-5.4", usdPrice(1.4, 0.26, 4.4, 0)},
+	{"glm-5.3", usdPrice(1.4, 0.26, 4.4, 0)},
+	{"glm-5.2", usdPrice(1.4, 0.26, 4.4, 0)},
 	{"glm-4.6", cnyPrice(3.0, 0.0, 11.0)},
 	{"glm-4-flash", cnyPrice(0.0, 0.0, 0.0)}, // 免费版：0 元，命中即明确不计费
 	{"glm-4.5", cnyPrice(2.0, 0.0, 8.0)},
@@ -131,22 +183,39 @@ var aiPriceRules = []priceRule{
 	{"glm-4-air", cnyPrice(1.0, 0.0, 1.0)},
 	{"glm-4", cnyPrice(7.2, 0.0, 7.2)},
 	// 月之暗面 Kimi
+	{"kimi-k3.2-flash", usdPrice(0.3, 0.006, 1.2, 0)},
+	{"kimi-k3.1-pro", usdPrice(2.0, 0.2, 10.0, 0)},
+	{"kimi-k3", usdPrice(3.0, 0.3, 15.0, 0)},
 	{"kimi-latest", cnyPrice(4.0, 0.0, 12.0)},
 	{"moonshot-v1", cnyPrice(4.0, 0.0, 12.0)},
 	// 字节豆包
 	{"doubao-pro", cnyPrice(5.4, 0.0, 9.0)},
 	{"doubao-lite", cnyPrice(0.6, 0.0, 1.2)},
 	{"doubao-seed", cnyPrice(0.8, 0.0, 8.0)},
-	// 腾讯混元 / 百度文心 / 讯飞星火 / MiniMax
+	// 腾讯混元 Hy4 系列（官方人民币刊例：Hy4 flash 0.5/0.02/2，Hy4 6/0.3/18）
+	{"hy4-flash", cnyPrice(0.5, 0.02, 2.0)},
+	{"hy4-preview", cnyPrice(6.0, 0.3, 18.0)},
+	{"hy4", cnyPrice(6.0, 0.3, 18.0)},
 	{"hunyuan-turbo", cnyPrice(1.5, 0.0, 5.0)},
 	{"hunyuan-t1", cnyPrice(7.0, 0.0, 4.0)},
 	{"hunyuan", cnyPrice(1.5, 0.0, 5.0)},
+	// 中国电信星辰 Xing（2026-12 恢复刊例：输入 1.5 元、输出 6 元，缓存未单独定价）
+	{"xing4.1-preview", cnyPrice(1.5, 0.0, 6.0)},
+	{"xing4.1", cnyPrice(1.5, 0.0, 6.0)},
+	// MiniMax
+	{"minimax-m4", usdPrice(0.8, 0.05, 3.1, 0)},
+	{"minimax-m3.1-flash", usdPrice(0.15, 0.015, 0.6, 0)},
+	{"minimax-m3", usdPrice(0.3, 0.06, 1.2, 0)},
+	{"minimax-text", cnyPrice(3.0, 0.0, 3.0)},
+	// 阶跃星辰 Step
+	{"step-5-preview", usdPrice(1.0, 0.1, 2.7, 0)},
+	{"step-5", usdPrice(1.0, 0.1, 2.7, 0)},
+	// 百度文心 / 讯飞星火
 	{"ernie-4.0", cnyPrice(7.2, 0.0, 21.6)},
 	{"ernie-3.5", cnyPrice(1.0, 0.0, 3.0)},
 	{"generalv3.5", cnyPrice(1.0, 0.0, 3.0)}, // 讯飞星火 UL
 	{"generalv3", cnyPrice(1.0, 0.0, 3.0)},
 	{"abab6.5", cnyPrice(3.0, 0.0, 3.0)},
-	{"minimax-text", cnyPrice(3.0, 0.0, 3.0)},
 }
 
 // lookupPrice 按最长前缀匹配价目；没配上返回 false。

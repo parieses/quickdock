@@ -21,6 +21,14 @@ func TestLookupPriceLongestPrefixWins(t *testing.T) {
 	}, {
 		model: "glm-4.6", wantOK: true, input: 3.0,
 	}, {
+		// 2026-12 新增内置条目：混元 Hy4 flash（元/百万 token）
+		model: "hy4-flash", wantOK: true, input: 0.5,
+	}, {
+		model: "xing4.1-preview", wantOK: true, input: 1.5,
+	}, {
+		// 带日期后缀的版本写法由前缀规则覆盖
+		model: "deepseek-v4.1-flash-1214", wantOK: true, input: 0.15,
+	}, {}, {
 		model: "gpt-4o-mini-2024-07-18", wantOK: true, input: 1.1,
 	}, {
 		// 大小写/空格由调用方清洗，这里一并覆盖
@@ -92,6 +100,23 @@ func TestEstimateCostCurrentModels(t *testing.T) {
 	// 同族里更长的前缀（-beta）必须赢过 -pro
 	if p, ok := lookupPrice("agnes-2.5-pro-beta"); !ok || math.Abs(p.Input-0.10) > 1e-9 || !p.USD {
 		t.Errorf("agnes-2.5-pro-beta 应命中 beta 条目，实得 %+v ok=%v", p, ok)
+	}
+
+	// 渠道前缀模型走内嵌快照：中国电信星辰 4.1 preview 刊例 1.5 元/6 元。
+	// 价格按快照汇率折算，断言「元」而不是写死美元数字。
+	cost, ok = estimateCost("api-maas-teleai-com/xing4.1-preview", 1_000_000, 1_000_000, 0, false)
+	if !ok {
+		t.Fatal("api-maas-teleai-com/xing4.1-preview 应命中价目快照")
+	}
+	if math.Abs(cost-7.5) > 0.01 {
+		t.Errorf("星辰 4.1 preview 1M 输入+1M 输出应为 7.5 元，实得 %v", cost)
+	}
+	// 2026-12 新入快照的渠道模型：opencode-go 的 Hy4 flash 与 1214 版 DeepSeek flash。
+	if _, ok := estimateCost("opencode-go/hy4-flash", 1000, 1000, 0, false); !ok {
+		t.Error("opencode-go/hy4-flash 应命中价目快照")
+	}
+	if _, ok := estimateCost("opencode-go/deepseek-v4.1-flash-1214", 1000, 1000, 0, false); !ok {
+		t.Error("opencode-go/deepseek-v4.1-flash-1214 应命中价目快照")
 	}
 }
 

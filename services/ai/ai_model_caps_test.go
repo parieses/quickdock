@@ -17,6 +17,8 @@ func TestAutoMaxTokensByModel(t *testing.T) {
 		{"deepseek-reasoner", 65536, 8192},
 		// v4 系列：1M 窗口 + thinking，输出给 32768（用户实测口径）。
 		{"deepseek-v4.1-flash", 1000000, 32768},
+		{"deepseek-v4.1-flash-1214", 1000000, 32768},
+		{"opencode-go/deepseek-v4.1-flash-1214", 1000000, 32768},
 		{"deepseek-v4.1-flash", 65536, 16384},
 		{"deepseek-chat", 65536, 8192},
 		{"gpt-5-chat", 200000, 32768},
@@ -26,6 +28,11 @@ func TestAutoMaxTokensByModel(t *testing.T) {
 		{"gpt-4-turbo", 128000, 4096},
 		{"qwen2.5-coder-32b", 32768, 8192},
 		{"gemini-2.5-pro", 1000000, 65536},
+		// 2026-12 新模型：混元 Hy4 / GPT-6 / Gemini 4 / Claude 5
+		{"hy4-flash", 1048576, 32768},
+		{"gpt-6-astra", 1050000, 32768},
+		{"gemini-4-argon", 1048576, 32768},
+		{"claude-opus-5-5", 1000000, 32768},
 		// 认不出来的模型：兜底值与旧行为一致。
 		{"some-local-model", 0, aiDefaultMax},
 		// 窗口很小的模型：夹到 w/4，且不低于 256。
