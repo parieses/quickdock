@@ -22,13 +22,14 @@ defineProps<{
     note: string
   }
   archived?: boolean
-  /** 有可批准项时才画决策按钮；纯历史展示卡不画 */
+  /** 有可批准/可续跑项时才画决策按钮；纯历史展示卡不画 */
   interactive?: boolean
 }>()
 const emit = defineEmits<{
   (e: 'approve'): void
   (e: 'revise', item: { id?: string; text: string }): void
   (e: 'skip-item', item: { id?: string; text: string }): void
+  (e: 'resume'): void
 }>()
 const { t } = useI18n()
 
@@ -62,6 +63,14 @@ function doneCount(card: { items: Array<{ status: string }> }): number {
         class="ai-plan-act is-primary"
         @click.stop.prevent="emit('approve')"
       >{{ t('aiPlanApprove') }}</button>
+      <!-- 清单还没做完（被预算/轮次/超时拦下，doing 已收成 stopped）：
+           不用让用户自己想起要打「继续」，直接点这里发一句纯续跑指令。 -->
+      <button
+        v-if="interactive && card.items.some((i) => i.status === 'pending' || i.status === 'stopped')"
+        type="button"
+        class="ai-plan-act"
+        @click.stop.prevent="emit('resume')"
+      >{{ t('aiPlanResume') }}</button>
       <ChevronDown :size="13" class="ai-plan-chev" />
     </summary>
     <ul class="ai-plan-list">

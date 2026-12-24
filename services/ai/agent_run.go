@@ -1214,6 +1214,9 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 		return billableTokens(u)
 	}
 	budgetUsed := func() int { return chargeOf(totalUsage) }
+	// pendingPlan 在收尾点现读会话清单：预算/轮次/超时拦下时，要把「还剩几项」
+	// 交给模型写进结论、交给通知告诉用户怎么接，而不是笼统一句「没做完」。
+	pendingPlan := func() int { return a.pendingPlanCount(res.ConvID) }
 	// lastRoundCharge 上一发请求的实测开销（与本轮预算同口径）。
 	//
 	// 预算原先是「已用 ≥ 全额」才收尾，可一发请求本身就能涨 3–5 万：等看见撞线
@@ -1667,7 +1670,9 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 					toolsClosed = true
 				}
 				code := aiEvtBudgetWrapUp
+				params := map[string]any{"used": budgetUsed()}
 				msg := fmt.Sprintf("本次提问已消耗约 %d token，接近单次预算，先收尾；没做完说一声「接着做」就行", budgetUsed())
+				pending := pendingPlan()
 				if req.Fresh {
 					// 子 agent 的收尾话术不能提用户：它看不到对话，也没人能回它一句。
 					code = aiEvtBudgetWrapUpSub
@@ -1682,20 +1687,27 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 							"role": "user",
 							"content": "（系统提示）本子任务的额度快用完了，工具已收回。现在请**在正文里**写出结论：" +
 								"你查到了什么、结论是什么、哪些部分没有覆盖到。不要只在思考里分析，" +
-								"发起方看不到你的思考过程。",
+								"发起方看不到你的思考过程。" + planWrapUpHint(pending),
 						})
 					}
-				} else if hasTools {
-					// 主对话以前只弹通知、不告诉模型「工具没了」——因为 system 会被重建成
-					// 「无工具」版。现在 system 保持原样（为了缓存），必须用尾部消息说明，
-					// 否则模型会继续调工具、被闸门拦下，白多花一轮。
-					messages = append(messages, map[string]interface{}{
-						"role": "user",
-						"content": "（系统提示）本次提问已接近 token 预算，工具已收回（再调用不会被执行）。" +
-							"请直接用文字给出结论：做了什么、结论是什么、没做完的部分说明一声。",
-					})
+				} else {
+					if pending > 0 {
+						params["pending"] = pending
+						msg += planWrapUpFallback(pending)
+					}
+					if hasTools {
+						// 主对话以前只弹通知、不告诉模型「工具没了」——因为 system 会被重建成
+						// 「无工具」版。现在 system 保持原样（为了缓存），必须用尾部消息说明，
+						// 否则模型会继续调工具、被闸门拦下，白多花一轮。
+						messages = append(messages, map[string]interface{}{
+							"role": "user",
+							"content": "（系统提示）本次提问已接近 token 预算，工具已收回（再调用不会被执行）。" +
+								"请直接用文字给出结论：做了什么、结论是什么、没做完的部分说明一声。" +
+								planWrapUpHint(pending),
+						})
+					}
 				}
-				sink.Event("notice", aiEvent("", code, map[string]any{"used": budgetUsed()}, msg))
+				sink.Event("notice", aiEvent("", code, params, msg))
 				logger.I("[ai] 主循环接近 token 预算 conv=%s 已用=%d 预算=%d 收尾线=%d 轮次=%d depth=%d",
 					res.ConvID, budgetUsed(), chatBudget, softStop, turnIdx, sc.Depth())
 			}
@@ -1714,7 +1726,7 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 						"role": "user",
 						"content": "（系统提示）本子任务剩余的运行时间不足 " + fmtRemain(remain) +
 							"，工具已收回。请立即停止检索，用**已经查到的信息**输出结论，" +
-							"并注明哪些部分没有覆盖到。",
+							"并注明哪些部分没有覆盖到。" + planWrapUpHint(pendingPlan()),
 					})
 					sink.Event("notice", aiEvent("", aiEvtDeadlineWrapUp,
 						map[string]any{"remain": fmtRemain(remain)},
@@ -2267,27 +2279,36 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 		// 而那句话会被当成新的用户诉求记进会话和记忆，下次它真会拿「继续」当任务。
 		// maxRounds 是本次运行的硬兜底：默认 120 轮防病态空转，定时任务会收得更紧。
 		if turnIdx >= limit {
+			pending := pendingPlan()
 			if !madeProgress(recs) {
 				// 一整批都没有新动作：再给多少批也是同一个结果，早停省下来的
 				// 是十几次全额计费。要说一声——不然界面上的答案是凭空结束的。
-				sink.Event("notice", aiEvent("", aiEvtNoProgress,
-					map[string]any{"rounds": batchRounds},
-					fmt.Sprintf("连续 %d 轮工具调用没有新进展（在重复或未获授权），先收尾", batchRounds)))
+				params := map[string]any{"rounds": batchRounds}
+				msg := fmt.Sprintf("连续 %d 轮工具调用没有新进展（在重复或未获授权），先收尾", batchRounds)
+				if pending > 0 {
+					params["pending"] = pending
+					msg += planWrapUpFallback(pending)
+				}
+				sink.Event("notice", aiEvent("", aiEvtNoProgress, params, msg))
 				toolsClosed = true
 				messages = append(messages, map[string]interface{}{
 					"role": "user",
 					"content": "（系统提示）工具已收回（再调用不会被执行）：不要继续调用工具，" +
-						"请直接用文字给出结论，并说明为什么停在这里。",
+						"请直接用文字给出结论，并说明为什么停在这里。" + planWrapUpHint(pending),
 				})
 			} else if limit >= maxRounds {
-				sink.Event("notice", aiEvent("", aiEvtRoundLimit,
-					map[string]any{"rounds": turnIdx},
+				params := map[string]any{"rounds": turnIdx}
+				if pending > 0 {
+					params["pending"] = pending
+				}
+				sink.Event("notice", aiEvent("", aiEvtRoundLimit, params,
 					fmt.Sprintf("本次提问已连续执行 %d 轮工具，达到单次预算，先收尾；没做完的部分说一声「接着做」就行", turnIdx)))
 				toolsClosed = true
 				messages = append(messages, map[string]interface{}{
 					"role": "user",
 					"content": "（系统提示）本次提问已达到轮次上限，工具已收回（再调用不会被执行）。" +
-						"不要再调用工具，请直接用文字给出结论；没做完的部分说明一声。",
+						"不要再调用工具，请直接用文字给出结论；没做完的部分说明一声。" +
+						planWrapUpHint(pending),
 				})
 			} else {
 				if !budgetClosed {

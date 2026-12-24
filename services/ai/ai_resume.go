@@ -12,6 +12,7 @@ package ai
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"quickdock/internal/db"
@@ -102,6 +103,50 @@ func (a *AIService) settleConversationPlan(convID string) {
 	if changed {
 		a.saveConversationPlan(convID, u)
 	}
+}
+
+// pendingPlanCount 读会话当前清单里还没打勾的条目数（0 = 没有清单或已全部完成）。
+//
+// 只在收尾时调用（低频），直接读库比维护一份内存副本更可靠：清单由 plan_update
+// 每轮写库，中途还可能因超窗重建上下文，内存副本很容易和库里不一致。
+func (a *AIService) pendingPlanCount(convID string) int {
+	if a == nil || a.App == nil || a.App.DB == nil || strings.TrimSpace(convID) == "" {
+		return 0
+	}
+	conv, err := a.App.DB.GetAIConversation(convID)
+	if err != nil || conv == nil || strings.TrimSpace(conv.Plan) == "" {
+		return 0
+	}
+	var u aitools.PlanUpdate
+	if err := json.Unmarshal([]byte(conv.Plan), &u); err != nil {
+		return 0
+	}
+	n := 0
+	for _, it := range u.Items {
+		if strings.TrimSpace(it.Text) != "" && strings.TrimSpace(it.Status) != "done" {
+			n++
+		}
+	}
+	return n
+}
+
+// planWrapUpHint 给模型的收尾补一句清单交接说明；无未完成项时返回空串。
+//
+// 收尾提示原本只说「没做完的部分说明一声」，模型在清单做到一半被预算/轮次
+// 拦下时往往只回一句「先到这里」，用户看不出哪几步没做、卡在哪。
+func planWrapUpHint(pending int) string {
+	if pending <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("任务清单还有 %d 项未完成，请在结论里明确写出：已完成哪些、剩下哪些、卡在哪一步。", pending)
+}
+
+// planWrapUpFallback 通知文案的中文兜底（前端有 code + params 的双语版本）。
+func planWrapUpFallback(pending int) string {
+	if pending <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("；清单还剩 %d 项未完成，发「继续」或点清单卡上的「接着做」接着做", pending)
 }
 
 // aiResumeMarkers 短指令前缀：只用来判断「这句是不是在说接着干」。

@@ -425,6 +425,8 @@ const emit = defineEmits<{
   (e: 'plan-approve', m: AIMessage | null): void
   (e: 'plan-revise', m: AIMessage | null, item: { id?: string; text: string }): void
   (e: 'plan-skip', m: AIMessage | null, item: { id?: string; text: string }): void
+  /** 清单卡上点「接着做」：发一句纯续跑指令，沿用后端的 resumeHintFor */
+  (e: 'plan-resume'): void
   /** 澄清卡上点提交：id 指定哪张卡（卡片持有后端的 clarifyKey），文本交给挂起的那一轮 */
   (e: 'clarify-answer', id: string, text: string): void
   /** 澄清卡跳过：告诉后端「用户没答」，模型自己选方向继续同一轮 */
@@ -1609,6 +1611,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
             @approve="emit('plan-approve', m)"
             @revise="(item) => emit('plan-revise', m, item)"
             @skip-item="(item) => emit('plan-skip', m, item)"
+            @resume="emit('plan-resume')"
           />
         </div>
 
@@ -1814,6 +1817,7 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
             @approve="emit('plan-approve', null)"
             @revise="(item) => emit('plan-revise', null, item)"
             @skip-item="(item) => emit('plan-skip', null, item)"
+            @resume="emit('plan-resume')"
           />
         </div>
 

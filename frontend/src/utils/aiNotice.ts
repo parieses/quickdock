@@ -75,5 +75,9 @@ export function aiEventText(data: AiEventPayload | null | undefined, t: Translat
   }
   // 兼容只下发 count 的老事件（wireTrimmed）。
   if (code === 'wireTrimmed' && params.n === undefined) params.n = Number(data.count) || 0
-  return t(key, params)
+  const text = t(key, params)
+  // 收尾时清单还有未完成项：补一句「怎么接着做」，让用户不必自己想起要打「继续」。
+  // 后端只在主对话的收尾事件里带 pending，子 agent 不会带。
+  const pending = Number(params.pending) || 0
+  return pending > 0 ? `${text} ${t('aiNoticePendingPlan', { pending })}` : text
 }

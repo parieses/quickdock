@@ -543,6 +543,23 @@ async function planDecision(m: AIMessage | null, action: 'approve' | 'revise' | 
   await dispatchPlanMessage(text, 'AIPage.planDecision')
 }
 
+// 清单卡「接着做」：发一句纯续跑指令，后端 resumeHintFor 会把未完成清单喂回模型
+// （保留条目文字与顺序，不重建清单）。不切 mode——续跑该沿用当前工具面。
+// 与 planDecision 一样，正在生成时排进等待插入队列，不抢当前这一轮。
+async function resumeFromPlan() {
+  const text = t('aiPlanResumeMsg')
+  const placed = queueInjectText(activeId.value, text)
+  if (placed !== 'none') {
+    toast.success(t('aiPlanDecisionQueued'))
+    return
+  }
+  const draft = input.value
+  input.value = text
+  const sending = send()
+  input.value = draft
+  await sending
+}
+
 /** 按 id 找澄清调用：流式期在 run 里，历史卡在消息的 tool_calls 里。 */
 function findClarifyCall(id: string): AIToolCall | undefined {
   const fromRun = runs.value.find((r) => r.convId === activeId.value)?.tools.find((t) => t.id === id)
@@ -3511,6 +3528,7 @@ onUnmounted(() => {
         @plan-approve="(m) => planDecision(m, 'approve')"
         @plan-revise="(m, item) => planDecision(m, 'revise', item)"
         @plan-skip="(m, item) => planDecision(m, 'skip', item)"
+        @plan-resume="resumeFromPlan"
         @clarify-answer="answerClarify"
         @clarify-skip="onClarifySkip"
         @open-usage="openMessageUsage"
