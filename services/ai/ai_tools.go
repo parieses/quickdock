@@ -58,6 +58,14 @@ const (
 	// 账单会说话。正常任务碰不到：一次长排查通常 20~40 轮，十批给到 120 轮。
 	aiToolMaxTotalRounds = aiToolMaxRounds * 10
 
+	// aiMaxConsecutiveBadRounds 连续几轮「工具全失败 / 无有效动作」就提前收尾。
+	//
+	// 与 madeProgress 的分工：madeProgress 允许「执行失败也算进展」，因为模型
+	// 换参数重试是正常纠错；但连续 3 轮连一次成功调用都没有，说明它在反复撞
+	// 同一堵墙（参数格式错、路径不存在、权限不足），再给 100 轮也只是烧钱。
+	// 收敛时复用 toolsClosed 的「撤工具 + 给一轮写结论」机制。
+	aiMaxConsecutiveBadRounds = 3
+
 	// aiToolResultMaxRune 单个工具结果送去模型的字符上限。
 	// file_grep / log_read 这类结果可以是几十 KB，一条就能把上下文烧掉一半。
 	// 超出部分不丢：完整结果写日志，只把头部递给模型，并在末尾说明被截断。
@@ -2059,4 +2067,26 @@ func madeProgress(records []aiToolRecord) bool {
 		return true
 	}
 	return false
+}
+
+// roundAllToolErrors 判断某一轮的工具调用是否「一条有效动作都没有」。
+//
+// 与 madeProgress 的区别：madeProgress 看一整批，只要有一轮真执行过就算推进；
+// 这里看单轮，全部出错或被跳过/拒绝才算一轮坏轮，用于累计连续失败次数。
+// 只要这一轮有任何一次成功执行（Error 为空且非 Dedup/Denied），就中断连败计数。
+func roundAllToolErrors(records []aiToolRecord, round int) bool {
+	n := 0
+	for _, r := range records {
+		if r.Round != round {
+			continue
+		}
+		n++
+		if r.Dedup || r.Denied {
+			continue
+		}
+		if r.Error == "" {
+			return false
+		}
+	}
+	return n > 0
 }

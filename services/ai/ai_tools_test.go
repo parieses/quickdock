@@ -301,6 +301,29 @@ func TestMadeProgress(t *testing.T) {
 	}
 }
 
+// roundAllToolErrors：连续失败闸门判的是「这一轮有没有任何有效动作」。
+// 只数当前轮的记录，且夹着一次成功执行就中断连败计数。
+func TestRoundAllToolErrors(t *testing.T) {
+	cases := []struct {
+		name  string
+		recs  []aiToolRecord
+		round int
+		want  bool
+	}{
+		{"本轮无调用", []aiToolRecord{{Round: 1, Error: "boom"}}, 2, false},
+		{"全失败", []aiToolRecord{{Round: 2, Error: "boom"}, {Round: 2, Error: "bad args"}}, 2, true},
+		{"失败夹成功", []aiToolRecord{{Round: 2, Error: "boom"}, {Round: 2}}, 2, false},
+		{"全去重", []aiToolRecord{{Round: 2, Dedup: true}}, 2, true},
+		{"全拒绝", []aiToolRecord{{Round: 2, Denied: true}}, 2, true},
+		{"跨轮不混算", []aiToolRecord{{Round: 1, Error: "boom"}, {Round: 2}}, 2, false},
+	}
+	for _, c := range cases {
+		if got := roundAllToolErrors(c.recs, c.round); got != c.want {
+			t.Errorf("%s: roundAllToolErrors = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // toolOutputText：卡片上该显示的是「命令输出了什么」，不是那段给模型的 JSON。
 //
 // 之前卡片直接铺 Result，run_command 的结果是 `{"stdout":"line1\nline2"...}`：

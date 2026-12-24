@@ -16,6 +16,7 @@ import { profileNeedsKey } from '../utils/aiKey'
 import { copyToClipboard } from '../utils/clipboard'
 import { getErrorMessage } from '../utils/error'
 import { aiEventText } from '../utils/aiNotice'
+import { aiReasoningPresets } from '../utils/aiReasoningPresets'
 import { fmtCost, fmtTokens } from '../utils/format'
 import { logErr } from '../utils/logger'
 import { localISO } from '../utils/lunar'
@@ -205,7 +206,72 @@ function pickModel(name: string) {
   if (!d) return
   d.model = name
   d.modelId = name
+  // 下拉里的项都是已勾选的，条目通常在 models 里；这里保底一次，
+  // 免得手填模型名后档位配置写到一条不存在的条目上（后端 activeModelEntry 就找不到了）。
+  if (!(d.models || []).some((m) => m.id === name)) {
+    d.models = [...(d.models || []), { id: name }]
+  }
   modelOptionsOpen.value = false
+}
+
+// —— 推理档位（后端 AIModelEntry.ReasoningLevels 的设置页接线）——
+// 档位挂在「当前模型」条目上，保存时随 models 一起落库，请求体由
+// applyReasoningLevel 按 {param, value} 注入。老档案 / 未配档位的模型
+// 一个字段都不多送，不会给不认这个参数的网关造成 400。
+const reasoningLevelsOpen = ref(false)
+
+/** 当前模型对应的条目；没勾选（手填模型名）时为 null。 */
+const currentEditModelEntry = computed(() => {
+  const d = aiEditDraft.value
+  if (!d) return null
+  const id = d.modelId || d.model || ''
+  if (!id) return null
+  return (d.models || []).find((m) => m.id === id) || null
+})
+
+function ensureCurrentModelEntry() {
+  const d = aiEditDraft.value
+  if (!d) return null
+  const id = d.modelId || d.model || ''
+  if (!id) return null
+  const list = [...(d.models || [])]
+  let e = list.find((m) => m.id === id)
+  if (!e) {
+    e = { id }
+    list.push(e)
+    d.models = list
+  }
+  return e
+}
+
+function onReasoningLevelChange(ev: Event) {
+  const e = ensureCurrentModelEntry()
+  if (e) e.reasoningLevel = (ev.target as HTMLSelectElement).value || ''
+}
+
+function applyReasoningPreset(id: string) {
+  const preset = aiReasoningPresets.find((p) => p.id === id)
+  const e = ensureCurrentModelEntry()
+  if (!preset || !e) return
+  e.reasoningLevels = preset.levels.map((lv) => ({ ...lv }))
+  if (!e.reasoningLevel || !e.reasoningLevels.some((lv) => lv.name === e.reasoningLevel)) {
+    e.reasoningLevel = ''
+  }
+}
+
+function addReasoningLevel() {
+  const e = ensureCurrentModelEntry()
+  if (!e) return
+  e.reasoningLevels = [...(e.reasoningLevels || []), { name: '', param: '', value: '' }]
+}
+
+function removeReasoningLevel(i: number) {
+  const e = currentEditModelEntry.value
+  if (!e) return
+  const list = [...(e.reasoningLevels || [])]
+  const removed = list.splice(i, 1)[0]
+  e.reasoningLevels = list
+  if (removed && e.reasoningLevel === removed.name) e.reasoningLevel = ''
 }
 
 async function loadOllamaLocalModels() {
@@ -786,6 +852,7 @@ function onAIProviderChangeDraft() {
 function closeAIEditor() {
   aiEditDraft.value = null
   resetModelOptions()
+  reasoningLevelsOpen.value = false
   // 明文凭据不跟着弹窗一起留在内存里：关掉就把这份副本丢掉。
   keyPlain.value = ''
   keyVisible.value = false
@@ -1394,6 +1461,57 @@ watch(() => props.visible, (v) => {
           <span v-else-if="modelOptionsLoading" class="ai-field-hint">{{ t('aiOllamaLoading') }}</span>
           <span v-else class="ai-field-hint">{{ t('aiOllamaNoModels') }}</span>
           <p v-if="modelOptions.length" class="ai-field-hint">{{ t('aiModelsEnabledHint') }}</p>
+        </div>
+        <!-- 推理档位：挂在「当前模型」条目上，保存后由后端 applyReasoningLevel
+             按 {param, value} 注入请求体。没配档位时沿用下面的思考开关，
+             不给不支持该参数的网关多送字段。 -->
+        <div v-if="currentEditModelEntry" class="field">
+          <span class="field-label">{{ t('aiReasoningLevel') }}</span>
+          <div class="reason-level-row">
+            <select
+              class="field-input"
+              :value="currentEditModelEntry.reasoningLevel || ''"
+              @change="onReasoningLevelChange"
+            >
+              <option value="">{{ t('aiReasoningAuto') }}</option>
+              <option
+                v-for="lv in (currentEditModelEntry.reasoningLevels || [])"
+                :key="lv.name"
+                :value="lv.name"
+              >{{ lv.name }}</option>
+            </select>
+            <button
+              type="button"
+              class="model-fetch-btn"
+              @click.prevent="reasoningLevelsOpen = !reasoningLevelsOpen"
+            >{{ t('aiReasoningConfig') }}</button>
+          </div>
+          <div v-if="reasoningLevelsOpen" class="reason-level-box">
+            <p class="ai-field-hint">{{ t('aiReasoningHint') }}</p>
+            <div class="reason-level-presets">
+              <button
+                v-for="p in aiReasoningPresets"
+                :key="p.id"
+                type="button"
+                class="model-fetch-btn"
+                :title="t(p.descKey)"
+                @click.prevent="applyReasoningPreset(p.id)"
+              >{{ t(p.nameKey) }}</button>
+            </div>
+            <div
+              v-for="(lv, i) in (currentEditModelEntry.reasoningLevels || [])"
+              :key="i"
+              class="reason-level-edit-row"
+            >
+              <input v-model="lv.name" class="field-input" :placeholder="t('aiReasoningNamePh')" />
+              <input v-model="lv.param" class="field-input" :placeholder="t('aiReasoningParamPh')" />
+              <input v-model="lv.value" class="field-input" :placeholder="t('aiReasoningValuePh')" />
+              <button type="button" class="model-fetch-btn" :title="t('aiReasoningRemove')" @click.prevent="removeReasoningLevel(i)">×</button>
+            </div>
+            <button type="button" class="model-fetch-btn" @click.prevent="addReasoningLevel">
+              {{ t('aiReasoningAdd') }}
+            </button>
+          </div>
         </div>
         <div class="field-row">
           <label class="field field-half">

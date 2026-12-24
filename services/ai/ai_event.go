@@ -30,6 +30,7 @@ const (
 	aiEvtOverflowCompact  = "overflowCompacted"
 	aiEvtReasoningOnly    = "reasoningOnly"
 	aiEvtNoProgress       = "noProgress"
+	aiEvtToolErrors       = "toolErrors"
 	aiEvtRoundLimit       = "roundLimit"
 	aiEvtAttachRejected   = "attachRejected"
 	aiEvtMentionsRejected = "mentionsRejected"

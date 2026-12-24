@@ -1560,6 +1560,9 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	loopCompactShown := false
 	// deadlineWarned 硬超时前的收尾提醒是否已发（只发一次，否则每轮都插一句）。
 	deadlineWarned := false
+	// badRoundStreak 连续「工具全失败 / 无有效动作」的轮数，达到
+	// aiMaxConsecutiveBadRounds 就复用 toolsClosed 提前收尾。
+	badRoundStreak := 0
 	// 日志同样只记一次：折叠是长任务里每轮都会发生的常态，原实现每轮
 	// 都打一条 I 日志，用户看到的就是「一直在提示超预算」，误以为是故障。
 	loopCompactLogged := false
@@ -2276,6 +2279,32 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 				// 截断后连 JSON 都不是。
 				"output": truncateKeepLines(r.Output, aiRecordOutputMaxRune),
 			})
+		}
+
+		// 连续失败收敛：单轮全错允许模型换参数重试，连着三轮一次都没成功就是撞墙。
+		// 复用 toolsClosed 的「撤工具 → 给一轮写结论」机制，与无进展收尾一致。
+		if roundAllToolErrors(recs, turnIdx) {
+			badRoundStreak++
+		} else {
+			badRoundStreak = 0
+		}
+		if badRoundStreak >= aiMaxConsecutiveBadRounds && !toolsClosed {
+			toolsClosed = true
+			pending := pendingPlan()
+			params := map[string]any{"rounds": badRoundStreak}
+			msg := fmt.Sprintf("连续 %d 轮工具调用全部失败，先收尾", badRoundStreak)
+			if pending > 0 {
+				params["pending"] = pending
+				msg += planWrapUpFallback(pending)
+			}
+			sink.Event("notice", aiEvent("", aiEvtToolErrors, params, msg))
+			messages = append(messages, map[string]interface{}{
+				"role": "user",
+				"content": fmt.Sprintf("（系统提示）最近连续 %d 轮工具调用全部执行失败，工具已收回（再调用不会被执行）。", badRoundStreak) +
+					"请直接用文字说明失败原因、已完成哪些、剩下哪些，不要再调用工具。" +
+					planWrapUpHint(pending),
+			})
+			logger.W("[ai] 连续 %d 轮工具全部失败，提前收尾 conv=%s", badRoundStreak, res.ConvID)
 		}
 
 		if ctx.Err() != nil {
