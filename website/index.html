@@ -517,6 +517,20 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">录制热键可改绑、快捷键设置合并，F1 闪退修复</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>修复部分电脑按 F1 截图直接闪退的问题：这些机器上不支持的抓屏方式会自动换用兼容方式，截图恢复正常</li>
+          <li>「快捷键设置」和「窗口管理」合并成一个设置页，分「常用快捷键 / 窗口排版」两段，要改的热键集中在一处；所有热键统一查重，不再互相抢占</li>
+          <li>GIF / MP4 录屏热键可以在设置里改绑了；默认改为 Ctrl+Alt+Shift+R / Ctrl+Alt+Shift+M，不再和窗口排版的还原、最小化冲突</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.74</span>
+          <span class="log-date">2026-12-23</span>
           <span class="log-title">MP4 录屏与更清晰的 GIF，老版 Word、扫描 PDF 都能进知识库</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -564,21 +578,6 @@
           <li>诊断页内存读数新增「窗口模块」清单，能对上任务管理器里多个同名的 WebView2 进程；AI 来源按站点去重并默认收起，模型下拉显示完整的厂商/模型名；安装包预压缩前端资源，体积小约 12MB</li>
         </ul>
       </details>
-
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.71</span>
-          <span class="log-date">2026-12-20</span>
-          <span class="log-title">日志页新增执行追踪，卡顿排查多一个视角</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>日志页新增「采集执行追踪」：点一下记录 10 秒内 goroutine 的阻塞、调度与 GC 事件，专门用来定位「界面卡了一下但 CPU 不高」这类问题；开销较高，到时自动停</li>
-          <li>配合已有的「采集 CPU 性能」与「抓取堆快照」，诊断页现在覆盖三个视角——谁在耗时、谁在分配、某一刻在等什么；导出的追踪文件用 Go 自带的 go tool trace 打开即可逐步回看</li>
-          <li>修复环境管理页 OCR / MCP / WebDAV 三块界面样式丢失：此前拆分页面时把样式留在了父组件，导致这三块显示错乱，现已恢复</li>
-          <li>AI 任务耗时显示统一：同一个任务在横条、计时条、统计行和完成卡片上不再出现两个不同的时长，短任务保留毫秒精度、长任务按分秒或时分显示</li>
-          <li>修复读取 xlsx 时多张工作表顺序错乱的问题；环境版本探测与符号检索里反复使用的正则改为一次编译复用，长时间挂机更省资源</li>
-        </ul>
       </details>
           </div>
 

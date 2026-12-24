@@ -4,6 +4,14 @@
 >
 > Release convention: add a `## vX.Y.Z` section per release (heading exactly matches the tag), optional `YYYY-MM-DD` date line, then `- ` bullets written as user-facing feature descriptions. Historical sections are append-only.
 
+## v0.0.75
+
+2026-12-24
+
+- Fixed F1 screenshots crashing the app on some PCs: when a capture method is unavailable on that machine it now switches to a compatible one automatically, so screenshots work again
+- Shortcut Settings and Window Management are merged into one Shortcut Settings page with Common and Window Tiling tabs, keeping all hotkey changes in one place; hotkeys are checked together and no longer clash
+- GIF / MP4 recording hotkeys are now rebindable in settings; defaults moved to Ctrl+Alt+Shift+R / Ctrl+Alt+Shift+M so they no longer clash with Window Tiling's Restore and Minimize
+
 ## v0.0.74
 
 2026-12-23

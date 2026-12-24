@@ -517,6 +517,20 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">Rebindable recording hotkeys, merged shortcut settings, and an F1 crash fix</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>Fixed F1 screenshots crashing the app on some PCs: when a capture method is unavailable on that machine it now switches to a compatible one automatically, so screenshots work again</li>
+          <li>Shortcut Settings and Window Management are merged into one Shortcut Settings page with Common and Window Tiling tabs, keeping all hotkey changes in one place; hotkeys are checked together and no longer clash</li>
+          <li>GIF / MP4 recording hotkeys are now rebindable in settings; defaults moved to Ctrl+Alt+Shift+R / Ctrl+Alt+Shift+M so they no longer clash with Window Tiling's Restore and Minimize</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.74</span>
+          <span class="log-date">2026-12-23</span>
           <span class="log-title">MP4 recording, sharper GIFs, and .doc / scanned PDF support in the knowledge base</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -564,21 +578,6 @@
           <li>Memory diagnostics add a Window modules list that maps the repeated same-name WebView2 processes in Task Manager; AI sources are deduplicated per site and collapsed by default, the model dropdown shows the full provider/model name, and the installer ships gzipped frontend assets (about 12 MB smaller)</li>
         </ul>
       </details>
-
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.71</span>
-          <span class="log-date">2026-12-20</span>
-          <span class="log-title">Execution trace joins the log page diagnostics</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>The log page adds "Capture execution trace": one click records goroutine blocking, scheduling and GC events for 10 seconds, aimed at "the UI stuttered but CPU was idle" problems. It has a high overhead and stops automatically when time is up</li>
-          <li>Together with the existing CPU profile and heap snapshot buttons, diagnostics now cover three angles — where time is spent, where memory is allocated, and what a goroutine was waiting on. Open the exported trace with Go's built-in go tool trace to replay it step by step</li>
-          <li>Fixed the lost styling on the OCR / MCP / WebDAV panels in Environment Manager: an earlier page split left their styles on the parent component, making the three panels render incorrectly; they are restored now</li>
-          <li>AI task durations are now consistent: the same task shows one duration across the job bar, timer bar, stats row and completion card, with millisecond precision for short tasks and minute/second or hour/minute display for long ones</li>
-          <li>Fixed scrambled worksheet order when reading xlsx files, and reused compiled regular expressions in version probes and symbol search to cut resource use during long-running sessions</li>
-        </ul>
       </details>
           </div>
 
