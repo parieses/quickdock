@@ -2077,7 +2077,13 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
      消息区比它窄一截，看起来就是「正文和输入框左右错开」。
      百分号在 padding 上相对包含块（.ai-main）的宽度，与上面的推导一致。 */
   --ai-msg-pad: max(var(--space-6), calc((100% - var(--ai-column-max)) / 2));
-  padding: var(--space-6) var(--ai-msg-pad);
+  /* 右侧还要给常驻的消息导航（AiMessageNav）让位：它绝对定位在主区右侧 12px 处、
+     折叠宽 40px。窗口不够宽时 (100%-1200)/2 只剩 16px（--space-6），正文右边缘
+     直接贴到刻度列上（用户反馈「右侧预览和文字没间隔」），所以右侧至少留
+     64px = 12 右边距 + 40 刻度列 + 12 间隙。宽屏时这个值被更大的居中留白盖过，
+     正文仍与输入框同宽；导航在 960px 以下隐藏，见文末媒体查询。 */
+  --ai-msg-pad-right: max(var(--ai-msg-pad), 64px);
+  padding: var(--space-6) var(--ai-msg-pad-right) var(--space-6) var(--ai-msg-pad);
   /* 右边刻意不补滚动条那 -6px：overflow-y 的滚动条占的是 content box 内的位置，
      理论上减掉能对齐，但 scrollbar-gutter: stable 在自定义 ::-webkit-scrollbar 下
      并不预留槽位（实测 offsetWidth == clientWidth），补了反而在「内容不足一屏」时
@@ -2755,4 +2761,9 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
 
 /* 来源站点的 favicon：与默认地球图标同尺寸，保持行高不变 */
 .ai-source-icon { width: 13px; height: 13px; flex: none; object-fit: contain; }
+
+/* 与 AiMessageNav 的隐藏断点一致：窄屏没有刻度列，右侧不必再让那 40px 出来 */
+@media (max-width: 960px) {
+  .ai-messages { padding-right: var(--ai-msg-pad); }
+}
 </style>
