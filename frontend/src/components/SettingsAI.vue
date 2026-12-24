@@ -422,6 +422,9 @@ const usageDays = ref(30)
 const usageLoading = ref(false)
 const usageError = ref('')
 const usage = ref<AIUsageStatsResult | null>(null)
+// 价目表未收录的模型名：光报「N 次未计价」没法知道该补哪几个模型，
+// 直接在提示里列出来（表格里也有「无单价」，但埋在长列表里不好找）。
+const unpricedModels = computed(() => (usage.value?.models || []).filter((m) => !m.priced))
 // 审批统计与用量共用同一个时间窗口：两个数字要能互相解释（花在哪些工具上、
 // 其中多少被拦下来了），分成两套筛选就会得出对不上的结论。
 const approval = ref<AIApprovalStatsResult | null>(null)
@@ -1167,9 +1170,15 @@ watch(() => props.visible, (v) => {
           </span>
         </div>
 
-        <!-- 未收录模型的调用单独披露：否则「¥3.2」会被当成全部用量的价格 -->
+        <!-- 未收录模型的调用单独披露：否则「¥3.2」会被当成全部用量的价格；
+             同时点名具体模型，方便对照价目表补录。 -->
         <p v-if="usage.unpricedRequests > 0" class="usage-note">
           {{ t('aiUsageUnpriced', { n: usage.unpricedRequests }) }}
+          <span v-if="unpricedModels.length" class="usage-unpriced-models">
+            {{ t('aiUsageUnpricedModels') }}
+            <code v-for="m in unpricedModels.slice(0, 5)" :key="m.key">{{ m.key || t('aiUsageUnknownModel') }}</code>
+            <span v-if="unpricedModels.length > 5">{{ t('aiUsageUnpricedMore', { n: unpricedModels.length - 5 }) }}</span>
+          </span>
         </p>
 
         <QdBarChart
@@ -1805,6 +1814,31 @@ watch(() => props.visible, (v) => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 未计价模型点名：贴在未计价提示后面，像标签一样扫一眼就知道该补哪条价目。 */
+.usage-unpriced-models {
+  display: inline-flex; flex-wrap: wrap; align-items: center;
+  gap: var(--space-1) var(--space-2); margin-left: var(--space-2);
+}
+.usage-unpriced-models code {
+  padding: 0 var(--space-1); border-radius: var(--radius-xs);
+  background: var(--color-bg-tertiary); color: var(--color-text-primary);
+  font-size: var(--text-xs);
+}
+/* 推理档位配置：一行下拉 + 配置按钮，展开后是参数三元组列表。 */
+.reason-level-row { display: flex; align-items: center; gap: var(--space-2); }
+.reason-level-row .field-input { flex: 1; min-width: 0; }
+.reason-level-box {
+  display: flex; flex-direction: column; gap: var(--space-2);
+  margin-top: var(--space-2); padding: var(--space-3);
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  background: var(--color-surface-elevated);
+}
+.reason-level-presets { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.reason-level-edit-row {
+  display: grid; grid-template-columns: 1fr 1.4fr 1fr auto;
+  align-items: center; gap: var(--space-2);
+}
+.reason-level-edit-row .field-input { min-width: 0; }
 /* 字符箭头换 Lucide 后补基线对齐 */
 .approval-ro-arrow { display: inline-flex; vertical-align: -2px; }
 

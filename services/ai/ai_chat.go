@@ -774,11 +774,42 @@ func (a *AIService) buildAIMessagesWithin(ctx context.Context, cfg AIProfile, co
 	//
 	// wire 里有工具对话、没有最终正文：正文就在后面那条普通助手消息里（落库
 	// 时的合并正文），顺序恰好是协议要求的「工具调用 → 工具结果 → 最终回答」。
-	return appendHistoryWithWires(messages, hist, func(m db.AIMessage) interface{} {
+	messages = appendHistoryWithWires(messages, hist, func(m db.AIMessage) interface{} {
 		// 带图片的 user 消息组装为 [text, image_url...] 块数组，其余保持纯字符串。
 		// 图片按当前档案能力转换：本地图重读 base64，URL 图直发；能力不匹配的跳过。
 		return a.messageContent(cfg, m.Role, m.Content, m.Images)
-	}), nil
+	})
+	// 检查点回滚只还原磁盘、不动消息（见 ai_checkpoint.go）：模型上下文里
+	// 还留着「已写入 xxx」的旧工具结果，不补这一句很容易基于不存在的改动继续。
+	// 插在最后一条（本轮用户提问）之前，让本轮诉求仍是模型的最后输入。
+	if note := a.checkpointRollbackNotice(convID); note != "" {
+		if n := len(messages); n > 0 {
+			tail := messages[n-1]
+			messages = append(messages[:n-1], map[string]interface{}{"role": "user", "content": note}, tail)
+		} else {
+			messages = append(messages, map[string]interface{}{"role": "user", "content": note})
+		}
+	}
+	return messages, nil
+}
+
+// checkpointRollbackNotice 会话曾回滚过时给模型的上下文提醒。
+//
+// 用 DB setting 而不是往消息表插一条假用户消息：那样会在界面上冒出「你：
+// （系统提示）…」，还会进记忆摘要；这里只在发请求时临时拼一段，不污染历史。
+// 措辞刻意长期有效——回滚之后用户可能又改过文件，但「历史工具结果未必等于
+// 当前磁盘」这条事实始终成立。
+func (a *AIService) checkpointRollbackNotice(convID string) string {
+	if a == nil || a.App == nil || a.App.DB == nil || convID == "" {
+		return ""
+	}
+	raw, err := a.App.DB.GetSetting(aiCheckpointRollbackKey(convID))
+	if err != nil || strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	return "（系统提示）本会话曾执行过检查点回滚，磁盘上的部分文件已被还原；" +
+		"对话历史里早先的工具结果与文件改动记录可能不再反映当前内容。" +
+		"后续涉及文件时请先重新读取确认，不要假定历史里的改动仍然存在。"
 }
 
 // appendHistoryWithWires 把库里的历史追加到 messages 上，带 wire 的助手回复

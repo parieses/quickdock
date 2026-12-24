@@ -221,6 +221,8 @@ export default {
   aiGlobalMemorySaveFailed: 'Failed to save long-term memory',
 
   aiUsageUnpriced: '{n} requests used models missing from the price table and count as 0; the real total is higher.',
+  aiUsageUnpricedModels: 'Missing prices for:',
+  aiUsageUnpricedMore: 'and {n} more',
 
   // 审批统计（设置 → AI 的用量面板里，与用量共用时间窗口）
   // Permission page sub-tabs: can it run → ask before running → already granted

@@ -221,6 +221,8 @@ export default {
   aiGlobalMemorySaveFailed: '保存长期记忆失败',
 
   aiUsageUnpriced: '其中 {n} 次调用使用了价目表未收录的模型，花费按 0 计，实际总额应更高。',
+  aiUsageUnpricedModels: '未收录模型：',
+  aiUsageUnpricedMore: '等 {n} 个',
 
   // 审批统计（设置 → AI 的用量面板里，与用量共用时间窗口）
   // 权限页的二级分段：能不能用 → 用了要不要问 → 已经放过哪些

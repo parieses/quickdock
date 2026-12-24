@@ -53,6 +53,13 @@ const (
 	aiCheckpointDiskBudget int64 = 200 << 20
 )
 
+// aiCheckpointRollbackKey 会话曾发生回滚的标记（值仅作排障用）。
+// 消息历史刻意不删（用户要看着判断回滚到哪一步），但模型上下文里还留着
+// 旧的工具结果，所以组装请求时要补一句「磁盘已变，请先重新读取」。
+func aiCheckpointRollbackKey(convID string) string {
+	return "ai_checkpoint_rolled_back_" + convID
+}
+
 // checkpointRoot 快照根目录。
 //
 // 每次现算而不是缓存在字段里：数据目录可以在设置里改（SetDataDir），缓存下来
@@ -468,6 +475,13 @@ func (a *AIService) AIRestoreCheckpoint(convID string, seq int) *services.ApiRes
 	}
 	logger.I("[ai-checkpoint] 回滚 conv=%s 到 seq=%d 之前：撤 %d 步、还原 %d 个文件",
 		convID, seq, steps, len(done))
+	// 只还原磁盘、不动消息（见文件头），模型上下文里还留着「已写入 xxx」的旧
+	// 工具结果，下一步很容易基于不存在的改动继续。挂一个会话级标记，
+	// 下次组装请求时把「磁盘已回滚，请先重新读取确认」贴进上下文。
+	// 标记写失败不影响已经完成的回滚，只记日志。
+	if err := a.App.DB.SetSetting(aiCheckpointRollbackKey(convID), fmt.Sprintf("seq=%d;files=%d", seq, len(done))); err != nil {
+		logger.W("[ai-checkpoint] 记录回滚标记失败 conv=%s: %v", convID, err)
+	}
 	return services.Ok(map[string]any{
 		"restored": len(done),
 		"steps":    steps,
