@@ -115,7 +115,6 @@ const MODULE_LABEL: Record<string, string> = {
   main: 'diagModMain',
   clipboard: 'diagModClipboard',
   palette: 'diagModPalette',
-  note: 'diagModNote',
   ssh: 'diagModSsh',
   editor: 'diagModEditor',
   winmgr: 'diagModWinmgr',

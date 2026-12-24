@@ -313,7 +313,6 @@ export default {
   diagModMain: '主窗口',
   diagModClipboard: '剪贴板浮窗',
   diagModPalette: '命令面板浮窗',
-  diagModNote: '笔记浮窗',
   diagModSsh: 'SSH 浮窗',
   diagModEditor: '编辑器浮窗',
   diagModWinmgr: '窗口管理浮窗',

@@ -312,7 +312,6 @@ export default {
   diagModMain: 'Main window',
   diagModClipboard: 'Clipboard overlay',
   diagModPalette: 'Command palette overlay',
-  diagModNote: 'Notes overlay',
   diagModSsh: 'SSH overlay',
   diagModEditor: 'Editor overlay',
   diagModWinmgr: 'Window manager overlay',

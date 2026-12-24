@@ -859,7 +859,7 @@ func quickdockBaseWindowStats() (created, visible int) {
 // 每个已创建窗口对应一个 WebView2 渲染进程；任务管理器里这些进程同名，靠这份清单对号。
 // 顺序固定（主窗口在前，其余按浮窗常用度），前端按 id 映射模块名。
 func quickdockWindowModules() []diagsvc.WindowModule {
-	mods := make([]diagsvc.WindowModule, 0, 7)
+	mods := make([]diagsvc.WindowModule, 0, 6)
 	add := func(id string, win *application.WebviewWindow) {
 		if win == nil {
 			mods = append(mods, diagsvc.WindowModule{ID: id})
@@ -876,10 +876,6 @@ func quickdockWindowModules() []diagsvc.WindowModule {
 	pal := paletteWin
 	paletteWinLock.Unlock()
 	add("palette", pal)
-	noteWinLock.Lock()
-	note := noteWin
-	noteWinLock.Unlock()
-	add("note", note)
 	sshWinLock.Lock()
 	sshW := sshWin
 	sshWinLock.Unlock()
