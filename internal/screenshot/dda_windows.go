@@ -50,6 +50,7 @@ const (
 	// vtable 下标，均相对 IUnknown 的第 0 项。IDXGIObject 占 3..6，
 	// 各接口自己的方法从 7 开始。
 	idxQueryInterface  = 0
+	idxAddRef          = 1
 	idxRelease         = 2
 	idxFactoryAdapters = 7  // IDXGIFactory::EnumAdapters
 	idxAdapterOutputs  = 7  // IDXGIAdapter::EnumOutputs

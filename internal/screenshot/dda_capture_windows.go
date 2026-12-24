@@ -189,6 +189,12 @@ func ddaEnumerate(factory unsafe.Pointer, r Rect) []ddaOutputRef {
 				}
 				var out1 unsafe.Pointer
 				if h := comCall(out, idxQueryInterface, uintptr(unsafe.Pointer(&iidIDXGIOutput1)), uintptr(unsafe.Pointer(&out1))); int32(h) >= 0 && out1 != nil {
+					// ref 在 ddaFillPixels 的 defer 里会被 comRelease(adapter)；
+					// 枚举拿到的这份引用本函数末尾就会放掉，不多 AddRef 一次的话
+					// ref.adapter 立刻变成悬空指针（设备创建失败 + 释放时直接崩，
+					// 正是 v0.0.74 F1 闪退的原因）。多输出共享同一 adapter 时也靠
+					// 每输出各 AddRef 一次保证释放次数与引用次数相等。
+					comCall(adapter, idxAddRef)
 					refs = append(refs, ddaOutputRef{adapter: adapter, out1: out1, key: key})
 				}
 			}
