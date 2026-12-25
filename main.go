@@ -64,6 +64,7 @@ import (
 	todosvc "quickdock/services/todo"
 	updatesvc "quickdock/services/update"
 	weathersvc "quickdock/services/weather"
+	dashfeedsvc "quickdock/services/dashfeed"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -793,6 +794,9 @@ func main() {
 	portSvc := portsvc.NewPortService(appService)
 	// 天气请求必须留在宿主：WebView2 跟随系统代理，代理端口没起时前端 fetch 全超时。
 	weatherSvc := weathersvc.NewWeatherService()
+	// 总览轻量数据卡（热搜 / 一言 / 诗词 / 假期）：免 key 公共接口的薄门面，
+	// 按需取用不挂常驻循环。
+	dashfeedSvc := dashfeedsvc.NewDashFeedService(appService)
 
 	// 邮件验证码与文件置物架：两个常驻/有状态能力都是宿主单例。
 	// 前者持有 IMAP 长连接与唯一快照，后者在窗口拖放事件里被直接调用。
@@ -982,6 +986,7 @@ func main() {
 			application.NewService(feedSvc),
 			application.NewService(portSvc),
 			application.NewService(weatherSvc),
+			application.NewService(dashfeedSvc),
 			application.NewService(mailboxSvc),
 			application.NewService(shelfSvc),
 			application.NewService(gitSvc),

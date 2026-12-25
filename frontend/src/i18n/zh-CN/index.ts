@@ -18,6 +18,7 @@ import reading from './reading'
 import security from './security'
 import plugin from './plugin'
 import ops from './ops'
+import dashboard from './dashboard'
 
 export default {
   ...common,
@@ -37,4 +38,5 @@ export default {
   ...security,
   ...plugin,
   ...ops,
+  ...dashboard,
 }

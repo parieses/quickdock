@@ -100,6 +100,16 @@ export interface WeatherData {
   city: string
   /** 这次数据实际来自哪个源（后端标注，auto 模式下用来告诉用户当前走的是哪个） */
   source?: string
+  /** 未来几天预报（含今天，最多 7 天）；仅 open-meteo / wttr 两个免 key 源填充 */
+  daily?: WeatherDay[]
+}
+
+/** 一天预报：日期 YYYY-MM-DD、WMO 码、高低温 */
+export interface WeatherDay {
+  date: string
+  code: number
+  max: number
+  min: number
 }
 
 export interface CityHit {

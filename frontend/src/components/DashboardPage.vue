@@ -22,7 +22,7 @@ import PageHeader from './PageHeader.vue'
  * 唯一快照（Go 直连 Open-Meteo），前端只在挂载/每分钟读一次快照、配置变更时报给
  * 后端，不再自己起 30 分钟定时器。它独立于 refreshAll 的并发，失败只让天气区降级。
  */
-import { ref, reactive, computed, onMounted, onUnmounted, onActivated, onDeactivated, nextTick, watch } from 'vue'
+import { defineAsyncComponent, ref, reactive, computed, onMounted, onUnmounted, onActivated, onDeactivated, nextTick, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { KEEP_ALIVE } from '../pages/keepAlive'
 defineOptions({ name: KEEP_ALIVE.dashboard })
@@ -33,8 +33,14 @@ import { getErrorMessage } from '../utils/error'
 import { logErr } from '../utils/logger'
 import { reportError } from '../utils/reportError'
 import { openExternal } from '../utils/externalLinks'
-import { navigate, navigateTo, pendingTarget, pendingOpenTodoId, pendingCreateTodo, pendingCreateNote, pendingNewAiTask, pendingCreateScript, pendingOpenScriptId } from '../composables/bridge'
-import { dashPrefs, loadDashCards, DASH_CARD_TITLE_KEYS, type DashCardId } from '../composables/useDashPrefs'
+import { navigate, navigateTo, pendingTarget, pendingOpenTodoId, pendingCreateTodo, pendingCreateNote, pendingNewAiTask, pendingCreateScript, pendingOpenScriptId, pendingOpenNoteId } from '../composables/bridge'
+import { dashPrefs, loadDashCards, DASH_CARD_TITLE_KEYS, widgetSizeOptions, type DashCardId } from '../composables/useDashPrefs'
+import { widgetMeta, type WidgetSize } from '../pages/dashboard/widgetMeta'
+import { useDashWidgets, cdView, CD_SKINS, CD_SKIN_KEYS, HOT_SOURCES, type CountdownState } from '../composables/useDashWidgets'
+import { LP_GROUPS, LP_FILTERS, CONV_CATS } from '../pages/dashboard/demoData'
+import { RecentNotes, CreateNoteDoc } from '../../bindings/quickdock/services/note/noteservice'
+import QdModal from './QdModal.vue'
+const DashboardWidgetCenter = defineAsyncComponent(() => import('./dashboard/DashboardWidgetCenter.vue'))
 import { useDragSort } from '../composables/useDragSort'
 import { useToast } from '../composables/useToast'
 import { describeDay, localISO } from '../utils/lunar'
@@ -71,9 +77,11 @@ import {
   RefreshCw, ListTodo, Activity, Server, Plug, ChevronRight, ChevronDown, FolderOpen, Check,
   FolderGit2, CalendarDays, Settings2, MapPin, X,
   Sun, CloudSun, Cloud, CloudFog, CloudRain, CloudSnow, CloudLightning, CloudOff,
-  Mail, Layers, Copy, Trash2, Plus, File, Folder, AlertCircle, ShieldAlert,
-  Coins, ExternalLink, LayoutGrid, Eye, EyeOff, GripVertical, RotateCcw, Link,
-  NotebookPen, Sparkles, FileCode2, Pencil, Tags, FolderTree, TrendingUp, Bookmark,
+  Mail, Layers, Copy, Trash2, Plus, File, Folder, ShieldAlert,
+  ExternalLink, Link,
+  NotebookPen, Sparkles, FileCode2, Pencil, TrendingUp, Bookmark, Blocks,
+  Clock, Globe, History, SquareCheckBig, Terminal, Flag, Utensils, Calculator, Heart,
+  Target, CircleDot, Quote, Feather, Flame, Palette,
 } from '@lucide/vue'
 import TypeIcon from './TypeIcon.vue'
 import MailDetailDialog from './MailDetailDialog.vue'
@@ -1183,13 +1191,12 @@ const todoList = computed(() =>
       const ad = a.dueDate || '9999-12-31'
       const bd = b.dueDate || '9999-12-31'
       return ad === bd ? 0 : ad < bd ? -1 : 1
-    })
-    .slice(0, 6))
+    }))
 
 /** 服务健康：红的在最前，其次是「还没检测过」，最后才是正常的。 */
 const monitorList = computed(() => {
   const rank = (m: Monitor) => (m.lastStatus === 'down' ? 0 : m.lastStatus ? 2 : 1)
-  return [...monitors.value].sort((a, b) => rank(a) - rank(b)).slice(0, 6)
+  return [...monitors.value].sort((a, b) => rank(a) - rank(b))
 })
 
 /** 脚本任务：失败的排最前——总览上「哪些挂了」比「最近跑了什么」更值得先看见。 */
@@ -1208,7 +1215,7 @@ const portList = computed(() =>
     const rank = (p: (typeof ports.value)[number]) =>
       p.self ? 0 : (COMMON_DEV_PORTS.includes(p.port) ? 1 : 2)
     return rank(a) - rank(b) || a.port - b.port
-  }).slice(0, 6))
+  }))
 
 /** 需要关注的仓库：有改动 / 领先落后 / 出错的排前面，干净的沉底。 */
 const gitList = computed(() =>
@@ -1217,8 +1224,7 @@ const gitList = computed(() =>
       const wa = (a.error ? 4 : 0) + (a.changes ? 2 : 0) + (a.ahead + a.behind ? 1 : 0)
       const wb = (b.error ? 4 : 0) + (b.changes ? 2 : 0) + (b.ahead + b.behind ? 1 : 0)
       return wb - wa
-    })
-    .slice(0, 6))
+    }))
 const gitBusyCount = computed(() =>
   gitRepos.value.reduce((n, r) => n + (r.changes ? 1 : 0), 0))
 
@@ -1552,6 +1558,11 @@ const aiChartSeries = computed(() => [{
   values: aiChart.value.values,
   color: 'accent' as const,
 }])
+// 卡片柱高：runtime 计算值，走 inline style（R7 允许的动态数值例外）
+function aiBarPct(v: number): string {
+  const max = Math.max(...aiChart.value.values, 0.01)
+  return `${v > 0 ? Math.max(10, Math.round((v / max) * 100)) : 0}%`
+}
 // 轴标签只有 MM-DD，tooltip 首行给完整日期（跨年时不会看不出年份）。
 function aiTooltipTitle(index: number): string {
   return aiChart.value.items[index]?.key ?? ''
@@ -1846,10 +1857,9 @@ function goOverdue() {
   navigate('todo')
 }
 
-// ---- 卡片显隐/排序 ----
-const showCardSettings = ref(false)
-const cardSettingsEl = ref<HTMLElement | null>(null)
-const cardGearEl = ref<HTMLElement | null>(null)
+// ---- 卡片显隐 / 排序 / 尺寸 ----
+const showWidgetCenter = ref(false)
+function openWidgetCenter() { showWidgetCenter.value = true }
 function cardVisible(id: DashCardId) { return dashPrefs.visibleCards.value.includes(id) }
 function cardOrder(id: DashCardId): number {
   // 排序走 CSS order（grid item 支持），避免重排 DOM 打断各卡内部状态（展开的菜单等）。
@@ -1857,6 +1867,36 @@ function cardOrder(id: DashCardId): number {
 }
 function cardTitle(id: DashCardId): string { return t(DASH_CARD_TITLE_KEYS[id]) }
 
+const CARD_COLOR: Record<string, string> = {
+  weather: 'c', todo: 'b', monitor: 'g', countdown: 'v', launchpad: 'c', recent: 'b',
+  next: 'a', shelf: 'c', scripts: 'v', mail: 'a', ports: 'o', resident: 'g', git: 'b',
+  ai: 'v', review: 'a', notes: 'a', calendar: 'b', holiday: 'v', eats: 'r', conv: 'b',
+  anniv: 'r', habit: 'g', muyu: 'o', quote: 'a', poem: 'c', hot: 'o',
+}
+const CARD_ICONS: Record<string, Component> = {
+  weather: CloudSun, todo: SquareCheckBig, monitor: Activity, countdown: Clock,
+  launchpad: Globe, recent: History, next: ListTodo, shelf: Layers, scripts: Terminal,
+  mail: Mail, ports: Plug, resident: Server, git: FolderGit2, ai: Sparkles,
+  review: TrendingUp, notes: NotebookPen, calendar: CalendarDays, holiday: Flag,
+  eats: Utensils, conv: Calculator, anniv: Heart, habit: Target, muyu: CircleDot,
+  quote: Quote, poem: Feather, hot: Flame,
+}
+function cardColor(id: string): string { return CARD_COLOR[id] || 'b' }
+function cardIcon(id: string): Component { return CARD_ICONS[id] || CloudSun }
+function cardWidthClass(id: DashCardId): string {
+  const w = dashPrefs.widgetSize(id)[0]
+  return w === 9 ? 'is-w9' : w === 6 ? 'is-w6' : ''
+}
+function cardStyle(id: DashCardId): Record<string, string> {
+  const [w, h] = dashPrefs.widgetSize(id)
+  return { order: String(cardOrder(id)), '--w': String(w), '--h': String(h) }
+}
+function sizeBadge(id: DashCardId): string {
+  const [w, h] = dashPrefs.widgetSize(id)
+  return t('dashwSizeBadge', { w, h })
+}
+
+// 组件中心（页头「组件」按钮打开）
 function toggleCard(id: DashCardId) {
   if (cardVisible(id)) {
     if (!dashPrefs.hideCard(id)) toast.error(t('dashCardKeepOne'))
@@ -1865,23 +1905,612 @@ function toggleCard(id: DashCardId) {
   }
 }
 
-// 与 SettingsNav 同一条拖拽管道：ids() 给完整顺序（含隐藏项），
-// onReorder 落回 useDashPrefs（app_state KV），隐藏项恢复时仍在原位。
-const { dragId, dragOverIndex, onDragStart, onDragOver, onDrop, onDragEnd, moveByKey } = useDragSort({
-  ids: () => dashPrefs.orderedCards.value.slice(),
-  onReorder: (ids) => { dashPrefs.reorderCards(ids) },
+// ---- 轻量小组件（本地状态与纯前端逻辑） ----
+const dw = useDashWidgets()
+const {
+  state: wState, now: wNow, today: wToday, cd: wCd, holidayInfo: wHoliday,
+  lpVisible: wLpVisible, convUnits: wConvUnits,
+  convResult: wConvResult, weekDays: wWeekDays, habitDoneToday: wHabitDoneToday,
+  quoteItem: wQuote, poemItem: wPoem,
+  hotList: wHotList, hotDemo: wHotDemo, hotLoading: wHotLoading, hotRefresh: wHotRefresh,
+  calTitle: wCalTitle, calWeekHead: wCalWeekHead, calCells: wCalCells,
+  annivInfo, calMove, calToday, setHotSource, toggleHabit,
+} = dw
+
+// ---- 编辑布局：拖拽 / 点选交换 ----
+const editing = ref(false)
+const picked = ref<DashCardId | null>(null)
+const pickedTitle = computed(() => (picked.value ? cardTitle(picked.value) : ''))
+const flashIds = ref<string[]>([])
+const gridEl = ref<HTMLElement | null>(null)
+const guideStyle = ref<Record<string, string>>({})
+const guideCells = ref(0)
+let flashTimer: number | null = null
+
+function flashCards(a: string, b: string) {
+  flashIds.value = [a, b]
+  if (flashTimer !== null) clearTimeout(flashTimer)
+  flashTimer = window.setTimeout(() => { flashIds.value = []; flashTimer = null }, 600)
+}
+
+function swapCards(a: DashCardId, b: DashCardId) {
+  if (a === b) return
+  if (!dashPrefs.swapCards(a, b)) return
+  picked.value = null
+  flashCards(a, b)
+  toast.success(t('dashwSwapped', { a: cardTitle(a), b: cardTitle(b) }))
+}
+
+function handleTap(id: DashCardId) {
+  if (!picked.value) {
+    picked.value = id
+    return
+  }
+  if (picked.value === id) {
+    picked.value = null
+    return
+  }
+  swapCards(picked.value, id)
+}
+
+// 行高跟随窗口宽度：格子恒 9 列不折叠，列宽 = (网格宽 − 8×间距) / 9，
+// 行高取列宽一半（Demo 比例），最低 44px 保证窄窗口仍可读。
+// 用内联样式而非 CSS 变量，buildGuide 直接读 computed 的 px 值不用猜单位。
+const gridRowStyle = ref<Record<string, string>>({})
+function applyGridRowHeight() {
+  const el = gridEl.value
+  if (!el) return
+  const gap = parseFloat(getComputedStyle(el).columnGap) || 12
+  const cell = (el.clientWidth - 8 * gap) / 9
+  gridRowStyle.value = { gridAutoRows: `${Math.max(44, Math.round(cell / 2))}px` }
+}
+
+function buildGuide() {
+  const el = gridEl.value
+  if (!el) return
+  const cs = getComputedStyle(el)
+  const cols = (cs.gridTemplateColumns || '').split(' ').filter(Boolean).length || 9
+  const gapX = parseFloat(cs.columnGap) || 12
+  const gapY = parseFloat(cs.rowGap) || 12
+  const rh = parseFloat(cs.gridAutoRows) || 64
+  const rows = Math.max(1, Math.round((el.offsetHeight + gapY) / (rh + gapY)))
+  guideStyle.value = {
+    gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+    gridTemplateRows: `repeat(${rows}, ${rh}px)`,
+    gap: `${gapY}px ${gapX}px`,
+  }
+  guideCells.value = rows * cols
+}
+
+function setEditing(on: boolean) {
+  if (editing.value === on) return
+  editing.value = on
+  picked.value = null
+  if (on) {
+    toast.success(t('dashwEditEntered'))
+    void nextTick(buildGuide)
+  } else {
+    guideCells.value = 0
+  }
+}
+function toggleEditing() { setEditing(!editing.value) }
+
+function onGridResize() {
+  applyGridRowHeight()
+  if (editing.value) void nextTick(buildGuide)
+}
+function onEditKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return
+  if (!editing.value || anyModalOpen.value) return
+  setEditing(false)
+  e.preventDefault()
+  e.stopPropagation()
+}
+
+interface DragState {
+  id: string
+  el: HTMLElement
+  startX: number
+  startY: number
+  active: boolean
+  ghost: HTMLElement | null
+  target: HTMLElement | null
+  offX: number
+  offY: number
+}
+let dragState: DragState | null = null
+
+function onGridPointerDown(e: PointerEvent) {
+  if (!editing.value || e.button !== 0) return
+  const grid = gridEl.value
+  if (!grid) return
+  const target = e.target as HTMLElement | null
+  const card = target?.closest?.('.w') as HTMLElement | null
+  if (!card || !grid.contains(card)) return
+  e.preventDefault()
+  dragState = {
+    id: card.dataset.id || '', el: card, startX: e.clientX, startY: e.clientY,
+    active: false, ghost: null, target: null, offX: 0, offY: 0,
+  }
+  window.addEventListener('pointermove', onDragMove, { passive: false })
+  window.addEventListener('pointerup', onDragEnd)
+  window.addEventListener('pointercancel', onDragEnd)
+}
+
+function onDragMove(e: PointerEvent) {
+  const d = dragState
+  if (!d) return
+  const dx = e.clientX - d.startX
+  const dy = e.clientY - d.startY
+  if (!d.active) {
+    if (Math.hypot(dx, dy) < 6) return
+    d.active = true
+    const r = d.el.getBoundingClientRect()
+    d.offX = d.startX - r.left
+    d.offY = d.startY - r.top
+    const g = d.el.cloneNode(true) as HTMLElement
+    g.classList.add('drag-ghost')
+    g.classList.remove('picked', 'drop', 'dragging', 'flash')
+    g.style.left = '0'
+    g.style.top = '0'
+    g.style.width = r.width + 'px'
+    g.style.height = r.height + 'px'
+    g.style.order = ''
+    const srcBodies = d.el.querySelectorAll('.body')
+    g.querySelectorAll('.body').forEach((b, i) => {
+      const sb = srcBodies[i] as HTMLElement | undefined
+      if (sb) (b as HTMLElement).scrollTop = sb.scrollTop
+    })
+    document.body.appendChild(g)
+    d.ghost = g
+    d.el.classList.add('dragging')
+    picked.value = null
+  }
+  e.preventDefault()
+  if (d.ghost) d.ghost.style.transform = `translate(${e.clientX - d.offX}px,${e.clientY - d.offY}px)`
+  const hit = document.elementFromPoint(e.clientX, e.clientY)
+  const over = hit?.closest?.('.w') as HTMLElement | null
+  const target = (over && over !== d.el && gridEl.value?.contains(over)) ? over : null
+  if (target !== d.target) {
+    d.target?.classList.remove('drop')
+    d.target = target
+    target?.classList.add('drop')
+  }
+}
+
+function onDragEnd() {
+  window.removeEventListener('pointermove', onDragMove)
+  window.removeEventListener('pointerup', onDragEnd)
+  window.removeEventListener('pointercancel', onDragEnd)
+  const d = dragState
+  dragState = null
+  if (!d) return
+  if (d.active) {
+    d.ghost?.parentNode?.removeChild(d.ghost)
+    d.el.classList.remove('dragging')
+    d.target?.classList.remove('drop')
+    const to = d.target?.dataset.id as DashCardId | undefined
+    if (to && to !== d.id) swapCards(d.id as DashCardId, to)
+    return
+  }
+  handleTap(d.id as DashCardId)
+}
+
+// ---- 卡片设置 / 专属设置弹框 ----
+const cardSettingsId = ref<DashCardId | null>(null)
+const cardSettingsOpen = computed<boolean>({
+  get: () => !!cardSettingsId.value,
+  set: (v) => { if (!v) cardSettingsId.value = null },
+})
+const cardSettingsMeta = computed(() => (cardSettingsId.value ? widgetMeta(cardSettingsId.value) : undefined))
+const cardSettingsSizes = computed<readonly WidgetSize[]>(() =>
+  (cardSettingsId.value ? widgetSizeOptions(cardSettingsId.value) : [[3, 3]]))
+const cardSettingsCur = computed<WidgetSize>(() =>
+  (cardSettingsId.value ? dashPrefs.widgetSize(cardSettingsId.value) : [3, 3]))
+
+function sizeTag(id: string, sz: WidgetSize): string {
+  const opts = widgetSizeOptions(id)
+  const def = opts[0] || [3, 3]
+  if (sz[0] === def[0] && sz[1] === def[1]) return t('dashwSizeDefault')
+  if (sz[0] > def[0]) return t('dashwSizeWide')
+  if (sz[1] > def[1]) return t('dashwSizeTall')
+  return t('dashwSizeDefault')
+}
+function openCardSettings(id: DashCardId) { cardSettingsId.value = id }
+function changeCardSize(w: number, h: number) {
+  const id = cardSettingsId.value
+  if (!id) return
+  if (dashPrefs.setWidgetSize(id, w, h)) {
+    toast.success(t('dashwSizeChanged', { name: cardTitle(id), w, h }))
+  }
+}
+function hideCardFromSettings() {
+  const id = cardSettingsId.value
+  if (!id) return
+  if (!dashPrefs.hideCard(id)) {
+    toast.error(t('dashCardKeepOne'))
+    return
+  }
+  toast.success(t('dashwHiddenToast', { name: cardTitle(id) }))
+  cardSettingsId.value = null
+}
+
+const cardSettingsTitle = computed(() => (cardSettingsId.value
+  ? t('dashwCardSettingsTitle', { name: cardTitle(cardSettingsId.value) }) : ''))
+const cardSettingsDesc = computed(() => (cardSettingsMeta.value ? t(cardSettingsMeta.value.descKey) : ''))
+const cardSettingsColor = computed(() => (cardSettingsMeta.value ? cardColor(cardSettingsMeta.value.id) : 'b'))
+const cardSettingsIcon = computed<Component | null>(() => (cardSettingsMeta.value
+  ? CARD_ICONS[cardSettingsMeta.value.id] ?? null : null))
+const cardSettingsResizable = computed(() => cardSettingsSizes.value.length > 1)
+function openCardOwnSettings() {
+  const id = cardSettingsId.value
+  cardSettingsId.value = null
+  if (id === 'countdown') openCdSettings()
+  else if (id === 'launchpad') openLpSettings()
+  else if (id === 'weather') showDaySettings.value = true
+  else if (id === 'mail') openMailSettings()
+}
+
+// ---- 倒计时 ----
+const cdShowItems: { k: 'payday' | 'rest' | 'holiday' | 'earned'; key: string }[] = [
+  { k: 'payday', key: 'dashwCdPayday' }, { k: 'rest', key: 'dashwCdRest' },
+  { k: 'holiday', key: 'dashwCdHoliday' }, { k: 'earned', key: 'dashwCdEarned' },
+]
+const cdFontColors: { k: CountdownState['fontColor']; key: string }[] = [
+  { k: 'auto', key: 'dashwCdFontAuto' }, { k: 'white', key: 'dashwCdFontWhite' },
+  { k: 'purple', key: 'dashwCdFontPurple' }, { k: 'blue', key: 'dashwCdFontBlue' },
+  { k: 'pink', key: 'dashwCdFontPink' }, { k: 'orange', key: 'dashwCdFontOrange' },
+  { k: 'green', key: 'dashwCdFontGreen' },
+]
+function cloneCd(st: CountdownState): CountdownState {
+  return { ...st, items: { ...st.items } }
+}
+const cdSkin = computed(() => {
+  const st = wState.cd
+  return st.bg === 'color' ? ((CD_SKINS as readonly string[]).includes(st.preset) ? st.preset : 's1')
+    : st.bg === 'photo' ? 'photo' : 'theme'
+})
+const cdCardClass = computed(() => {
+  const st = wState.cd
+  const arr = ['is-cd', `skin-${cdSkin.value}`]
+  if (st.mascot === 'none') arr.push('no-mascot')
+  if (st.fontColor !== 'auto') arr.push(`fcol-${st.fontColor}`)
+  return arr
+})
+const cdStyle = computed(() => ({ '--cd-mask': ((Number(wState.cd.mask) || 0) / 100).toFixed(2) }))
+const cdMiniCount = computed(() => cdShowItems.filter((x) => wState.cd.items[x.k]).length)
+
+const cdSettingsOpen = ref(false)
+const cdTab = ref<'basic' | 'look'>('basic')
+const cdDraft = ref<CountdownState>(cloneCd(wState.cd))
+const cdDraftSkin = computed(() => {
+  const st = cdDraft.value
+  return st.bg === 'color' ? ((CD_SKINS as readonly string[]).includes(st.preset) ? st.preset : 's1')
+    : st.bg === 'photo' ? 'photo' : 'theme'
+})
+const cdDraftView = computed(() => cdView(cdDraft.value, dw.now.value, t))
+const cdDraftMinis = computed<[string, string][]>(() => {
+  const v = cdDraftView.value
+  const it = cdDraft.value.items
+  const out: [string, string][] = []
+  if (it.payday) out.push([t('dashwCdPayday'), v.payVal])
+  if (it.rest) out.push([t('dashwCdRest'), v.restVal])
+  if (it.holiday) out.push([t('dashwCdHoliday'), v.holName])
+  if (it.earned) out.push([t('dashwCdEarned'), v.earnVal])
+  if (!out.length) out.push([t('dashwCdOffWork'), v.timeText])
+  return out
+})
+// 卡片与预览弹框共用的小读数列表（只含用户勾选的项）
+const cdMinis = computed(() => {
+  const v = wCd.value
+  const it = wState.cd.items
+  const out: { k: string; label: string; val: string; sub: string }[] = []
+  if (it.payday) out.push({ k: 'payday', label: t('dashwCdPayday'), val: v.payVal, sub: v.paySub })
+  if (it.rest) out.push({ k: 'rest', label: t('dashwCdRest'), val: v.restVal, sub: v.restSub })
+  if (it.holiday) out.push({ k: 'holiday', label: t('dashwCdHoliday'), val: v.holName, sub: v.holSub })
+  if (it.earned) out.push({ k: 'earned', label: t('dashwCdEarned'), val: v.earnVal, sub: v.earnSub })
+  return out
+})
+const cdDraftStyle = computed(() => ({ '--cd-mask': ((Number(cdDraft.value.mask) || 0) / 100).toFixed(2) }))
+function openCdSettings() {
+  cdDraft.value = cloneCd(wState.cd)
+  cdTab.value = 'basic'
+  cdSettingsOpen.value = true
+}
+function saveCdSettings() {
+  const d = cdDraft.value
+  if (d.start >= d.end) { toast.error(t('dashwCdTimeInvalid')); return }
+  d.payday = Math.min(31, Math.max(1, parseInt(String(d.payday), 10) || 15))
+  d.income = Math.max(0, Number(d.income) || 0)
+  d.mask = Math.min(70, Math.max(0, Number(d.mask) || 0))
+  wState.cd = cloneCd(d)
+  cdSettingsOpen.value = false
+  toast.success(t('dashwCdSaved'))
+}
+
+// ---- 天气 ----
+const WX_TONE_LIST = ['sunny', 'cloudy', 'overcast', 'haze', 'rain', 'snow', 'thunder', 'haze']
+const wxTone = computed(() => WX_TONE_LIST[weatherGroup(weather.value?.code ?? -1)] ?? 'haze')
+// 未来几天预报：后端只填充 open-meteo / wttr 两个免 key 源；其余源 daily 为空、
+// 整行隐藏。3×3 卡放 4 天，6×3 加宽卡放满 6 天。
+const wxDaily = computed(() => {
+  const arr = weather.value?.daily
+  if (!arr || arr.length < 2) return []
+  const wide = dashPrefs.widgetWidth('weather') >= 6
+  return arr.slice(1, wide ? 7 : 5).map((d, i) => ({
+    date: d.date,
+    label: i === 0 ? t('dashwWeatherTomorrow') : new Date(d.date + 'T12:00:00')
+      .toLocaleDateString(locale.value === 'en-US' ? 'en-US' : 'zh-CN', { weekday: 'short' }),
+    icon: WEATHER_ICONS[weatherGroup(d.code)] ?? CloudOff,
+    max: Math.round(d.max),
+    min: Math.round(d.min),
+  }))
 })
 
-function closeCardSettings() { showCardSettings.value = false }
-function onCardSettingsDocDown(e: MouseEvent) {
-  if (!showCardSettings.value) return
-  const el = e.target as HTMLElement
-  if (el.closest?.('.dash-card-settings') || el.closest?.('.dash-card-gear')) return
-  closeCardSettings()
+// ---- 网址导航 ----
+const lpSettingsOpen = ref(false)
+const lpAllOpen = ref(false)
+const lpEditGroup = ref('common')
+const lpNewName = ref('')
+const lpNewUrl = ref('')
+const lpShown = computed(() => {
+  const items = wLpVisible.value
+  const max = wState.lp.rows * 8
+  const more = items.length > max
+  return {
+    items: more ? items.slice(0, max - 1) : items.slice(0, max),
+    more,
+    hidden: more ? items.length - max + 1 : 0,
+  }
+})
+function lpItemsOf(g: string) {
+  return wState.lp.items.filter((x) => (x.group || 'common') === g)
 }
-function onCardSettingsKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') closeCardSettings()
+function openLpSettings() {
+  lpEditGroup.value = wState.lp.group === 'all' ? 'common' : wState.lp.group
+  lpNewName.value = ''
+  lpNewUrl.value = ''
+  lpSettingsOpen.value = true
 }
+async function openLpUrl(url: string) {
+  const raw = (url || '').trim()
+  if (!raw) return
+  const target = /^https?:\/\//i.test(raw) ? raw : 'https://' + raw
+  try { await openExternal(target) } catch (e) { logErr('dashboard.launchpad.open', e); toast.error(t('dashwLpOpenFailed')) }
+}
+function addLpFromSettings() {
+  const name = lpNewName.value.trim()
+  const url = lpNewUrl.value.trim()
+  if (!name || !url) { toast.error(t('dashwLpNeedBoth')); return }
+  if (!dw.addLpItem(name, url, lpEditGroup.value)) return
+  lpNewName.value = ''
+  lpNewUrl.value = ''
+}
+const lpEditGroupLabel = computed(() => {
+  const f = LP_GROUPS.find((g) => g[0] === lpEditGroup.value)
+  return f ? t(f[1]) : ''
+})
+
+// ---- 换算器 ----
+const convCatKeys = computed(() => Object.keys(CONV_CATS))
+const convUnitKeys = computed(() => Object.keys(wConvUnits.value))
+const convOutText = computed(() => (wConvResult.value.ok ? wConvResult.value.text : '—'))
+const convEq = computed(() => {
+  if (!wConvResult.value.ok) return t('dashwConvNoInput')
+  return `${wState.conv.val.trim()} ${dw.convUnitName(wState.conv.from)} = ${wConvResult.value.text} ${dw.convUnitName(wState.conv.to)}`
+})
+
+// ---- 电子木鱼 ----
+const muyuHit = ref(false)
+const muyuPop = ref(false)
+let muyuHitTimer: number | null = null
+let muyuPopTimer: number | null = null
+function onMuyuHit() {
+  dw.hitMuyu()
+  if (muyuHitTimer !== null) clearTimeout(muyuHitTimer)
+  if (muyuPopTimer !== null) clearTimeout(muyuPopTimer)
+  muyuHit.value = false
+  muyuPop.value = false
+  void nextTick(() => { muyuHit.value = true; muyuPop.value = true })
+  muyuHitTimer = window.setTimeout(() => { muyuHit.value = false }, 200)
+  muyuPopTimer = window.setTimeout(() => { muyuPop.value = false }, 650)
+}
+
+// ---- 今天吃什么 / 一言 / 诗词 ----
+const eatsModalOpen = ref(false)
+const eatsKey = ref(0)
+const eatsNew = ref('')
+function onEatsRoll() {
+  if (!wState.eats.items.length) { eatsModalOpen.value = true; return }
+  dw.rollEats()
+  eatsKey.value++
+}
+function submitEat() {
+  const name = eatsNew.value.trim()
+  if (!name) { toast.error(t('dashwEatsNeedName')); return }
+  if (wState.eats.items.includes(name)) { toast.error(t('dashwEatsDuplicate')); return }
+  if (dw.addEat(name)) eatsNew.value = ''
+}
+function deleteEat(name: string) {
+  dw.removeEat(name)
+  toast.success(t('dashwEatsDeleted', { name }))
+}
+function resetEatsMenu() {
+  dw.resetEats()
+  toast.success(t('dashwEatsMenuRestored'))
+}
+const quoteKey = ref(0)
+const poemKey = ref(0)
+const eatsCur = computed(() => {
+  const cur = wState.eats.cur
+  if (cur && wState.eats.items.includes(cur)) return cur
+  return wState.eats.items[0] || '—'
+})
+async function onQuoteNext() { if (await dw.nextQuote()) quoteKey.value++ }
+async function onPoemNext() { if (await dw.nextPoem()) poemKey.value++ }
+function onHotRefresh() { void wHotRefresh() }
+function onHotOpen(row: { title: string; url: string }) {
+  if (!row.url) {
+    // 演示数据没有真实链接，提示一句而不是静默无响应。
+    toast.success(t('dashwHotDemo'))
+    return
+  }
+  void openExternal(row.url).catch((e: unknown) => logErr('dashboard.hotOpen', e))
+}
+
+// ---- 纪念日 / 习惯 ----
+const annivModalOpen = ref(false)
+const annivNewName = ref('')
+const annivNewDate = ref('')
+const habitModalOpen = ref(false)
+const habitNew = ref('')
+function openAnnivManage() {
+  annivNewName.value = ''
+  annivNewDate.value = dw.today.value
+  annivModalOpen.value = true
+}
+function submitAnniv() {
+  if (!annivNewName.value.trim() || !annivNewDate.value) { toast.error(t('dashwAnnivNeedBoth')); return }
+  if (dw.addAnniv(annivNewName.value, annivNewDate.value)) annivNewName.value = ''
+}
+function deleteAnniv(id: string, name: string) {
+  dw.removeAnniv(id)
+  toast.success(t('dashwAnnivDeleted', { name }))
+}
+function openHabitManage() {
+  habitNew.value = ''
+  habitModalOpen.value = true
+}
+function submitHabit() {
+  if (!habitNew.value.trim()) { toast.error(t('dashwHabitNeedName')); return }
+  if (dw.addHabit(habitNew.value)) habitNew.value = ''
+}
+function deleteHabit(id: string, name: string) {
+  dw.removeHabit(id)
+  toast.success(t('dashwHabitDeleted', { name }))
+}
+
+// ---- 日历 ----
+// ---- 万年历：格子副行（节气/节日/农历）+ 点选日期详情（宜忌/干支） ----
+// 副行优先级：节气名 > 节日名（传统+公历）> 农历日（初一改显月名，如「正月」）。
+// describeDay 按年缓存节气扫描，翻月 42 格重算的成本可忽略；宜忌只算选中那天。
+interface CalCellBase { key: string; day: number; date: string; out: boolean; today: boolean; wk: boolean }
+const calSel = ref(localISO(new Date()))
+const calRich = computed(() => wCalCells.value.map((c: CalCellBase) => {
+  const [y, m, d] = c.date.split('-').map(Number)
+  const info = describeDay(new Date(y, m - 1, d))
+  let sub = ''
+  let fest = false
+  if (info.term >= 0) {
+    sub = nameAt('lunarTermNames', info.term)
+    fest = true
+  } else if (info.festivals.length) {
+    sub = info.festivals.map(k => t('festival' + k)).join(' · ')
+    fest = true
+  } else if (info.day === 1 && info.month > 0) {
+    sub = (info.leap ? t('daybarLunarLeap') : '') + nameAt('lunarMonthNames', info.month - 1)
+  } else if (info.day > 0) {
+    sub = nameAt('lunarDayNames', info.day - 1)
+  }
+  return { ...c, sub, fest }
+}))
+function onCalDay(cell: { date: string }) {
+  calSel.value = cell.date
+}
+function onCalBackToday() {
+  calToday()
+  calSel.value = localISO(new Date(nowTick.value))
+}
+const calDetail = computed(() => {
+  const [y, m, d] = calSel.value.split('-').map(Number)
+  const dt = new Date(y, m - 1, d)
+  const loc = dateLocale.value
+  const info = describeDay(dt)
+  const hl = describeHuangLi(dt)
+  return {
+    md: dt.toLocaleDateString(loc, { month: 'long', day: 'numeric' }),
+    weekday: dt.toLocaleDateString(loc, { weekday: 'long' }),
+    lunarLine: info.month && info.day
+      ? t('daybarLunarLine', {
+          ganzhi: info.ganzhiYear,
+          leap: info.leap ? t('daybarLunarLeap') : '',
+          month: nameAt('lunarMonthNames', info.month - 1),
+          day: nameAt('lunarDayNames', info.day - 1),
+        })
+      : '',
+    term: info.term >= 0 ? nameAt('lunarTermNames', info.term) : '',
+    festivals: info.festivals.map(k => t('festival' + k)).join(' · '),
+    yi: hl?.yi.slice(0, YI_BRIEF).join(' ') ?? '',
+    ji: hl?.ji.slice(0, JI_BRIEF).join(' ') ?? '',
+    yiRest: Math.max(0, (hl?.yi.length ?? 0) - YI_BRIEF),
+    jiRest: Math.max(0, (hl?.ji.length ?? 0) - JI_BRIEF),
+    ganzhi: hl?.ganzhi ?? '',
+    naYin: hl?.naYin ?? '',
+    zhiXing: hl?.zhiXing ?? '',
+    chong: hl?.chong ?? '',
+    sha: hl?.sha ?? '',
+  }
+})
+
+// ---- 备忘录（最近笔记 + 快速记一条） ----
+interface DashNoteLite { id: string; name: string; updatedAt: string }
+const recentNotes = ref<DashNoteLite[]>([])
+const notesLoading = ref(false)
+const notesFailed = ref(false)
+const noteTitle = ref('')
+const noteBusy = ref(false)
+async function loadRecentNotes() {
+  notesLoading.value = true
+  notesFailed.value = false
+  try {
+    recentNotes.value = (unwrap<DashNoteLite[]>(await RecentNotes(6)) || []).slice(0, 6)
+  } catch (e) {
+    notesFailed.value = true
+    logErr('dashboard.notes', e)
+  } finally {
+    notesLoading.value = false
+  }
+}
+async function addNoteQuick() {
+  const name = noteTitle.value.trim().slice(0, 40)
+  if (!name) { toast.error(t('dashwNotesNeedTitle')); return }
+  if (noteBusy.value) return
+  noteBusy.value = true
+  try {
+    unwrap(await CreateNoteDoc('', name, '', 'markdown'))
+    noteTitle.value = ''
+    toast.success(t('dashwNotesAdded', { name }))
+    await loadRecentNotes()
+  } catch (e) {
+    reportError(e, 'dashboard.noteCreate')
+  } finally {
+    noteBusy.value = false
+  }
+}
+function openRecentNote(n: DashNoteLite) {
+  pendingOpenNoteId.value = n.id
+  navigate('notes')
+}
+function noteTimeText(s: string): string {
+  if (!s) return ''
+  const d = new Date(s.replace(' ', 'T'))
+  if (!Number.isFinite(d.getTime())) return s.slice(5, 16)
+  const diff = Date.now() - d.getTime()
+  if (diff >= 0 && diff < 60000) return t('dashwNotesJustNow')
+  const now = new Date()
+  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()
+  return sameDay
+    ? d.toLocaleTimeString(locale.value === 'en-US' ? 'en-US' : 'zh-CN', { hour: '2-digit', minute: '2-digit' })
+    : d.toLocaleDateString(locale.value === 'en-US' ? 'en-US' : 'zh-CN', { month: 'numeric', day: 'numeric' })
+}
+watch(() => dashPrefs.visibleCards.value.includes('notes'), (on) => {
+  if (on && !recentNotes.value.length && !notesLoading.value) void loadRecentNotes()
+})
+
+const anyModalOpen = computed(() => !!(
+  cardSettingsId.value || cdSettingsOpen.value || lpSettingsOpen.value || lpAllOpen.value ||
+  eatsModalOpen.value || annivModalOpen.value || habitModalOpen.value || showWidgetCenter.value
+))
 
 async function toggleTodo(x: Todo) {
   try {
@@ -2034,6 +2663,15 @@ function seedPreview() {
   weather.value = {
     temp: 14, apparent: 12, humidity: 48, wind: 9, code: 2, isDay: true,
     max: 17, min: 6, updatedAt: Date.now(), city: '北京', source: 'open-meteo',
+    // 多日预报：后端 open-meteo / wttr 才填的字段，预览里种 7 天以便调预报行样式
+    daily: [0, 1, 2, 3, 4, 5, 6].map((i) => {
+      const x = new Date(d.getTime() + i * 86400000)
+      const codes = [2, 0, 3, 61, 71, 1, 2]
+      return {
+        date: `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`,
+        code: codes[i], max: 17 - i, min: 6 - i,
+      }
+    }),
   }
   // 复盘卡与订阅读数也要有值：它们不在九路里（各自一条查询），预览模式下不种就会
   // 一直停在「正在汇总近 7 天…」，调整这一块的版式时看不到真实形态。
@@ -2047,6 +2685,11 @@ function seedPreview() {
   } as unknown as WeeklyReview
   feedUnread.value = 42
   feedSources.value = 18
+  recentNotes.value = [
+    { id: 'n1', name: '周会纪要', updatedAt: new Date().toISOString() },
+    { id: 'n2', name: '发布检查清单', updatedAt: new Date(Date.now() - 3600000).toISOString() },
+    { id: 'n3', name: '想法收集', updatedAt: new Date(Date.now() - 86400000).toISOString() },
+  ]
 }
 // ===== PREVIEW-ONLY END =====
 
@@ -2074,11 +2717,12 @@ function attachGlobal() {
   if (attached) return
   attached = true
   window.addEventListener('resize', placeAllFloating)
+  window.addEventListener('resize', onGridResize)
+  void nextTick(applyGridRowHeight)
   window.addEventListener('scroll', onDayScroll, true)
   document.addEventListener('mousedown', onDayDocDown, true)
   document.addEventListener('keydown', onDayKeydown)
-  document.addEventListener('mousedown', onCardSettingsDocDown, true)
-  document.addEventListener('keydown', onCardSettingsKeydown)
+  document.addEventListener('keydown', onEditKeydown)
   // 后端换快照 / 拖入文件后主动推事件，前端不必轮询外网。
   offMailChanged = Events.On('mailbox:changed', () => { void loadMailCodes() })
   offShelfChanged = Events.On('shelf:changed', () => { void loadShelf() })
@@ -2100,11 +2744,11 @@ function detachGlobal() {
   if (!attached) return
   attached = false
   window.removeEventListener('resize', placeAllFloating)
+  window.removeEventListener('resize', onGridResize)
   window.removeEventListener('scroll', onDayScroll, true)
   document.removeEventListener('mousedown', onDayDocDown, true)
   document.removeEventListener('keydown', onDayKeydown)
-  document.removeEventListener('mousedown', onCardSettingsDocDown, true)
-  document.removeEventListener('keydown', onCardSettingsKeydown)
+  document.removeEventListener('keydown', onEditKeydown)
   offMailChanged?.(); offMailChanged = null
   offShelfChanged?.(); offShelfChanged = null
   offDshExited?.(); offDshExited = null
@@ -2149,6 +2793,7 @@ onMounted(async () => {
   void loadDashCards()
   if (PREVIEW) { seedPreview(); loading.value = false; startPage(); return }
   void refreshAll()
+  void loadRecentNotes()
   startPage()
   await loadDayPrefs()
   if (disposed) return
@@ -2184,6 +2829,14 @@ onUnmounted(() => {
         <div class="qd-action-group">
           <button class="qd-btn" :title="t('dashQuickNewTodo')" @click="quickNewTodo">
             <ListTodo :size="13" />{{ t('dashQuickNewTodo') }}
+          </button>
+          <button class="qd-btn" :title="t('widgetCenterEntryTitle')" @aria-label="t('dashAddWidget')"
+                  @click="openWidgetCenter()">
+            <Blocks :size="13" />{{ t('dashAddWidget') }}
+          </button>
+          <button class="qd-btn" :class="{ 'is-on': editing }" :title="editing ? t('dashwEditDone') : t('dashwEditLayout')"
+                  :aria-pressed="editing" @click="toggleEditing()">
+            <Check v-if="editing" :size="13" /><Pencil v-else :size="13" />{{ editing ? t('dashwEditDone') : t('dashwEditLayout') }}
           </button>
           <button class="qd-icon-btn" :title="t('dash_refresh')" :aria-label="t('dash_refresh')"
                   :disabled="loading" @click="refreshAll()">
@@ -2221,10 +2874,6 @@ onUnmounted(() => {
             <span class="db-note">{{ dayNote }}</span>
             <!-- 刷新与设置归到头部右侧成一组：不再压在天气文字里，降级态也留着齿轮 -->
             <div class="db-actions">
-              <button v-if="weather" class="db-icon-btn" :title="t('dash_refresh')" :disabled="weatherBusy"
-                      @click="loadWeather(true)">
-                <RefreshCw :size="14" :class="{ spin: weatherBusy }" />
-              </button>
               <button ref="dayGearEl" class="db-icon-btn" :title="t('daybarSettingsTitle')"
                       @click="showDaySettings = !showDaySettings">
                 <Settings2 :size="14" />
@@ -2291,48 +2940,6 @@ onUnmounted(() => {
               </div>
             </div>
 
-            <div class="db-weather">
-              <template v-if="!weatherCfg.enabled">
-                <span class="db-weather-off">{{ t('daybarWeatherOff') }}</span>
-                <button class="db-text-btn" @click="openWeatherSettings(true)">{{ t('daybarWeatherEnable') }}</button>
-              </template>
-              <!-- 只在没配城市时出现。以前这里是个光秃秃的「城市」文字，
-                   看着像一个标签、旁边又没有箭头，用户不知道点了会开设置。
-                   现在写明动作 + 带箭头，点击目标一眼可见。 -->
-              <template v-else-if="!weatherCfg.city">
-                <span class="db-weather-off">{{ t('daybarNoCity') }}</span>
-                <button
-                  class="db-text-btn db-text-btn-arrow"
-                  :title="t('daybarSettingsTitle')"
-                  @click="showDaySettings = true"
-                >
-                  {{ t('daybarSetCity') }}<ChevronDown :size="11" />
-                </button>
-              </template>
-              <template v-else-if="!weather && weatherBusy">
-                <span class="db-weather-off">{{ t('daybarWeatherLoading') }}</span>
-              </template>
-              <template v-else-if="!weather && weatherError">
-                <span class="db-weather-off">{{ t('daybarWeatherFailed') }}</span>
-                <button class="db-text-btn" @click="loadWeather(true)">{{ t('daybarWeatherRetry') }}</button>
-              </template>
-              <template v-else-if="weather">
-                <component :is="weatherIcon" :size="22" class="db-w-ic" />
-                <div class="db-w-main">
-                  <div class="db-w-line">
-                    <span class="db-w-temp">{{ Math.round(weather.temp) }}°</span>
-                    <span class="db-w-kind">{{ weatherKind }}</span>
-                    <span v-if="weather.city" class="db-w-city">{{ weather.city }}</span>
-                  </div>
-                  <div class="db-w-meta">
-                    <span>{{ t('daybarWeatherHighLow', { max: Math.round(weather.max), min: Math.round(weather.min) }) }}</span>
-                    <span>{{ t('daybarWeatherHumidity', { n: Math.round(weather.humidity) }) }}</span>
-                    <span>{{ t('daybarWeatherWind', { n: Math.round(weather.wind) }) }}</span>
-                    <span class="db-w-time">{{ t('daybarWeatherUpdated', { time: weatherTime }) }}</span>
-                  </div>
-                </div>
-              </template>
-            </div>
 
           </div>
         </section>
@@ -2349,10 +2956,6 @@ onUnmounted(() => {
                   :title="t('dash_freshness_hint')">{{ t('dash_overview_updated', { time: lastRefreshText }) }}</span>
             <button v-if="dataFreshness === 'stale' || dataFreshness === 'old'" class="qc-link band-refresh"
                     :title="t('dash_refresh')" @click="() => refreshAll()">{{ t('retry') }}</button>
-            <button ref="cardGearEl" class="db-icon-btn dash-card-gear" :title="t('dashCardSettingsTitle')"
-                    :aria-expanded="showCardSettings" @click="showCardSettings = !showCardSettings">
-              <LayoutGrid :size="14" />
-            </button>
           </div>
           <div class="band-grid">
             <button class="readout" :class="{ 'is-failed': readoutFailed.todo }" @click="goOverdue">
@@ -2418,39 +3021,6 @@ onUnmounted(() => {
               <span v-else-if="feedFailed" class="r-foot danger">{{ t('dash_load_failed') }}</span>
               <span v-else class="r-foot">{{ t('dash_stat_feed_foot', { n: feedSources }) }}</span>
             </button>
-          </div>
-        </section>
-
-        <!-- 卡片显隐/排序：展开在读数带与卡片网格之间，改完即时生效。
-             隐藏的卡片整块 v-if 移除，span 网格自动补位，不留空格。 -->
-        <section v-if="showCardSettings" class="dash-card-settings">
-          <div class="dcs-head">
-            <span>{{ t('dashCardSettingsTitle') }}</span>
-            <span class="dcs-hint">{{ t('dashCardSettingsHint') }}</span>
-            <button class="qc-link" @click="dashPrefs.resetCards(); showCardSettings = false">
-              <RotateCcw :size="11" />{{ t('dashCardReset') }}
-            </button>
-            <button class="db-icon-btn" :title="t('daybarClose')" @click="closeCardSettings"><X :size="13" /></button>
-          </div>
-          <div class="dcs-list">
-            <div v-for="(id, i) in dashPrefs.orderedCards.value" :key="id" class="dcs-row"
-                 draggable="true" tabindex="0" :title="t('navDragHint')"
-                 :class="{ 'is-hidden': !cardVisible(id), dragging: dragId === id, 'drop-before': dragOverIndex === i && dragId && dragId !== id }"
-                 @dragstart="onDragStart(id, $event, i)"
-                 @dragover="onDragOver(i, $event)"
-                 @drop="onDrop(id, $event)"
-                 @dragend="onDragEnd"
-                 @keydown.alt.up.prevent="moveByKey(id, -1)"
-                 @keydown.alt.down.prevent="moveByKey(id, 1)">
-              <GripVertical :size="12" class="dcs-grip" />
-              <span class="dcs-name">{{ cardTitle(id) }}</span>
-              <div class="dcs-actions">
-                <button v-if="cardVisible(id)" class="db-icon-btn" :title="t('dashCardHide')"
-                        @click.stop="toggleCard(id)"><EyeOff :size="12" /></button>
-                <button v-else class="db-icon-btn" :title="t('dashCardShow')"
-                        @click.stop="toggleCard(id)"><Eye :size="12" /></button>
-              </div>
-            </div>
           </div>
         </section>
 
@@ -2651,111 +3221,345 @@ onUnmounted(() => {
           </div>
         </Teleport>
 
-        <!-- 卡片网格：6 列坐标系（宽屏三列视觉、中屏两列、窄屏一列）。
-             原先固定两列 + 1180 上限，窗口一最大化就变成中间一条窄带、两侧大片留白，
-             看着像没加载完。改成 span 拼接后卡片填满宽度，同一行的卡片等高。
-             卡片顺序按「一天里会看几次」排：入口（最近使用 / 置物架）→ 取用（验证码）
-             → 状态（端口 / 健康 / 常驻 / Git）→ 回顾（AI 用量）。 -->
-          <div class="cards">
+        <!-- 编辑布局提示条：只在编辑态出现，拖拽 / 点选交换的规则写在这里，不用记 -->
+        <div v-if="editing" class="edit-bar">
+          <Pencil :size="13" />
+          <span class="edit-hint">{{ pickedTitle ? t('dashwPicked', { name: pickedTitle }) : t('dashwEditHint') }}</span>
+          <span class="edit-tools">
+            <button class="btn sm" type="button" @click="dashPrefs.resetCards()">{{ t('dashCardReset') }}</button>
+            <span class="esc">{{ t('dashwEscHint') }}</span>
+          </span>
+        </div>
 
-            <!-- 接下来：把分散在待办与定时任务里的「下一件要做的事」按时间合成一条，
-                 通栏是因为它是决策入口而非状态清单，横向排布比挤在半行更易扫。 -->
-            <section v-if="cardVisible('next')" class="card span-6" :style="{ order: cardOrder('next') }">
-              <header class="card-head">
-                <CalendarDays :size="13" class="t-ic" />
-                <span class="card-title">{{ t('dashNextTitle') }}</span>
-                <span v-if="!activityFailed && !nextItems.length" class="card-count">{{ t('dashNextEmptyCount') }}</span>
-                <!-- 今日视图 12-09 起收进这里：卡片只给「接下来 5 件」，弹框看今天完整时间线。 -->
-                <button class="card-link" @click="todayOpen = true">
-                  {{ t('dashTodayViewAll') }}<ChevronRight :size="11" />
-                </button>
-              </header>
-              <p v-if="activityFailed" class="empty">
-                {{ t('dash_load_failed') }} <button class="qc-link" @click="loadSnapshot()">{{ t('retry') }}</button>
-              </p>
-              <p v-else-if="!nextItems.length" class="empty">{{ t('dashNextEmpty') }}</p>
-              <div v-else class="next-grid">
-                <button v-for="n in nextItems" :key="n.id" class="next-item" @click="openNext(n)">
-                  <span class="next-time mono">{{ nextTimeText(n.ts) }}</span>
-                  <span class="next-label">{{ n.label }}</span>
-                  <span class="next-sub">{{ n.sub }}</span>
-                </button>
-              </div>
-              <!-- B2 近 7 天活动：只报真实拿得到的数（定时任务执行、AI 调用、仓库待处理），
-                   没有完成时间字段就不编「完成 N 项待办」。 -->
-              <div class="activity-strip">
-                <span class="activity-label">{{ t('dashActivity7d') }}</span>
-                <span class="activity-pill">{{ t('dashActivitySched', { n: schedRuns7d }) }}</span>
-                <span class="activity-pill">{{ t('dashActivityAI', { n: aiWeekCalls }) }}</span>
-                <span class="activity-pill">{{ t('dashActivityGit', { n: gitBusyCount }) }}</span>
-              </div>
-            </section>
+        <!-- 固定格子网格：9 列 × 64px 行高。普通卡 3×3，加宽 6 格占 2/3 行，整行 9 格。
+             卡片显隐/顺序/尺寸都来自 dashPrefs，缺省沿用 widgetMeta 的默认值。
+             布局编辑：拖一张卡到另一张卡上松手交换，或点一张再点另一张；坐标格由 .guide 显示。 -->
+        <div class="grid-wrap">
+          <div ref="gridEl" class="grid" :class="{ editing }" :style="gridRowStyle" @pointerdown="onGridPointerDown">
 
-            <!-- 最近使用排第一：这一页被点得最多的是「把我昨天在弄的东西打开」，
-                 磁贴等分铺满半行（与置物架各占一半），比竖列表少一次扫读。 -->
-            <section v-if="cardVisible('recent')" class="card span-6" :style="{ order: cardOrder('recent') }">
-              <header class="card-head">
-                <FolderOpen :size="13" class="t-ic" />
-                <!-- 后端 GetMostUsedItems 没有 workspaceId 参数，这里拿到的是全库统计；
-                     标题必须写明「全局」，否则会被当成当前工作空间的最近使用。 -->
-                <span class="card-title">{{ t('dash_recent_global') }}</span>
-                <button class="card-link" @click="go('workspace')">
-                  {{ t('dash_view_all') }}<ChevronRight :size="11" />
-                </button>
-              </header>
-              <p v-if="failed.item" class="empty">
-                {{ t('dash_load_failed') }} <button class="qc-link" @click="loadSnapshot()">{{ t('retry') }}</button>
-              </p>
-              <p v-else-if="!items.length" class="empty">{{ t('dash_recent_empty') }}</p>
-              <!-- 命中带 {query} 的项时切到内联输入态（与命令面板同款），回车提交、Esc 取消 -->
-              <div v-else-if="inlineQuicklink" class="dash-inline-bar">
-                <span class="inline-prefix">
-                  <Link :size="14" />
-                  <span class="inline-name">{{ inlineQuicklink.name }}</span>
-                  <ChevronRight :size="12" class="inline-sep" />
-                </span>
-                <input
-                  ref="inlineInputRef"
-                  v-model="inlineQuery"
-                  class="dash-inline-input"
-                  :placeholder="t('enterQueryParam')"
-                  @keydown.enter.prevent="commitInlineQuicklink"
-                  @keydown.esc.prevent="cancelInlineQuicklink"
-                />
-                <button class="inline-cancel" :title="t('cancel')" @click="cancelInlineQuicklink">
-                  <X :size="13" />
-                </button>
-              </div>
-              <div v-else class="tiles">
-                <button v-for="it in items" :key="it.id" class="tile"
-                        :title="it.value" @click="openItem(it)">
-                  <!-- 真图标优先：应用/网页条目的 icon 是后端提取的 data URL（与 ItemList 同一份），
-                       没有 icon 的才回落到类型图标。磁贴里常驻一个文件夹图标，会让三种完全不同的
-                       条目看起来是同一类东西。 -->
-                  <span class="tile-ic" :class="{ 'has-icon': !!it.icon }">
-                    <img v-if="it.icon" :src="it.icon" class="tile-ic-img" alt="" />
-                    <TypeIcon v-else :type="it.type" :size="14" />
+            <!-- 天气：整卡皮肤，点城市名打开日期/天气设置，右上角可刷新与卡片设置 -->
+            <section
+              v-if="cardVisible('weather')" class="w is-wx"
+              :class="[cardWidthClass('weather'), 'wx-' + wxTone, { picked: picked === 'weather', flash: flashIds.includes('weather') }]"
+              data-id="weather" :data-size="sizeBadge('weather')" :style="cardStyle('weather')">
+              <div class="wx-glow"></div>
+              <div class="wx-inner">
+                <div class="wx-top">
+                  <button class="wx-city" type="button" :title="t('daybarSettingsTitle')" @click="showDaySettings = true">
+                    {{ weather?.city || t('daybarCity') }}<MapPin :size="12" />
+                  </button>
+                  <span class="wx-acts">
+                    <button class="wx-btn" type="button" :title="t('dashwWeatherRefresh')" :aria-label="t('dashwWeatherRefresh')"
+                            @click.stop="loadWeather(true)">
+                      <RefreshCw :size="12" :class="{ spin: weatherBusy }" />
+                    </button>
+                    <button class="wx-btn" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                            @click.stop="openCardSettings('weather')">
+                      <Settings2 :size="12" />
+                    </button>
                   </span>
-                  <span class="tile-name">{{ it.name }}</span>
-                  <span class="tile-type mono">{{ it.type }}</span>
-                </button>
+                </div>
+                <template v-if="!weatherCfg.enabled">
+                  <div class="wx-empty">{{ t('dashwWeatherOff') }}</div>
+                  <button class="wx-more" type="button" @click="openWeatherSettings(true)">{{ t('dashwWeatherEnable') }}</button>
+                </template>
+                <template v-else-if="!weatherCfg.city">
+                  <div class="wx-empty">{{ t('daybarNoCity') }}</div>
+                  <button class="wx-more" type="button" @click="showDaySettings = true">{{ t('dashwSetCity') }}</button>
+                </template>
+                <template v-else-if="!weather && weatherBusy">
+                  <div class="wx-empty">{{ t('dashwWeatherLoading') }}</div>
+                </template>
+                <template v-else-if="!weather && weatherError">
+                  <div class="wx-empty">{{ t('dashwWeatherFailed') }}</div>
+                  <button class="wx-more" type="button" @click="loadWeather(true)">{{ t('dashwWeatherRetry') }}</button>
+                </template>
+                <template v-else-if="weather">
+                  <div class="wx-main">
+                    <component :is="weatherIcon" :size="30" class="wx-ic" />
+                    <span class="wx-temp">{{ Math.round(weather.temp) }}°</span>
+                    <span class="wx-range">
+                      <span>{{ t('daybarWeatherHighLow', { max: Math.round(weather.max), min: Math.round(weather.min) }) }}</span>
+                    </span>
+                  </div>
+                  <div class="wx-kind-row">
+                    <span class="wx-kind">{{ weatherKind }}</span>
+                    <span class="wx-foot">{{ t('dashwWeatherUpdated', { time: weatherTime }) }}</span>
+                  </div>
+                  <div class="wx-extra">
+                    <span>{{ t('dashwWeatherFeels', { n: Math.round(weather.apparent) }) }}</span>
+                    <span>{{ t('dashwWeatherHumidity', { n: Math.round(weather.humidity) }) }}</span>
+                    <span>{{ t('dashwWeatherWind', { n: Math.round(weather.wind) }) }}</span>
+                  </div>
+                  <!-- 未来几天预报：open-meteo / wttr 两个免 key 源才有，和风 / 彩云
+                       未接入时 daily 为空，整行隐藏不画空壳。加宽 6 格展示全部 6 天，
+                       普通 3 格只放 4 天，塞不下就少放。 -->
+                  <div v-if="wxDaily.length" class="wx-days">
+                    <div v-for="d in wxDaily" :key="d.date" class="wx-day">
+                      <span class="wx-day-n">{{ d.label }}</span>
+                      <component :is="d.icon" :size="13" class="wx-day-ic" />
+                      <span class="wx-day-r">{{ d.max }}° {{ d.min }}°</span>
+                    </div>
+                  </div>
+                </template>
               </div>
             </section>
 
-            <!-- 置物架：手边要用的文件/目录（拖进来即存路径）。与最近使用同为入口型，
-                 一个按「用过」排、一个按「我放这儿」排，所以并排占据第一行。 -->
-            <section v-if="cardVisible('shelf')" class="card span-3" :style="{ order: cardOrder('shelf') }">
-              <header class="card-head">
-                <Layers :size="13" class="t-ic" />
-                <span class="card-title">{{ t('shelfTitle') }}</span>
-                <!-- 一个「添加」按钮 + 两项菜单：系统对话框不能同时选文件与选目录，
-                     但「先问一句」不必占两个常驻链接的宽度。 -->
-                <div class="qc-actions">
-                  <button ref="shelfAddEl" class="card-link" @click="toggleShelfMenu()">
-                    <Plus :size="11" />{{ t('shelfAdd') }}
+            <!-- 今日待办 -->
+            <section
+              v-if="cardVisible('todo')" class="w"
+              :class="[cardWidthClass('todo'), { picked: picked === 'todo', flash: flashIds.includes('todo') }]"
+              data-id="todo" :data-size="sizeBadge('todo')" :style="cardStyle('todo')">
+              <div class="head">
+                <span class="chip-ic b"><component :is="cardIcon('todo')" :size="12" /></span>
+                <span class="title">{{ cardTitle('todo') }}</span>
+                <span v-if="overdue" class="badge bad">{{ t('dash_stat_overdue', { n: overdue }) }}</span>
+                <button class="link" type="button" @click="go('todo')">{{ t('dash_view_all') }} ›</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('todo')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <div v-if="failed.todo" class="empty">
+                  {{ t('dash_load_failed') }}<button class="qc-link" type="button" @click="loadSnapshot()">{{ t('retry') }}</button>
+                </div>
+                <div v-else-if="!todoList.length" class="empty">{{ t('dash_todo_empty') }}</div>
+                <template v-else>
+                  <div v-for="x in todoList" :key="x.id" class="todo">
+                    <button class="box" type="button" :title="t('dash_mark_done')" :aria-label="t('dash_mark_done')"
+                            @click="toggleTodo(x)"><Check :size="10" /></button>
+                    <span class="t" :title="x.title">{{ x.title }}</span>
+                    <span v-if="x.dueDate && x.dueDate < todayStr" class="tag red">{{ t('dash_overdue') }}</span>
+                    <span v-else-if="x.dueDate === todayStr" class="tag amber">{{ t('dash_due_today') }}</span>
+                  </div>
+                </template>
+              </div>
+            </section>
+
+            <!-- 服务健康 -->
+            <section
+              v-if="cardVisible('monitor')" class="w"
+              :class="[cardWidthClass('monitor'), { picked: picked === 'monitor', flash: flashIds.includes('monitor') }]"
+              data-id="monitor" :data-size="sizeBadge('monitor')" :style="cardStyle('monitor')">
+              <div class="head">
+                <span class="chip-ic g"><component :is="cardIcon('monitor')" :size="12" /></span>
+                <span class="title">{{ cardTitle('monitor') }}</span>
+                <span v-if="downMonitors.length" class="badge bad">{{ t('dash_down_n', { n: downMonitors.length }) }}</span>
+                <button class="link" type="button" :disabled="loading" @click="loadMonitors()">{{ t('dash_refresh') }}</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('monitor')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <div v-if="failed.monitor" class="empty">
+                  {{ t('dash_load_failed') }}<button class="qc-link" type="button" @click="loadMonitors()">{{ t('retry') }}</button>
+                </div>
+                <div v-else-if="!monitorList.length" class="empty">{{ t('dash_health_empty') }}</div>
+                <template v-else>
+                  <button v-for="m in monitorList" :key="m.id" class="svc" type="button" :title="m.name"
+                          @click="go('monitor', m.id)">
+                    <span class="dot" :class="m.lastStatus === 'up' ? 'g' : 'a'"></span>
+                    <span class="sname">{{ m.name }}</span>
+                    <span class="n">{{ m.lastStatus === 'down' ? t('dash_down') : (m.lastStatus ? upPct(m.id) : t('dash_never_checked')) }}</span>
+                  </button>
+                </template>
+              </div>
+            </section>
+
+            <!-- 下班倒计时：整卡皮肤（8 套配色 / 跟随主题 / 图片蒙版），设置进专属弹框 -->
+            <section
+              v-if="cardVisible('countdown')" class="w"
+              :class="[cardWidthClass('countdown'), cdCardClass, { picked: picked === 'countdown', flash: flashIds.includes('countdown') }]"
+              data-id="countdown" :data-size="sizeBadge('countdown')" :style="[cardStyle('countdown'), cdStyle]">
+              <div class="cd-orn"></div>
+              <div class="cd-inner">
+                <div class="cd-top">
+                  <span class="chip-ic v"><component :is="cardIcon('countdown')" :size="12" /></span>
+                  <span class="cd-label">{{ t('dashwCdOffWork') }}</span>
+                  <button class="link" type="button" @click="openCdSettings">{{ t('dashwCdSettings') }}</button>
+                  <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                          @click.stop="openCardSettings('countdown')"><Settings2 :size="12" /></button>
+                </div>
+                <div class="cd-time">{{ wCd.timeText }}</div>
+                <div class="cd-bar-row">
+                  <div class="cd-bar"><i :style="{ width: (wCd.pct * 100).toFixed(1) + '%' }"></i></div>
+                  <div class="cd-meta">
+                    <span>{{ t('dashwCdWorkStart', { time: wState.cd.start }) }}</span>
+                    <span>{{ t('dashwCdTodayProgress', { n: Math.round(wCd.pct * 100) }) }}</span>
+                    <span>{{ t('dashwCdWorkEnd', { time: wState.cd.end }) }}</span>
+                  </div>
+                </div>
+                <div v-if="cdMinis.length" class="cd-minis" :class="'n' + cdMinis.length">
+                  <div v-for="m in cdMinis" :key="m.k" class="cd-mini">
+                    <span class="m1">{{ m.label }}</span>
+                    <span class="m2">{{ m.val }}</span>
+                    <span class="m3">{{ m.sub }}</span>
+                  </div>
+                </div>
+              </div>
+              <div v-if="wState.cd.mascot !== 'none'" class="cd-mascot">
+                <svg v-if="wState.cd.mascot === 'cat'" viewBox="0 0 92 116" aria-hidden="true">
+                  <ellipse cx="46" cy="108" rx="26" ry="5" fill="rgba(43,33,69,.16)" />
+                  <path d="M66 88 q16 -6 12 -20 q-3 -10 -13 -8 q8 4 6 11 q-2 8 -11 10z" fill="#f3b56a" stroke="#2b2145" stroke-width="2.2" stroke-linejoin="round" />
+                  <path d="M28 74 q0 -22 18 -22 q18 0 18 22 q0 16 -18 20 q-18 -4 -18 -20z" fill="#f9c87a" stroke="#2b2145" stroke-width="2.4" />
+                  <ellipse cx="46" cy="82" rx="9" ry="11" fill="#fff4e2" stroke="#2b2145" stroke-width="2" />
+                  <path d="M33 96 q0 -6 6 -6 q5 0 5 6 v4 h-11z" fill="#f9c87a" stroke="#2b2145" stroke-width="2.2" stroke-linejoin="round" />
+                  <path d="M48 96 q0 -6 6 -6 q5 0 5 6 v4 h-11z" fill="#f9c87a" stroke="#2b2145" stroke-width="2.2" stroke-linejoin="round" />
+                  <path d="M20 38 l3 -20 l15 9 q8 -3 16 0 l15 -9 l3 20 q6 9 1 20 q-6 12 -27 12 q-21 0 -27 -12 q-5 -11 1 -20z" fill="#f9c87a" stroke="#2b2145" stroke-width="2.4" stroke-linejoin="round" />
+                  <path d="M26 23 l2 11 l8 -5z" fill="#f08bb4" />
+                  <path d="M66 23 l-2 11 l-8 -5z" fill="#f08bb4" />
+                  <circle cx="36" cy="46" r="3.2" fill="#2b2145" />
+                  <circle cx="56" cy="46" r="3.2" fill="#2b2145" />
+                  <circle cx="37.2" cy="45" r="1" fill="#fff" />
+                  <circle cx="57.2" cy="45" r="1" fill="#fff" />
+                  <ellipse cx="30" cy="53" rx="4.5" ry="2.8" fill="#f6a8c0" opacity=".8" />
+                  <ellipse cx="62" cy="53" rx="4.5" ry="2.8" fill="#f6a8c0" opacity=".8" />
+                  <path d="M43.5 51.5 q2.5 2.5 5 0" fill="none" stroke="#2b2145" stroke-width="2.2" stroke-linecap="round" />
+                  <path d="M42 56 q4 3.5 8 0" fill="none" stroke="#2b2145" stroke-width="2" stroke-linecap="round" />
+                  <rect x="38" y="70" width="16" height="14" rx="3" fill="#c9b6f7" stroke="#2b2145" stroke-width="2" />
+                  <path d="M46 70 v-4" stroke="#2b2145" stroke-width="2" stroke-linecap="round" />
+                </svg>
+                <svg v-else viewBox="0 0 92 116" aria-hidden="true">
+                  <ellipse cx="46" cy="108" rx="24" ry="5" fill="rgba(43,33,69,.16)" />
+                  <path d="M26 78 q0 -26 20 -26 q20 0 20 26 q0 18 -20 22 q-20 -4 -20 -22z" fill="#8fd3ef" stroke="#1d2a44" stroke-width="2.4" />
+                  <ellipse cx="46" cy="84" rx="10" ry="12" fill="#eff8ff" stroke="#1d2a44" stroke-width="2" />
+                  <path d="M33 98 q0 -6 6 -6 q5 0 5 6 v3 h-11z" fill="#f5b03f" stroke="#1d2a44" stroke-width="2.2" stroke-linejoin="round" />
+                  <path d="M48 98 q0 -6 6 -6 q5 0 5 6 v3 h-11z" fill="#f5b03f" stroke="#1d2a44" stroke-width="2.2" stroke-linejoin="round" />
+                  <circle cx="46" cy="38" r="22" fill="#8fd3ef" stroke="#1d2a44" stroke-width="2.4" />
+                  <path d="M46 14 q4 -9 12 -8 q-3 5 -6 9z" fill="#f5b03f" stroke="#1d2a44" stroke-width="2" stroke-linejoin="round" />
+                  <circle cx="38" cy="36" r="3.2" fill="#1d2a44" /><circle cx="54" cy="36" r="3.2" fill="#1d2a44" />
+                  <circle cx="39.2" cy="35" r="1" fill="#fff" /><circle cx="55.2" cy="35" r="1" fill="#fff" />
+                  <path d="M43 43 l3 4 l3 -4z" fill="#f5b03f" stroke="#1d2a44" stroke-width="2" stroke-linejoin="round" />
+                  <ellipse cx="31" cy="43" rx="4" ry="2.6" fill="#f6a8c0" opacity=".8" />
+                  <ellipse cx="61" cy="43" rx="4" ry="2.6" fill="#f6a8c0" opacity=".8" />
+                  <path d="M64 74 q12 2 10 -10 q-8 2 -10 10z" fill="#6cc0e0" stroke="#1d2a44" stroke-width="2.2" stroke-linejoin="round" />
+                </svg>
+              </div>
+            </section>
+
+            <!-- 接下来 -->
+            <section
+              v-if="cardVisible('next')" class="w"
+              :class="[cardWidthClass('next'), { picked: picked === 'next', flash: flashIds.includes('next') }]"
+              data-id="next" :data-size="sizeBadge('next')" :style="cardStyle('next')">
+              <div class="head">
+                <span class="chip-ic a"><component :is="cardIcon('next')" :size="12" /></span>
+                <span class="title">{{ cardTitle('next') }}</span>
+                <span v-if="!activityFailed && !nextItems.length" class="badge">{{ t('dashNextEmptyCount') }}</span>
+                <button class="link" type="button" @click="todayOpen = true">{{ t('dashTodayViewAll') }} ›</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('next')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <div v-if="activityFailed" class="empty">
+                  {{ t('dash_load_failed') }}<button class="qc-link" type="button" @click="loadSnapshot()">{{ t('retry') }}</button>
+                </div>
+                <div v-else-if="!nextItems.length" class="empty">{{ t('dashNextEmpty') }}</div>
+                <div v-else class="next-grid">
+                  <button v-for="n in nextItems" :key="n.id" class="next-item" type="button" @click="openNext(n)">
+                    <span class="next-time">{{ nextTimeText(n.ts) }}</span>
+                    <span class="next-label">{{ n.label }}</span>
+                    <span class="next-sub">{{ n.sub }}</span>
                   </button>
                 </div>
-              </header>
+              </div>
+            </section>
+
+            <!-- 最近使用（整行） -->
+            <section
+              v-if="cardVisible('recent')" class="w"
+              :class="[cardWidthClass('recent'), { picked: picked === 'recent', flash: flashIds.includes('recent') }]"
+              data-id="recent" :data-size="sizeBadge('recent')" :style="cardStyle('recent')">
+              <div class="head">
+                <span class="chip-ic b"><component :is="cardIcon('recent')" :size="12" /></span>
+                <span class="title">{{ cardTitle('recent') }}</span>
+                <button class="link" type="button" @click="go('workspace')">{{ t('dash_view_all') }} ›</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('recent')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <div v-if="failed.item" class="empty">
+                  {{ t('dash_load_failed') }}<button class="qc-link" type="button" @click="loadSnapshot()">{{ t('retry') }}</button>
+                </div>
+                <div v-else-if="!items.length" class="empty">{{ t('dash_recent_empty') }}</div>
+                <!-- 命中带 {query} 的项时切到内联输入态（与命令面板同款），回车提交、Esc 取消 -->
+                <div v-else-if="inlineQuicklink" class="dash-inline-bar">
+                  <span class="inline-prefix">
+                    <Link :size="14" />
+                    <span class="inline-name">{{ inlineQuicklink.name }}</span>
+                    <ChevronRight :size="12" class="inline-sep" />
+                  </span>
+                  <input ref="inlineInputRef" v-model="inlineQuery" class="dash-inline-input"
+                         :placeholder="t('enterQueryParam')"
+                         @keydown.enter.prevent="commitInlineQuicklink"
+                         @keydown.esc.prevent="cancelInlineQuicklink" />
+                  <button class="inline-cancel" type="button" :title="t('cancel')" @click="cancelInlineQuicklink">
+                    <X :size="13" />
+                  </button>
+                </div>
+                <div v-else class="recent-row">
+                  <button v-for="it in items.slice(0, 8)" :key="it.id" class="recent-item" type="button"
+                          :title="it.value" @click="openItem(it)">
+                    <span class="f">
+                      <img v-if="it.icon" :src="it.icon" class="recent-ic-img" alt="" />
+                      <TypeIcon v-else :type="it.type" :size="12" />
+                    </span>
+                    <span class="tx">{{ it.name }}</span>
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <!-- 备忘录：最近笔记 + 快速记一条（后端 services/note） -->
+            <section
+              v-if="cardVisible('notes')" class="w"
+              :class="[cardWidthClass('notes'), { picked: picked === 'notes', flash: flashIds.includes('notes') }]"
+              data-id="notes" :data-size="sizeBadge('notes')" :style="cardStyle('notes')">
+              <div class="head">
+                <span class="chip-ic a"><component :is="cardIcon('notes')" :size="12" /></span>
+                <span class="title">{{ cardTitle('notes') }}</span>
+                <span class="badge">{{ t('dashwNotesBadge') }}</span>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('notes')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <div class="note-add">
+                  <input v-model="noteTitle" class="input" :placeholder="t('dashwNotesPlaceholder')" maxlength="40"
+                         @keydown.enter.prevent="addNoteQuick" />
+                  <button class="btn sm" type="button" :disabled="noteBusy" @click="addNoteQuick">{{ t('dashwNotesAdd') }}</button>
+                </div>
+                <div class="notes">
+                  <div v-if="notesLoading" class="empty">{{ t('loading') }}</div>
+                  <div v-else-if="notesFailed" class="empty">
+                    {{ t('dashwNotesLoadFailed') }}
+                    <button class="qc-link" type="button" @click="loadRecentNotes()">{{ t('retry') }}</button>
+                  </div>
+                  <div v-else-if="!recentNotes.length" class="empty">{{ t('dashwNotesEmpty') }}</div>
+                  <template v-else>
+                    <button v-for="n in recentNotes" :key="n.id" class="qrow note-row" type="button"
+                            :title="t('dashwNotesOpen', { name: n.name })" @click="openRecentNote(n)">
+                      <span class="q-ic"><NotebookPen :size="11" /></span>
+                      <span class="nt-meta">
+                        <span class="nt-title">{{ n.name }}</span>
+                        <span class="nt-time">{{ noteTimeText(n.updatedAt) }}</span>
+                      </span>
+                    </button>
+                  </template>
+                </div>
+              </div>
+            </section>
+
+            <!-- 文件置物架：拖入走 Wails WindowFilesDropped（data-file-drop-target 是投递目标） -->
+            <section
+              v-if="cardVisible('shelf')" class="w"
+              :class="[cardWidthClass('shelf'), { picked: picked === 'shelf', flash: flashIds.includes('shelf') }]"
+              data-id="shelf" :data-size="sizeBadge('shelf')" :style="cardStyle('shelf')">
+              <div class="head">
+                <span class="chip-ic c"><component :is="cardIcon('shelf')" :size="12" /></span>
+                <span class="title">{{ cardTitle('shelf') }}</span>
+                <span v-if="shelfItems.length" class="badge">{{ shelfItems.length }}</span>
+                <button ref="shelfAddEl" class="link" type="button" @click="toggleShelfMenu()"><Plus :size="11" />{{ t('shelfAdd') }}</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('shelf')"><Settings2 :size="12" /></button>
+              </div>
               <!-- 菜单本身 Teleport 到 body：.qd-page-body 是 overflow-y:auto，留在卡里会被裁 -->
               <Teleport to="body">
                 <div v-if="showShelfMenu" ref="shelfMenuEl" class="db-menu" :style="shelfMenuPos">
@@ -2774,67 +3578,234 @@ onUnmounted(() => {
                   </button>
                 </div>
               </Teleport>
-              <!-- id + data-file-drop-target 是 Wails WindowFilesDropped 的投递目标：
-                   宿主事件只在拖到这个元素上时把绝对路径送进置物架。 -->
-              <div id="qd-shelf-drop" data-file-drop-target class="qc-body qc-drop"
+              <div id="qd-shelf-drop" data-file-drop-target class="body"
                    :class="{ over: shelfDragOver }"
-                   @dragenter="onShelfDrag" @dragover="onShelfDrag"
-                   @dragleave="onShelfLeave" @drop="onShelfLeave">
-                <p v-if="!shelfItems.length" class="empty qc-empty">{{ t('shelfEmpty') }}</p>
-                <div v-else class="shelf-groups">
-                  <!-- 分组头只在「有名字」或「已经不止一组」时出现：
-                       全是未分组时整块与升级前的单层清单长得一模一样。 -->
-                  <div v-for="g in shelfGroups" :key="g.name || '__ungrouped'" class="shelf-group">
-                    <div v-if="g.name || shelfGroups.length > 1" class="shelf-group-head">
-                      <FolderTree :size="11" class="shelf-group-ic" />
-                      <input v-if="groupEdit?.mode === 'group' && groupEdit.key === g.name"
-                             v-model="groupEdit.value" class="shelf-group-input"
-                             :placeholder="t('shelfUngrouped')"
-                             @keydown.enter.prevent="commitGroupEdit()"
-                             @keydown.esc.prevent="cancelGroupEdit()"
-                             @blur="commitGroupEdit()" />
-                      <template v-else>
-                        <span class="shelf-group-name" :class="{ muted: !g.name }"
-                              :title="g.name ? t('shelfGroupRename') : ''" @dblclick="startGroupRename(g.name)">
-                          {{ g.name || t('shelfUngrouped') }}
-                        </span>
-                        <span class="shelf-group-count">{{ g.items.length }}</span>
-                        <span class="shelf-group-fill" />
-                        <button v-if="g.name" class="db-icon-btn" :title="t('shelfGroupRename')"
-                                @click="startGroupRename(g.name)"><Pencil :size="11" /></button>
-                      </template>
+                   @dragenter="onShelfDrag" @dragover="onShelfDrag" @dragleave="onShelfLeave" @drop="onShelfLeave">
+                <div v-if="!shelfItems.length" class="empty">{{ t('shelfEmpty') }}</div>
+                <template v-else>
+                  <div v-for="b in shelfItems" :key="b.id" class="qrow sh-row" role="button" tabindex="0"
+                       :title="b.path" @click="openShelfItem(b)" @keydown.enter.prevent="openShelfItem(b)">
+                    <span class="q-ic"><component :is="b.kind === 'dir' ? Folder : File" :size="11" /></span>
+                    <span class="q-meta">
+                      <span class="q-name">{{ b.name }}</span>
+                      <span class="q-sub">{{ b.exists ? b.path : t('shelfMissing') }}</span>
+                    </span>
+                    <button class="q-btn" type="button" :title="t('shelfReveal')" @click.stop="revealShelfItem(b)">
+                      <FolderOpen :size="11" />
+                    </button>
+                    <button class="q-btn del" type="button" :title="t('shelfRemove')" @click.stop="removeShelfItem(b)">
+                      <Trash2 :size="11" />
+                    </button>
+                  </div>
+                </template>
+              </div>
+            </section>
+
+            <!-- 脚本任务 -->
+            <section
+              v-if="cardVisible('scripts')" class="w"
+              :class="[cardWidthClass('scripts'), { picked: picked === 'scripts', flash: flashIds.includes('scripts') }]"
+              data-id="scripts" :data-size="sizeBadge('scripts')" :style="cardStyle('scripts')">
+              <div class="head">
+                <span class="chip-ic v"><component :is="cardIcon('scripts')" :size="12" /></span>
+                <span class="title">{{ cardTitle('scripts') }}</span>
+                <span v-if="scripts.length" class="badge">{{ scripts.length }}</span>
+                <button class="link" type="button" @click="quickNewScript()"><Plus :size="11" />{{ t('dashQuickNewScript') }}</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('scripts')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <div v-if="!scriptList.length" class="empty">{{ t('dash_scripts_empty') }}</div>
+                <template v-else>
+                  <button v-for="x in scriptList" :key="x.id" class="qrow" type="button" :title="x.name"
+                          @click="openScriptCard(x.id)">
+                    <span class="q-dot" :class="scriptDot(x.lastStatus) === 'up' ? 'ok' : (x.lastStatus ? 'fail' : 'never')"></span>
+                    <span class="q-t">{{ x.name }}</span>
+                    <span class="scr-tag">{{ langTag(x.lang) }}</span>
+                    <span class="q-s">{{ lastRunText(x.lastRun) }}</span>
+                  </button>
+                </template>
+              </div>
+            </section>
+
+            <!-- 邮件验证码 -->
+            <section
+              v-if="cardVisible('mail')" class="w"
+              :class="[cardWidthClass('mail'), { picked: picked === 'mail', flash: flashIds.includes('mail') }]"
+              data-id="mail" :data-size="sizeBadge('mail')" :style="cardStyle('mail')">
+              <div class="head">
+                <span class="chip-ic a"><component :is="cardIcon('mail')" :size="12" /></span>
+                <span class="title">{{ cardTitle('mail') }}</span>
+                <span v-if="mailEnabled && mailCodes.length" class="badge">{{ mailCodes.length }}</span>
+                <button class="link" type="button" :disabled="mailBusy" @click="refreshMailCodes()">
+                  <RefreshCw :size="11" :class="{ spin: mailBusy }" />{{ t('dash_refresh') }}
+                </button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('mail')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <div v-if="!mailEnabled" class="empty">
+                  {{ t('mailDisabled') }}
+                  <button class="qc-link" type="button" @click="openMailSettings()">{{ t('mailSetup') }}</button>
+                </div>
+                <div v-else-if="mailError" class="empty">
+                  {{ mailError }}<button class="qc-link" type="button" @click="refreshMailCodes()">{{ t('mailRetry') }}</button>
+                </div>
+                <div v-else-if="!mailCodes.length" class="empty">
+                  <template v-if="mailCfg.lastErr">
+                    {{ t('mailSyncError', { error: mailCfg.lastErr }) }}
+                    <button class="qc-link" type="button" @click="refreshMailCodes()">{{ t('mailRetry') }}</button>
+                  </template>
+                  <template v-else>{{ t('mailEmpty') }}</template>
+                </div>
+                <template v-else>
+                  <div v-for="m in mailCodes" :key="m.id" class="qrow ml-row" role="button" tabindex="0"
+                       :title="m.subject" @click="openMailDetail(m)" @keydown.enter.prevent="openMailDetail(m)">
+                    <span v-if="isSecurityMail(m)" class="ml-warn"><ShieldAlert :size="10" />{{ t('mailSecurityTag') }}</span>
+                    <span v-else class="ml-code">{{ m.code }}</span>
+                    <span class="q-meta">
+                      <span class="q-name">{{ isSecurityMail(m) ? mailKindText(m.kind) : (m.from || m.account) }}</span>
+                      <span class="q-sub">{{ m.subject }} · {{ mailTimeText(m.received) }}</span>
+                    </span>
+                    <button v-if="!isSecurityMail(m) && m.code" class="q-btn" type="button" :title="t('dashQuickCopyCode')"
+                            @click.stop="copyCode(m)"><Copy :size="11" /></button>
+                    <button class="q-btn del" type="button" :title="t('mailDismiss')" @click.stop="dismissCode(m.id)">
+                      <X :size="11" />
+                    </button>
+                  </div>
+                </template>
+              </div>
+            </section>
+
+            <!-- 端口占用 -->
+            <section
+              v-if="cardVisible('ports')" class="w"
+              :class="[cardWidthClass('ports'), { picked: picked === 'ports', flash: flashIds.includes('ports') }]"
+              data-id="ports" :data-size="sizeBadge('ports')" :style="cardStyle('ports')">
+              <div class="head">
+                <span class="chip-ic o"><component :is="cardIcon('ports')" :size="12" /></span>
+                <span class="title">{{ cardTitle('ports') }}</span>
+                <span v-if="portList.length" class="badge">{{ portList.length }}</span>
+                <button class="link" type="button" @click="go('environments', 'ports')">{{ t('dash_view_all') }} ›</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('ports')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <div v-if="failed.port" class="empty">
+                  {{ t('dash_load_failed') }}<button class="qc-link" type="button" @click="loadSnapshot()">{{ t('retry') }}</button>
+                </div>
+                <div v-else-if="!portList.length" class="empty">{{ t('dash_ports_empty') }}</div>
+                <template v-else>
+                  <button v-for="p in portList" :key="`${p.protocol}-${p.port}`" class="qrow" type="button"
+                          :title="p.path" @click="go('environments', 'ports')">
+                    <span class="pt-no">{{ p.port }}</span>
+                    <span class="pt-proc">{{ p.process || t('dash_unknown_proc') }}</span>
+                    <span v-if="p.self" class="pt-self">{{ t('dash_self') }}</span>
+                  </button>
+                </template>
+              </div>
+            </section>
+
+            <!-- 常驻服务 -->
+            <section
+              v-if="cardVisible('resident')" class="w"
+              :class="[cardWidthClass('resident'), { picked: picked === 'resident', flash: flashIds.includes('resident') }]"
+              data-id="resident" :data-size="sizeBadge('resident')" :style="cardStyle('resident')">
+              <div class="head">
+                <span class="chip-ic g"><component :is="cardIcon('resident')" :size="12" /></span>
+                <span class="title">{{ cardTitle('resident') }}</span>
+                <span v-if="residentServices.length" class="badge">{{ residentServices.length }}</span>
+                <button class="link" type="button" @click="go('environments')">{{ t('dash_view_all') }} ›</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('resident')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <div v-if="failed.env" class="empty">
+                  {{ t('dash_load_failed') }}<button class="qc-link" type="button" @click="loadSnapshot()">{{ t('retry') }}</button>
+                </div>
+                <div v-else-if="!residentServices.length" class="empty">{{ t('dash_env_empty') }}</div>
+                <template v-else>
+                  <button v-for="r in residentServices" :key="r.id" class="qrow" type="button"
+                          @click="go(r.page, r.target)">
+                    <span class="q-dot ok"></span>
+                    <span class="q-t">{{ r.name }}</span>
+                    <span class="q-s">{{ r.meta }}</span>
+                  </button>
+                </template>
+              </div>
+            </section>
+
+            <!-- Git 仓库 -->
+            <section
+              v-if="cardVisible('git')" class="w"
+              :class="[cardWidthClass('git'), { picked: picked === 'git', flash: flashIds.includes('git') }]"
+              data-id="git" :data-size="sizeBadge('git')" :style="cardStyle('git')">
+              <div class="head">
+                <span class="chip-ic b"><component :is="cardIcon('git')" :size="12" /></span>
+                <span class="title">{{ cardTitle('git') }}</span>
+                <span v-if="gitBusyCount" class="badge bad">{{ t('dash_git_dirty', { n: gitBusyCount }) }}</span>
+                <button class="link" type="button" @click="go('git')">{{ t('dash_view_all') }} ›</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('git')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <div v-if="failed.git" class="empty">
+                  {{ t('dash_load_failed') }}<button class="qc-link" type="button" @click="loadSnapshot()">{{ t('retry') }}</button>
+                </div>
+                <div v-else-if="!gitList.length" class="empty">{{ t('dash_git_empty') }}</div>
+                <template v-else>
+                  <button v-for="r in gitList" :key="r.path" class="qrow" type="button" :title="r.error || r.path"
+                          @click="go('git', r.path)">
+                    <span class="q-ic"><FolderGit2 :size="11" /></span>
+                    <span class="q-t">{{ r.name }}</span>
+                    <span v-if="r.changes" class="git-chg">{{ t('git_changes', { n: r.changes }) }}</span>
+                    <span v-if="r.ahead" class="git-ab">↑{{ r.ahead }}</span>
+                    <span v-if="r.behind" class="git-ab d">↓{{ r.behind }}</span>
+                    <span v-if="!r.changes && !r.ahead && !r.behind && !r.error" class="git-ok"><Check :size="12" /></span>
+                    <span v-if="r.error" class="q-dot fail"></span>
+                    <span v-if="r.branch" class="git-br">{{ r.branch }}</span>
+                  </button>
+                </template>
+              </div>
+            </section>
+
+            <!-- AI 用量 -->
+            <section
+              v-if="cardVisible('ai')" class="w"
+              :class="[cardWidthClass('ai'), { picked: picked === 'ai', flash: flashIds.includes('ai') }]"
+              data-id="ai" :data-size="sizeBadge('ai')" :style="cardStyle('ai')">
+              <div class="head">
+                <span class="chip-ic v"><component :is="cardIcon('ai')" :size="12" /></span>
+                <span class="title">{{ cardTitle('ai') }}</span>
+                <button class="link" type="button" @click="emit('open-settings', 'ai:usage')">{{ t('dash_view_all') }} ›</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('ai')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <div v-if="aiUsageFailed" class="empty">{{ t('dash_load_failed') }}</div>
+                <div v-else-if="!aiConfigured || !aiWeekCalls" class="empty">{{ t('dash_ai_empty') }}</div>
+                <div v-else class="ai-body">
+                  <div class="ai-side">
+                    <div class="ai-stat">
+                      <span class="ai-label">{{ t('dash_ai_today') }}</span>
+                      <span class="ai-num">¥{{ moneyText(aiToday?.estimatedCost ?? 0) }}</span>
+                      <span class="ai-sub">{{ t('dash_ai_calls', { calls: aiTodayCalls, tokens: tokensText(aiTodayTokens) }) }}</span>
                     </div>
-                    <ul class="qc-list">
-                      <li v-for="(it, i) in g.items" :key="it.id" class="qc-row shelf-row"
-                          :class="{ expired: !it.exists, dragging: shelfSort.dragId.value === it.id }"
-                          draggable="true"
-                          @dragstart="onShelfRowDragStart(g.name, it.id, $event, i)"
-                          @dragover="onShelfRowDragOver(g.name, i, $event)"
-                          @drop="onShelfRowDrop(g.name, it.id, $event)"
-                          @dragend="shelfSort.onDragEnd()">
-                        <span class="qc-file-ic"><Folder v-if="it.kind === 'dir'" :size="14" /><File v-else :size="14" /></span>
-                        <div class="qc-meta">
-                          <span class="qc-name" :title="it.path">{{ it.name }}</span>
-                          <!-- 改归组：这一行临时换成输入框，回车提交、Esc 取消，
-                               空白提交 = 退回未分组（组名不必先建，打了就存在）。 -->
-                          <input v-if="groupEdit?.mode === 'item' && groupEdit.key === it.id"
-                                 v-model="groupEdit.value" class="shelf-group-input"
-                                 :placeholder="t('shelfUngrouped')"
-                                 @keydown.enter.prevent="commitGroupEdit()"
-                                 @keydown.esc.prevent="cancelGroupEdit()"
-                                 @blur="commitGroupEdit()" />
-                          <span v-else class="qc-sub" :title="it.path">{{ it.exists ? it.path : t('shelfMissing') }}</span>
-                        </div>
-                        <button class="db-icon-btn" :title="t('shelfMoveGroup')" @click="startItemGroupEdit(it)">
-                          <Tags :size="13" />
-                        </button>
-                        <button class="db-icon-btn" :title="t('shelfOpen')" @click="openShelfItem(it)">
-                          <FolderOpen :size="13" />
-                        </button>
-                        <button class="db-icon-btn" :title="t('shelfReveal')" @click="revealShelfItem(it)">
-                          <MapPin :size="13" />
-                        </button>
-                        <button class="db-icon-btn" :title="t('shelfRemove')" @click="removeShelfItem(it)"><X :size="13" /></button>
+                    <div class="ai-stat">
+                      <span class="ai-label">{{ t('dash_ai_window', { n: AI_USAGE_DAYS }) }}</span>
+                      <span class="ai-num">¥{{ moneyText(aiWeekCost) }}</span>
+                      <span class="ai-sub">{{ t('dash_ai_week_calls', { n: aiWeekCalls }) }}</span>
+                    </div>
+                  </div>
+                  <div class="ai-chart">
+                    <!-- 柱高是运行时计算值（占卡片高度百分比），允许 inline style（R7 例外） -->
+                    <div class="ai-bars">
+                      <span v-for="d in aiChart.items" :key="d.key" class="ai-bar" :class="{ zero: !d.tokens }"
+                            :title="`${d.key} · ¥${d.cost.toFixed(2)}`"><i :style="{ height: aiBarPct(d.tokens) }"></i></span>
+                    </div>
+                    <ul class="ai-models">
+                      <li v-for="m in aiTopModels" :key="m.name" class="ai-model">
+                        <span :title="m.name">{{ m.name }}</span><b>{{ m.pct }}%</b>
                       </li>
                     </ul>
                   </div>
@@ -2842,390 +3813,797 @@ onUnmounted(() => {
               </div>
             </section>
 
-            <!-- 待办：到期分布条用颜色直接回答「紧不紧张」，不必逐行读日期 -->
-            <section v-if="cardVisible('todo')" class="card span-3" :style="{ order: cardOrder('todo') }">
-              <header class="card-head">
-                <ListTodo :size="13" class="t-ic" />
-                <span class="card-title">{{ t('dash_today_todo') }}</span>
-                <span v-if="todoList.length" class="card-count">{{ todoList.length }}</span>
-                <button class="card-link" @click="go('todo')">
-                  {{ t('dash_view_all') }}<ChevronRight :size="11" />
-                </button>
-              </header>
-              <p v-if="failed.todo" class="empty">
-                {{ t('dash_load_failed') }} <button class="qc-link" @click="loadSnapshot()">{{ t('retry') }}</button>
-              </p>
-              <p v-else-if="!todoList.length" class="empty">{{ t('dash_todo_empty') }}</p>
-              <template v-else>
-                <div v-if="todoDist.length" class="todo-dist" :title="t('dash_dist_title')">
-                  <span v-for="d in todoDist" :key="d.k"
-                        :class="['seg', d.cls]" :style="{ flexGrow: d.n }"
-                        :title="d.k === 'overdue' ? t('dash_stat_overdue', { n: d.n }) : d.k === 'today' ? t('dash_stat_due_today', { n: d.n }) : t('dash_dist_later', { n: d.n })"></span>
-                </div>
-                <ul class="rows">
-                  <li v-for="x in todoList" :key="x.id" class="row">
-                    <button class="check" :title="t('dash_mark_done')" @click="toggleTodo(x)">
-                      <Check :size="10" />
-                    </button>
-                    <span class="row-title" :title="x.title">{{ x.title }}</span>
-                    <span v-if="x.priority === 'high'" class="pri" :title="t('dash_pri_high')"></span>
-                    <span v-if="dueText(x)" :class="['due', { warn: isUrgent(x) }]">{{ dueText(x) }}</span>
-                  </li>
-                </ul>
-              </template>
-            </section>
-
-            <!-- 脚本任务：定时脚本跑完的那条结果最容易漏——它不在待办里，
-                 也不会弹窗。总览只列「失败优先 + 最近跑过的」，点进去看日志。 -->
-            <section v-if="cardVisible('scripts')" class="card span-3" :style="{ order: cardOrder('scripts') }">
-              <header class="card-head">
-                <FileCode2 :size="13" class="t-ic" />
-                <span class="card-title">{{ t('dash_scripts') }}</span>
-                <span v-if="scripts.length" class="card-count">{{ scripts.length }}</span>
-                <div class="qc-actions">
-                  <button class="db-icon-btn" :title="t('dashQuickNewScript')" @click="quickNewScript">
-                    <Plus :size="13" />
-                  </button>
-                  <button class="db-icon-btn" :title="t('dash_refresh')" @click="loadSnapshot()">
-                    <RefreshCw :size="13" />
-                  </button>
-                  <!-- 「全部」和图标同在一个 auto 容器里：两个并列的 margin-left:auto
-                       会把图标推到卡片中间（截图里的位置），只留这一个 auto。 -->
-                  <button class="card-link" @click="go('script')">
-                    {{ t('dash_view_all') }}<ChevronRight :size="11" />
-                  </button>
-                </div>
-              </header>
-              <p v-if="failed.scripts" class="empty">
-                {{ t('dash_load_failed') }} <button class="qc-link" @click="loadSnapshot()">{{ t('retry') }}</button>
-              </p>
-              <p v-else-if="!scripts.length" class="empty">
-                {{ t('dash_scripts_empty') }}
-                <button class="qc-link" @click="quickNewScript">{{ t('dashQuickNewScript') }}</button>
-              </p>
-              <ul v-else class="rows">
-                <li v-for="x in scriptList" :key="x.id" class="row clickable" :title="x.name" @click="openScriptCard(x.id)">
-                  <span class="qc-dot" :class="scriptDot(x.lastStatus)"></span>
-                  <span class="row-title">{{ x.name }}</span>
-                  <span class="scr-tag">{{ langTag(x.lang) }}</span>
-                  <span class="due">{{ lastRunText(x.lastRun) }}</span>
-                </li>
-              </ul>
-            </section>
-
-            <!-- 验证码：有时效、拿到就复制走，属于「扫一眼就处理」的卡，
-                 所以紧跟两个入口卡，排在需要细读的状态卡之前。 -->
-            <section v-if="cardVisible('mail')" class="card span-3" :style="{ order: cardOrder('mail') }">
-              <header class="card-head">
-                <Mail :size="13" class="t-ic" />
-                <span class="card-title">{{ t('mailTitle') }}</span>
-                <span v-if="mailEnabled" class="qc-dot" :class="mailHeadDot" :title="mailAccountSummary"></span>
-                <div class="qc-actions">
-                  <button v-if="mailEnabled" class="db-icon-btn" :title="t('dash_refresh')"
-                          :disabled="mailBusy" @click="refreshMailCodes()">
-                    <RefreshCw :size="13" :class="{ spin: mailBusy }" />
-                  </button>
-                  <button ref="mailGearEl" class="db-icon-btn" :title="t('mailSettings')" @click="openMailSettings()">
-                    <Settings2 :size="13" />
-                  </button>
-                </div>
-              </header>
-              <div class="qc-body">
-                <p v-if="!mailEnabled" class="empty qc-empty">
-                  {{ t('mailDisabled') }}
-                  <button class="qc-link" @click="openMailSettings()">{{ t('mailSetup') }}</button>
-                </p>
-                <p v-else-if="mailError" class="empty qc-error">
-                  {{ mailError }}
-                  <button class="qc-link" @click="refreshMailCodes()">{{ t('mailRetry') }}</button>
-                </p>
-                <p v-else-if="!mailCodes.length" class="empty qc-empty">
-                  {{ t('mailEmpty') }}
-                  <!-- 空卡片必须说清「连上了但没码」/「同步失败」/「首次同步中」。
-                       connected 只是瞬时结果：首次抓取未完成、或后端是旧构建没这个字段时
-                       它都是 false，不能据此断言「授权码错了」——那会把人引去反复改授权码。
-                       只有 lastErr 非空才是真失败，且要显示具体原因。 -->
-                  <span v-if="mailCfg.connected" class="qc-conn ok">
-                    {{ mailAccounts.length > 1
-                      ? t('mailConnectedMulti', { n: mailAccounts.length })
-                      : t('mailConnected', { email: mailCfg.email }) }}
-                  </span>
-                  <span v-else-if="mailCfg.lastErr" class="qc-conn bad">
-                    {{ t('mailSyncError', { error: mailCfg.lastErr }) }}
-                    <button class="qc-link" @click="refreshMailCodes()">{{ t('mailRetry') }}</button>
-                  </span>
-                  <span v-else class="qc-conn">
-                    {{ t('mailSyncing') }}
-                    <button class="qc-link" @click="refreshMailCodes()">{{ t('mailRetry') }}</button>
-                  </span>
-                </p>
-                <ul v-else class="qc-list">
-                  <li v-key-click v-for="m in visibleMailCodes" :key="m.id" class="qc-row"
-                      :data-mail-id="m.id" :title="t('mailDetailOpen')"
-                      :class="{ security: isSecurityMail(m), expired: !isSecurityMail(m) && isMailExpired(m.received), 'qc-flash': flashMailId === m.id }"
-                      @click="openMailDetail(m)">
-                    <span v-if="isSecurityMail(m)" class="qc-alert" :title="mailKindText(m.kind)">
-                      <ShieldAlert :size="13" /><span>{{ t('mailSecurityTag') }}</span>
-                    </span>
-                    <span v-else class="qc-code mono">{{ m.code }}</span>
-                    <div class="qc-meta">
-                      <span class="qc-name" :title="m.subject">{{ isSecurityMail(m) ? mailKindText(m.kind) : (m.from || m.account) }}</span>
-                      <span class="qc-sub">{{ m.subject }} · {{ mailTimeText(m.received) }}</span>
-                    </div>
-                    <button v-if="!isSecurityMail(m)" class="db-icon-btn" :title="t('mailCopy')"
-                            @click.stop="copyCode(m)" @dblclick.stop>
-                      <Check v-if="mailCopied === m.id" :size="13" /><Copy v-else :size="13" />
-                    </button>
-                    <!-- 安全行没有复制按钮：占位让各行的操作图标严格对齐 -->
-                    <span v-else class="db-icon-btn qc-slot" aria-hidden="true"></span>
-                    <button class="db-icon-btn" :title="t('mailDismiss')"
-                            @click.stop="dismissCode(m.id)" @dblclick.stop><X :size="13" /></button>
-                  </li>
-                </ul>
-                <!-- 超过预览条数时给展开入口：验证码/安全提醒可能一次来好几封，
-                     全铺开会撑成一长条，但也不能让第 4 条之后永远看不到。 -->
-                <div v-if="mailCodes.length > MAIL_PREVIEW_COUNT" class="qc-more">
-                  <button class="qc-link" @click="mailCodesExpanded = !mailCodesExpanded">
-                    {{ mailCodesExpanded ? t('dashMailLess') : t('dashMailMore', { n: mailCodes.length - MAIL_PREVIEW_COUNT }) }}
-                  </button>
-                </div>
+            <!-- 本周复盘 -->
+            <section
+              v-if="cardVisible('review')" class="w"
+              :class="[cardWidthClass('review'), { picked: picked === 'review', flash: flashIds.includes('review') }]"
+              data-id="review" :data-size="sizeBadge('review')" :style="cardStyle('review')">
+              <div class="head">
+                <span class="chip-ic a"><component :is="cardIcon('review')" :size="12" /></span>
+                <span class="title">{{ cardTitle('review') }}</span>
+                <button v-if="review" class="link" type="button" @click="reviewOpen = true">{{ t('reviewOpen') }} ›</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('review')"><Settings2 :size="12" /></button>
               </div>
-            </section>
-
-            <!-- wide-sm：端口在 2 列布局里独占一行。span-2 的卡共 5 张（奇数），
-                 不留这张全宽的话，最后一张会在 2 列里落单、右边空半格。 -->
-            <section v-if="cardVisible('ports')" class="card span-3" :style="{ order: cardOrder('ports') }">
-              <header class="card-head">
-                <Plug :size="13" class="t-ic" />
-                <span class="card-title">{{ t('dash_ports') }}</span>
-                <button class="card-link" @click="go('environments', 'ports')">
-                  {{ t('dash_view_all') }}<ChevronRight :size="11" />
-                </button>
-              </header>
-              <p v-if="failed.port" class="empty">
-                {{ t('dash_load_failed') }} <button class="qc-link" @click="loadSnapshot()">{{ t('retry') }}</button>
-              </p>
-              <p v-else-if="!portList.length" class="empty">{{ t('dash_ports_empty') }}</p>
-              <ul v-else class="rows">
-                <li v-key-click v-for="p in portList" :key="`${p.protocol}-${p.port}`" class="row clickable"
-                    :title="p.path" @click="go('environments', 'ports')">
-                  <span class="port">{{ p.port }}</span>
-                  <span class="row-title mono is-proc" :title="p.path">{{ p.process || t('dash_unknown_proc') }}</span>
-                  <span v-if="p.self" class="due">{{ t('dash_self') }}</span>
-                </li>
-              </ul>
-            </section>
-
-            <!-- 常驻服务：仪表带给了数字，这里给「具体是哪几个」——
-                 数字只能说明「有几个在跑」，排查时要知道是哪个在跑。
-                 除了 env 的常驻运行时，Everything 与 DSH 这两个自带常驻进程也一并列出 -->
-            <section v-if="cardVisible('resident')" class="card span-3" :style="{ order: cardOrder('resident') }">
-              <header class="card-head">
-                <Server :size="13" class="t-ic" />
-                <span class="card-title">{{ t('dash_env_resident') }}</span>
-                <span v-if="residentList.length" class="card-count">{{ residentList.length }}</span>
-                <button class="card-link" @click="go('environments')">
-                  {{ t('dash_view_all') }}<ChevronRight :size="11" />
-                </button>
-              </header>
-              <p v-if="!residentList.length" class="empty">
-                <template v-if="failed.env">
-                  {{ t('dash_load_failed') }} <button class="qc-link" @click="loadSnapshot()">{{ t('retry') }}</button>
+              <div class="body">
+                <div v-if="reviewFailed" class="empty">
+                  {{ t('dash_load_failed') }}<button class="qc-link" type="button" @click="loadDigest()">{{ t('retry') }}</button>
+                </div>
+                <div v-else-if="!review" class="empty">{{ t('reviewLoading') }}</div>
+                <template v-else>
+                  <div class="rv-grid" role="button" tabindex="0" @click="reviewOpen = true" @keydown.enter.prevent="reviewOpen = true">
+                    <div class="rv-cell">
+                      <span class="rv-k">{{ t('reviewStatTodosDone') }}</span>
+                      <span class="rv-v">{{ review.todosDone }}</span>
+                    </div>
+                    <div class="rv-cell">
+                      <span class="rv-k">{{ t('reviewStatFocus') }}</span>
+                      <span class="rv-v">{{ review.focusMinutes }}<em>{{ t('reviewUnitMinute') }}</em></span>
+                    </div>
+                    <div class="rv-cell">
+                      <span class="rv-k">{{ t('reviewStatAI') }}</span>
+                      <span class="rv-v">¥{{ review.aiCost.toFixed(2) }}</span>
+                    </div>
+                    <div class="rv-cell">
+                      <span class="rv-k">{{ t('reviewStatContent') }}</span>
+                      <span class="rv-v">{{ review.feedNew + review.notesNew + review.linksNew }}</span>
+                    </div>
+                  </div>
+                  <div class="rv-foot">{{ t('reviewCardFoot', { from: review.from, to: review.to }) }}</div>
                 </template>
-                <template v-else>{{ t('dash_env_empty') }}</template>
-              </p>
-              <ul v-else class="rows">
-                <li v-key-click v-for="r in residentList" :key="r.id" class="row clickable" @click="go(r.page, r.target)">
-                  <span class="dot up"></span>
-                  <span class="row-title">{{ r.name }}</span>
-                  <span class="row-target">{{ r.meta }}</span>
-                </li>
-              </ul>
+              </div>
             </section>
 
-            <!-- Git：有没有忘提交的、落后没拉的。属于「开工前确认」的卡，
-                 排在这些状态卡的末尾、报表卡之前。 -->
-            <section v-if="cardVisible('git')" class="card span-3" :style="{ order: cardOrder('git') }">
-              <header class="card-head">
-                <FolderGit2 :size="13" class="t-ic" />
-                <span class="card-title">{{ t('dash_git') }}</span>
-                <span v-if="gitBusyCount" class="card-count bad">{{ t('dash_git_dirty', { n: gitBusyCount }) }}</span>
-                <button class="card-link" @click="go('git')">
-                  {{ t('dash_view_all') }}<ChevronRight :size="11" />
-                </button>
-              </header>
-              <p v-if="failed.git" class="empty">
-                {{ t('dash_load_failed') }} <button class="qc-link" @click="loadSnapshot()">{{ t('retry') }}</button>
-              </p>
-              <p v-else-if="!gitList.length" class="empty">{{ t('dash_git_empty') }}</p>
-              <ul v-else class="rows">
-                <li v-key-click v-for="r in gitList" :key="r.path" class="row clickable" :title="r.error || r.path"
-                    @click="go('git', r.path)">
-                  <FolderGit2 :size="12" class="row-icon" />
-                  <span class="row-title">{{ r.name }}</span>
-                  <span v-if="r.changes" class="due warn">{{ t('git_changes', { n: r.changes }) }}</span>
-                  <span v-if="r.ahead" class="git-ab">↑{{ r.ahead }}</span>
-                  <span v-if="r.behind" class="git-ab down">↓{{ r.behind }}</span>
-                  <span v-if="!r.changes && !r.ahead && !r.behind && !r.error" class="git-ok">
-                    <Check :size="11" />
-                  </span>
-                  <span v-if="r.branch" class="row-target">{{ r.branch }}</span>
-                </li>
-              </ul>
-            </section>
-            <!-- 健康卡：顶部一条全局热力条（1h/24h/7d 可切，谁挂过一眼可见），
-                 每行再给单项的同档条与 24h 可用率，列表就有了时间维度。
-                 与 AI 卡配对占一行；AI 卡不显示（没配模型）时它独占整行，
-                 否则右边会空半格。 -->
-            <section v-if="cardVisible('monitor')" :class="['card', aiConfigured && cardVisible('ai') ? 'span-3' : 'span-6']"
-                     :style="{ order: cardOrder('monitor') }">
-              <header class="card-head">
-                <Activity :size="13" class="t-ic" />
-                <span class="card-title">{{ t('dash_health') }}</span>
-                <span v-if="downMonitors.length" class="card-count bad">{{ t('dash_down_n', { n: downMonitors.length }) }}</span>
-                <div class="qc-actions">
-                  <div class="ribbon-range" :title="t('dashRangeHint')">
-                    <button v-for="r in MONITOR_RANGES" :key="r.value"
-                            :class="{ active: monitorRange === r.value }"
-                            @click="setMonitorRange(r.value)">{{ t(r.labelKey) }}</button>
+            <!-- 网址导航 -->
+            <section
+              v-if="cardVisible('launchpad')" class="w"
+              :class="[cardWidthClass('launchpad'), { picked: picked === 'launchpad', flash: flashIds.includes('launchpad') }]"
+              data-id="launchpad" :data-size="sizeBadge('launchpad')" :style="cardStyle('launchpad')">
+              <div class="head">
+                <span class="chip-ic c"><component :is="cardIcon('launchpad')" :size="12" /></span>
+                <span class="title">{{ cardTitle('launchpad') }}</span>
+                <span class="lp-gtabs" role="tablist">
+                  <button v-for="f in LP_FILTERS" :key="f[0]" class="lp-gtab" type="button"
+                          :class="{ on: (wState.lp.group || 'all') === f[0] }" @click="wState.lp.group = f[0]">{{ t(f[1]) }}</button>
+                </span>
+                <button class="link" type="button" @click="openLpSettings()">{{ t('dashwLpSettings') }}</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('launchpad')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <template v-if="wLpVisible.length">
+                  <div class="lp-grid" :class="{ 'no-name': !wState.lp.showName }">
+                    <button v-for="b in lpShown.items" :key="b.id" class="lp-tile" type="button"
+                            :title="b.name + ' · ' + b.url" @click="openLpUrl(b.url)">
+                      <span class="lp-ico" :class="b.cls">{{ b.letter }}</span>
+                      <span v-if="wState.lp.showName" class="lp-name">{{ b.name }}</span>
+                    </button>
+                    <button v-if="lpShown.more" class="lp-tile" type="button" :title="t('dashwLpAllTitle')"
+                            @click="lpAllOpen = true">
+                      <span class="lp-ico lp-more-ico">+{{ lpShown.hidden }}</span>
+                      <span v-if="wState.lp.showName" class="lp-name">{{ t('dashwLpMore') }}</span>
+                    </button>
                   </div>
-                  <button class="card-link" @click="go('monitor')">
-                    {{ t('dash_view_all') }}<ChevronRight :size="11" />
+                </template>
+                <div v-else class="empty">{{ wState.lp.group === 'all' ? t('dashwLpEmpty') : t('dashwLpEmptyGroup', { name: lpEditGroupLabel }) }}</div>
+              </div>
+            </section>
+
+            <!-- 换算器 -->
+            <section
+              v-if="cardVisible('conv')" class="w"
+              :class="[cardWidthClass('conv'), { picked: picked === 'conv', flash: flashIds.includes('conv') }]"
+              data-id="conv" :data-size="sizeBadge('conv')" :style="cardStyle('conv')">
+              <div class="head">
+                <span class="chip-ic b"><component :is="cardIcon('conv')" :size="12" /></span>
+                <span class="title">{{ cardTitle('conv') }}</span>
+                <button class="link" type="button" @click="dw.clearConv()">{{ t('dashwConvClear') }}</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('conv')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <div class="cv-cats">
+                  <button v-for="k in convCatKeys" :key="k" class="cv-cat" type="button"
+                          :class="{ on: wState.conv.cat === k }" @click="dw.setConvCat(k)">{{ t(CONV_CATS[k].labelKey) }}</button>
+                </div>
+                <div class="cv-row">
+                  <input v-model="wState.conv.val" class="input cv-val" inputmode="decimal" maxlength="16"
+                         :placeholder="t('dashwConvInputPh')" autocomplete="off" />
+                  <select v-model="wState.conv.from" class="select cv-unit" :aria-label="t('dashwConvSwap')">
+                    <option v-for="k in convUnitKeys" :key="k" :value="k">{{ dw.convUnitName(k) }}</option>
+                  </select>
+                </div>
+                <div class="cv-mid">
+                  <span class="cv-line"></span>
+                  <button class="cv-swap" type="button" :title="t('dashwConvSwap')" :aria-label="t('dashwConvSwap')"
+                          @click="dw.swapConv()"><RefreshCw :size="12" /></button>
+                  <span class="cv-line"></span>
+                </div>
+                <div class="cv-row">
+                  <span class="cv-out">{{ convOutText }}</span>
+                  <select v-model="wState.conv.to" class="select cv-unit" :aria-label="t('dashwConvSwap')">
+                    <option v-for="k in convUnitKeys" :key="k" :value="k">{{ dw.convUnitName(k) }}</option>
+                  </select>
+                </div>
+                <div class="cv-eq">{{ convEq }}</div>
+              </div>
+            </section>
+
+            <!-- 电子木鱼 -->
+            <section
+              v-if="cardVisible('muyu')" class="w"
+              :class="[cardWidthClass('muyu'), { picked: picked === 'muyu', flash: flashIds.includes('muyu') }]"
+              data-id="muyu" :data-size="sizeBadge('muyu')" :style="cardStyle('muyu')">
+              <div class="head">
+                <span class="chip-ic o"><component :is="cardIcon('muyu')" :size="12" /></span>
+                <span class="title">{{ cardTitle('muyu') }}</span>
+                <button class="link" type="button" @click="dw.resetMuyu()">{{ t('dashwMuyuReset') }}</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('muyu')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body muyu-body">
+                <div class="muyu-stage">
+                  <button class="muyu-btn" type="button" :class="{ hit: muyuHit }" :aria-label="t('dashwMuyuMerit', { n: wState.muyu.merit })"
+                          @click="onMuyuHit">
+                    <svg viewBox="0 0 120 104" aria-hidden="true">
+                      <g transform="rotate(24 98 66)">
+                        <rect x="95" y="16" width="6.5" height="48" rx="3.2" fill="#9a693c" />
+                        <rect x="90" y="60" width="17" height="25" rx="7" fill="#6b4526" />
+                      </g>
+                      <ellipse cx="55" cy="59" rx="42" ry="33" fill="#754a26" />
+                      <ellipse cx="55" cy="54" rx="39" ry="30" fill="#9c6a3d" />
+                      <path d="M17 62c6 13 19 21 38 21s32-8 38-21c-8 7-21 10-38 10s-30-3-38-10Z" fill="#57371c" />
+                      <circle cx="80" cy="43" r="3.5" fill="#2e1c10" />
+                      <path d="M32 41c6-7 14-10 23-9" stroke="#d8ab76" stroke-width="3" fill="none" stroke-linecap="round" opacity=".55" />
+                      <path d="M40 51c4-3 8-4 12-4" stroke="#d8ab76" stroke-width="2.4" fill="none" stroke-linecap="round" opacity=".35" />
+                    </svg>
+                    <span class="muyu-ripple" aria-hidden="true"></span>
                   </button>
+                  <span class="muyu-pop" :class="{ go: muyuPop }" aria-hidden="true">+1</span>
                 </div>
-              </header>
-              <p v-if="failed.monitor" class="empty">
-                {{ t('dash_load_failed') }} <button class="qc-link" @click="loadMonitors()">{{ t('retry') }}</button>
-              </p>
-              <p v-else-if="!monitorList.length" class="empty">{{ t('dash_health_empty') }}</p>
-              <template v-else>
-                <div class="ribbon-wrap" :title="t('dash_uptime_24h')">
-                  <div class="ribbon-meta">
-                    <span class="ribbon-label">{{ t('dash_uptime_24h') }}</span>
-                    <span class="ribbon-window">{{ monitorRangeLabel }}</span>
-                    <span :class="['ribbon-pct', 'mono', { bad: globalUptime >= 0 && globalUptime < 99 }]">{{ globalUptimeText }}</span>
-                  </div>
-                  <div class="ribbon">
-                    <span v-for="(b, i) in globalRibbon" :key="i" :class="['cell', b]"></span>
-                  </div>
+                <div class="muyu-count">
+                  <span>{{ t('dashwMuyuMeritLabel') }}</span><b :class="{ bump: muyuHit }">{{ wState.muyu.merit }}</b>
                 </div>
-                <ul class="rows">
-                  <li v-key-click v-for="m in monitorList" :key="m.id" class="row clickable" @click="go('monitor')"
-                      :title="(m.kind === 'http' ? m.url : m.target) + (upPct(m.id) === '—' ? '' : ' · ' + upPct(m.id))">
-                    <span :class="['dot', m.lastStatus || 'unknown']"></span>
-                    <span class="row-title" >{{ m.name }}</span>
-                    <span v-if="m.lastStatus === 'down'" class="due warn">{{ t('dash_down') }}</span>
-                    <span v-else-if="!m.lastStatus" class="due">{{ t('dash_never_checked') }}</span>
-                    <span class="ribbon mini">
-                      <span v-for="(b, i) in bucketsFor(m.id)" :key="i" :class="['cell', b]"></span>
-                    </span>
-                    <span class="up-pct mono">{{ upPct(m.id) }}</span>
-                  </li>
-                </ul>
-              </template>
+                <div class="muyu-tip">{{ t('dashwMuyuTip') }}</div>
+              </div>
             </section>
 
-            <!-- AI 用量：今日 / 七日两个钱数 + 七日柱 + 模型占比。
-                 纯回顾型，放最后一行；没配模型时整张卡不出现——一张恒为 ¥0.00 的卡
-                 对没在用 AI 的人是噪音。钱是估算（内置价目表线性折算），口径在设置页。 -->
-            <section v-if="aiConfigured && cardVisible('ai')" class="card span-3" :style="{ order: cardOrder('ai') }">
-              <header class="card-head" :title="t('dash_ai_bars_title')">
-                <Coins :size="13" class="t-ic" />
-                <span class="card-title">{{ t('dash_ai_usage') }}</span>
-                <button class="card-link" @click="emit('open-settings', 'ai:usage')">
-                  {{ t('dash_view_all') }}<ChevronRight :size="11" />
-                </button>
-              </header>
-              <p v-if="aiUsageFailed" class="empty">{{ t('dash_load_failed') }}</p>
-              <p v-else-if="!aiWeekCalls" class="empty">{{ t('dash_ai_empty') }}</p>
-              <div v-else class="ai-body">
-                <div class="ai-side">
-                  <div class="ai-stat">
-                    <span class="ai-label">{{ t('dash_ai_today') }}</span>
-                    <span class="ai-num mono">{{ t('dash_ai_cost', { v: moneyText(aiToday?.estimatedCost ?? 0) }) }}</span>
-                    <span class="ai-sub">{{ t('dash_ai_calls', { calls: aiTodayCalls, tokens: tokensText(aiTodayTokens) }) }}</span>
-                  </div>
-                  <div class="ai-stat">
-                    <span class="ai-label">{{ t('dash_ai_window', { n: AI_USAGE_DAYS }) }}</span>
-                    <span class="ai-num mono">{{ t('dash_ai_cost', { v: moneyText(aiWeekCost) }) }}</span>
-                    <span class="ai-sub">{{ t('dash_ai_week_calls', { n: aiWeekCalls }) }}</span>
-                  </div>
-                </div>
-                <div class="ai-chart">
-                  <!-- 七日 token 柱状图：窗口补零在 aiChart，归一/柱高/tooltip 交给图形库。
-                       minimal 去掉坐标轴（窄卡里几十像素塞不下 x/y 轴），barMinHeight 给空日子
-                       留一条浅色短线，外层 .ai-bars 补回基线——这三点合起来才是重写前的观感。
-                       高度 64 而不是先前的 52：三行 tooltip 约 56px，52 的容器放不下，
-                       浮层会顶出卡片被裁掉第一行。 -->
-                  <div class="ai-bars">
-                    <QdBarChart
-                      :labels="aiChart.labels"
-                      :series="aiChartSeries"
-                      :height="64"
-                      minimal
-                      :bar-min-height="2"
-                      :bar-max-width="40"
-                      :bar-opacity="0.55"
-                      :tooltip-title="aiTooltipTitle"
-                      :tooltip-extra="aiTooltipExtra"
-                    />
-                  </div>
-                  <ul class="ai-models">
-                    <li v-for="m in aiTopModels" :key="m.name" class="ai-model">
-                      <span class="ai-model-name" :title="m.name">{{ m.name }}</span>
-                      <span class="ai-model-pct mono">{{ m.pct }}%</span>
-                    </li>
-                  </ul>
+            <!-- 今天吃什么 -->
+            <section
+              v-if="cardVisible('eats')" class="w"
+              :class="[cardWidthClass('eats'), { picked: picked === 'eats', flash: flashIds.includes('eats') }]"
+              data-id="eats" :data-size="sizeBadge('eats')" :style="cardStyle('eats')">
+              <div class="head">
+                <span class="chip-ic r"><component :is="cardIcon('eats')" :size="12" /></span>
+                <span class="title">{{ cardTitle('eats') }}</span>
+                <button class="link" type="button" @click="eatsModalOpen = true">{{ t('dashwEatsMenu') }}</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('eats')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body eats-body">
+                <div class="eats-plate"><Utensils :size="24" /></div>
+                <div :key="eatsKey" class="eats-name swap">{{ eatsCur }}</div>
+                <div class="eats-sub">{{ t('dashwEatsSub') }}</div>
+                <button class="btn btn-primary eats-btn" type="button" @click="onEatsRoll()">{{ t('dashwEatsRoll') }}</button>
+              </div>
+            </section>
+
+            <!-- 每日一言 -->
+            <section
+              v-if="cardVisible('quote')" class="w"
+              :class="[cardWidthClass('quote'), { picked: picked === 'quote', flash: flashIds.includes('quote') }]"
+              data-id="quote" :data-size="sizeBadge('quote')" :style="cardStyle('quote')">
+              <div class="head">
+                <span class="chip-ic a"><component :is="cardIcon('quote')" :size="12" /></span>
+                <span class="title">{{ cardTitle('quote') }}</span>
+                <button class="link" type="button" @click="onQuoteNext()">{{ t('dashwQuoteNext') }}</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('quote')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <div class="quote-wrap">
+                  <span class="quote-mark" aria-hidden="true">“</span>
+                  <div :key="quoteKey" class="quote-text swap">{{ wQuote.t }}</div>
+                  <div class="quote-from">— {{ wQuote.f }}</div>
                 </div>
               </div>
             </section>
 
-            <!-- 周复盘：本页所有卡片回答的都是「此刻」，没人回答「这周干了什么」。
-                 数字按 7 个自然日滚动（和 AI 用量卡同窗口），明细与叙述在弹窗里。 -->
-            <section v-if="cardVisible('review')" class="card span-3" :style="{ order: cardOrder('review') }">
-              <header class="card-head">
-                <TrendingUp :size="13" class="t-ic" />
-                <span class="card-title">{{ t('dash_review_title') }}</span>
-                <button v-if="review" class="card-link" @click="reviewOpen = true">
-                  {{ t('reviewOpen') }}<ChevronRight :size="11" />
-                </button>
-              </header>
-              <p v-if="reviewFailed" class="empty">
-                {{ t('dash_load_failed') }}
-                <button class="qc-link" @click="loadDigest()">{{ t('retry') }}</button>
-              </p>
-              <p v-else-if="!review" class="empty">{{ t('reviewLoading') }}</p>
-              <template v-else>
-                <!-- 卡身要自己带内边距：.card 只有 .card-head 有 padding，正文直接铺到
-                     卡边会跟标题左缘错开（原来四格读数就贴在卡片左边框上）。 -->
-                <div class="rv-mini-body rv-open" role="button" tabindex="0"
-                     :title="t('reviewOpen')"
-                     @click="reviewOpen = true"
-                     @keydown.enter.prevent="reviewOpen = true"
-                     @keydown.space.prevent="reviewOpen = true">
-                  <div class="rv-mini">
-                    <div class="rv-mini-cell">
-                      <span class="rv-mini-k">{{ t('reviewStatTodosDone') }}</span>
-                      <span class="rv-mini-v">{{ review.todosDone }}</span>
+            <!-- 下一个假期 -->
+            <section
+              v-if="cardVisible('holiday')" class="w"
+              :class="[cardWidthClass('holiday'), { picked: picked === 'holiday', flash: flashIds.includes('holiday') }]"
+              data-id="holiday" :data-size="sizeBadge('holiday')" :style="cardStyle('holiday')">
+              <div class="head">
+                <span class="chip-ic v"><component :is="cardIcon('holiday')" :size="12" /></span>
+                <span class="title">{{ cardTitle('holiday') }}</span>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('holiday')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <template v-if="wHoliday">
+                  <div class="hol-hero">
+                    <template v-if="wHoliday.inProgress">
+                      <div class="hol-kicker">{{ t('dashwHolidayInProgress') }} · <b>{{ wHoliday.name }}</b></div>
+                      <div class="hol-days"><b>{{ t('dashwHolidayLeft', { n: wHoliday.left }) }}</b></div>
+                      <div class="hol-sub">{{ wHoliday.rangeText }}</div>
+                    </template>
+                    <template v-else>
+                      <div class="hol-kicker">{{ t('dashwHolidayDistance', { name: wHoliday.name }) }}</div>
+                      <div class="hol-days"><b>{{ wHoliday.startIn }}</b><span>{{ t('dashwDayUnit') }}</span></div>
+                      <div class="hol-sub">{{ wHoliday.rangeText }}</div>
+                    </template>
+                  </div>
+                  <div v-if="wHoliday.more.length" class="hol-list">
+                    <button v-for="h in wHoliday.more" :key="h.name" class="hol-row" type="button">
+                      <span class="hol-rn">{{ h.name }}</span>
+                      <span class="hol-rdate">{{ h.date }}</span>
+                      <span class="hol-rdays">{{ t('dashwCdDays', { n: h.days }) }}</span>
+                    </button>
+                  </div>
+                </template>
+                <div v-else class="empty">{{ t('dashwHolidayEmpty') }}</div>
+              </div>
+            </section>
+
+            <!-- 纪念日 -->
+            <section
+              v-if="cardVisible('anniv')" class="w"
+              :class="[cardWidthClass('anniv'), { picked: picked === 'anniv', flash: flashIds.includes('anniv') }]"
+              data-id="anniv" :data-size="sizeBadge('anniv')" :style="cardStyle('anniv')">
+              <div class="head">
+                <span class="chip-ic r"><component :is="cardIcon('anniv')" :size="12" /></span>
+                <span class="title">{{ cardTitle('anniv') }}</span>
+                <span class="badge">{{ wState.anniv.items.length }}</span>
+                <button class="link" type="button" @click="openAnnivManage()">{{ t('dashwAnnivManage') }}</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('anniv')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <div v-if="!wState.anniv.items.length" class="empty">{{ t('dashwAnnivEmpty') }}</div>
+                <div v-else class="an-list">
+                  <div v-for="a in wState.anniv.items" :key="a.id" class="an-item"
+                       :class="{ soon: annivInfo(a).soon && !annivInfo(a).today, today: annivInfo(a).today }">
+                    <div class="an-top">
+                      <span class="an-name">{{ a.name }}</span>
+                      <span class="an-date">{{ a.date.slice(5) }} · {{ a.date.slice(0, 4) }}</span>
                     </div>
-                    <div class="rv-mini-cell">
-                      <span class="rv-mini-k">{{ t('reviewStatFocus') }}</span>
-                      <span class="rv-mini-v">{{ review.focusMinutes }}<em>{{ t('reviewUnitMinute') }}</em></span>
-                    </div>
-                    <div class="rv-mini-cell">
-                      <span class="rv-mini-k">{{ t('reviewStatAI') }}</span>
-                      <span class="rv-mini-v">¥{{ review.aiCost.toFixed(2) }}</span>
-                    </div>
-                    <div class="rv-mini-cell">
-                      <span class="rv-mini-k">{{ t('reviewStatContent') }}</span>
-                      <span class="rv-mini-v">{{ review.feedNew + review.notesNew + review.linksNew }}</span>
+                    <div class="an-mid">
+                      <b class="an-days">{{ annivInfo(a).big }}</b>
+                      <span class="an-sub">{{ annivInfo(a).sub }}</span>
                     </div>
                   </div>
-                  <p class="rv-mini-foot">{{ t('reviewCardFoot', { from: review.from, to: review.to }) }}</p>
+                </div>
+              </div>
+            </section>
+
+            <!-- 今日诗词 -->
+            <section
+              v-if="cardVisible('poem')" class="w"
+              :class="[cardWidthClass('poem'), { picked: picked === 'poem', flash: flashIds.includes('poem') }]"
+              data-id="poem" :data-size="sizeBadge('poem')" :style="cardStyle('poem')">
+              <div class="head">
+                <span class="chip-ic c"><component :is="cardIcon('poem')" :size="12" /></span>
+                <span class="title">{{ cardTitle('poem') }}</span>
+                <button class="link" type="button" @click="onPoemNext()">{{ t('dashwPoemNext') }}</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('poem')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <div class="pm-wrap">
+                  <div class="pm-title">{{ wPoem.title }}</div>
+                  <div class="pm-author">{{ wPoem.author }}</div>
+                  <div :key="poemKey" class="pm-lines swap">
+                    <span v-for="l in wPoem.lines" :key="l">{{ l }}</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- 日历 -->
+            <section
+              v-if="cardVisible('calendar')" class="w"
+              :class="[cardWidthClass('calendar'), { picked: picked === 'calendar', flash: flashIds.includes('calendar') }]"
+              data-id="calendar" :data-size="sizeBadge('calendar')" :style="cardStyle('calendar')">
+              <div class="head">
+                <span class="chip-ic b"><component :is="cardIcon('calendar')" :size="12" /></span>
+                <span class="title">{{ cardTitle('calendar') }}</span>
+                <span class="cal-ctl">
+                  <button class="cal-nav" type="button" :title="t('dashwCalPrev')" :aria-label="t('dashwCalPrev')"
+                          @click="calMove(-1)">‹</button>
+                  <span class="cal-ym">{{ wCalTitle }}</span>
+                  <button class="cal-nav" type="button" :title="t('dashwCalNext')" :aria-label="t('dashwCalNext')"
+                          @click="calMove(1)">›</button>
+                  <button class="cal-nav cal-now" type="button" :title="t('dashwCalToday')" :aria-label="t('dashwCalToday')"
+                          @click="onCalBackToday()"><CircleDot :size="11" /></button>
+                </span>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('calendar')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <div class="cal-wk">
+                  <span v-for="(w, i) in wCalWeekHead" :key="i">{{ w }}</span>
+                </div>
+                <div class="cal-grid">
+                  <button v-for="c in calRich" :key="c.key" class="cal-d" type="button"
+                          :class="{ out: c.out, today: c.today, wk: c.wk, sel: c.date === calSel }"
+                          :title="c.date + (c.sub ? ' · ' + c.sub : '')"
+                          @click="onCalDay(c)">
+                    <b>{{ c.day }}</b>
+                    <i v-if="c.sub" :class="{ fest: c.fest }">{{ c.sub }}</i>
+                  </button>
+                </div>
+                <div class="cal-detail">
+                  <div class="cal-dt-head">
+                    <span class="cal-dt-date">{{ calDetail.md }} {{ calDetail.weekday }}</span>
+                    <span v-if="calDetail.term" class="cal-dt-term">{{ calDetail.term }}</span>
+                    <span v-if="calDetail.festivals" class="cal-dt-fest">{{ calDetail.festivals }}</span>
+                  </div>
+                  <div class="cal-dt-lunar">{{ calDetail.lunarLine }}</div>
+                  <div class="cal-dt-yiji">
+                    <span class="cal-yi"><em>{{ t('daybarYi') }}</em>{{ calDetail.yi }}<i v-if="calDetail.yiRest">{{ t('daybarYiJiMore', { n: calDetail.yiRest }) }}</i></span>
+                    <span class="cal-ji"><em>{{ t('daybarJi') }}</em>{{ calDetail.ji }}<i v-if="calDetail.jiRest">{{ t('daybarYiJiMore', { n: calDetail.jiRest }) }}</i></span>
+                  </div>
+                  <div v-if="calDetail.ganzhi" class="cal-dt-meta">
+                    {{ calDetail.ganzhi }}{{ calDetail.naYin ? ' · ' + calDetail.naYin : '' }}
+                    <template v-if="calDetail.zhiXing"> · {{ t('daybarYiJiZhiXing') }} {{ calDetail.zhiXing }}</template>
+                    <template v-if="calDetail.chong"> · {{ t('daybarYiJiChong') }} {{ calDetail.chong }}<template v-if="calDetail.sha"> · {{ t('daybarYiJiSha', { n: calDetail.sha }) }}</template></template>
+                  </div>
+                  <div v-else class="cal-dt-meta cal-dt-none">{{ t('daybarYiJiEmpty') }}</div>
+                </div>
+              </div>
+            </section>
+
+            <!-- 热搜榜 -->
+            <section
+              v-if="cardVisible('hot')" class="w"
+              :class="[cardWidthClass('hot'), { picked: picked === 'hot', flash: flashIds.includes('hot') }]"
+              data-id="hot" :data-size="sizeBadge('hot')" :style="cardStyle('hot')">
+              <div class="head">
+                <span class="chip-ic o"><component :is="cardIcon('hot')" :size="12" /></span>
+                <span class="title">{{ cardTitle('hot') }}</span>
+                <span class="hot-srcs">
+                  <button v-for="s in HOT_SOURCES" :key="s.id" class="hot-src" type="button"
+                          :class="{ on: wState.hot.source === s.id }" @click="setHotSource(s.id)">{{ t(s.key) }}</button>
+                </span>
+                <button class="link" type="button" :disabled="wHotLoading" @click="onHotRefresh()">
+                  {{ wHotLoading ? '…' : t('dashwHotRefresh') }}</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('hot')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <button v-for="(row, i) in wHotList" :key="i" class="hot-item" type="button"
+                        :title="row.url ? row.title : t('dashwHotDemo')" @click="onHotOpen(row)">
+                  <span class="hot-no" :class="{ top: i < 3 }">{{ i + 1 }}</span>
+                  <span class="hot-t">{{ row.title }}</span>
+                  <span v-if="row.hot" class="hot-h">{{ row.hot }}</span>
+                </button>
+                <!-- 演示数据提示放卡体底部：卡头已经挤着源切换/刷新/齿轮，再加角标
+                     会把标题挤成「热..」；底部一行小字既不抢位又能说清楚 -->
+                <div v-if="wHotDemo" class="hot-demo-line">{{ t('dashwHotDemo') }}</div>
+              </div>
+            </section>
+
+            <!-- 习惯养成 -->
+            <section
+              v-if="cardVisible('habit')" class="w"
+              :class="[cardWidthClass('habit'), { picked: picked === 'habit', flash: flashIds.includes('habit') }]"
+              data-id="habit" :data-size="sizeBadge('habit')" :style="cardStyle('habit')">
+              <div class="head">
+                <span class="chip-ic g"><component :is="cardIcon('habit')" :size="12" /></span>
+                <span class="title">{{ cardTitle('habit') }}</span>
+                <span class="badge">{{ t('dashwHabitDoneToday', { done: wHabitDoneToday, total: wState.habit.items.length }) }}</span>
+                <button class="link" type="button" @click="openHabitManage()">{{ t('dashwHabitManage') }}</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('habit')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <div v-if="!wState.habit.items.length" class="empty">{{ t('dashwHabitEmpty') }}</div>
+                <div v-else class="hb-list">
+                  <div v-for="h in wState.habit.items" :key="h.id" class="hb-row">
+                    <span class="hb-name">{{ h.name }}</span>
+                    <span class="hb-dots">
+                      <button v-for="d in wWeekDays" :key="d.date" class="hb-dot" type="button"
+                              :class="{ on: !!h.done[d.date], today: d.date === wToday, future: d.date > wToday }"
+                              :title="d.date" @click="toggleHabit(h, d.date)">{{ d.label }}</button>
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+          </div>
+          <!-- 编辑态下的坐标格：由 buildGuide() 读实际列数/行高生成，只做背景参考线 -->
+          <div class="guide" :style="guideStyle" aria-hidden="true">
+            <div v-for="i in guideCells" :key="i" class="gcell"></div>
+          </div>
+        </div>
+
+        <!-- 卡片设置：通用弹框（信息 + 尺寸档 + 隐藏），专属设置走各自入口 -->
+        <QdModal v-if="cardSettingsOpen" v-model="cardSettingsOpen" :title="cardSettingsTitle" width="480px">
+          <div class="set-info">
+            <span class="wc-ico" :class="cardSettingsColor">
+              <component v-if="cardSettingsIcon" :is="cardSettingsIcon" :size="14" />
+            </span>
+            <div class="wc-info">
+              <div class="wc-name">{{ cardSettingsMeta ? t(cardSettingsMeta.titleKey) : '' }}</div>
+              <div class="wc-desc">{{ cardSettingsDesc }}</div>
+              <div class="wc-meta">
+                {{ t(cardSettingsResizable ? 'dashwCurSizeEdit' : 'dashwCurSizeFixed', { w: cardSettingsCur[0], h: cardSettingsCur[1] }) }}
+              </div>
+            </div>
+          </div>
+          <div v-if="cardSettingsResizable" class="set-size">
+            <div class="sz-hd">{{ t('dashwCardSize') }}</div>
+            <div class="sz-opts">
+              <button v-for="sz in cardSettingsSizes" :key="sz[0] + 'x' + sz[1]" class="sz-opt" type="button"
+                      :class="{ on: sz[0] === cardSettingsCur[0] && sz[1] === cardSettingsCur[1] }"
+                      @click="changeCardSize(sz[0], sz[1])">
+                <span class="sz-wh">{{ sz[0] }}×{{ sz[1] }}</span>
+                <span class="sz-tag">{{ sizeTag(cardSettingsId || '', sz) }}</span>
+              </button>
+            </div>
+            <div class="sz-hint">{{ t('dashwSizeHint') }}</div>
+          </div>
+          <div class="set-note">
+            {{ t(cardSettingsResizable ? 'dashwHideNote' : 'dashwHideNoteFixed') }} {{ t('dashwCardSettingsExtra') }}
+          </div>
+          <template #footer>
+            <button v-if="cardSettingsId === 'countdown' || cardSettingsId === 'launchpad' || cardSettingsId === 'weather' || cardSettingsId === 'mail'"
+                    class="qd-btn" type="button" @click="openCardOwnSettings()">
+              {{ cardSettingsId === 'countdown' ? t('dashwCdSettingsTitle')
+                : cardSettingsId === 'launchpad' ? t('dashwLpSettings')
+                  : cardSettingsId === 'weather' ? t('dashwWeatherSettingsBtn') : t('mailSettings') }}
+            </button>
+            <button class="qd-btn" type="button" @click="cardSettingsOpen = false">{{ t('dashwCancel') }}</button>
+            <button class="qd-btn qd-btn-danger" type="button" @click="hideCardFromSettings()">{{ t('dashwHideCard') }}</button>
+          </template>
+        </QdModal>
+
+        <!-- 下班倒计时设置：左预览 · 右 tab（基础设置 / 外观） -->
+        <QdModal v-if="cdSettingsOpen" v-model="cdSettingsOpen" :title="t('dashwCdSettingsTitle')" width="min(860px, 94vw)">
+          <div class="cs">
+            <div class="cs-left">
+              <div class="cs-cap">
+                <span class="pill"><Clock :size="12" />{{ t('dashwCdPreview') }}</span>
+              </div>
+              <div class="pv">
+                <div class="pvcd" :class="[
+                  'skin-' + cdDraftSkin,
+                  { 'has-mascot': cdDraft.mascot !== 'none' },
+                  cdDraft.fontColor !== 'auto' ? 'fcol-' + cdDraft.fontColor : '',
+                ]" :style="cdDraftStyle">
+                  <div class="pvcd-label">{{ t('dashwCdOffWork') }}</div>
+                  <div class="pvcd-time">{{ cdDraftView.timeText }}</div>
+                  <div class="pvcd-bar"><i :style="{ width: (cdDraftView.pct * 100).toFixed(1) + '%' }"></i></div>
+                  <div class="pvcd-meta">
+                    <span>{{ t('dashwCdWorkStart', { time: cdDraft.start }) }}</span>
+                    <span>{{ t('dashwCdTodayProgress', { n: Math.round(cdDraftView.pct * 100) }) }}</span>
+                    <span>{{ t('dashwCdWorkEnd', { time: cdDraft.end }) }}</span>
+                  </div>
+                  <div class="pvcd-minis">
+                    <span v-for="m in cdDraftMinis" :key="m[0]">{{ m[0] }}<b>{{ m[1] }}</b></span>
+                  </div>
+                  <span v-if="cdDraft.mascot !== 'none'" class="pvcd-mascot">
+                    <svg v-if="cdDraft.mascot === 'cat'" viewBox="0 0 92 116" aria-hidden="true">
+                      <path d="M66 88 q16 -6 12 -20 q-3 -10 -13 -8 q8 4 6 11 q-2 8 -11 10z" fill="#f3b56a" stroke="#2b2145" stroke-width="2.2" stroke-linejoin="round" />
+                      <path d="M28 74 q0 -22 18 -22 q18 0 18 22 q0 16 -18 20 q-18 -4 -18 -20z" fill="#f9c87a" stroke="#2b2145" stroke-width="2.4" />
+                      <path d="M20 38 l3 -20 l15 9 q8 -3 16 0 l15 -9 l3 20 q6 9 1 20 q-6 12 -27 12 q-21 0 -27 -12 q-5 -11 1 -20z" fill="#f9c87a" stroke="#2b2145" stroke-width="2.4" stroke-linejoin="round" />
+                      <circle cx="36" cy="46" r="3.2" fill="#2b2145" /><circle cx="56" cy="46" r="3.2" fill="#2b2145" />
+                    </svg>
+                    <svg v-else viewBox="0 0 92 116" aria-hidden="true">
+                      <path d="M26 78 q0 -26 20 -26 q20 0 20 26 q0 18 -20 22 q-20 -4 -20 -22z" fill="#8fd3ef" stroke="#1d2a44" stroke-width="2.4" />
+                      <circle cx="46" cy="38" r="22" fill="#8fd3ef" stroke="#1d2a44" stroke-width="2.4" />
+                      <path d="M46 14 q4 -9 12 -8 q-3 5 -6 9z" fill="#f5b03f" stroke="#1d2a44" stroke-width="2" stroke-linejoin="round" />
+                      <circle cx="38" cy="36" r="3.2" fill="#1d2a44" /><circle cx="54" cy="36" r="3.2" fill="#1d2a44" />
+                    </svg>
+                  </span>
+                </div>
+              </div>
+              <div class="cs-tip">{{ t('dashwCdPreviewTip') }}</div>
+            </div>
+            <div class="cs-right">
+              <div class="cs-tabs">
+                <button class="cs-tab" type="button" :class="{ on: cdTab === 'basic' }" @click="cdTab = 'basic'">
+                  <ListTodo :size="13" />{{ t('dashwCdTabBasic') }}
+                </button>
+                <button class="cs-tab" type="button" :class="{ on: cdTab === 'look' }" @click="cdTab = 'look'">
+                  <Palette :size="13" />{{ t('dashwCdTabLook') }}
+                </button>
+              </div>
+              <div class="cs-body">
+                <template v-if="cdTab === 'basic'">
+                  <div class="cs-group">
+                    <div class="frow">
+                      <span class="fl">{{ t('dashwCdWorkMode') }}</span>
+                      <span class="fc">
+                        <select v-model="cdDraft.workMode" class="select">
+                          <option value="statutory">{{ t('dashwCdWorkModeStatutory') }}</option>
+                          <option value="weekday">{{ t('dashwCdWorkModeWeekday') }}</option>
+                        </select>
+                      </span>
+                    </div>
+                    <div class="fnote">{{ t('dashwCdWorkModeNote') }}</div>
+                  </div>
+                  <div class="cs-group">
+                    <div class="frow">
+                      <span class="fl">{{ t('dashwCdWorkTime') }}</span>
+                      <span class="fc">
+                        <input v-model="cdDraft.start" class="input time" type="time" />
+                        <span class="sep">{{ t('dashwCdTo') }}</span>
+                        <input v-model="cdDraft.end" class="input time" type="time" />
+                      </span>
+                    </div>
+                    <div class="frow">
+                      <span class="fl">{{ t('dashwCdLunch') }}</span>
+                      <span class="fc">
+                        <QdSwitch :model-value="cdDraft.lunch" :label="t('dashwCdLunch')"
+                                  @update:model-value="cdDraft.lunch = $event" />
+                      </span>
+                    </div>
+                    <div class="fnote">{{ t('dashwCdLunchNote') }}</div>
+                  </div>
+                  <div class="cs-group">
+                    <div class="frow">
+                      <span class="fl">{{ t('dashwCdPayday') }}</span>
+                      <span class="fc">
+                        <input v-model.number="cdDraft.payday" class="input num" type="number" min="1" max="31" />
+                        <span class="fnote">{{ t('dashwCdDayUnit') }}</span>
+                      </span>
+                    </div>
+                    <div class="frow">
+                      <span class="fl">{{ t('dashwCdIncome') }}</span>
+                      <span class="fc">
+                        <select v-model="cdDraft.incomeType" class="select">
+                          <option value="month">{{ t('dashwCdIncomeMonth') }}</option>
+                          <option value="day">{{ t('dashwCdIncomeDay') }}</option>
+                        </select>
+                        <span class="money"><span>¥</span><input v-model.number="cdDraft.income" class="input num" type="number" min="0" step="100" /></span>
+                      </span>
+                    </div>
+                    <div class="fnote">{{ t(cdDraft.incomeType === 'day' ? 'dashwCdIncomeNoteDay' : 'dashwCdIncomeNoteMonth') }}</div>
+                  </div>
+                </template>
+                <template v-else>
+                  <div class="cs-group">
+                    <div class="frow">
+                      <span class="fl">{{ t('dashwCdDisplay') }}</span>
+                      <span class="fc">
+                        <span class="chips">
+                          <button v-for="x in cdShowItems" :key="x.k" class="pickchip" type="button"
+                                  :class="{ on: cdDraft.items[x.k] }" @click="cdDraft.items[x.k] = !cdDraft.items[x.k]">{{ t(x.key) }}</button>
+                        </span>
+                      </span>
+                    </div>
+                    <div class="frow">
+                      <span class="fl">{{ t('dashwCdMascot') }}</span>
+                      <span class="fc">
+                        <span class="avatars">
+                          <button class="avatar" type="button" :class="{ on: cdDraft.mascot === 'cat' }" @click="cdDraft.mascot = 'cat'">
+                            <span class="dot">
+                              <svg viewBox="0 0 92 116" aria-hidden="true">
+                                <path d="M28 74 q0 -22 18 -22 q18 0 18 22 q0 16 -18 20 q-18 -4 -18 -20z" fill="#f9c87a" stroke="#2b2145" stroke-width="2.4" />
+                                <path d="M20 38 l3 -20 l15 9 q8 -3 16 0 l15 -9 l3 20 q6 9 1 20 q-6 12 -27 12 q-21 0 -27 -12 q-5 -11 1 -20z" fill="#f9c87a" stroke="#2b2145" stroke-width="2.4" stroke-linejoin="round" />
+                                <circle cx="36" cy="46" r="3.2" fill="#2b2145" /><circle cx="56" cy="46" r="3.2" fill="#2b2145" />
+                              </svg>
+                            </span>{{ t('dashwCdMascotCat') }}
+                          </button>
+                          <button class="avatar" type="button" :class="{ on: cdDraft.mascot === 'bird' }" @click="cdDraft.mascot = 'bird'">
+                            <span class="dot">
+                              <svg viewBox="0 0 92 116" aria-hidden="true">
+                                <circle cx="46" cy="38" r="22" fill="#8fd3ef" stroke="#1d2a44" stroke-width="2.4" />
+                                <path d="M46 14 q4 -9 12 -8 q-3 5 -6 9z" fill="#f5b03f" stroke="#1d2a44" stroke-width="2" stroke-linejoin="round" />
+                                <circle cx="38" cy="36" r="3.2" fill="#1d2a44" /><circle cx="54" cy="36" r="3.2" fill="#1d2a44" />
+                              </svg>
+                            </span>{{ t('dashwCdMascotBird') }}
+                          </button>
+                          <button class="avatar" type="button" :class="{ on: cdDraft.mascot === 'none' }" @click="cdDraft.mascot = 'none'">
+                            <span class="dot none">—</span>{{ t('dashwCdMascotNone') }}
+                          </button>
+                        </span>
+                      </span>
+                    </div>
+                  </div>
+                  <div class="cs-group">
+                    <div class="frow">
+                      <span class="fl">{{ t('dashwCdBg') }}</span>
+                      <span class="fc">
+                        <span class="seg">
+                          <button class="seg-btn" type="button" :class="{ on: cdDraft.bg === 'theme' }" @click="cdDraft.bg = 'theme'">{{ t('dashwCdBgTheme') }}</button>
+                          <button class="seg-btn" type="button" :class="{ on: cdDraft.bg === 'color' }" @click="cdDraft.bg = 'color'">{{ t('dashwCdBgColor') }}</button>
+                          <button class="seg-btn" type="button" :class="{ on: cdDraft.bg === 'photo' }" @click="cdDraft.bg = 'photo'">{{ t('dashwCdBgPhoto') }}</button>
+                        </span>
+                      </span>
+                    </div>
+                    <div v-if="cdDraft.bg === 'color'" class="frow">
+                      <span class="fl"></span>
+                      <span class="fc start">
+                        <span class="swatches">
+                          <button v-for="k in CD_SKINS" :key="k" class="swatch" type="button" :class="[k, { on: cdDraft.preset === k }]"
+                                  :title="t(CD_SKIN_KEYS[k])" @click="cdDraft.preset = k"></button>
+                        </span>
+                      </span>
+                    </div>
+                    <div v-if="cdDraft.bg === 'photo'" class="frow">
+                      <span class="fl">{{ t('dashwCdMask') }}</span>
+                      <span class="fc">
+                        <input v-model.number="cdDraft.mask" class="rng" type="range" min="0" max="70" step="5" />
+                        <span class="rng-val">{{ cdDraft.mask }}%</span>
+                      </span>
+                    </div>
+                    <div class="fnote">{{ t(cdDraft.bg === 'theme' ? 'dashwCdBgThemeNote' : cdDraft.bg === 'photo' ? 'dashwCdBgPhotoNote' : 'dashwCdBgColorNote') }}</div>
+                  </div>
+                  <div class="cs-group">
+                    <div class="frow">
+                      <span class="fl">{{ t('dashwCdFontColor') }}</span>
+                      <span class="fc start">
+                        <span class="dots">
+                          <button v-for="x in cdFontColors" :key="x.k" class="dotc" type="button" :class="['c-' + x.k, { on: cdDraft.fontColor === x.k }]"
+                                  :title="t(x.key)" @click="cdDraft.fontColor = x.k"></button>
+                        </span>
+                      </span>
+                    </div>
+                    <div class="fnote">{{ t('dashwCdFontNote') }}</div>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </div>
+          <template #footer>
+            <span class="modal-hint">{{ t(cdDraft.incomeType === 'day' ? 'dashwCdIncomeNoteDay' : 'dashwCdIncomeNoteMonth') }}</span>
+            <button class="qd-btn" type="button" @click="cdSettingsOpen = false">{{ t('dashwCancel') }}</button>
+            <button class="qd-btn qd-btn-primary" type="button" @click="saveCdSettings()">{{ t('dashwDone') }}</button>
+          </template>
+        </QdModal>
+
+        <!-- 网址导航设置：行数 / 显示名称 / 按分组管理网址 -->
+        <QdModal v-if="lpSettingsOpen" v-model="lpSettingsOpen" :title="t('dashwLpManageTitle')" width="min(720px, 94vw)">
+          <div class="set-rows">
+            <div class="frow-lite">
+              <span class="fl">{{ t('dashwLpRows') }}</span>
+              <span class="seg">
+                <button v-for="r in [2, 3]" :key="r" class="seg-btn" type="button"
+                        :class="{ on: wState.lp.rows === r }" @click="wState.lp.rows = r">{{ t('dashwLpRowsFmt', { n: r }) }}</button>
+              </span>
+              <span class="fnote fnote-inline">{{ t('dashwLpRowsNote') }}</span>
+            </div>
+            <div class="frow-lite">
+              <span class="fl">{{ t('dashwLpShowName') }}</span>
+              <QdSwitch :model-value="wState.lp.showName" :label="t('dashwLpShowName')"
+                        @update:model-value="wState.lp.showName = $event" />
+            </div>
+          </div>
+          <div class="lp-edit-hd">
+            <span class="fl">{{ t('dashwLpEditing') }}</span>
+            <span class="lp-gtabs lp-edit-tabs">
+              <button v-for="g in LP_GROUPS" :key="g[0]" class="lp-gtab" type="button"
+                      :class="{ on: lpEditGroup === g[0] }" @click="lpEditGroup = g[0]">{{ t(g[1]) }}</button>
+            </span>
+          </div>
+          <div class="bm-list">
+            <template v-if="lpItemsOf(lpEditGroup).length">
+              <div v-for="b in lpItemsOf(lpEditGroup)" :key="b.id" class="bm-row">
+                <span class="bm-ico sm" :class="b.cls">{{ b.letter }}</span>
+                <span class="bm-row-tx"><b>{{ b.name }}</b><span>{{ b.url }}</span></span>
+                <button class="icon-x" type="button" :title="t('dashwLpRemove')" :aria-label="t('dashwLpRemove')"
+                        @click="dw.removeLpItem(b.id)"><Trash2 :size="12" /></button>
+              </div>
+            </template>
+            <div v-else class="empty">{{ t('dashwLpListEmpty', { name: lpEditGroupLabel }) }}</div>
+          </div>
+          <div class="add-row">
+            <input v-model="lpNewName" class="input" maxlength="16" :placeholder="t('dashwLpAddNamePh')"
+                   @keydown.enter.prevent="addLpFromSettings" />
+            <input v-model="lpNewUrl" class="input" :placeholder="t('dashwLpAddUrlPh')"
+                   @keydown.enter.prevent="addLpFromSettings" />
+            <button class="qd-btn qd-btn-primary" type="button" @click="addLpFromSettings()">{{ t('dashwLpAddBtn') }}</button>
+          </div>
+          <template #footer>
+            <button class="qd-btn qd-btn-primary" type="button" @click="lpSettingsOpen = false">{{ t('dashwDone') }}</button>
+          </template>
+        </QdModal>
+
+        <!-- 全部网址：按分组平铺 -->
+        <QdModal v-if="lpAllOpen" v-model="lpAllOpen" :title="t('dashwLpAllTitle')" width="min(620px, 94vw)">
+          <template v-if="wState.lp.items.length">
+            <div v-for="g in LP_GROUPS" :key="g[0]" class="lp-all-group">
+              <template v-if="wState.lp.items.filter((x) => (x.group || 'common') === g[0]).length">
+                <div class="lp-all-hd">{{ t(g[1]) }}<span>{{ wState.lp.items.filter((x) => (x.group || 'common') === g[0]).length }}</span></div>
+                <div class="lp-all">
+                  <button v-for="b in wState.lp.items.filter((x) => (x.group || 'common') === g[0])" :key="b.id"
+                          class="lp-all-item" type="button" @click="openLpUrl(b.url)">
+                    <span class="bm-ico sm" :class="b.cls">{{ b.letter }}</span>
+                    <span class="tx"><b>{{ b.name }}</b><span>{{ b.url }}</span></span>
+                  </button>
                 </div>
               </template>
-            </section>
+            </div>
+          </template>
+          <div v-else class="empty">{{ t('dashwLpAllEmpty') }}</div>
+          <template #footer>
+            <button class="qd-btn qd-btn-primary" type="button" @click="lpAllOpen = false">{{ t('dashwDone') }}</button>
+          </template>
+        </QdModal>
+
+        <!-- 今天吃什么 · 菜单管理 -->
+        <QdModal v-if="eatsModalOpen" v-model="eatsModalOpen" :title="t('dashwEatsManageTitle')" width="480px">
+          <div class="bm-list">
+            <template v-if="wState.eats.items.length">
+              <div v-for="(name, i) in wState.eats.items" :key="name" class="bm-row">
+                <span class="eats-dot">{{ i + 1 }}</span>
+                <span class="bm-row-tx">
+                  <b>{{ name }}</b>
+                  <em v-if="name === eatsCur" class="lp-tag">{{ t('dashwCurrent') }}</em>
+                </span>
+                <button class="icon-x" type="button" :title="t('dashwDelete')" :aria-label="t('dashwDelete')"
+                        @click="deleteEat(name)"><Trash2 :size="12" /></button>
+              </div>
+            </template>
+            <div v-else class="empty">{{ t('dashwEatsEmpty') }}</div>
           </div>
+          <div class="add-row">
+            <input v-model="eatsNew" class="input" maxlength="16" :placeholder="t('dashwEatsAddPh')"
+                   @keydown.enter.prevent="submitEat" />
+            <button class="qd-btn qd-btn-primary" type="button" @click="submitEat()">{{ t('dashwEatsAdd') }}</button>
+          </div>
+          <div class="fnote">{{ t('dashwEatsCount', { n: wState.eats.items.length }) }}</div>
+          <template #footer>
+            <button class="qd-btn" type="button" @click="resetEatsMenu()">{{ t('dashwEatsReset') }}</button>
+            <button class="qd-btn qd-btn-primary" type="button" @click="eatsModalOpen = false">{{ t('dashwDone') }}</button>
+          </template>
+        </QdModal>
+
+        <!-- 纪念日管理 -->
+        <QdModal v-if="annivModalOpen" v-model="annivModalOpen" :title="t('dashwAnnivManageTitle')" width="520px">
+          <div class="bm-list">
+            <template v-if="wState.anniv.items.length">
+              <div v-for="a in wState.anniv.items" :key="a.id" class="bm-row">
+                <span class="an-dot"><Heart :size="12" /></span>
+                <span class="bm-row-tx"><b>{{ a.name }}</b><span>{{ a.date }} · {{ annivInfo(a).big }}</span></span>
+                <button class="icon-x" type="button" :title="t('dashwDelete')" :aria-label="t('dashwDelete')"
+                        @click="deleteAnniv(a.id, a.name)"><Trash2 :size="12" /></button>
+              </div>
+            </template>
+            <div v-else class="empty">{{ t('dashwAnnivListEmpty') }}</div>
+          </div>
+          <div class="an-add">
+            <input v-model="annivNewName" class="input" maxlength="16" :placeholder="t('dashwAnnivAddPh')"
+                   @keydown.enter.prevent="submitAnniv" />
+            <input v-model="annivNewDate" class="input" type="date" :aria-label="t('dashwAnnivDate')" />
+            <button class="qd-btn qd-btn-primary" type="button" @click="submitAnniv()">{{ t('dashwAnnivAdd') }}</button>
+          </div>
+          <div class="fnote">{{ t('dashwAnnivNote') }}</div>
+          <template #footer>
+            <button class="qd-btn qd-btn-primary" type="button" @click="annivModalOpen = false">{{ t('dashwDone') }}</button>
+          </template>
+        </QdModal>
+
+        <!-- 习惯养成 · 管理 -->
+        <QdModal v-if="habitModalOpen" v-model="habitModalOpen" :title="t('dashwHabitManageTitle')" width="480px">
+          <div class="bm-list">
+            <template v-if="wState.habit.items.length">
+              <div v-for="h in wState.habit.items" :key="h.id" class="bm-row">
+                <span class="hb-ico"><Target :size="12" /></span>
+                <span class="bm-row-tx">
+                  <b>{{ h.name }}</b>
+                  <span>{{ h.done[wToday] ? t('dashwHabitDoneShort') : t('dashwHabitUndoneShort') }}</span>
+                </span>
+                <button class="icon-x" type="button" :title="t('dashwDelete')" :aria-label="t('dashwDelete')"
+                        @click="deleteHabit(h.id, h.name)"><Trash2 :size="12" /></button>
+              </div>
+            </template>
+            <div v-else class="empty">{{ t('dashwHabitListEmpty') }}</div>
+          </div>
+          <div class="add-row">
+            <input v-model="habitNew" class="input" maxlength="12" :placeholder="t('dashwHabitAddPh')"
+                   @keydown.enter.prevent="submitHabit" />
+            <button class="qd-btn qd-btn-primary" type="button" @click="submitHabit()">{{ t('dashwHabitAdd') }}</button>
+          </div>
+          <div class="fnote">{{ t('dashwHabitNote') }}</div>
+          <template #footer>
+            <button class="qd-btn qd-btn-primary" type="button" @click="habitModalOpen = false">{{ t('dashwDone') }}</button>
+          </template>
+        </QdModal>
       </div>
     </div>
 
@@ -3250,6 +4628,9 @@ onUnmounted(() => {
 
     <!-- 今日完整时间线（原侧栏「今日视图」页）。放根节点内，QdModal 自己 Teleport 到 body。 -->
     <TodayDialog :visible="todayOpen" @close="todayOpen = false" />
+
+    <!-- 组件中心：页头「组件」按钮与设置浮层底部入口打开 -->
+    <DashboardWidgetCenter v-model="showWidgetCenter" />
   </div>
 </template>
 
@@ -3395,6 +4776,32 @@ onUnmounted(() => {
 .dcs-grip { color: var(--color-text-muted); flex-shrink: 0; }
 .dcs-name { flex: 1; font-size: var(--text-sm); color: var(--color-text-primary); }
 .dcs-actions { display: flex; align-items: center; gap: 2px; }
+.dcs-span {
+  display: inline-flex;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.dcs-span-btn {
+  padding: 1px var(--space-2);
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  font-family: inherit;
+  cursor: pointer;
+}
+.dcs-span-btn:hover { color: var(--color-text-primary); }
+.dcs-span-btn.active { background: var(--color-accent-bg); color: var(--color-accent-ink); }
+.dcs-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+.dcs-foot .qc-link { display: inline-flex; align-items: center; gap: var(--space-1); }
 
 .cards {
   display: grid; gap: var(--space-5);
@@ -3736,7 +5143,7 @@ onUnmounted(() => {
   display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-3);
 }
 /* 基宽 130 起、可换行：半行卡里三个模型会折成两行，宽卡里仍是一行均分。
- * 底色用 bg-hover 而不是 bg-tertiary：卡片底 #171b22 与 tertiary #1b202a 只差
+ * 底色用 bg-hover 而不是 bg-tertiary：卡片底 #17171a 与 tertiary #1d1d21 只差
  * 4~5 级亮度，胶囊底等于不存在，右端那个「89%」看起来像悬在柱子下面的横轴刻度，
  * 而不是和左边模型名一组。 */
 .ai-model {
@@ -4049,34 +5456,6 @@ onUnmounted(() => {
 .mail-guide-link, .mail-guide-inline { text-decoration: underline; align-self: flex-start; }
 .mail-guide-inline { margin-left: var(--space-3); }
 
-.db-weather {
-  display: flex; align-items: center; gap: var(--space-4); min-width: 0;
-  margin-left: auto; padding-left: var(--space-6);
-  border-left: 1px solid var(--color-border);
-}
-.db-w-ic { color: var(--color-accent-ink); flex-shrink: 0; }
-.db-w-main { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
-.db-w-line { display: flex; align-items: baseline; gap: var(--space-3); }
-.db-w-temp {
-  font-family: var(--font-mono); font-variant-numeric: tabular-nums;
-  /* 20px 归到 18：这颗读数和 12px 的天气描述挤在同一条横栏里，
-     用 24px 数据档会把整条撑高。24 只给独立的大数字卡。 */
-  font-size: var(--text-xl); font-weight: 600; line-height: 1.2; color: var(--color-text-primary);
-}
-.db-w-kind { font-size: var(--text-sm); color: var(--color-text-secondary); white-space: nowrap; }
-.db-w-city {
-  font-size: var(--text-caption); color: var(--color-text-caption); white-space: nowrap;
-  overflow: hidden; text-overflow: ellipsis;
-}
-.db-w-meta {
-  display: flex; flex-wrap: wrap; gap: var(--space-3);
-  font-size: var(--text-caption); color: var(--color-text-caption); white-space: nowrap;
-}
-/* 更新时间只是详情行的最后一项，比其余读数更淡，用中点跟前面三个读数分开，
-   不再单独挂成一列歪在刷新按钮下面 */
-.db-w-time { color: var(--color-text-muted); }
-.db-w-time::before { content: '· '; }
-.db-weather-off { font-size: var(--text-sm); color: var(--color-text-muted); }
 
 /* 操作按钮默认不画框：两个 1px 硬边框小方块压在文字流上太像表单控件，
    而且刷新按钮 hover / focus 后那圈亮蓝边框会常驻。改为幽灵图标按钮，
@@ -4165,8 +5544,971 @@ onUnmounted(() => {
   .db-body { flex-wrap: wrap; gap: var(--space-4); }
   .db-note { display: none; } /* 头部变窄，先让位给问候和右侧两枚按钮 */
   .db-lunar { border-left: 0; padding-left: 0; flex-basis: 100%; order: 2; }
-  .db-weather { order: 3; width: 100%; margin-left: 0; padding-left: 0; border-left: 0; }
   .yj-facts { grid-template-columns: minmax(0, 1fr); } /* 窄屏详情改单列，别把词条挤断 */
   .db-settings { width: min(340px, calc(100vw - 24px)); }
+}
+
+/* ===================================================================
+   总览画布网格（9 列 × 64px 行高）
+   卡片皮肤配色全部来自 style.css 的 --dash-* / --color-* 令牌，
+   组件内不写硬编码色值。
+   =================================================================== */
+
+/* 编辑态提示条 */
+.edit-bar {
+  display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap;
+  padding: var(--space-4) var(--space-5); border-radius: var(--radius-md);
+  background: var(--color-accent-bg); border: 1px dashed var(--color-accent-border);
+  color: var(--color-text-secondary); font-size: var(--text-sm);
+}
+.edit-bar > svg { color: var(--color-accent-light); flex-shrink: 0; }
+.edit-tools { margin-left: auto; display: flex; align-items: center; gap: var(--space-4); }
+.edit-bar .esc { color: var(--color-text-disabled); font-size: var(--text-xs); }
+
+/* ---- 网格与背景坐标格 ---- */
+.grid-wrap { position: relative; }
+.grid {
+  position: relative; z-index: 1;
+  display: grid; grid-template-columns: repeat(9, minmax(0, 1fr));
+  grid-auto-rows: 64px; /* 实际行高由 applyGridRowHeight() 按窗口宽度内联覆盖 */
+  gap: var(--space-5);
+  grid-auto-flow: row dense;
+}
+.guide {
+  position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  display: grid; gap: var(--space-5);
+  opacity: 0; transition: opacity .15s ease;
+}
+.grid.editing + .guide { opacity: 1; }
+.guide .gcell {
+  border: 1px dashed var(--color-accent-border); border-radius: var(--radius-md);
+  background: var(--dash-tint-3);
+}
+
+/* ---- 卡片外壳 ---- */
+.w {
+  position: relative; min-width: 0; overflow: hidden;
+  display: flex; flex-direction: column;
+  grid-column: span var(--w); grid-row: span var(--h);
+  background: var(--color-card-bg); border: 1px solid var(--dash-card-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--dash-shadow-card);
+  transition: box-shadow .15s ease, border-color .15s ease, transform .15s ease, opacity .12s ease;
+}
+.w .head {
+  display: flex; align-items: center; gap: var(--space-4);
+  padding: 11px 12px 8px; flex-shrink: 0; min-width: 0;
+}
+.chip-ic {
+  width: 24px; height: 24px; border-radius: 8px; display: inline-flex;
+  align-items: center; justify-content: center; flex-shrink: 0;
+}
+.chip-ic.b, .wc-ico.b { background: var(--color-accent-bg); color: var(--color-accent-light); }
+.chip-ic.g, .wc-ico.g { background: var(--color-success-bg); color: var(--color-success-ink); }
+.chip-ic.a, .wc-ico.a { background: var(--color-warning-bg); color: var(--color-warning-ink); }
+.chip-ic.v, .wc-ico.v { background: var(--color-violet-bg); color: var(--color-violet-ink); }
+.chip-ic.c, .wc-ico.c { background: var(--color-cyan-bg); color: var(--color-cyan-ink); }
+.chip-ic.o, .wc-ico.o { background: var(--color-orange-bg); color: var(--color-orange-ink); }
+.chip-ic.r, .wc-ico.r { background: var(--color-danger-bg); color: var(--color-danger-ink); }
+.w .title {
+  font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto;
+}
+.w .badge {
+  font-family: var(--font-mono); font-size: var(--text-2xs); line-height: 15px; padding: 0 6px;
+  border-radius: var(--radius-full); color: var(--color-text-muted); background: var(--dash-tint-6); flex-shrink: 0;
+  white-space: nowrap;
+}
+.w .badge.bad { color: var(--color-danger-ink); background: var(--color-danger-bg); }
+.w .link {
+  margin-left: auto; flex-shrink: 0; font-size: var(--text-xs); color: var(--color-text-disabled);
+  background: none; border: 0; padding: 2px 5px; border-radius: 5px; cursor: pointer;
+  white-space: nowrap; display: inline-flex; align-items: center; gap: 3px;
+  transition: color .12s, background .12s;
+}
+.w .link:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
+.w .link:disabled { opacity: var(--opacity-disabled); cursor: default; }
+.w .gear {
+  width: 22px; height: 22px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
+  border: 0; background: none; padding: 0; border-radius: 6px; color: var(--color-text-disabled); cursor: pointer;
+  transition: color .12s, background .12s;
+}
+.w .gear:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
+.w .link:focus-visible, .w .gear:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+
+/* 卡高固定 → 内容放不下时只在卡内纵向滚动 */
+.w .body {
+  padding: 2px 4px 11px 12px; display: flex; flex-direction: column; gap: 7px;
+  min-height: 0; flex: 1; overflow-y: auto; scrollbar-gutter: stable;
+  overscroll-behavior: auto;
+}
+.w .body > * { flex-shrink: 0; }
+.w .body::-webkit-scrollbar,
+.cd-inner::-webkit-scrollbar,
+.cs-body::-webkit-scrollbar,
+.bm-list::-webkit-scrollbar { width: 10px; height: 10px; }
+.w .body::-webkit-scrollbar-track,
+.cd-inner::-webkit-scrollbar-track,
+.cs-body::-webkit-scrollbar-track,
+.bm-list::-webkit-scrollbar-track { background: transparent; }
+.w .body::-webkit-scrollbar-thumb,
+.cd-inner::-webkit-scrollbar-thumb,
+.cs-body::-webkit-scrollbar-thumb,
+.bm-list::-webkit-scrollbar-thumb {
+  background-color: var(--color-scrollbar-thumb); border: 3px solid transparent; border-radius: 999px;
+  background-clip: padding-box;
+}
+.w .body::-webkit-scrollbar-thumb:hover, .cd-inner::-webkit-scrollbar-thumb:hover {
+  background-color: var(--color-scrollbar-hover);
+}
+.w .body.over { outline: 2px dashed var(--color-accent); outline-offset: -4px; background: var(--color-accent-bg); }
+
+.w .empty { color: var(--color-text-disabled); font-size: var(--text-xs); line-height: 1.65; padding: 4px 0; margin: 0; }
+.w .empty .qc-link { margin-left: 6px; }
+
+/* ---- 通用紧凑行（脚本 / 邮件 / 端口 / 常驻 / Git / 置物架 / 备忘录） ---- */
+.qrow {
+  display: flex; align-items: center; gap: var(--space-4); width: calc(100% + 8px); margin: 0 -4px;
+  padding: 5px 6px; border: 0; border-radius: 7px; background: none; color: var(--color-text-secondary);
+  font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; min-width: 0;
+  transition: background .12s;
+}
+.qrow:hover { background: var(--color-bg-hover); }
+.q-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.q-dot.ok { background: var(--color-success); box-shadow: 0 0 0 3px var(--color-success-bg); }
+.q-dot.fail { background: var(--color-orange-ink); }
+.q-dot.never { background: var(--color-text-disabled); opacity: .55; }
+.q-ic {
+  width: 20px; height: 20px; border-radius: 6px; background: var(--color-bg-tertiary); color: var(--color-text-muted);
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.q-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-s { flex-shrink: 0; font-size: var(--text-xs); color: var(--color-text-disabled); white-space: nowrap; font-family: var(--font-mono); }
+.q-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.q-name { font-size: var(--text-sm); color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-sub { font-size: var(--text-2xs); color: var(--color-text-disabled); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qrow:hover .q-name { color: var(--color-text-primary); }
+.q-btn {
+  flex-shrink: 0; width: 20px; height: 20px; border: 0; background: none; border-radius: 5px;
+  color: var(--color-text-disabled); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0;
+}
+.q-btn:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
+.q-btn.del:hover { color: var(--color-danger-ink); background: var(--color-danger-bg); }
+
+/* ---- 待办 ---- */
+.todo { display: flex; align-items: center; gap: var(--space-4); font-size: var(--text-sm); color: var(--color-text-secondary); min-width: 0; }
+.todo .box {
+  width: 16px; height: 16px; border-radius: 5px; border: 1.5px solid var(--color-check-border);
+  flex-shrink: 0; padding: 0; background: var(--color-check-bg); color: var(--color-bg-primary);
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  transition: background .12s, border-color .12s;
+}
+.todo:hover .box { border-color: var(--color-accent); }
+.todo .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo .tag { font-size: var(--text-2xs); padding: 0 6px; border-radius: var(--radius-full); flex-shrink: 0; white-space: nowrap; }
+.tag.red { color: var(--color-danger-ink); background: var(--color-danger-bg); }
+.tag.amber { color: var(--color-warning-ink); background: var(--color-warning-bg); }
+
+/* ---- 服务健康 ---- */
+.svc {
+  display: flex; align-items: center; gap: 7px; font-size: var(--text-sm); color: var(--color-text-secondary); min-width: 0;
+  width: calc(100% + 8px); margin: -2px -4px; padding: 2px 4px; border: 0; border-radius: 6px;
+  background: none; text-align: left; cursor: pointer; transition: background .12s;
+}
+.svc:hover { background: var(--color-bg-hover); }
+.svc .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.svc .dot.g { background: var(--color-success); box-shadow: 0 0 0 3px var(--color-success-bg); }
+.svc .dot.a { background: var(--color-warning-ink); }
+.svc .sname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.svc .n { margin-left: auto; font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--color-text-disabled); flex-shrink: 0; }
+
+/* ---- 图标底座（书签 / 网址共用） ---- */
+.bm-ico {
+  width: 28px; height: 28px; border-radius: 9px; display: flex; align-items: center; justify-content: center;
+  font-size: var(--text-sm); font-weight: 700; color: var(--color-accent-text); flex-shrink: 0;
+  box-shadow: 0 3px 8px var(--dash-shadow-card), inset 0 1px 0 var(--dash-tint-16);
+  transition: transform .14s ease;
+}
+.bm-ico.sm { width: 24px; height: 24px; border-radius: 7px; font-size: var(--text-xs); box-shadow: none; }
+.g1 { background: var(--dash-ico-g1); }
+.g2 { background: var(--dash-ico-g2); }
+.g3 { background: var(--dash-ico-g3); }
+.g4 { background: var(--dash-ico-g4); }
+.g5 { background: var(--dash-ico-g5); }
+.g6 { background: var(--dash-ico-g6); }
+.g7 { background: var(--dash-ico-g7); }
+.g8 { background: var(--dash-ico-g8); }
+
+/* ---- 下班倒计时 ---- */
+.skin-theme { --cd-bg: var(--color-card-bg); --cd-ink: var(--color-text-primary); --cd-bar: var(--color-border); --cd-accent: var(--color-accent); --cd-mini: var(--dash-tint-6); }
+.skin-s1 { --cd-bg: var(--dash-skin-s1-bg); --cd-ink: var(--dash-skin-s1-ink); --cd-bar: var(--dash-skin-s1-bar); --cd-accent: var(--dash-skin-s1-accent); --cd-mini: var(--dash-skin-s1-mini); }
+.skin-s8 { --cd-bg: var(--dash-skin-s8-bg); --cd-ink: var(--dash-skin-s8-ink); --cd-bar: var(--dash-skin-s8-bar); --cd-accent: var(--dash-skin-s8-accent); --cd-mini: var(--dash-skin-s8-mini); }
+.skin-s2 { --cd-bg: var(--dash-skin-s2-bg); --cd-ink: var(--dash-skin-s2-ink); --cd-bar: var(--dash-skin-s2-bar); --cd-accent: var(--dash-skin-s2-accent); --cd-mini: var(--dash-skin-s2-mini); }
+.skin-s3 { --cd-bg: var(--dash-skin-s3-bg); --cd-ink: var(--dash-skin-s3-ink); --cd-bar: var(--dash-skin-s3-bar); --cd-accent: var(--dash-skin-s3-accent); --cd-mini: var(--dash-skin-s3-mini); }
+.skin-s4 { --cd-bg: var(--dash-skin-s4-bg); --cd-ink: var(--dash-skin-s4-ink); --cd-bar: var(--dash-skin-s4-bar); --cd-accent: var(--dash-skin-s4-accent); --cd-mini: var(--dash-skin-s4-mini); }
+.skin-s5 { --cd-bg: var(--dash-skin-s5-bg); --cd-ink: var(--dash-skin-s5-ink); --cd-bar: var(--dash-skin-s5-bar); --cd-accent: var(--dash-skin-s5-accent); --cd-mini: var(--dash-skin-s5-mini); }
+.skin-s6 { --cd-bg: var(--dash-skin-s6-bg); --cd-ink: var(--dash-skin-s6-ink); --cd-bar: var(--dash-skin-s6-bar); --cd-accent: var(--dash-skin-s6-accent); --cd-mini: var(--dash-skin-s6-mini); }
+.skin-s7 { --cd-bg: var(--dash-skin-s7-bg); --cd-ink: var(--dash-skin-s7-ink); --cd-bar: var(--dash-skin-s7-bar); --cd-accent: var(--dash-skin-s7-accent); --cd-mini: var(--dash-skin-s7-mini); }
+.skin-photo {
+  --cd-bg: linear-gradient(rgba(var(--dash-cd-mask-rgb), var(--cd-mask, .25)), rgba(var(--dash-cd-mask-rgb), var(--cd-mask, .25))), var(--dash-skin-photo-bg);
+  --cd-ink: var(--dash-skin-photo-ink); --cd-bar: var(--dash-skin-photo-bar); --cd-accent: var(--dash-skin-photo-accent); --cd-mini: var(--dash-skin-photo-mini);
+}
+.fcol-white { --cd-font: var(--dash-cd-fcol-white); }
+.fcol-purple { --cd-font: var(--dash-cd-fcol-purple); }
+.fcol-blue { --cd-font: var(--dash-cd-fcol-blue); }
+.fcol-pink { --cd-font: var(--dash-cd-fcol-pink); }
+.fcol-orange { --cd-font: var(--dash-cd-fcol-orange); }
+.fcol-green { --cd-font: var(--dash-cd-fcol-green); }
+
+.w.is-cd {
+  display: flex; flex-direction: column; position: relative; overflow: hidden;
+  background: var(--cd-bg, var(--color-card-bg)); color: var(--cd-font, var(--cd-ink, var(--color-text-primary)));
+  border: 1px solid var(--color-hairline);
+  transition: box-shadow .15s ease, border-color .15s ease, opacity .12s ease;
+}
+.w.is-cd .cd-orn {
+  position: absolute; right: -36px; bottom: -52px; width: 210px; height: 150px;
+  background: radial-gradient(closest-side, var(--dash-tint-25), transparent 72%);
+  pointer-events: none; z-index: 0;
+}
+.w.is-cd.skin-theme .cd-orn, .w.is-cd.skin-photo .cd-orn,
+.w.is-cd.skin-s6 .cd-orn, .w.is-cd.skin-s7 .cd-orn { display: none; }
+.w.is-cd .cd-inner {
+  position: relative; z-index: 1; flex: 1; min-height: 0; overflow-y: auto;
+  padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 2px;
+}
+.w.is-cd .cd-inner > * { flex-shrink: 0; }
+.cd-top { display: flex; align-items: center; gap: var(--space-4); }
+.cd-label { font-size: var(--text-md); font-weight: 600; white-space: nowrap; }
+.w.is-cd .chip-ic { background: var(--dash-tint-25); color: inherit; }
+.w.is-cd.skin-theme .chip-ic { background: var(--color-violet-bg); color: var(--color-violet-ink); }
+.w.is-cd.skin-photo .chip-ic { background: var(--dash-tint-16); }
+.w.is-cd.skin-s6 .chip-ic, .w.is-cd.skin-s7 .chip-ic { background: var(--dash-tint-10); }
+.w.is-cd .link { color: inherit; opacity: .72; margin-left: auto; }
+.w.is-cd .gear { color: inherit; opacity: .72; }
+.w.is-cd .link:hover, .w.is-cd .gear:hover { color: inherit; opacity: 1; background: var(--dash-tint-16); }
+.cd-time {
+  font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+  font-size: var(--text-4xl); font-weight: 700; letter-spacing: -.5px; line-height: 1.15; margin-top: 2px;
+}
+.cd-bar-row { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; max-width: 64%; }
+.cd-bar { height: 5px; border-radius: var(--radius-full); background: var(--cd-bar, var(--dash-tint-10)); overflow: hidden; }
+.cd-bar i { display: block; height: 100%; border-radius: inherit; background: var(--cd-accent, var(--color-accent)); transition: width .3s linear; }
+.cd-meta { display: flex; justify-content: space-between; gap: 6px; font-size: var(--text-2xs); opacity: .82; white-space: nowrap; }
+.cd-minis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 8px; max-width: calc(100% - 92px); }
+.w.is-cd.no-mascot .cd-minis { max-width: 100%; }
+.cd-minis.n1 { grid-template-columns: 1fr; }
+.cd-minis.n2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cd-minis.n3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cd-mini { background: var(--cd-mini, var(--color-bg-tertiary)); border-radius: 8px; padding: 5px 7px 4px; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.cd-mini .m1 { font-size: var(--text-2xs); opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cd-mini .m2 { font-size: var(--text-base); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
+.cd-mini .m3 { font-size: var(--text-2xs); opacity: .7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cd-mascot { position: absolute; right: 8px; bottom: 2px; width: 86px; height: 108px; pointer-events: none; z-index: 1; }
+.cd-mascot svg { width: 100%; height: 100%; display: block; }
+
+/* ---- 天气卡（整卡皮肤） ----
+   卡体高度固定 3 行（窗口窄时行高最低 44px），内容必须自己收敛：
+   1) 排版按最小可读压紧，常见行高（56px 上下）下整卡刚好放下、不出卡内滚动；
+   2) .w.is-wx 声明 container-type: size，用容器查询按卡体实际高度再收缩——
+      行高更矮时先隐藏体感/湿度/风速行，再矮隐藏预报行，行高富余时温度放大字号。 */
+.w.is-wx {
+  --wx-bg: var(--dash-wx-haze-bg);
+  --wx-ink: var(--dash-wx-ink);
+  --wx-dim: var(--dash-wx-dim);
+  container-type: size;
+  position: relative; overflow: hidden;
+  background: var(--wx-bg); color: var(--wx-ink);
+  border: 1px solid var(--color-hairline);
+}
+.w.is-wx.wx-sunny { --wx-bg: var(--dash-wx-sunny-bg); }
+.w.is-wx.wx-cloudy { --wx-bg: var(--dash-wx-cloudy-bg); }
+.w.is-wx.wx-overcast { --wx-bg: var(--dash-wx-overcast-bg); }
+.w.is-wx.wx-rain { --wx-bg: var(--dash-wx-rain-bg); }
+.w.is-wx.wx-snow { --wx-bg: var(--dash-wx-snow-bg); }
+.w.is-wx.wx-thunder { --wx-bg: var(--dash-wx-thunder-bg); }
+.w.is-wx.wx-haze { --wx-bg: var(--dash-wx-haze-bg); }
+.w.is-wx .wx-glow {
+  position: absolute; right: -40px; top: -56px; width: 210px; height: 190px;
+  background: radial-gradient(closest-side, var(--dash-wx-glow), transparent 72%);
+  pointer-events: none; z-index: 0;
+}
+.w.is-wx .wx-inner {
+  position: relative; z-index: 1; flex: 1; min-height: 0;
+  overflow-y: auto; overflow-x: hidden; /* 横向滚动条会吃掉 10px 卡体高度，宁可裁掉也不出横条 */
+  display: flex; flex-direction: column; padding: 11px 14px;
+}
+.wx-top { display: flex; align-items: flex-start; gap: var(--space-4); }
+.wx-city {
+  display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none;
+  color: inherit; font-size: var(--text-md); font-weight: 600; letter-spacing: .2px; cursor: pointer;
+  border-radius: 5px;
+}
+.wx-city:hover { opacity: .85; }
+.wx-acts { margin-left: auto; display: flex; gap: 2px; }
+.wx-btn {
+  width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: none;
+  color: inherit; opacity: .78; display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.wx-btn:hover { opacity: 1; background: var(--dash-tint-16); }
+.wx-main { display: flex; align-items: flex-end; gap: 10px; margin-top: 4px; }
+.wx-ic { flex-shrink: 0; opacity: .92; }
+.wx-temp {
+  font-size: var(--text-4xl); font-weight: 700; line-height: 1; letter-spacing: -1px;
+  font-variant-numeric: tabular-nums;
+}
+.wx-range { margin-left: auto; display: flex; align-items: center; gap: 10px; padding-bottom: 5px; font-size: var(--text-xs); color: var(--wx-dim); white-space: nowrap; }
+.wx-kind-row { display: flex; align-items: baseline; gap: var(--space-3); margin-top: 2px; min-width: 0; }
+.wx-kind { font-size: var(--text-sm); color: var(--wx-dim); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wx-extra { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: var(--text-xs); color: var(--wx-dim); margin-top: auto; padding-top: 4px; }
+.wx-foot { font-size: var(--text-2xs); color: var(--wx-dim); opacity: .8; margin-left: auto; white-space: nowrap; }
+
+/* 未来几天预报行：一列一天（名字 / 图标 / 高低温）。来源没有预报时整行隐藏。
+   副行文字行高压到 1.2——3 行高的卡是全站最挤的容器，这里每像素都要省。 */
+.wx-days {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2); margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--wx-dim);
+}
+.w.is-w6[data-id="weather"] .wx-days { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.wx-day { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
+.wx-day-n { font-size: var(--text-2xs); line-height: 1.2; color: var(--wx-dim); white-space: nowrap; }
+.wx-day-ic { color: var(--wx-ink); opacity: .85; }
+.wx-day-r { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: var(--text-2xs); line-height: 1.2; color: var(--wx-ink); white-space: nowrap; }
+.wx-empty { font-size: var(--text-xs); color: var(--wx-dim); line-height: 1.6; margin-top: 10px; }
+.wx-more {
+  align-self: flex-start; margin-top: 6px; height: 26px; padding: 0 12px; border-radius: var(--radius-full);
+  border: 1px solid var(--dash-tint-25); background: var(--dash-tint-16); color: inherit;
+  font-size: var(--text-xs); cursor: pointer;
+}
+.wx-more:hover { background: var(--dash-tint-25); }
+
+/* 容器查询按卡体实际高度分档（3 行高 = 3×行高 + 2×间距，行高最低 44px → 卡体最低 156px）：
+   卡体 ≤178px（行高 ≲52px）时收掉体感/湿度/风速行并再压内边距，预报行保留；
+   卡体 ≤152px（理论到不了，兜底）时预报行也保不住，只留大温度 + 天气描述；
+   卡体 ≥250px（宽窗口/全屏）时温度恢复大字号。 */
+@container (max-height: 178px) {
+  .w.is-wx .wx-inner { padding: 9px 12px; }
+  .wx-extra { display: none; }
+}
+@container (max-height: 152px) {
+  .wx-days { display: none; }
+}
+@container (min-height: 250px) {
+  .wx-temp { font-size: var(--text-5xl); letter-spacing: -1.5px; }
+}
+
+/* ---- 网址导航 ---- */
+.lp-gtabs { display: flex; align-items: center; gap: 1px; min-width: 0; overflow: hidden; margin-left: 2px; }
+.lp-gtab {
+  border: 0; background: none; padding: 2px 6px; border-radius: 6px; font-size: var(--text-xs);
+  color: var(--color-text-disabled); cursor: pointer; white-space: nowrap; flex-shrink: 0;
+  transition: color .12s, background .12s;
+}
+.lp-gtab:hover { color: var(--color-text-primary); }
+.lp-gtab.on { color: var(--color-text-primary); background: var(--color-bg-hover); }
+.lp-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 8px 6px; }
+.lp-tile {
+  display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0;
+  background: none; border: 0; padding: 0; color: inherit; cursor: pointer;
+}
+.lp-ico {
+  width: 32px; height: 32px; border-radius: 9px; display: flex; align-items: center; justify-content: center;
+  font-size: var(--text-sm); font-weight: 700; color: var(--color-accent-text); flex-shrink: 0;
+  box-shadow: 0 3px 8px var(--dash-shadow-card), inset 0 1px 0 var(--dash-tint-16);
+  transition: transform .14s ease;
+}
+.lp-tile:hover .lp-ico { transform: translateY(-1px); }
+.lp-name { font-size: var(--text-2xs); color: var(--color-text-muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lp-tile:hover .lp-name { color: var(--color-text-primary); }
+.lp-tile:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: 8px; }
+.lp-grid.no-name .lp-tile { gap: 0; }
+.lp-more-ico { background: var(--dash-tint-8); color: var(--color-text-muted); font-size: var(--text-2xs); font-weight: 600; font-family: var(--font-mono); }
+.lp-all-group + .lp-all-group { margin-top: 12px; }
+.lp-all-hd { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); font-weight: 600; color: var(--color-text-secondary); margin-bottom: 6px; }
+.lp-all-hd span { font-family: var(--font-mono); font-size: var(--text-2xs); font-weight: 500; color: var(--color-text-disabled); }
+.lp-all { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.lp-edit-hd { display: flex; align-items: center; gap: var(--space-4); margin: 14px 0 8px; }
+.lp-edit-hd .fl { font-size: var(--text-sm); color: var(--color-text-muted); flex-shrink: 0; }
+.lp-edit-tabs { margin-left: 0; overflow: visible; gap: 2px; background: var(--dash-tint-3); padding: 2px; border-radius: 8px; }
+.lp-tag { font-style: normal; font-size: var(--text-2xs); font-weight: 500; color: var(--color-text-disabled); background: var(--dash-tint-8); padding: 0 5px; border-radius: var(--radius-full); margin-left: 4px; }
+.lp-all-item {
+  display: flex; align-items: center; gap: var(--space-4); padding: 6px 8px; border: 1px solid var(--color-border);
+  border-radius: 9px; background: var(--dash-tint-3); color: inherit; font: inherit; font-size: var(--text-sm);
+  text-align: left; cursor: pointer; min-width: 0;
+}
+.lp-all-item:hover { border-color: var(--color-border-light); background: var(--color-bg-tertiary); }
+.lp-all-item .tx { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.lp-all-item .tx b { font-size: var(--text-sm); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lp-all-item .tx span { font-size: var(--text-xs); color: var(--color-text-disabled); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- 接下来 ---- */
+.next-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.next-item {
+  display: flex; flex-direction: column; gap: 1px; padding: 8px 9px; border-radius: 9px;
+  background: var(--dash-tint-3); border: 1px solid var(--dash-card-border); min-width: 0;
+  text-align: left; color: inherit; cursor: pointer; transition: border-color .12s, background .12s;
+}
+.next-item:hover { border-color: var(--color-border-light); background: var(--color-bg-hover); }
+.next-time { font-size: var(--text-2xs); color: var(--color-text-disabled); font-family: var(--font-mono); }
+.next-label { font-size: var(--text-sm); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-primary); }
+.next-sub { font-size: var(--text-2xs); color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- 最近使用（整行） ---- */
+.recent-row { display: flex; flex-wrap: wrap; gap: 8px; overflow: hidden; }
+.recent-item {
+  flex: 1 1 150px; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 9px;
+  background: var(--dash-tint-3); border: 1px solid var(--dash-card-border);
+  text-align: left; color: inherit; cursor: pointer; transition: border-color .12s, background .12s;
+}
+.recent-item:hover { border-color: var(--color-border-light); background: var(--color-bg-hover); }
+.recent-item .f {
+  width: 24px; height: 24px; border-radius: 7px; background: var(--color-bg-tertiary);
+  border: 1px solid var(--dash-tint-8); flex-shrink: 0; display: flex; align-items: center; justify-content: center;
+  color: var(--color-text-muted); overflow: hidden;
+}
+.recent-item .tx { min-width: 0; font-size: var(--text-xs); color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-ic-img { width: 16px; height: 16px; object-fit: contain; }
+
+/* ---- 备忘录 ---- */
+.notes { display: flex; flex-direction: column; gap: 6px; }
+.note-add { display: flex; gap: 6px; margin-bottom: 2px; flex-shrink: 0; }
+.note-add .input { height: 28px; font-size: var(--text-sm); flex: 1; min-width: 0; }
+.note-add .btn { height: 28px; flex-shrink: 0; }
+.note-row { align-items: stretch; }
+.nt-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.nt-title { font-size: var(--text-sm); color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.nt-time { font-size: var(--text-2xs); color: var(--color-text-disabled); white-space: nowrap; text-align: left; }
+.note-row:hover .nt-title { color: var(--color-text-primary); }
+
+/* ---- 置物架 / 脚本 ---- */
+.scr-tag { font-family: var(--font-mono); font-size: var(--text-2xs); padding: 0 5px; border-radius: 4px; background: var(--color-bg-tertiary); color: var(--color-text-muted); flex-shrink: 0; }
+
+/* ---- 邮件验证码 ---- */
+.ml-code {
+  flex-shrink: 0; font-family: var(--font-mono); font-size: var(--text-md); font-weight: 600; letter-spacing: .8px;
+  color: var(--color-accent-light); padding: 1px 6px; border-radius: 6px; background: var(--color-accent-bg);
+  border: 1px solid var(--color-accent-border); line-height: 1.5;
+}
+.ml-warn {
+  display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0;
+  padding: 1px 6px; border-radius: var(--radius-full); background: var(--color-warning-bg); color: var(--color-warning-ink);
+  font-size: var(--text-2xs); font-weight: 600; line-height: 1.5;
+}
+
+/* ---- 端口占用 ---- */
+.pt-no { font-family: var(--font-mono); font-size: var(--text-xs); font-weight: 600; color: var(--color-cyan-ink); min-width: 36px; flex-shrink: 0; }
+.pt-proc { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pt-self { font-size: var(--text-2xs); padding: 0 5px; border-radius: var(--radius-full); background: var(--color-accent-bg); color: var(--color-accent-light); flex-shrink: 0; line-height: 1.6; }
+
+/* ---- Git 仓库 ---- */
+.git-chg { font-size: var(--text-2xs); color: var(--color-warning-ink); flex-shrink: 0; white-space: nowrap; }
+.git-ab { font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--color-accent-light); flex-shrink: 0; }
+.git-ab.d { color: var(--color-cyan-ink); }
+.git-ok { color: var(--color-success-ink); display: inline-flex; flex-shrink: 0; }
+.git-br { font-size: var(--text-2xs); color: var(--color-text-disabled); font-family: var(--font-mono); flex-shrink: 0; max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- AI 用量 ---- */
+.ai-body { display: flex; gap: 12px; flex: 1; min-height: 0; }
+.ai-side { display: flex; flex-direction: column; gap: 9px; flex-shrink: 0; }
+.ai-stat { display: flex; flex-direction: column; gap: 1px; }
+.ai-label { font-size: var(--text-2xs); color: var(--color-text-disabled); }
+.ai-num { font-family: var(--font-mono); font-size: var(--text-xl); font-weight: 600; color: var(--color-text-primary); line-height: 1.25; font-variant-numeric: tabular-nums; }
+.ai-sub { font-size: var(--text-2xs); color: var(--color-text-disabled); white-space: nowrap; }
+.ai-chart { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+.ai-bars { display: flex; align-items: flex-end; gap: 4px; height: 68px; flex-shrink: 0; padding-bottom: 3px; border-bottom: 1px solid var(--dash-tint-8); }
+.ai-bar { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; }
+.ai-bar i { display: block; width: 100%; max-width: 18px; margin: 0 auto; border-radius: 4px 4px 2px 2px; background: var(--color-accent-border); transition: background .12s; }
+.ai-bar:hover i { background: var(--color-accent-light); }
+.ai-bar.zero i { background: var(--dash-tint-10); }
+.ai-models { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.ai-model { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: var(--text-2xs); color: var(--color-text-muted); min-width: 0; }
+.ai-model span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-model b { font-family: var(--font-mono); font-weight: 500; color: var(--color-text-secondary); flex-shrink: 0; }
+
+/* ---- 本周复盘 ---- */
+.rv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; cursor: pointer; }
+.rv-cell { display: flex; flex-direction: column; gap: 2px; padding: 7px 9px; border-radius: 9px; background: var(--dash-tint-3); border: 1px solid var(--dash-card-border); min-width: 0; }
+.rv-k { font-size: var(--text-2xs); color: var(--color-text-disabled); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rv-v { font-family: var(--font-mono); font-size: var(--text-xl); font-weight: 600; color: var(--color-text-primary); line-height: 1.2; font-variant-numeric: tabular-nums; }
+.rv-v em { font-style: normal; font-size: var(--text-2xs); color: var(--color-text-disabled); font-weight: 500; margin-left: 2px; }
+.rv-foot { font-size: var(--text-2xs); color: var(--color-text-disabled); margin-top: 1px; }
+
+/* ---- 换算器 ---- */
+.cv-cats { display: flex; gap: 4px; flex-wrap: wrap; }
+.cv-cat {
+  height: 24px; padding: 0 9px; border-radius: var(--radius-full); border: 1px solid var(--color-border);
+  background: transparent; color: var(--color-text-muted); font-size: var(--text-xs); cursor: pointer; font-family: inherit;
+}
+.cv-cat:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
+.cv-cat.on { background: var(--color-accent-bg); border-color: var(--color-accent-border); color: var(--color-accent-light); font-weight: 600; }
+.cv-row { display: flex; gap: 6px; align-items: center; }
+.cv-row .cv-val { flex: 1; min-width: 0; height: 34px; font-family: var(--font-mono); font-size: var(--text-lg); }
+.cv-row .cv-unit { width: 82px; flex-shrink: 0; height: 34px; }
+.cv-out {
+  flex: 1; min-width: 0; height: 34px; padding: 0 10px; border-radius: var(--radius-sm);
+  border: 1px solid var(--color-accent-border); background: var(--color-accent-bg); color: var(--color-accent-light);
+  font-family: var(--font-mono); font-size: var(--text-lg); font-weight: 600; display: flex; align-items: center;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.cv-mid { display: flex; align-items: center; gap: 8px; }
+.cv-line { flex: 1; height: 1px; background: var(--dash-tint-8); }
+.cv-swap {
+  width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--color-border-light);
+  background: var(--color-bg-tertiary); color: var(--color-text-muted); display: inline-flex; align-items: center;
+  justify-content: center; cursor: pointer; padding: 0; flex-shrink: 0; transform: rotate(90deg);
+}
+.cv-swap:hover { color: var(--color-text-primary); border-color: var(--color-text-disabled); background: var(--color-bg-hover); }
+.cv-eq { font-size: var(--text-2xs); color: var(--color-text-disabled); font-family: var(--font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- 电子木鱼 ---- */
+.muyu-body { align-items: center; justify-content: center; gap: 4px; padding-bottom: 10px; }
+.muyu-stage { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; }
+.muyu-btn { position: relative; width: 92px; height: 80px; border: 0; background: none; padding: 0; cursor: pointer; color: inherit; -webkit-tap-highlight-color: transparent; }
+.muyu-btn svg { width: 100%; height: 100%; display: block; filter: drop-shadow(0 6px 10px var(--dash-shadow-card)); }
+.muyu-btn:active svg { transform: scale(.94); }
+.muyu-btn.hit svg { animation: muyuHit .16s ease; }
+@keyframes muyuHit { 0% { transform: scale(1); } 45% { transform: scale(.9) rotate(-2deg); } 100% { transform: scale(1); } }
+.muyu-ripple { position: absolute; left: 50%; top: 54%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; border: 2px solid var(--color-orange-ink); opacity: 0; pointer-events: none; }
+.muyu-btn.hit .muyu-ripple { animation: muyuRipple .38s ease-out; }
+@keyframes muyuRipple { 0% { transform: scale(.55); opacity: .8; } 100% { transform: scale(1.5); opacity: 0; } }
+.muyu-pop { position: absolute; left: 50%; top: 4px; margin-left: 26px; font-size: var(--text-sm); font-weight: 700; color: var(--color-warning-ink); opacity: 0; pointer-events: none; }
+.muyu-pop.go { animation: muyuPop .6s ease-out; }
+@keyframes muyuPop { 0% { opacity: 0; transform: translateY(10px); } 25% { opacity: 1; } 100% { opacity: 0; transform: translateY(-18px); } }
+.muyu-count { display: flex; align-items: baseline; gap: 6px; }
+.muyu-count span { font-size: var(--text-xs); color: var(--color-text-disabled); }
+.muyu-count b { display: inline-block; font-family: var(--font-mono); font-size: var(--text-3xl); font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--color-orange-ink); }
+.muyu-count b.bump { animation: bump .18s ease; }
+@keyframes bump { 0% { transform: scale(1); } 45% { transform: scale(1.16); } 100% { transform: scale(1); } }
+.muyu-tip { font-size: var(--text-2xs); color: var(--color-text-disabled); }
+
+/* ---- 今天吃什么 ---- */
+.eats-body { align-items: center; justify-content: center; gap: 5px; padding-bottom: 10px; text-align: center; }
+.eats-plate {
+  width: 52px; height: 52px; border-radius: 50%; background: var(--color-warning-bg); color: var(--color-warning-ink);
+  display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 6px var(--dash-tint-5);
+}
+.eats-name { font-size: var(--text-xl); font-weight: 700; line-height: 1.3; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-primary); }
+.eats-name.swap { animation: swapIn .24s ease; }
+.eats-sub { font-size: var(--text-xs); color: var(--color-text-disabled); }
+.eats-btn { height: 28px; padding: 0 16px; margin-top: 3px; font-size: var(--text-sm); }
+@keyframes swapIn { 0% { opacity: 0; transform: translateY(4px) scale(.96); } 100% { opacity: 1; transform: none; } }
+
+/* ---- 每日一言 ---- */
+.quote-wrap { display: flex; flex-direction: column; justify-content: center; gap: 6px; flex: 1; padding: 4px 6px 4px 2px; }
+.quote-mark { font-size: var(--text-3xl); line-height: .7; font-family: Georgia, serif; color: var(--color-accent-light); opacity: .55; height: 16px; }
+.quote-text { font-size: var(--text-base); line-height: 1.8; color: var(--color-text-primary); word-break: break-word; }
+.quote-text.swap { animation: swapIn .26s ease; }
+.quote-from { font-size: var(--text-xs); color: var(--color-text-disabled); text-align: right; }
+
+/* ---- 下一个假期 ---- */
+.hol-hero {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 10px 12px; border-radius: 10px;
+  background: var(--color-accent-bg); border: 1px solid var(--color-accent-border);
+}
+.hol-kicker { font-size: var(--text-sm); color: var(--color-text-secondary); }
+.hol-kicker b { color: var(--color-text-primary); font-weight: 700; }
+.hol-days { display: flex; align-items: baseline; gap: 3px; }
+.hol-days b { font-family: var(--font-mono); font-size: var(--text-4xl); font-weight: 600; line-height: 1.15; font-variant-numeric: tabular-nums; color: var(--color-text-primary); }
+.hol-days span { font-size: var(--text-sm); color: var(--color-text-muted); }
+.hol-sub { font-size: var(--text-2xs); color: var(--color-text-disabled); text-align: center; }
+.hol-list { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; }
+.hol-row {
+  display: flex; align-items: center; gap: 7px; width: calc(100% + 8px); margin: 0 -4px; padding: 5px 6px;
+  border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; font-size: var(--text-sm);
+  text-align: left; cursor: pointer;
+}
+.hol-row:hover { background: var(--color-bg-hover); }
+.hol-rn { font-weight: 600; flex-shrink: 0; color: var(--color-text-primary); }
+.hol-rdate { flex: 1; min-width: 0; color: var(--color-text-disabled); font-size: var(--text-2xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hol-rdays { flex-shrink: 0; font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--color-accent-light); }
+
+/* ---- 纪念日 ---- */
+.an-list { display: flex; flex-direction: column; gap: 7px; }
+.an-item { padding: 8px 10px; border-radius: 9px; background: var(--dash-tint-3); border: 1px solid var(--dash-card-border); display: flex; flex-direction: column; gap: 3px; }
+.an-top { display: flex; align-items: center; gap: 7px; }
+.an-name { font-size: var(--text-sm); font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-primary); }
+.an-date { font-size: var(--text-2xs); color: var(--color-text-disabled); font-family: var(--font-mono); flex-shrink: 0; }
+.an-mid { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.an-days { font-size: var(--text-md); font-weight: 600; color: var(--color-accent-light); font-variant-numeric: tabular-nums; }
+.an-sub { font-size: var(--text-2xs); color: var(--color-text-disabled); }
+.an-item.soon { border-color: var(--color-accent-border); }
+.an-item.today { background: var(--color-accent-bg); border-color: var(--color-accent-border); }
+
+/* ---- 今日诗词 ---- */
+.pm-wrap { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; flex: 1; padding: 4px; text-align: center; }
+.pm-title { font-size: var(--text-base); font-weight: 700; font-family: "KaiTi", "楷体", "STKaiti", "Kaiti SC", serif; color: var(--color-text-primary); }
+.pm-author { font-size: var(--text-2xs); color: var(--color-text-disabled); margin-bottom: 4px; }
+.pm-lines { display: flex; flex-direction: column; gap: 4px; font-family: "KaiTi", "楷体", "STKaiti", "Kaiti SC", serif; font-size: var(--text-base); line-height: 1.7; color: var(--color-text-secondary); }
+.pm-lines.swap { animation: swapIn .26s ease; }
+
+/* ---- 日历 ---- */
+.cal-ctl { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; }
+.cal-ym { font-size: var(--text-xs); color: var(--color-text-secondary); font-family: var(--font-mono); min-width: 86px; text-align: center; white-space: nowrap; }
+.cal-nav { width: 20px; height: 22px; border: 0; background: none; color: var(--color-text-muted); font-size: var(--text-lg); line-height: 1; padding: 0; border-radius: 5px; cursor: pointer; }
+.cal-nav:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.cal-nav.cal-now { display: inline-flex; align-items: center; justify-content: center; color: var(--color-accent); }
+.cal-nav.cal-now:hover { color: var(--color-accent); }
+.cal-wk { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; padding: 0 2px; margin-bottom: 2px; }
+.cal-wk span { text-align: center; font-size: var(--text-2xs); color: var(--color-text-disabled); }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px 2px; }
+/* 万年历格子：主行公历日 + 副行（节气/节日/农历日），副行 9px 不喧宾夺主 */
+.cal-d {
+  min-height: 32px; border: 0; background: none; color: var(--color-text-secondary);
+  font-family: var(--font-mono); font-size: var(--text-xs); border-radius: 7px;
+  cursor: pointer; padding: 1px 0 2px; font-variant-numeric: tabular-nums;
+  display: flex; flex-direction: column; align-items: center; gap: 1px; line-height: 1.25;
+}
+.cal-d b { font-weight: 400; }
+.cal-d i {
+  font-style: normal; font-size: 9px; line-height: 1.2; color: var(--color-text-disabled);
+  font-family: inherit; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cal-d i.fest { color: var(--color-accent-light); font-weight: 600; }
+.cal-d:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.cal-d.wk { color: var(--color-text-muted); }
+.cal-d.wk i { color: var(--color-text-muted); opacity: .75; }
+.cal-d.out { color: var(--color-text-disabled); opacity: .45; }
+.cal-d.today { background: var(--color-accent-fill); color: var(--color-accent-text); font-weight: 700; opacity: 1; }
+.cal-d.today i { color: var(--color-accent-text); opacity: .8; }
+.cal-d.today:hover { background: var(--color-accent-fill-hover); color: var(--color-accent-text); }
+.cal-d.sel { background: var(--color-accent-bg); box-shadow: inset 0 0 0 1px var(--color-accent-border); }
+.cal-d.today.sel { box-shadow: inset 0 0 0 1px var(--color-accent-border-strong); }
+
+/* 选中日期详情：农历/宜忌/干支，紧凑三行，超出随卡体滚动 */
+.cal-detail {
+  margin-top: var(--space-3); padding-top: var(--space-3);
+  border-top: 1px dashed var(--color-hairline);
+  display: flex; flex-direction: column; gap: 4px; padding-inline: 2px;
+}
+.cal-dt-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.cal-dt-date { font-size: var(--text-xs); font-weight: 600; color: var(--color-text-primary); }
+.cal-dt-term { font-size: var(--text-2xs); color: var(--color-accent-light); font-weight: 600; }
+.cal-dt-fest { font-size: var(--text-2xs); color: var(--color-accent-light); }
+.cal-dt-lunar { font-size: var(--text-2xs); color: var(--color-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cal-dt-yiji { display: flex; flex-direction: column; gap: 2px; }
+.cal-dt-yiji span { display: flex; align-items: baseline; gap: 5px; font-size: var(--text-2xs); color: var(--color-text-secondary); min-width: 0; }
+.cal-dt-yiji em {
+  flex-shrink: 0; font-style: normal; width: 16px; height: 16px; border-radius: 5px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: var(--text-2xs); font-weight: 700;
+}
+.cal-yi em { color: var(--color-success-ink); background: var(--color-success-bg); }
+.cal-ji em { color: var(--color-danger-ink); background: var(--color-danger-bg); }
+.cal-dt-yiji span i { font-style: normal; flex-shrink: 0; color: var(--color-text-disabled); }
+.cal-dt-meta {
+  font-size: var(--text-2xs); color: var(--color-text-disabled);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cal-dt-none { color: var(--color-text-disabled); }
+
+/* ---- 热搜榜 ---- */
+.hot-srcs { display: inline-flex; align-items: center; gap: 1px; min-width: 0; overflow: hidden; }
+.hot-src { height: 22px; padding: 0 7px; border-radius: 6px; border: 0; background: transparent; color: var(--color-text-muted); font-size: var(--text-xs); cursor: pointer; white-space: nowrap; font-family: inherit; }
+.hot-src:hover { color: var(--color-text-primary); }
+.hot-src.on { background: var(--color-bg-hover); color: var(--color-text-primary); font-weight: 600; }
+.hot-item {
+  display: flex; align-items: center; gap: 8px; width: calc(100% + 8px); margin: 0 -4px; padding: 4px 6px;
+  border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; font-size: var(--text-sm);
+  text-align: left; cursor: pointer; min-width: 0;
+}
+.hot-item:hover { background: var(--color-bg-hover); }
+.hot-no { width: 16px; flex-shrink: 0; text-align: center; font-family: var(--font-mono); font-size: var(--text-xs); font-weight: 600; color: var(--color-text-disabled); }
+.hot-item:nth-child(1) .hot-no { color: var(--color-danger-ink); }
+.hot-item:nth-child(2) .hot-no { color: var(--color-orange-ink); }
+.hot-item:nth-child(3) .hot-no { color: var(--color-warning-ink); }
+.hot-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); }
+.hot-item:hover .hot-t { color: var(--color-text-primary); }
+.hot-h { flex-shrink: 0; font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--color-text-disabled); }
+/* 演示数据提示：接口不可用回退内置表时出现在卡体底部，提醒这不是实时榜单 */
+.hot-demo-line {
+  padding: var(--space-2) 0 0; text-align: center;
+  font-size: var(--text-2xs); color: var(--color-text-caption);
+}
+
+/* ---- 习惯养成 ---- */
+.hb-list { display: flex; flex-direction: column; gap: 6px; }
+.hb-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.hb-name { flex: 1; min-width: 0; font-size: var(--text-sm); color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hb-dots { display: inline-flex; gap: 3px; flex-shrink: 0; }
+.hb-dot {
+  width: 22px; height: 22px; border-radius: 7px; border: 1px solid var(--dash-tint-8);
+  background: var(--dash-tint-3); color: var(--color-text-disabled); font-size: var(--text-2xs); padding: 0;
+  cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-family: inherit;
+}
+.hb-dot:hover { border-color: var(--color-text-disabled); color: var(--color-text-primary); }
+.hb-dot.on { background: var(--color-success-bg); border-color: var(--color-success-border); color: var(--color-success-ink); font-weight: 700; }
+.hb-dot.today { box-shadow: 0 0 0 1.5px var(--color-accent); }
+.hb-dot.future { opacity: .45; cursor: default; }
+
+/* ---- 编辑态 ---- */
+.grid.editing .w {
+  overflow: visible; cursor: grab;
+  outline: 1px dashed var(--color-accent-border-strong); outline-offset: 2px;
+  box-shadow: var(--dash-shadow-drag);
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.grid.editing .w > * { pointer-events: none; }
+.grid.editing .w .body { overflow-y: hidden; }
+.grid.editing .w.is-cd .cd-inner, .grid.editing .w.is-wx .wx-inner { overflow-y: hidden; }
+.grid.editing .w::after {
+  content: attr(data-size);
+  position: absolute; top: -10px; left: 10px; z-index: 3;
+  font-family: var(--font-mono); font-size: var(--text-2xs); line-height: 18px; padding: 0 7px;
+  border-radius: var(--radius-full); color: var(--color-accent-text); background: var(--color-accent-fill);
+  box-shadow: 0 3px 8px var(--dash-shadow-card); white-space: nowrap; pointer-events: none;
+}
+.grid.editing .w.picked {
+  outline: 2px solid var(--color-accent); border-color: var(--color-accent);
+  box-shadow: 0 0 0 4px var(--color-accent-flash), var(--dash-shadow-drag);
+}
+.grid.editing .w.dragging { opacity: 0.30; }
+.grid.editing .w.drop {
+  outline: 2px solid var(--color-accent); border-color: var(--color-accent);
+  box-shadow: 0 0 0 4px var(--color-accent-flash), var(--dash-shadow-drag);
+}
+.w.drag-ghost {
+  position: fixed; z-index: 900; pointer-events: none; margin: 0;
+  overflow: hidden; transition: none; cursor: grabbing;
+  outline: 2px solid var(--color-accent); border-color: var(--color-accent);
+  background: var(--dash-ghost-bg);
+  box-shadow: var(--dash-shadow-drag);
+  will-change: transform;
+}
+.w.drag-ghost.is-cd { background: var(--cd-bg, var(--color-bg-tertiary)); color: var(--cd-font, var(--cd-ink, var(--color-text-primary))); }
+.w.drag-ghost::after {
+  content: attr(data-size);
+  position: absolute; top: -10px; left: 10px; z-index: 3;
+  font-family: var(--font-mono); font-size: var(--text-2xs); line-height: 18px; padding: 0 7px;
+  border-radius: var(--radius-full); color: var(--color-accent-text); background: var(--color-accent-fill);
+  box-shadow: 0 3px 8px var(--dash-shadow-card); white-space: nowrap;
+}
+.w.flash { animation: wFlash .55s ease; }
+@keyframes wFlash {
+  0% { box-shadow: 0 0 0 2px var(--color-accent), 0 0 0 6px var(--color-accent-flash); }
+  100% { box-shadow: var(--dash-shadow-card); }
+}
+
+/* ---- 加宽档：6 格（2/3 行）时把内容铺开；加高只是多露出几行，不用改结构 ---- */
+.w.is-w6[data-id="todo"] .body,
+.w.is-w6[data-id="monitor"] .body,
+.w.is-w6[data-id="hot"] .body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 16px; align-content: start; }
+.w.is-w6[data-id="todo"] .body > .empty,
+.w.is-w6[data-id="monitor"] .body > .empty,
+.w.is-w6[data-id="hot"] .body > .empty { grid-column: 1 / -1; }
+.w.is-w6[data-id="monitor"] .svc { width: auto; margin: 0; }
+.w.is-w6[data-id="hot"] .hot-item { width: auto; margin: 0; }
+.w.is-w6[data-id="notes"] .notes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
+.w.is-w6[data-id="notes"] .notes > .empty { grid-column: 1 / -1; }
+.w.is-w6[data-id="shelf"] .body,
+.w.is-w6[data-id="scripts"] .body,
+.w.is-w6[data-id="mail"] .body,
+.w.is-w6[data-id="ports"] .body,
+.w.is-w6[data-id="resident"] .body,
+.w.is-w6[data-id="git"] .body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; align-content: start; }
+.w.is-w6 .qrow { width: auto; margin: 0; }
+.w.is-w6 .qrow > .empty, .w.is-w6 .body > .empty { grid-column: 1 / -1; }
+.w.is-w6[data-id="review"] .rv-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.w.is-w6[data-id="ai"] .ai-bars { height: 92px; }
+.w.is-w6[data-id="ai"] .ai-bar i { max-width: 34px; }
+.w.is-w6[data-id="next"] .next-grid { grid-template-columns: repeat(4, 1fr); }
+.w.is-w6[data-id="weather"] .wx-inner { padding: 16px 22px; }
+.w.is-w6[data-id="weather"] .wx-temp { font-size: var(--text-5xl); }
+.w.is-w6[data-id="weather"] .wx-range { font-size: var(--text-md); padding-bottom: 8px; }
+
+/* ===================================================================
+   弹框内样式（QdModal 插槽内容，scoped 仍生效）
+   =================================================================== */
+.input, .select {
+  width: 100%; height: 32px; padding: 0 10px; border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-light); background: var(--color-bg-secondary); color: var(--color-text-primary);
+  font-family: inherit; font-size: var(--text-sm); outline: none;
+  transition: border-color .12s, box-shadow .12s;
+}
+.input::placeholder { color: var(--color-text-disabled); }
+.input:focus, .select:focus { border-color: var(--color-accent); box-shadow: 0 0 0 3px var(--color-accent-flash); }
+.select {
+  appearance: none; padding-right: 26px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--color-text-disabled) 50%), linear-gradient(135deg, var(--color-text-disabled) 50%, transparent 50%);
+  background-position: calc(100% - 14px) 13px, calc(100% - 10px) 13px;
+  background-size: 4px 4px, 4px 4px; background-repeat: no-repeat;
+}
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.add-row { display: flex; gap: 8px; margin-top: 10px; }
+.add-row .input { flex: 1; min-width: 0; }
+.an-add { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+.an-add .input { flex: 1; min-width: 120px; height: 32px; }
+.an-add input[type="date"] { flex: 0 0 132px; min-width: 0; }
+.an-add .qd-btn { flex-shrink: 0; }
+
+.seg { display: inline-flex; background: var(--color-bg-tertiary); border-radius: var(--radius-full); padding: 2px; gap: 2px; }
+.seg-btn { height: 24px; padding: 0 11px; border-radius: var(--radius-full); border: 0; background: transparent; color: var(--color-text-muted); font-size: var(--text-xs); cursor: pointer; font-family: inherit; }
+.seg-btn.on { background: var(--color-select-bg); color: var(--color-text-primary); font-weight: 600; box-shadow: inset 0 0 0 1px var(--color-accent-border); }
+.frow { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.frow .fl, .frow-lite .fl { width: 64px; flex-shrink: 0; color: var(--color-text-muted); font-size: var(--text-sm); }
+.frow .fc { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.frow .fc.start { justify-content: flex-start; }
+.frow-lite { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.set-rows { display: flex; flex-direction: column; gap: 8px; background: var(--dash-tint-3); border: 1px solid var(--color-border); border-radius: 10px; padding: 10px 12px; }
+.fnote { font-size: var(--text-2xs); color: var(--color-text-disabled); line-height: 1.6; }
+.fnote-inline { margin-left: 4px; }
+.money { display: inline-flex; align-items: center; gap: 4px; color: var(--color-text-disabled); font-size: var(--text-sm); }
+.modal-hint { margin-right: auto; font-size: var(--text-xs); color: var(--color-text-disabled); align-self: center; }
+
+.eats-dot { width: 24px; height: 24px; border-radius: 7px; background: var(--color-warning-bg); color: var(--color-warning-ink); font-family: var(--font-mono); font-size: var(--text-2xs); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.an-dot, .hb-ico { width: 24px; height: 24px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.an-dot { background: var(--color-danger-bg); color: var(--color-danger-ink); }
+.hb-ico { background: var(--color-success-bg); color: var(--color-success-ink); }
+
+.bm-list { display: flex; flex-direction: column; gap: 6px; max-height: 252px; overflow-y: auto; padding-right: 4px; margin-bottom: 4px; }
+.bm-row { display: flex; align-items: center; gap: 9px; padding: 7px 8px; border: 1px solid var(--color-border); border-radius: 9px; background: var(--dash-tint-3); }
+.bm-row-tx { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.bm-row-tx b { font-size: var(--text-sm); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-primary); }
+.bm-row-tx span { font-size: var(--text-xs); color: var(--color-text-disabled); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icon-x {
+  width: 26px; height: 26px; flex-shrink: 0; border: 0; border-radius: 6px; background: none; color: var(--color-text-disabled);
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.icon-x:hover { background: var(--color-danger-bg); color: var(--color-danger-ink); }
+
+/* 卡片设置 */
+.set-info { display: flex; gap: 10px; align-items: flex-start; }
+.wc-ico { width: 30px; height: 30px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.wc-info { min-width: 0; flex: 1; }
+.wc-name { font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wc-desc { font-size: var(--text-xs); color: var(--color-text-disabled); line-height: 1.45; margin-top: 2px; }
+.wc-meta { font-size: var(--text-2xs); color: var(--color-text-disabled); font-family: var(--font-mono); margin-top: 4px; }
+.set-note { font-size: var(--text-xs); color: var(--color-text-disabled); line-height: 1.7; margin-top: 12px; }
+.set-size { margin-top: 12px; }
+.sz-hd { font-size: var(--text-xs); color: var(--color-text-muted); margin-bottom: 6px; }
+.sz-opts { display: flex; flex-wrap: wrap; gap: 8px; }
+.sz-opt {
+  display: flex; flex-direction: column; align-items: center; gap: 1px;
+  min-width: 78px; padding: 7px 12px; border-radius: 9px;
+  border: 1px solid var(--color-border); background: transparent; color: var(--color-text-secondary);
+  font: inherit; cursor: pointer; transition: border-color .12s, background .12s, color .12s;
+}
+.sz-opt:hover { border-color: var(--color-border-light); color: var(--color-text-primary); }
+.sz-opt.on { border-color: var(--color-accent-border); background: var(--color-accent-bg); color: var(--color-accent-light); }
+.sz-wh { font-family: var(--font-mono); font-size: var(--text-md); font-weight: 600; line-height: 1.3; }
+.sz-tag { font-size: var(--text-2xs); color: var(--color-text-disabled); }
+.sz-opt.on .sz-tag { color: inherit; opacity: .8; }
+.sz-hint { font-size: var(--text-xs); color: var(--color-text-disabled); margin-top: 6px; line-height: 1.6; }
+
+/* 倒计时设置弹窗：左预览 · 右 tab */
+.cs { display: flex; min-height: 420px; }
+.cs-left {
+  width: 300px; flex-shrink: 0; padding: 14px; display: flex; flex-direction: column; gap: 12px;
+  border-right: 1px solid var(--dash-tint-6); background: var(--dash-tint-3);
+}
+.cs-cap { display: flex; align-items: center; gap: 6px; font-size: var(--text-xs); color: var(--color-text-muted); }
+.cs-cap .pill {
+  border: 1px solid var(--color-border); border-radius: var(--radius-full); padding: 2px 9px;
+  background: var(--dash-tint-3); display: inline-flex; align-items: center; gap: 5px;
+}
+.cs-left .pv { margin: auto 0; display: flex; justify-content: center; }
+.cs-tip { font-size: var(--text-2xs); color: var(--color-text-disabled); line-height: 1.65; }
+.cs-right { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.cs-tabs { display: flex; gap: 8px; padding: 10px 14px 12px; border-bottom: 1px solid var(--dash-tint-6); flex-shrink: 0; }
+.cs-tab {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: var(--radius-full);
+  font-size: var(--text-sm); color: var(--color-text-secondary); border: 1px solid var(--color-border); background: transparent; cursor: pointer; font-family: inherit;
+}
+.cs-tab.on { color: var(--color-accent-light); border-color: var(--color-accent); background: var(--color-accent-bg); font-weight: 600; }
+.cs-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px 4px; display: flex; flex-direction: column; gap: 10px; }
+.cs-group { background: var(--dash-tint-3); border: 1px solid var(--color-border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.cs .input, .cs .select { height: 28px; font-size: var(--text-sm); }
+.cs .select { width: auto; min-width: 104px; padding-right: 26px; background-position: calc(100% - 14px) 11px, calc(100% - 10px) 11px; }
+.cs .input.time { width: 96px; text-align: center; padding: 0 6px; font-family: var(--font-mono); }
+.cs .input.num { width: 62px; text-align: center; padding: 0 6px; font-variant-numeric: tabular-nums; }
+.sep { color: var(--color-text-disabled); font-size: var(--text-xs); }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.pickchip {
+  font-size: var(--text-xs); padding: 3px 10px; border-radius: var(--radius-full);
+  background: var(--dash-tint-5); color: var(--color-text-secondary); border: 1px solid transparent; cursor: pointer; font-family: inherit;
+}
+.pickchip.on { background: var(--color-accent-bg); color: var(--color-accent-light); border-color: var(--color-accent-border); }
+.avatars { display: flex; gap: 8px; flex-wrap: wrap; }
+.avatar {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 4px; border-radius: var(--radius-full);
+  background: var(--dash-tint-5); font-size: var(--text-xs); color: var(--color-text-secondary);
+  border: 1px solid transparent; cursor: pointer; font-family: inherit;
+}
+.avatar.on { border-color: var(--color-accent); background: var(--color-accent-bg); color: var(--color-text-primary); }
+.avatar .dot { width: 22px; height: 22px; border-radius: 50%; background: var(--color-bg-tertiary); display: inline-flex; align-items: center; justify-content: center; overflow: hidden; flex-shrink: 0; }
+.avatar .dot svg { width: 18px; height: 18px; display: block; }
+.avatar .dot.none { color: var(--color-text-disabled); font-size: var(--text-xs); }
+.swatches { display: flex; gap: 6px; flex-wrap: wrap; }
+.swatch { width: 28px; height: 28px; border-radius: 8px; position: relative; border: 2px solid transparent; padding: 0; cursor: pointer; }
+.swatch.on { border-color: var(--color-accent); }
+.swatch.on::after { content: "✓"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--color-accent-text); font-size: var(--text-sm); font-weight: 700; }
+.swatch.s1 { background: var(--dash-skin-s1-bg); }
+.swatch.s2 { background: var(--dash-skin-s2-bg); }
+.swatch.s3 { background: var(--dash-skin-s3-bg); }
+.swatch.s4 { background: var(--dash-skin-s4-bg); }
+.swatch.s5 { background: var(--dash-skin-s5-bg); }
+.swatch.s6 { background: var(--dash-skin-s6-bg); }
+.swatch.s7 { background: var(--dash-skin-s7-bg); }
+.swatch.s8 { background: var(--dash-skin-s8-bg); }
+.rng { flex: 1; accent-color: var(--color-accent); height: 16px; min-width: 80px; }
+.rng-val { width: 34px; text-align: right; font-size: var(--text-xs); color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+.dots { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.dotc { width: 17px; height: 17px; border-radius: 50%; border: 2px solid transparent; padding: 0; cursor: pointer; flex-shrink: 0; }
+.dotc.on { box-shadow: 0 0 0 2px var(--color-accent); }
+.dotc.c-auto { background: conic-gradient(var(--dash-cd-fcol-white) 0 25%, var(--dash-cd-fcol-purple) 0 50%, var(--dash-skin-s1-bg) 0 75%, var(--color-accent) 0); border-color: var(--dash-tint-25); }
+.dotc.c-white { background: var(--dash-cd-fcol-white); }
+.dotc.c-purple { background: var(--color-violet-ink); }
+.dotc.c-blue { background: var(--color-accent); }
+.dotc.c-pink { background: var(--color-git-lane-5); }
+.dotc.c-orange { background: var(--color-orange-ink); }
+.dotc.c-green { background: var(--color-success); }
+
+/* 倒计时预览卡（组件设置弹窗） */
+.pvcd {
+  position: relative; width: 100%; max-width: 264px; border-radius: 10px; padding: 9px 11px;
+  overflow: hidden; background: var(--cd-bg, var(--color-card-bg));
+  color: var(--cd-font, var(--cd-ink, var(--color-text-primary)));
+  border: 1px solid var(--color-hairline); text-align: left;
+}
+.pvcd-label { font-size: var(--text-2xs); font-weight: 600; opacity: .92; }
+.pvcd-time { font-family: var(--font-mono); font-size: var(--text-2xl); font-weight: 700; letter-spacing: -.3px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.pvcd-bar { height: 4px; border-radius: var(--radius-full); background: var(--cd-bar, var(--dash-tint-10)); overflow: hidden; margin-top: 4px; }
+.pvcd-bar i { display: block; height: 100%; border-radius: inherit; background: var(--cd-accent, var(--color-accent)); }
+.pvcd-meta { display: flex; justify-content: space-between; gap: 4px; font-size: var(--text-2xs); opacity: .78; margin-top: 3px; white-space: nowrap; }
+.pvcd-minis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin-top: 6px; }
+.pvcd.has-mascot .pvcd-minis { max-width: calc(100% - 42px); }
+.pvcd-minis span { display: flex; justify-content: space-between; gap: 4px; background: var(--cd-mini, var(--color-bg-tertiary)); border-radius: 5px; padding: 2px 5px; font-size: var(--text-2xs); line-height: 1.5; white-space: nowrap; overflow: hidden; }
+.pvcd-minis b { font-weight: 600; flex-shrink: 0; }
+.pvcd-mascot { position: absolute; right: 4px; bottom: 2px; width: 40px; height: 50px; }
+.pvcd-mascot svg { width: 100%; height: 100%; display: block; }
+
+/* ---- 响应式：只调弹框与卡内列数；总览格子恒 9 列，尺寸由 applyGridRowHeight() 随宽自适应 ---- */
+@media (max-width: 900px) {
+  .next-grid { grid-template-columns: 1fr; }
+  .cs { flex-direction: column; }
+  .cs-left { width: auto; border-right: 0; border-bottom: 1px solid var(--dash-tint-6); }
+  .cs-right { min-height: 320px; }
+  .two-col { grid-template-columns: 1fr; }
+  .lp-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .lp-all { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .lp-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .w.is-w6[data-id="todo"] .body,
+  .w.is-w6[data-id="monitor"] .body,
+  .w.is-w6[data-id="hot"] .body,
+  .w.is-w6[data-id="notes"] .notes,
+  .w.is-w6[data-id="shelf"] .body,
+  .w.is-w6[data-id="scripts"] .body,
+  .w.is-w6[data-id="mail"] .body,
+  .w.is-w6[data-id="ports"] .body,
+  .w.is-w6[data-id="resident"] .body,
+  .w.is-w6[data-id="git"] .body { grid-template-columns: 1fr; }
+  .w.is-w6[data-id="review"] .rv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .w.is-w6[data-id="next"] .next-grid { grid-template-columns: 1fr; }
+  .cd-minis { max-width: 100%; }
+  .cd-mascot { display: none; }
+  .cd-bar-row { max-width: 100%; }
 }
 </style>

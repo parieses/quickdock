@@ -73,6 +73,18 @@ type Conditions struct {
 	// qweather / caiyun）。前端把它映射成可读名字，所以这里不放中文——
 	// 英文界面下「来自 和风天气」会很跳。
 	Source string `json:"source,omitempty"`
+	// Daily 未来几天的预报（含今天，最多 7 天），供天气卡的预报行。
+	// 只有 open-meteo 与 wttr 两个免 key 源填充；和风 / 彩云未接，留空时
+	// 前端整行隐藏，不会画出空壳。
+	Daily []Day `json:"daily,omitempty"`
+}
+
+// Day 一天预报：日期（YYYY-MM-DD，目标城市的本地时区）、WMO 天气码、高低温。
+type Day struct {
+	Date string  `json:"date"`
+	Code int     `json:"code"`
+	Max  float64 `json:"max"`
+	Min  float64 `json:"min"`
 }
 
 // directHTTP 显式 Proxy:nil —— 自定义 Transport 的 Proxy 零值就是不走代理，
@@ -153,10 +165,15 @@ type forecastResponse struct {
 		Code        *int     `json:"weather_code"`
 		IsDay       *int     `json:"is_day"`
 	} `json:"current"`
-	Daily *struct {
-		Max []float64 `json:"temperature_2m_max"`
-		Min []float64 `json:"temperature_2m_min"`
-	} `json:"daily"`
+	Daily *dailyBlock `json:"daily"`
+}
+
+// dailyBlock Open-Meteo 的 daily 数组（时间 / 高低温 / 天气码，三列平行）。
+type dailyBlock struct {
+	Time  []string  `json:"time"`
+	Max   []float64 `json:"temperature_2m_max"`
+	Min   []float64 `json:"temperature_2m_min"`
+	Codes []int     `json:"weather_code"`
 }
 
 func derefFloat(p *float64, fallback float64) float64 {
@@ -338,9 +355,11 @@ func fetchOpenMeteo(lat, lon float64, city string) (Conditions, error) {
 	q.Set("latitude", strconv.FormatFloat(lat, 'f', 4, 64))
 	q.Set("longitude", strconv.FormatFloat(lon, 'f', 4, 64))
 	q.Set("current", "temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day")
-	q.Set("daily", "temperature_2m_max,temperature_2m_min")
+	// 预报拉 7 天：天气卡底部的预报行 + 顺带给「今天」的高低温。
+	// 每天多两个字段对免 key 接口没有成本，一次请求全带上。
+	q.Set("daily", "temperature_2m_max,temperature_2m_min,weather_code")
 	q.Set("timezone", "auto")
-	q.Set("forecast_days", "1")
+	q.Set("forecast_days", "7")
 	u.RawQuery = q.Encode()
 
 	var r forecastResponse
@@ -372,7 +391,31 @@ func fetchOpenMeteo(lat, lon float64, city string) (Conditions, error) {
 		UpdatedAt: time.Now().UnixMilli(),
 		City:      city,
 		Source:    SourceOpenMeteo,
+		Daily:     dailyFromOpenMeteo(r.Daily),
 	}, nil
+}
+
+// dailyFromOpenMeteo 把 daily 数组折成 Day 列表；三列长度不齐时按最短的对齐，
+// 缺字段的天整条丢弃（前端对 Daily 为空整行隐藏，脏一两条没关系）。
+func dailyFromOpenMeteo(d *dailyBlock) []Day {
+	if d == nil {
+		return nil
+	}
+	n := len(d.Time)
+	if len(d.Max) < n {
+		n = len(d.Max)
+	}
+	if len(d.Min) < n {
+		n = len(d.Min)
+	}
+	if len(d.Codes) < n {
+		n = len(d.Codes)
+	}
+	out := make([]Day, 0, n)
+	for i := 0; i < n; i++ {
+		out = append(out, Day{Date: d.Time[i], Code: d.Codes[i], Max: d.Max[i], Min: d.Min[i]})
+	}
+	return out
 }
 
 // wttrResponse 备用源 j1 响应。所有数值都是字符串（该接口的老习惯），
@@ -387,14 +430,24 @@ type wttrResponse struct {
 		// observation_time 是 UTC 观测时刻（不是城市本地时间），这里不解析：
 		// 它是上一整点的观测、可能滞后一两小时，拿来判断「现在」并不准。
 	} `json:"current_condition"`
-	Weather []struct {
-		MaxC      string `json:"maxtempC"`
-		MinC      string `json:"mintempC"`
-		Astronomy []struct {
-			Sunrise string `json:"sunrise"`
-			Sunset  string `json:"sunset"`
-		} `json:"astronomy"`
-	} `json:"weather"`
+	Weather []wttrResponse_Weather `json:"weather"`
+}
+
+// wttrResponse_Weather j1 的一天预报块。
+type wttrResponse_Weather struct {
+	Date      string `json:"date"`
+	MaxC      string `json:"maxtempC"`
+	MinC      string `json:"mintempC"`
+	Astronomy []struct {
+		Sunrise string `json:"sunrise"`
+		Sunset  string `json:"sunset"`
+	} `json:"astronomy"`
+	// Hourly 是 3 小时一条的分段预报；日天气码取最接近正午那条，
+	// 比整天平均更贴近用户对「这天什么天气」的直觉。
+	Hourly []struct {
+		Time string `json:"time"`
+		Code string `json:"weatherCode"`
+	} `json:"hourly"`
 }
 
 // fetchWttr 备用源：按坐标取，返回 WWO 码，转成 WMO 后与主源同构。
@@ -434,7 +487,48 @@ func fetchWttr(lat, lon float64, city string) (Conditions, error) {
 			out.IsDay = isDaytime(w.Astronomy[0].Sunrise, w.Astronomy[0].Sunset, lon, time.Now())
 		}
 	}
+	out.Daily = dailyFromWttr(r.Weather)
 	return out, nil
+}
+
+// dailyFromWttr 把 j1 的 3 天预报折成 Day 列表。日天气码取最接近正午的
+// 分段（time 是 "1200" 这种不含冒号的 4 位数）。
+func dailyFromWttr(days []wttrResponse_Weather) []Day {
+	out := make([]Day, 0, len(days))
+	for _, w := range days {
+		if w.Date == "" {
+			continue
+		}
+		code, best := -1, 1<<30
+		for _, h := range w.Hourly {
+			t := int(atofOr(h.Time, -1))
+			if t < 0 {
+				continue
+			}
+			if diff := abs(t - 1200); diff < best {
+				best = diff
+				code = int(atofOr(h.Code, -1))
+			}
+		}
+		if code < 0 {
+			continue
+		}
+		out = append(out, Day{
+			Date: w.Date,
+			Code: wwoToWMO(code),
+			Max:  atofOr(w.MaxC, 0),
+			Min:  atofOr(w.MinC, 0),
+		})
+	}
+	return out
+}
+
+// abs 小工具： wttr 的小时是 0/300/…/2100 这种数值，直接减可能出负数。
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
 }
 
 // atof 解析字符串数字；备用源把数值全塞在字符串里，空串 / "-" 也常见。
