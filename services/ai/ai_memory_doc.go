@@ -74,10 +74,16 @@ const (
 	// 全局层另有 memoryAutoFileCapFor 收紧到 globalMemoryCapOverall。
 	memoryAutoFileCap = memoryCapOverall
 
-	// memoryDailyArchiveDays 每日日志保留天数：超过就归档进分册后删除原文件。
-	// 与注入口径对齐——注入只读今明两天，30 天足够覆盖「上次做到哪」的回忆窗口；
-	// 更早的记录进 memory/_distill/（索引自动列出），不在目录里堆死文件。
-	memoryDailyArchiveDays = 30
+	// memoryDailyRetainDays 每日记忆只读保留天数：超过就清理（记忆优化方案 v1.1）。
+	//
+	// 旧版是 30 天后把原文整份搬进 91-任务记录归档.md——那是每日日志原文搬运，
+	// 不是分册：91 文件会膨胀且零提炼。新口径：保留 7 天；过期文件里的 [待提炼]
+	// 条目按内容归类并入常青记忆，其余视为已淡出，直接删除。
+	memoryDailyRetainDays = 7
+
+	// pendingRefineMark 每日记忆里「值得进长期记忆」的标记（写在条目行末）。
+	// 带标条目在过期清理时被提取进 MEMORY.md/分册；不带标的随时间淡出。
+	pendingRefineMark = "[待提炼]"
 )
 
 // memorySectionOrder 分区渲染顺序（也是「新建分区插在哪」的依据）。
@@ -657,13 +663,13 @@ func archiveDatedSectionsLocked(root string, d *memoryDoc) {
 	d.sections = kept
 }
 
-// archiveOldDailyMemory 把超过 30 天的每日日志归档进 memory/_distill/ 后删除原文件。
+// cleanupExpiredDailyMemory 清理超过保留期（7 天）的每日文件（方案 v1.1 生命周期）。
 //
-// 与 WorkBuddy 记忆体系同一口径：每日日志只追加，注入永远只读今明两天，
-// 超过 30 天的日志已由收尾整理把结论抽进了 MEMORY.md，原文留着只是目录里的
-// 死重量——归档进分册（索引自动列出，按需可读）后删掉原文件，保持目录可扫。
-// 内容完整保留在归档分册里，不丢任何一条记录。
-func archiveOldDailyMemory(root string) {
+// 扫描 memory/ 下日期早于保留期的文件：把带 [待提炼] 的条目提取出来、按内容
+// 归类成常青条目（走 updateOverallMemory 的去重/限量/裁剪），未标记的条目视为
+// 已淡出，随原文件一起删除。不再把每日原文搬运到 91 分册——那是流水账，不是
+// 跨天的模式归纳（分册由蒸馏/模型主动维护）。
+func cleanupExpiredDailyMemory(root string) {
 	if root == "" {
 		return
 	}
@@ -672,7 +678,7 @@ func archiveOldDailyMemory(root string) {
 	if err != nil {
 		return
 	}
-	cutoff := time.Now().AddDate(0, 0, -memoryDailyArchiveDays)
+	cutoff := time.Now().AddDate(0, 0, -memoryDailyRetainDays)
 	var stale []string
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
@@ -687,46 +693,68 @@ func archiveOldDailyMemory(root string) {
 	if len(stale) == 0 {
 		return
 	}
-	archive := distillDir(root)
-	if err := os.MkdirAll(archive, 0o755); err != nil {
-		return
-	}
-	archivePath := filepath.Join(archive, memoryArchiveFile)
+	sort.Strings(stale) // 旧日期先入档，同类条目按时间先后追加
+	var promoted []memoryEntry
 	for _, name := range stale {
-		data, rerr := os.ReadFile(filepath.Join(dir, name))
-		if rerr != nil || strings.TrimSpace(string(data)) == "" {
+		p := filepath.Join(dir, name)
+		data, rerr := os.ReadFile(p)
+		if rerr != nil {
 			continue
 		}
-		if werr := appendDailyArchiveLocked(archivePath, name, string(data)); werr != nil {
-			logger.W("[ai] 每日日志归档写入失败 root=%s file=%s: %v", root, name, werr)
-			return
+		entries := extractPendingRefine(string(data))
+		promoted = append(promoted, entries...)
+		if rmErr := os.Remove(p); rmErr != nil {
+			logger.W("[ai] 清理过期每日记忆失败 root=%s file=%s: %v", root, name, rmErr)
+			continue
 		}
-		if rmErr := os.Remove(filepath.Join(dir, name)); rmErr != nil {
-			logger.W("[ai] 每日日志归档后删除原文件失败 root=%s file=%s: %v", root, name, rmErr)
-			return
+		logger.I("[ai] 每日记忆已过期清理 root=%s file=%s 提炼=%d", root, name, len(entries))
+	}
+	if len(promoted) > 0 {
+		if werr := updateOverallMemory(root, promoted); werr != nil {
+			logger.W("[ai] 过期每日记忆提炼写入失败 root=%s: %v", root, werr)
 		}
-		logger.I("[ai] 每日日志已归档 root=%s file=%s", root, name)
 	}
 }
 
-// appendDailyArchiveLocked 把一份每日日志追加进归档分册（用单独的锁：与
-// MEMORY.md 的维护互不依赖，但两个并发归档不能互相覆盖）。
-var dailyArchiveMu sync.Mutex
-
-func appendDailyArchiveLocked(archivePath, name, content string) error {
-	dailyArchiveMu.Lock()
-	defer dailyArchiveMu.Unlock()
-	var b strings.Builder
-	if prev, err := os.ReadFile(archivePath); err == nil && strings.TrimSpace(string(prev)) != "" {
-		b.Write(prev)
-	} else {
-		b.WriteString("# " + memoryArchiveTitle + "\n\n" +
-			"> 由系统自动归档的每日日志（超过 30 天的部分）。内容原样保留，按日期检索。\n")
+// extractPendingRefine 从一份过期每日记忆里提取带 [待提炼] 的条目并按内容归类。
+//
+// 归类是机械启发式（真正的归纳由模型在收尾整理时做）：带教训/根因/修法 →
+// 踩过的坑；带决策/取舍/理由 → 决策；带必须/一律/禁止/为什么 → 硬规则；
+// 其余 → 项目事实。至少 8 个字才收，避免把「[待提炼] 无」这类噪声记成条目。
+func extractPendingRefine(content string) []memoryEntry {
+	var out []memoryEntry
+	seen := map[string]bool{}
+	for _, raw := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(raw)
+		if !strings.Contains(line, pendingRefineMark) {
+			continue
+		}
+		body := strings.TrimSpace(strings.TrimPrefix(line, "- "))
+		body = strings.TrimSpace(strings.TrimPrefix(body, "* "))
+		body = strings.ReplaceAll(body, pendingRefineMark, "")
+		body = collapseSpaces(strings.TrimSpace(body))
+		if utf8.RuneCountInString(body) < 8 || isNoneText(body) {
+			continue
+		}
+		key := normalizeMemoryText(body)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		cat := sectionFacts
+		switch {
+		case strings.Contains(body, "教训") || strings.Contains(body, "根因") || strings.Contains(body, "修法") || strings.Contains(body, "现象"):
+			cat = sectionPits
+		case strings.Contains(body, "决策") || strings.Contains(body, "取舍") || strings.Contains(body, "理由："):
+			cat = sectionDecisions
+		case strings.Contains(body, "必须") || strings.Contains(body, "一律") || strings.Contains(body, "禁止") ||
+			strings.Contains(body, "不得") || strings.Contains(body, "只能") || strings.Contains(body, "不要") ||
+			strings.Contains(body, "为什么"):
+			cat = sectionRules
+		}
+		out = append(out, memoryEntry{Category: cat, Text: body})
 	}
-	b.WriteString("\n---\n\n")
-	b.WriteString("# " + strings.TrimSuffix(name, ".md") + "（归档）\n")
-	b.WriteString(strings.TrimRight(content, "\n") + "\n")
-	return os.WriteFile(archivePath, []byte(b.String()), 0o644)
+	return out
 }
 
 // updateMemoryBaseline 写入/更新「项目基线」分区（确定性扫描，不调模型）。

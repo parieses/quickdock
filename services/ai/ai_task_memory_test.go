@@ -288,3 +288,39 @@ func TestParseGlobalMemoryEntriesMissing(t *testing.T) {
 		t.Errorf("NONE 应为空: %+v", got)
 	}
 }
+
+// 新每日格式（方案 v1.1）：一行一条事实，教训作为缩进续行并进上一条，不拆成
+// 独立条目；[待提炼] 标记原样保留，供过期清理时提取。
+func TestParseNoteLinesInlineLesson(t *testing.T) {
+	raw := "- 给对象字面量插属性必须带尾逗号 [待提炼]\n" +
+		"  → 教训：插属性漏尾逗号会让整页语法错；修法：用真实编译器校验\n" +
+		"- 另一条普通事实\n"
+	got := parseNoteLines(raw)
+	if len(got) != 2 {
+		t.Fatalf("应解析出 2 条（续行并进第 1 条），实际 %d: %+v", len(got), got)
+	}
+	if !strings.Contains(got[0], "\n  → 教训：") {
+		t.Errorf("教训应作为缩进续行并进上一条: %q", got[0])
+	}
+	if !strings.Contains(got[0], pendingRefineMark) {
+		t.Errorf("[待提炼] 标记应保留: %q", got[0])
+	}
+	if strings.HasPrefix(got[1], "  ") {
+		t.Errorf("第二条应是独立事实: %q", got[1])
+	}
+}
+
+// 缩进续行落盘时保持两空格缩进，不被加上 `- ` 变成新条目。
+func TestAppendDailyNoteKeepsIndentContinuation(t *testing.T) {
+	cwd := t.TempDir()
+	appendDailyNote("conv-c", cwd, "修复语法错误", "改了一下", time.Now(), []string{
+		"给对象字面量插属性必须带尾逗号 [待提炼]\n  → 教训：漏尾逗号整页语法错；修法：用真实编译器校验",
+	})
+	content := readFile(t, dailyFileOf(t, cwd))
+	if !strings.Contains(content, "- 给对象字面量插属性必须带尾逗号 [待提炼]\n  → 教训：") {
+		t.Errorf("续行未保持 2 空格缩进:\n%s", content)
+	}
+	if strings.Contains(content, "- → 教训") || strings.Contains(content, "-   → 教训") {
+		t.Errorf("续行不应被加上项目符号:\n%s", content)
+	}
+}

@@ -3,7 +3,8 @@ package ai
 // 任务收尾的「工程笔记」：一次模型调用，同时产出两样东西。
 //
 //  1. 当天的**工程笔记**（写进 memory/YYYY-MM-DD.md 对应任务小节）：
-//     需求 / 做了什么 / 结论 / 坑 / 门禁。这是「下次要复用」的那部分知识。
+//     一行一条事实，教训内联（「→ 教训：」），值得进长期记忆的标 [待提炼]。
+//     不再用「需求 / 做了什么 / 结论 / 坑 / 门禁」五段式字段。
 //  2. 值得长期记住的**常青条目**（写进 MEMORY.md 的硬规则 / 坑 / 事实 / 决策）。
 //
 // 为什么两地都写：原来的每日记忆只有「用户说了什么、改了几个文件、跑了几轮」，
@@ -72,6 +73,10 @@ const (
 	memoryNoteFilesMax = 10
 	// memoryNoteLineRune 单行笔记的长度上限。
 	memoryNoteLineRune = 140
+	// memoryNoteEntryRune 单条笔记（含缩进续行的教训）的总长度上限。
+	// 教训内联后一条常常是「事实 + → 教训：现象/根因/修法」两行，按整条裁
+	// 才不会把教训的后半句（修法）切掉。
+	memoryNoteEntryRune = 280
 	// memoryNoteLineMax 单份笔记最多几行。
 	memoryNoteLineMax = 6
 	// memoryEntryMax 单次最多写几条常青条目。
@@ -356,8 +361,9 @@ func (a *AIService) writeTaskMemory(cfg AIProfile, sc memoryScope, in taskMemory
 		}
 	}
 	// 记忆维护（都不调模型、失败只记日志）：把按日流水账小节搬出 MEMORY.md，
-	// 把超过 30 天的每日日志归档进分册。项目任务的两个根都要顾——全局层
-	// 没有「任务收尾」以外的写入时机，漏掉它就永远不收敛。
+	// 清理超过 7 天的每日记忆（提取 [待提炼] 条目归入常青层，其余淡出）。
+	// 项目任务的两个根都要顾——全局层没有「任务收尾」以外的写入时机，
+	// 漏掉它就永远不收敛。
 	archiveDatedMemoryMaintenance(sc, sc.project)
 	// 蒸馏检查（P2-12 阶段 2）：写完之后分区若已逼近上限，把同主题聚集的
 	// 条目整组搬进分册。同样不阻塞、失败只记日志（见 ai_memory_distill.go）。
@@ -365,8 +371,8 @@ func (a *AIService) writeTaskMemory(cfg AIProfile, sc memoryScope, in taskMemory
 }
 
 // archiveDatedMemoryMaintenance 收尾时的记忆目录维护：两个根都做「流水账小节
-// 出 MEMORY.md + 旧日志归档」。archiveDatedSectionsLocked 已由 updateOverallMemory
-// 在写入路径里调用；这里补的是「没有新条目、文件长期没人重写」的那部分。
+// 出 MEMORY.md + 清理过期每日记忆（提取 [待提炼] 进常青层）」。archiveDatedSectionsLocked
+// 已由 updateOverallMemory 在写入路径里调用；这里补的是「没有新条目、文件长期没人重写」的那部分。
 func archiveDatedMemoryMaintenance(sc memoryScope, includeGlobal bool) {
 	roots := []string{sc.root}
 	if includeGlobal && sc.root != assistantMemoryRoot() {
@@ -389,7 +395,7 @@ func archiveDatedMemoryMaintenance(sc memoryScope, includeGlobal bool) {
 			}
 		}
 		memoryAutoFileMu.Unlock()
-		archiveOldDailyMemory(root)
+		cleanupExpiredDailyMemory(root)
 	}
 }
 
@@ -453,7 +459,7 @@ func (a *AIService) recordMemoryUsage(in taskMemoryInput, u db.TokenUsage) {
 func taskMemorySystemPrompt(sc memoryScope) string {
 	what := "用户的偏好与禁忌、他在做什么事、明确要求过的做法、你给出的结论与决定、踩过的坑"
 	if sc.project {
-		what = "这个项目的事实：技术栈、关键文件路径、约定、踩过的坑、已经做过的决策"
+		what = "这个项目里文档没有、踩过坑才知道的事实，约定与坑，已经做过的决策（技术栈/入口命令/关键路径已在 AGENTS.md 与 docs/conventions/ 的不重复写）"
 	}
 	// 项目任务多输出一块「全局」：只放跨项目也成立的用户偏好与通用规则。
 	// 无空间任务的「长期」本身就是写进全局层的，不再多要一块，免得同一件事写两遍。
@@ -468,32 +474,35 @@ func taskMemorySystemPrompt(sc memoryScope) string {
 	return "你是工程记忆整理器。根据「本次任务」输出" + map[bool]string{true: "三块", false: "两块"}[sc.project] + "内容，用固定标记包裹。\n\n" +
 		"输出格式（严格遵守，不要写任何别的东西）：\n" +
 		"<笔记>\n" +
-		"- 需求：用户要解决什么（一句话）\n" +
-		"- 做了什么：改了哪些文件/模块、关键做法（一到两行）\n" +
-		"- 结论：最终结果或验证到的结论\n" +
-		"- 坑：踩到的坑与根因（没有就省略这一行）\n" +
-		"- 门禁：跑过的验证命令与结果（没有就省略这一行）\n" +
+		"- 一行一条事实：发生了什么 + 有什么影响；最多 " + fmt.Sprint(memoryNoteLineMax) + " 行；一行一条，只有教训时才写第二行（缩进 2 空格）\n" +
+		"- 有教训就内联在同一条里：「→ 教训：现象；根因：…；修法：…」，不要把教训单列成「坑：」字段\n" +
+		"- 值得进长期记忆的条目在行末标 [待提炼]；其余的不要标\n" +
 		"</笔记>\n" +
 		"<长期>\n" +
-		"- [规则] 一句话规则 ｜ 为什么：违反它会出什么事\n" +
+		"- [规则] 具体做法 ｜ 为什么：不这么做会出什么事\n" +
 		"- [坑] 现象 ｜ 根因：… ｜ 修法：…\n" +
-		"- [事实] 一句话事实\n" +
-		"- [决策] 已拍板的取舍 ｜ 理由：…\n" +
+		"- [事实] 文档里没有、但踩过坑才知道的事实（细节见分册索引）\n" +
+		"- [决策] 已拍板的取舍 ｜ 理由：为什么这么选\n" +
 		"- [取代] 旧条目的开头几个字 → 改后的完整内容\n" +
 		"- [作废] 旧条目的开头几个字\n" +
 		"</长期>\n" +
 		globalBlock + "\n" +
 		"约束：\n" +
-		"- 笔记写 3-" + fmt.Sprint(memoryNoteLineMax) + " 行，每行不超过 80 字，只写这次任务的真实产出；" +
-		"不要复述寒暄与过程流水账，不要贴代码，不要写 Markdown 标题或代码块。\n" +
+		"- 笔记写 3-" + fmt.Sprint(memoryNoteLineMax) + " 行，每行不超过 100 字；只写下次还会用到的事实/教训/决策/待确认线索；" +
+		"不写纯操作记录（执行 git pull、工作区干净）、不写无信息量的结论（本轮纯咨询、坑：无）、不写对话内容本身、不把重复操作记多条。" +
+		"不写「需求：」「做了什么：」「结论：」「坑：」「门禁：」这些字段名，不写“无”，不要贴代码，不要写 Markdown 标题或代码块。\n" +
 		"- 长期最多 " + fmt.Sprint(memoryEntryMax) + " 条，只写「以后的轮次还会用到」的东西；" +
 		"确实没有就整块只写一行 NONE。\n" +
 		"- **这次改动让「已有长期记忆」里的某条不再成立时（功能行为变了、方案换了、结论被推翻），" +
 		"必须用 [取代] 把那条改掉，而不是再追加一条新的**——两条互相矛盾的记忆比没有记忆更糟。" +
 		"[取代] 后面的旧片段要能唯一定位到那一行（复制它开头十来个字即可）。\n" +
 		"- [规则] 必须写清为什么：写不出理由的，说明它还不是规则，别写。\n" +
+		"- [事实] 只写 AGENTS.md / docs/conventions/ 里没有、踩过坑才知道的事；文档里有的别抄进记忆。\n" +
+		"- [坑] 必须带现象、根因、修法三要素，缺一项就别写。\n" +
 		"- 只写结论，不要「我检查了/我尝试了」这类叙述。\n" +
 		"- 「已有长期记忆」里已经有的不要重复，也不要换个说法再写一遍。\n" +
+		"- 写长期条目前做一次自检：没有「为什么/根因/理由」的不写；与已有条目重复的合并；" +
+		"能在 AGENTS.md / docs/conventions/ 找到的写到文档，不写 MEMORY.md；当天才有意义的写笔记，不写长期。\n" +
 		"- 该记的是：" + what + "。\n" +
 		"- 不该记的是：一次性的问题与寒暄、临时路径、代码内容、这次跑了哪几条命令的细节。" +
 		globalConstraint(sc)
@@ -617,16 +626,28 @@ func extractMarkedBlock(raw, tag string) (string, bool) {
 var noteLinePrefixRe = regexp.MustCompile(`^([-*•·]|\d+[.、)]|第[一二三四五六七八九十]+[、.])\s*`)
 
 // parseNoteLines 清洗笔记行：只留 `- ` 条目，去掉 Markdown 装饰，限长限量。
+//
+// 新格式（记忆优化方案 v1.1）：一行一条事实；教训内联在事实里，可以另起一行、
+// 缩进 2 空格紧跟其下（「→ 教训：…」）。续行不是独立条目，而是并进上一条
+// （用 "\n  " 连接），由 appendDailyNote 原样落成缩进续行——否则教训会被拆成
+// 一条没有主语的孤行，既读不懂也找不回它对应的事实。
 func parseNoteLines(block string) []string {
 	out := make([]string, 0, memoryNoteLineMax)
 	seen := make(map[string]bool, memoryNoteLineMax)
-	for _, line := range strings.Split(block, "\n") {
-		line = strings.TrimSpace(line)
+	for _, raw := range strings.Split(strings.ReplaceAll(block, "\r\n", "\n"), "\n") {
+		line := strings.TrimSpace(raw)
 		if line == "" || strings.HasPrefix(line, "```") || strings.HasPrefix(line, "#") {
 			continue
 		}
-		// 只认列表行：模型偶尔会先寒暄一句（「以下是提炼结果」），那行没有项目符号。
+		// 只认列表行做条目；不以项目符号开头的行，要么是续行（缩进 / → 教训），
+		// 要么是模型开场寒暄（没有项目符号），后者丢弃。
 		if !strings.HasPrefix(line, "- ") && !strings.HasPrefix(line, "* ") && !strings.HasPrefix(line, "• ") {
+			if len(out) > 0 && isNoteContinuation(raw, line) {
+				cur := out[len(out)-1]
+				if !strings.Contains(cur, line) {
+					out[len(out)-1] = clipRunes(cur+"\n  "+collapseSpaces(line), memoryNoteEntryRune)
+				}
+			}
 			continue
 		}
 		body := strings.TrimSpace(noteLinePrefixRe.ReplaceAllString(line, ""))
@@ -634,12 +655,27 @@ func parseNoteLines(block string) []string {
 			continue
 		}
 		seen[body] = true
-		out = append(out, clipRunes(collapseSpaces(body), memoryNoteLineRune))
+		out = append(out, clipRunes(collapseSpaces(body), memoryNoteEntryRune))
 		if len(out) >= memoryNoteLineMax {
 			break
 		}
 	}
 	return out
+}
+
+// isNoteContinuation 判断一行是不是上一条的续行。
+// 主判据是原行带缩进（方案规定续行缩进 2 空格）；模型忘了缩进、直接以
+// 「→」或「教训：」开头时也认，否则整段教训会被当成寒暄丢掉。
+func isNoteContinuation(raw, trimmed string) bool {
+	if strings.HasPrefix(raw, " ") || strings.HasPrefix(raw, "\t") {
+		return true
+	}
+	for _, p := range []string{"→", "->", "教训：", "教训:"} {
+		if strings.HasPrefix(trimmed, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // entryTagRe 匹配 `[规则] 正文`。

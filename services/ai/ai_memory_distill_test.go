@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	aitools "quickdock/services/ai/tools"
 )
 
 // distillTestDoc 造一份带 n 条指定分区条目的 MEMORY.md 落到 root。
@@ -189,5 +191,48 @@ func TestDistillPromptContract(t *testing.T) {
 		if !strings.Contains(distillPrompt, want) {
 			t.Errorf("distill.md 缺少解析契约关键字 %q", want)
 		}
+	}
+}
+
+// 分册按方案 3.3 落盘：`# 主题` + `> 一句话说明` + 按分区的小节；再次蒸馏同一
+// 主题并入同名小节（不重复建小节，不丢已有条目）。
+func TestAppendDistillTopicSectionFormat(t *testing.T) {
+	root := t.TempDir()
+	if err := appendDistillTopic(root, "缓存", sectionPits, []distillMove{
+		{Ref: "a", Text: "现象一 ｜ 根因：x ｜ 修法：y"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := aitools.TopicFileFor(root, "缓存")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := readFile(t, p)
+	for _, want := range []string{"# 缓存", "> ", "## " + sectionPits, "- 现象一 ｜ 根因：x ｜ 修法：y"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("新建分册缺少 %q:/n%s", want, got)
+		}
+	}
+	if err := appendDistillTopic(root, "缓存", sectionPits, []distillMove{
+		{Ref: "b", Text: "现象二 ｜ 根因：z ｜ 修法：w"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got = readFile(t, p)
+	if n := strings.Count(got, "## "+sectionPits); n != 1 {
+		t.Errorf("同名小节不应重复创建，实际 %d 个:\n%s", n, got)
+	}
+	if !strings.Contains(got, "现象一") || !strings.Contains(got, "现象二") {
+		t.Errorf("并入后两条都应在:\n%s", got)
+	}
+	// 另一个分区的条目并入同一分册时新建小节，不覆盖已有小节的条目。
+	if err := appendDistillTopic(root, "缓存", sectionDecisions, []distillMove{
+		{Ref: "c", Text: "缓存策略选 LRU ｜ 理由：命中率更高"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got = readFile(t, p)
+	if !strings.Contains(got, "## "+sectionDecisions) || !strings.Contains(got, "现象一") {
+		t.Errorf("新增小节时不应破坏旧小节:\n%s", got)
 	}
 }

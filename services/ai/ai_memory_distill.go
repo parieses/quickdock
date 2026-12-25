@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -326,27 +327,93 @@ func applyDistill(root, section string, blocks []distillBlock) error {
 	return os.WriteFile(overallMemoryPath(root), []byte(d.render()), 0o644)
 }
 
-// appendDistillTopic 建册（或复用同主题分册）并搬入条目。空文件先补标题行，
-// 让 listMemoryTopics 的 firstHeadingLine 能取出像样的标题进索引。
-func appendDistillTopic(root, topic, section string, moves []distillMove) error {
-	var b strings.Builder
-	for _, m := range moves {
-		b.WriteString("- " + clipRunes(collapseSpaces(m.Text), memoryEntryMaxRune) + "\n")
+// distillFileMu 分册读-改-写互斥：蒸馏（收尾）与 updateOverallMemory 的并发
+// 写入不能互相覆盖。只罩文件 IO（毫秒级），不罩模型调用。
+var distillFileMu sync.Mutex
+
+// distillSectionNote 分册首部的一句话说明（方案 3.3：`# 主题名` + `> 一句话说明`）。
+func distillSectionNote(section string) string {
+	switch section {
+	case sectionRules:
+		return "收录该主题的硬规则与理由。"
+	case sectionPits:
+		return "收录该主题踩过的坑：现象、根因与修法。"
+	case sectionDecisions:
+		return "收录该主题的决策与理由。"
+	default:
+		return "收录该主题的" + section + "。"
 	}
-	content := "\n" + b.String()
+}
+
+// appendDistillTopic 建册（或复用同主题分册）并搬入条目。
+//
+// 分册格式按记忆优化方案 v1.1：`# 主题名` + `> 一句话说明` + 按分区归类的
+// `## 小节`（`## 硬规则` / `## 踩过的坑` / `## 决策` / `## 事实`），条目原文
+// 放进对应小节。已有分册（含旧格式：标题下面直接挂条目的）并入同名小节，找不到
+// 小节就在文末补一个——不改写别人已经记下的内容，编号与主题名保持稳定。
+func appendDistillTopic(root, topic, section string, moves []distillMove) error {
+	var bullets []string
+	for _, m := range moves {
+		bullets = append(bullets, "- "+clipRunes(collapseSpaces(m.Text), memoryEntryMaxRune))
+	}
+	if len(bullets) == 0 {
+		return nil
+	}
+	block := strings.Join(bullets, "\n")
 	p, err := aitools.TopicFileFor(root, topic)
 	if err != nil {
 		return err
 	}
-	if data, rerr := os.ReadFile(p); rerr == nil && strings.TrimSpace(string(data)) == "" {
-		if werr := os.WriteFile(p, []byte("# "+topic+"（"+section+"）\n"), 0o644); werr != nil {
-			return werr
+	distillFileMu.Lock()
+	defer distillFileMu.Unlock()
+	existing := ""
+	if data, rerr := os.ReadFile(p); rerr == nil {
+		existing = strings.ReplaceAll(string(data), "\r\n", "\n")
+	}
+	if strings.TrimSpace(existing) == "" {
+		// 新建分册：标题 + 一句话说明 + 按分区分类的小节。
+		var b strings.Builder
+		b.WriteString("# " + topic + "\n")
+		b.WriteString("> " + distillSectionNote(section) + "\n\n")
+		b.WriteString("## " + section + "\n" + block + "\n")
+		return os.WriteFile(p, []byte(b.String()), 0o644)
+	}
+	return os.WriteFile(p, []byte(appendTopicSection(existing, section, block)), 0o644)
+}
+
+// appendTopicSection 把条目块并入分册里 `## section` 小节的末尾；没有该小节
+// 就在文末补一个新小节（旧格式分册的条目留在标题下，不动它们）。
+func appendTopicSection(content, section, block string) string {
+	lines := strings.Split(strings.TrimRight(content, "\n"), "\n")
+	start := -1
+	for i, l := range lines {
+		if strings.TrimSpace(l) == "## "+section {
+			start = i
+			break
 		}
 	}
-	if _, err := aitools.TopicAppendFor(root, topic, content); err != nil {
-		return err
+	add := strings.Split(block, "\n")
+	if start < 0 {
+		out := append(lines, "", "## "+section)
+		out = append(out, add...)
+		return strings.Join(out, "\n") + "\n"
 	}
-	return nil
+	end := len(lines)
+	for i := start + 1; i < len(lines); i++ {
+		if strings.HasPrefix(strings.TrimSpace(lines[i]), "## ") {
+			end = i
+			break
+		}
+	}
+	insert := end
+	for insert > start+1 && strings.TrimSpace(lines[insert-1]) == "" {
+		insert--
+	}
+	out := make([]string, 0, len(lines)+len(add))
+	out = append(out, lines[:insert]...)
+	out = append(out, add...)
+	out = append(out, lines[insert:]...)
+	return strings.Join(out, "\n") + "\n"
 }
 
 // matchBulletIndex 在分区行里找包含 ref 的条目行（claimed 的行不重复配）。
