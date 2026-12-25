@@ -39,17 +39,20 @@ type AIContextStatsView struct {
 	Ceiling       int `json:"ceiling"`        // 出站上限（真正会 400 的线）
 	HistoryBudget int `json:"history_budget"` // 历史软上限（到这里就该压缩）
 	LoopBudget    int `json:"loop_budget"`    // 本轮工具结果预算
-	// WindowSource 窗口值从哪来：profile / learned / table / default。
+	// WindowSource 窗口值从哪来：profile / learned / adjusted / table / caps / default。
 	// 用户看到「128k（内置表）」和「128k（上游报的）」时的反应完全不同。
 	WindowSource string `json:"window_source"`
 
 	// —— 已用 ——
 	MeasuredTokens  int `json:"measured_tokens"`  // 上一发请求的实测输入，0 = 还没有
 	EstimatedTokens int `json:"estimated_tokens"` // 按库里的历史 + 工具 schema + system 估算
-	ToolCount       int `json:"tool_count"`
-	ToolTokens      int `json:"tool_tokens"`
-	MessageCount    int `json:"message_count"`
-	HistoryChars    int `json:"history_chars"`
+	// ObservedMaxPrompt 本会话观测到的最大单次输入（含重启前落库的水位）。
+	// 它是「真实窗口至少有多大」的下界：未知模型按 32K 保守跑时，用户可据此放宽。
+	ObservedMaxPrompt int `json:"observed_max_prompt"`
+	ToolCount         int `json:"tool_count"`
+	ToolTokens        int `json:"tool_tokens"`
+	MessageCount      int `json:"message_count"`
+	HistoryChars      int `json:"history_chars"`
 
 	// —— 分项（弹框的五行，全部按同一比 10/16 字符/token 估算）——
 	// 与实测的差落在 hints（工具纪律/工作目录/收尾口径）这类随工具面与 cwd
@@ -177,6 +180,11 @@ func (a *AIService) AIContextStats(convID string) *services.ApiResult {
 	}
 
 	last, _ := lastCompactionOf(convID)
+	// 实测最大值：进程内记录优先，重启后至少还有库里的上一发水位。
+	observedMax := maxRequestSize(convID)
+	if conv.MeasuredRequestTokens > observedMax {
+		observedMax = conv.MeasuredRequestTokens
+	}
 	return services.Ok(AIContextStatsView{
 		ConversationID: convID,
 		Model:          cfg.Model,
@@ -189,6 +197,7 @@ func (a *AIService) AIContextStats(convID string) *services.ApiResult {
 		WindowSource:   contextWindowSource(cfg),
 		// 进程内缓存优先（最新），重启后回落到库里那份；都没有才是估算。
 		MeasuredTokens:        measuredOf(convID, conv.MeasuredRequestTokens),
+		ObservedMaxPrompt:     observedMax,
 		EstimatedTokens:       sysTokens + toolTokens + skillTokens + msgTokens,
 		ToolCount:             len(tools),
 		ToolTokens:            toolTokens,
@@ -320,6 +329,31 @@ func (a *AIService) AICompactConversation(convID string) *services.ApiResult {
 	})
 }
 
+// AIContextWindowPreview 自动识别出的窗口与来源（不含档案里的手填值）。
+type AIContextWindowPreview struct {
+	Model  string `json:"model"`
+	Window int    `json:"window"`
+	Source string `json:"source"`
+}
+
+// AIContextWindowPreview 给设置页回显「自动识别到 N（来源）」。
+//
+// 复用 contextWindowOf / contextWindowSource 的判定链，不在前端复制一遍查表
+// 顺序——两处一旦漂移，设置页说「识别到 128K」，运行期却按 32K 跑。
+// 手填优先级由调用方（前端输入框）自己表达：输入框非 0 时前端显示「已手填」。
+func (a *AIService) AIContextWindowPreview(model string) *services.ApiResult {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return services.Ok(AIContextWindowPreview{})
+	}
+	cfg := AIProfile{Model: model}
+	return services.Ok(AIContextWindowPreview{
+		Model:  model,
+		Window: contextWindowOf(cfg),
+		Source: contextWindowSource(cfg),
+	})
+}
+
 // contextWindowSource 说明窗口值是怎么来的（与 contextWindowOf 的判定顺序一致）。
 // 顺序必须与 contextWindowOf 完全对齐：两处一旦不一致，弹框就会标错来源，
 // 而「我以为它认得这个模型，其实只是默认猜了 128k」会直接误导用户去调配置。
@@ -345,6 +379,11 @@ func contextWindowSource(cfg AIProfile) string {
 			return "learned"
 		}
 	}
+	if v, ok := loweredWindows.Load(name); ok {
+		if n, _ := v.(int); n > 0 {
+			return "adjusted"
+		}
+	}
 	bestLen := -1
 	hit := false
 	for _, e := range aiContextWindows {
@@ -357,6 +396,9 @@ func contextWindowSource(cfg AIProfile) string {
 	}
 	if hit {
 		return "table"
+	}
+	if capsWindowOf(cfg) > 0 {
+		return "caps"
 	}
 	return "default"
 }

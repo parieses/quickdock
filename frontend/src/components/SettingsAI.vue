@@ -25,6 +25,7 @@ import { useAiCostPreference } from '../composables/useAiCostPreference'
 import {
   AIApprovalStats,
   AIFetchModels,
+  AIContextWindowPreview,
   AIGetMemoryAuto,
   AIGetGlobalMemory,
   AISetGlobalMemory,
@@ -151,6 +152,62 @@ const modelOptionsLoading = ref(false)
 const modelOptionsOpen = ref(false)
 const modelOptionsError = ref('')
 const modelInputWrap = ref<HTMLElement | null>(null)
+// 拉取模型列表时顺带探测到的窗口（来自 /models 元数据或 Ollama /api/show）。
+type FetchedModelCaps = { contextWindow?: number; maxOutput?: number; source?: string }
+const fetchedCaps = ref<Record<string, FetchedModelCaps>>({})
+const fetchedCapsCount = computed(() =>
+  Object.values(fetchedCaps.value).filter((c) => (c.contextWindow ?? 0) > 0).length,
+)
+function fmtCapWindow(n: number): string {
+  return n >= 1000000 ? `${(n / 1000000).toFixed(n % 1000000 ? 1 : 0)}M` : `${Math.round(n / 1000)}K`
+}
+
+// —— 窗口自动识别预览 ——
+// 输入框留空（0）时在旁边回显「自动识别到 N（来源）」，让用户先看到自动值
+// 再决定要不要手填。判定（手填/上游学到/内置表/能力快照/32K 默认）只在后端
+// 有一份，这里只做防抖取数——前端另抄一份顺序迟早会和运行期漂移。
+type WindowPreview = { model: string; window: number; source: string }
+const windowPreview = ref<WindowPreview | null>(null)
+let windowPreviewTimer: ReturnType<typeof setTimeout> | null = null
+
+const windowPreviewModel = computed(() => {
+  const d = aiEditDraft.value
+  if (!d) return ''
+  return (d.modelId || d.model || '').trim()
+})
+
+function ctxSourceLabel(src: string): string {
+  switch (src) {
+    case 'profile': return t('aiCtxSourceProfile')
+    case 'learned': return t('aiCtxSourceLearned')
+    case 'adjusted': return t('aiCtxSourceAdjusted')
+    case 'table': return t('aiCtxSourceTable')
+    case 'caps': return t('aiCtxSourceCaps')
+    default: return t('aiCtxSourceDefault')
+  }
+}
+
+watch(windowPreviewModel, (m) => {
+  if (windowPreviewTimer) {
+    clearTimeout(windowPreviewTimer)
+    windowPreviewTimer = null
+  }
+  if (!m) {
+    windowPreview.value = null
+    return
+  }
+  // 250ms 防抖：用户手打模型名时别每敲一个字母发一次 RPC。
+  windowPreviewTimer = setTimeout(async () => {
+    windowPreviewTimer = null
+    try {
+      const res = unwrap<WindowPreview>(await AIContextWindowPreview(m))
+      if (windowPreviewModel.value === m) windowPreview.value = res ?? null
+    } catch (e) {
+      logErr('settingsAI.windowPreview', e)
+      if (windowPreviewModel.value === m) windowPreview.value = null
+    }
+  }, 250)
+})
 
 // 下拉点击外部 / Esc 关闭。用 mousedown 而不是 click：外部按钮可能拦掉 click 冒泡，
 // 而且按下即收起更符合下拉的即时反馈；触发箭头与选项都在 wrap 内，不会误关。
@@ -174,6 +231,10 @@ watch(modelOptionsOpen, (open) => {
 onBeforeUnmount(() => {
   document.removeEventListener('mousedown', onModelDocMouseDown)
   document.removeEventListener('keydown', onModelKeyDown)
+  if (windowPreviewTimer) {
+    clearTimeout(windowPreviewTimer)
+    windowPreviewTimer = null
+  }
 })
 
 // 下拉候选：只列已勾选的模型；不在本次拉取结果里但已勾选的自定义模型也列出来。
@@ -190,6 +251,7 @@ const enabledModelOptions = computed(() => {
 
 function resetModelOptions() {
   modelOptions.value = []
+  fetchedCaps.value = {}
   modelOptionsError.value = ''
   modelOptionsOpen.value = false
 }
@@ -301,10 +363,9 @@ function isModelEnabled(id: string): boolean {
 /**
  * 勾选 / 取消勾选一个模型：只改启用列表，不碰当前模型（当前模型由下拉选）。
  *
- * 只存 id：窗口与输出上限留空 = 自动（按模型名查能力表）。让用户手填 384K
- * 这类值既没依据，也容易把输入空间挤掉——这是上一轮刚统一的口径。
- * 取消的正好是当前模型时清掉 modelId/model，让后端按 activeModelEntry
- * 回退到剩余勾选项，而不是继续用一个已经被禁用的模型。
+ * 探测到窗口时写入模型条目的 contextWindow，否则留空 = 自动（按能力表/快照查）；
+ * 手填值永远优先，不会被探测结果覆盖。取消的正好是当前模型时清掉
+ * modelId/model，让后端按 activeModelEntry 回退到剩余勾选项。
  */
 function toggleModel(id: string, ev: Event) {
   const d = aiEditDraft.value
@@ -312,7 +373,10 @@ function toggleModel(id: string, ev: Event) {
   const on = (ev.target as HTMLInputElement).checked
   const list = [...(d.models || [])]
   if (on) {
-    if (!list.some((m) => m.id === id)) list.push({ id } as (typeof list)[number])
+    if (!list.some((m) => m.id === id)) {
+      const w = fetchedCaps.value[id]?.contextWindow
+      list.push({ id, ...(w && w > 0 ? { contextWindow: w } : {}) } as (typeof list)[number])
+    }
   } else {
     const i = list.findIndex((m) => m.id === id)
     if (i >= 0) list.splice(i, 1)
@@ -332,11 +396,19 @@ async function fetchApiModels() {
   modelOptionsLoading.value = true
   modelOptionsError.value = ''
   try {
-    const res = unwrap<{ models?: string[] }>(
+    const res = unwrap<{ models?: string[]; caps?: Record<string, FetchedModelCaps> }>(
       await AIFetchModels({ id: d.id, provider: d.provider, baseURL: d.baseURL, apiKey: d.apiKey }),
     )
     const list = res?.models ?? []
     modelOptions.value = list
+    fetchedCaps.value = res?.caps ?? {}
+    // 已勾选但没手填窗口的条目补上探测值；手填过的不动。
+    if (d.models?.length) {
+      d.models = d.models.map((m) => {
+        const w = fetchedCaps.value[m.id]?.contextWindow
+        return w && w > 0 && !m.contextWindow ? { ...m, contextWindow: w } : m
+      })
+    }
     // 拉取后展开下拉（只列已勾选项，没勾过时列表自动隐藏），保持原来的交互节奏
     modelOptionsOpen.value = list.length > 0
     if (!list.length) modelOptionsError.value = t('aiNoModelsFound')
@@ -1465,11 +1537,15 @@ watch(() => props.visible, (v) => {
             <label v-for="m in modelOptions" :key="'en-' + m" class="model-enable-item">
               <input type="checkbox" :checked="isModelEnabled(m)" @change="toggleModel(m, $event)" />
               <span class="model-enable-name" :title="m">{{ m }}</span>
+              <span v-if="(fetchedCaps[m]?.contextWindow ?? 0) > 0" class="model-enable-caps">
+                {{ fmtCapWindow(fetchedCaps[m].contextWindow || 0) }}
+              </span>
             </label>
           </div>
           <span v-else-if="modelOptionsLoading" class="ai-field-hint">{{ t('aiOllamaLoading') }}</span>
           <span v-else class="ai-field-hint">{{ t('aiOllamaNoModels') }}</span>
           <p v-if="modelOptions.length" class="ai-field-hint">{{ t('aiModelsEnabledHint') }}</p>
+          <p v-if="fetchedCapsCount > 0" class="ai-field-hint">{{ t('aiModelsCapsHint', { n: fetchedCapsCount }) }}</p>
         </div>
         <!-- 推理档位：挂在「当前模型」条目上，保存后由后端 applyReasoningLevel
              按 {param, value} 注入请求体。没配档位时沿用下面的思考开关，
@@ -1559,6 +1635,23 @@ watch(() => props.visible, (v) => {
           />
         </label>
         <p class="ai-field-hint">{{ t('aiContextWindowHint') }}</p>
+        <p v-if="(aiEditDraft.contextWindow || 0) > 0" class="ai-field-hint">
+          {{ t('aiContextWindowManual', { w: fmtTokens(aiEditDraft.contextWindow) }) }}
+        </p>
+        <p
+          v-else-if="windowPreview && windowPreview.window > 0"
+          class="ai-field-hint"
+          :class="{ 'is-guess': windowPreview.source === 'default' }"
+        >
+          {{
+            windowPreview.source === 'default'
+              ? t('aiContextWindowGuess', { w: fmtTokens(windowPreview.window) })
+              : t('aiContextWindowDetected', {
+                  w: fmtTokens(windowPreview.window),
+                  src: ctxSourceLabel(windowPreview.source),
+                })
+          }}
+        </p>
         <!-- 廉价模型（WP11）：只用在「起标题 / 摘要 / 压缩」这类输入长、输出短、
              失败也不致命的调用上。留空 = 全部用主模型。 -->
         <label class="field">
@@ -1745,6 +1838,8 @@ watch(() => props.visible, (v) => {
   line-height: 1.5;
   color: var(--color-text-caption);
 }
+/* 未识别模型、按 32K 保守运行：用警示色提醒用户可以手填覆盖 */
+.ai-field-hint.is-guess { color: var(--color-warning-ink); }
 
 
 /* 页内分段：按钮走公共类 qd-btn/qd-btn-sm/is-on，这里只排布一行 */
@@ -1813,6 +1908,12 @@ watch(() => props.visible, (v) => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.model-enable-caps {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
 }
 /* 未计价模型点名：贴在未计价提示后面，像标签一样扫一眼就知道该补哪条价目。 */
 .usage-unpriced-models {

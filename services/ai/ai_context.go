@@ -26,10 +26,11 @@ import (
 
 // aiContextDefaultWindow 未知模型的兜底窗口。
 //
-// 取 128K 而不是更保守的 32K：2026 年主流 API 模型已经全部 ≥128K，
-// 猜小了要白压一堆本来能留住的历史；猜大了最多撞一次 400，而撞完之后
-// 我们会从报文里学到真实值，代价只有一次请求。
-const aiContextDefaultWindow = 128000
+// 取 32K 而不是 128K：内置表、能力快照（caps.json）与上游超窗报文学到的值
+// 都排在它前面，能走到这里的都是「完全查不到」的私有/自建模型。这类部署
+// 常见 8K/16K/32K，默认 128K 会一上来就超窗、反复重试；猜小了最多是早压
+// 一点历史，而超窗后还会按反馈下调，代价远低于每轮撞 400。
+const aiContextDefaultWindow = 32000
 
 // aiHistoryLinePercent 历史压缩线：占到出站上限的百分之多少就该压缩。
 //
@@ -159,6 +160,34 @@ var aiContextWindows = []struct {
 // 在官方 API 上是 128K，按模型名落库会把两种部署混成一条。
 var learnedWindows sync.Map
 
+// loweredWindows 超窗但报错不带数字时，按反馈下调的猜测窗口（进程内）。
+//
+// 与 learnedWindows 区分：learned 是上游亲口报的真值，这里是保守猜测，
+// 一旦拿到真值就直接由 learned 盖过。不落库的原因同 learnedWindows。
+var loweredWindows sync.Map
+
+// lowerWindowGuess 在超窗且报文无数字时下调猜测窗口，返回新值。
+// 已经从上游学到真值的模型不再下调，避免用猜测盖掉确证的值。
+func lowerWindowGuess(model string, current int) int {
+	key := strings.ToLower(strings.TrimSpace(model))
+	if key != "" {
+		if _, ok := learnedWindows.Load(key); ok {
+			return current
+		}
+	}
+	next := current * 6 / 10
+	if next < 4096 {
+		next = 4096
+	}
+	if next >= current {
+		return current
+	}
+	if key != "" {
+		loweredWindows.Store(key, next)
+	}
+	return next
+}
+
 // contextWindowOf 判定某个配置的上下文窗口（token）。
 func contextWindowOf(cfg AIProfile) int {
 	if cfg.ContextWindow > 0 {
@@ -169,6 +198,11 @@ func contextWindowOf(cfg AIProfile) int {
 		return aiContextDefaultWindow
 	}
 	if v, ok := learnedWindows.Load(name); ok {
+		if n, _ := v.(int); n > 0 {
+			return n
+		}
+	}
+	if v, ok := loweredWindows.Load(name); ok {
 		if n, _ := v.(int); n > 0 {
 			return n
 		}
@@ -186,7 +220,25 @@ func contextWindowOf(cfg AIProfile) int {
 	if best > 0 {
 		return best
 	}
+	// 内置表没命中才查能力快照：它按 provider/model 精确匹配，补上
+	// 新模型、渠道前缀模型以及表里没收录的中小模型。内置表人工校对过，
+	// 命中时不让快照改动既有口径。
+	if w := capsWindowOf(cfg); w > 0 {
+		return w
+	}
 	return aiContextDefaultWindow
+}
+
+// capsWindowOf 从能力快照查窗口，与 contextWindowSource 共用同一口径。
+//
+// 多模型档案里真正生效的模型名是 activeModelEntry 的 ID，档案级 Model 可能
+// 是旧值；两处都先查生效名、再回退档案名，避免来源标成 default 却按 caps 算。
+func capsWindowOf(cfg AIProfile) int {
+	if w, _ := capsFor(modelNameOf(cfg)); w > 0 {
+		return w
+	}
+	w, _ := capsFor(cfg.Model)
+	return w
 }
 
 // aiContextOverhead 系统提示、工具定义与估算误差的固定预留。
@@ -299,12 +351,34 @@ func aiTurnBudgetBase(cfg AIProfile) int {
 // 按会话缓存、进程内即可：重启后第一发按估算走，拿到 usage 就补回来。
 var requestSizes sync.Map
 
+// requestMaxSizes 每条会话观测过的最大单次输入 token（进程内）。
+//
+// 与 requestSizes（最新一发）分开：弹框要回答「这个未知模型实际承过多少」，
+// 最新一发可能已经压缩过，只有最大值能给出真实窗口的下界。
+var requestMaxSizes sync.Map
+
 // rememberRequestSize 记下这一发请求的实测大小。
 func rememberRequestSize(convID string, n int) {
 	if convID == "" || n <= 0 {
 		return
 	}
 	requestSizes.Store(convID, n)
+	if v, ok := requestMaxSizes.Load(convID); !ok || n > v.(int) {
+		requestMaxSizes.Store(convID, n)
+	}
+}
+
+// maxRequestSize 取这条会话观测到过的最大实测输入（0 = 还没测过）。
+func maxRequestSize(convID string) int {
+	if convID == "" {
+		return 0
+	}
+	if v, ok := requestMaxSizes.Load(convID); ok {
+		if n, _ := v.(int); n > 0 {
+			return n
+		}
+	}
+	return 0
 }
 
 // forgetRequestSize 会话被彻底删除时清掉它的实测水位。
@@ -315,6 +389,7 @@ func rememberRequestSize(convID string, n int) {
 func forgetRequestSize(convID string) {
 	if convID = strings.TrimSpace(convID); convID != "" {
 		requestSizes.Delete(convID)
+		requestMaxSizes.Delete(convID)
 	}
 }
 

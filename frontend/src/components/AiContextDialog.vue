@@ -34,6 +34,7 @@ interface ContextStats {
   window_source: string
   measured_tokens: number
   estimated_tokens: number
+  observed_max_prompt: number
   tool_count: number
   tool_tokens: number
   message_count: number
@@ -82,6 +83,7 @@ async function load() {
     // 选择器回显后端落库的覆盖值：打开弹框永远以库里为准，
     // 不信任本地残留（别的窗口可能改过）。
     windowKb.value = stats.value?.window_override_kb ?? 0
+    customKb.value = 0
   } catch (e) {
     stats.value = null
     logErr('AiContextDialog.load', e)
@@ -152,7 +154,7 @@ const breakdown = computed(() => {
  *  拖到哪就是哪，右侧标的就是当前生效值。
  *
  *  下限 300K：更小的窗口在真实任务里基本不出现（本地小模型除外），
- *  留着只会把刻度压成一条细线；需要更小窗口的走档案设置，不该在这里调。 */
+ *  留着只会把刻度压成一条细线；需要更小/更大窗口的走下方手填框。 */
 const ctxSizeMin = 300
 const ctxSizeMax = 1000
 const ctxSizeStep = 50
@@ -162,9 +164,8 @@ const savingSize = ref(false)
 
 /** 滑块停靠值：跟随时停在档案窗口上（夹进刻度范围），否则就是覆盖值。 */
 const sliderKb = computed(() => {
-  if (windowKb.value > 0) return windowKb.value
-  const w = Math.round((stats.value?.window ?? 0) / 1000)
-  return Math.min(ctxSizeMax, Math.max(ctxSizeMin, w || ctxSizeMin))
+  const raw = windowKb.value > 0 ? windowKb.value : Math.round((stats.value?.window ?? 0) / 1000)
+  return Math.min(ctxSizeMax, Math.max(ctxSizeMin, raw || ctxSizeMin))
 })
 
 /** 标签显示的是**实际生效**的窗口：跟随时可能是 128K 这种刻度以外的值，
@@ -204,6 +205,56 @@ async function resetSize() {
   windowKb.value = 0
   await onSizeChange()
 }
+
+/** 未知模型（默认猜测 / 超窗下调）时才给「按观测值放宽」入口：
+ *  已识别或手填的窗口不需要猜。 */
+const isGuessed = computed(() => {
+  const src = stats.value?.window_source
+  return src === 'default' || src === 'adjusted'
+})
+
+const observedMax = computed(() => stats.value?.observed_max_prompt ?? 0)
+
+/** 手填框范围：4K–2M（后端 aiConvWindowMaxKB=2000）。滑块只管常见档位，
+ *  小窗口模型（8K/16K）与超过 1M 的大窗口走这里。 */
+const ctxCustomMin = 4
+const ctxCustomMax = 2000
+const customKb = ref(0)
+const customKbValid = computed(() => {
+  const v = Number(customKb.value)
+  return Number.isFinite(v) && v >= ctxCustomMin && v <= ctxCustomMax
+})
+
+async function applyCustomSize() {
+  if (!customKbValid.value || savingSize.value) return
+  windowKb.value = Math.round(Number(customKb.value))
+  await onSizeChange()
+}
+
+/** 已观测输入超过当前猜测窗口时，说明真实窗口至少这么大；按 1.25 倍放宽一档。
+ *  观测值还没顶到窗口就不提供按钮（当前值已够用）。 */
+const observedSuggestKb = computed(() => {
+  const s = stats.value
+  const obs = observedMax.value
+  if (!s || !isGuessed.value || obs <= 0 || obs < s.window) return 0
+  return Math.min(ctxCustomMax, Math.max(ctxCustomMin, Math.ceil((obs * 1.25) / 1000)))
+})
+
+async function useObservedSize() {
+  if (!observedSuggestKb.value || savingSize.value) return
+  windowKb.value = observedSuggestKb.value
+  await onSizeChange()
+}
+
+const guessHintText = computed(() => {
+  const s = stats.value
+  if (!s) return ''
+  const w = fmtTokens(s.window)
+  if (observedMax.value > 0) {
+    return t('aiCtxGuessHintObserved', { w, obs: fmtTokens(observedMax.value) })
+  }
+  return t('aiCtxGuessHint', { w })
+})
 /** 上次压缩的一句话说明（没有就返回空串，整行不渲染）。 */
 const compactSummary = computed(() => {
   const s = stats.value
@@ -227,7 +278,9 @@ const sourceText = computed(() => {
   switch (stats.value?.window_source) {
     case 'profile': return t('aiCtxSourceProfile')
     case 'learned': return t('aiCtxSourceLearned')
+    case 'adjusted': return t('aiCtxSourceAdjusted')
     case 'table': return t('aiCtxSourceTable')
+    case 'caps': return t('aiCtxSourceCaps')
     default: return t('aiCtxSourceDefault')
   }
 })
@@ -352,10 +405,27 @@ onBeforeUnmount(() => window.document.removeEventListener('keydown', onKeydown, 
                 <strong>{{ fmtTokens(used) }}</strong>
               </div>
               <div class="ctx-meta-line">
+                <span>{{ t('aiCtxObservedMax') }}</span>
+                <strong>{{ observedMax > 0 ? fmtTokens(observedMax) : '—' }}</strong>
+              </div>
+              <div class="ctx-meta-line">
                 <span>{{ t('aiCtxSession') }}</span>
                 <strong>{{ fmtTokens(stats.session_prompt) }} / {{ fmtTokens(stats.session_completion) }} / {{ stats.request_count }}</strong>
               </div>
               <p v-if="!stats.profile_ok" class="ctx-warn">{{ t('aiCtxNoProfile') }}</p>
+              <!-- 未知模型：直说「按 32K 保守跑」与已观测下界，而不是只标「默认猜测」
+                   让用户以为模型真只有 32K。观测值超过猜测时可一键按它放宽。 -->
+              <p v-if="isGuessed" class="ctx-guess">
+                <span>{{ guessHintText }}</span>
+                <button
+                  v-if="observedSuggestKb"
+                  class="ctx-size-apply"
+                  :disabled="savingSize"
+                  @click="useObservedSize"
+                >
+                  {{ t('aiCtxUseObserved', { n: fmtTokens(observedSuggestKb * 1000) }) }}
+                </button>
+              </p>
               <!-- 上次压缩（WP2）：用户第一次遇到「AI 忽然不记得前文」时，
                    这行是唯一能解释它的事。 -->
               <p v-if="compactSummary" class="ctx-compact">
@@ -392,6 +462,28 @@ onBeforeUnmount(() => window.document.removeEventListener('keydown', onKeydown, 
                   {{ t('aiCtxSizeReset') }}
                 </button>
                 <span>{{ ctxSizeMax / 1000 }}M</span>
+              </div>
+              <!-- 滑块只管常见档位；小窗口（8K/16K）或超过 1M 的值手填 K token。 -->
+              <div class="ctx-size-custom">
+                <span class="ctx-size-label">{{ t('aiCtxCustomSize') }}</span>
+                <input
+                  v-model.number="customKb"
+                  type="number"
+                  class="ctx-size-input"
+                  :min="ctxCustomMin"
+                  :max="ctxCustomMax"
+                  step="4"
+                  :disabled="savingSize"
+                  :placeholder="t('aiCtxCustomPh')"
+                  :aria-label="t('aiCtxCustomSize')"
+                  @keydown.enter="applyCustomSize"
+                />
+                <span class="ctx-size-unit">K token</span>
+                <button
+                  class="ctx-size-apply"
+                  :disabled="savingSize || !customKbValid"
+                  @click="applyCustomSize"
+                >{{ t('aiCtxCustomApply') }}</button>
               </div>
             </div>
 
@@ -691,6 +783,72 @@ onBeforeUnmount(() => window.document.removeEventListener('keydown', onKeydown, 
 }
 
 .ctx-size-reset:hover { text-decoration: underline; }
+
+/* 手填窗口：滑块只覆盖 300K–1M 常见档位，小窗口/超大局走这里。 */
+.ctx-size-custom {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.ctx-size-input {
+  width: 76px;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+.ctx-size-input:focus { border-color: var(--color-border-focus-soft); }
+.ctx-size-input::placeholder { color: var(--color-text-disabled); }
+
+.ctx-size-unit {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.ctx-size-apply {
+  margin-left: auto;
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.ctx-size-apply:hover:not(:disabled) {
+  border-color: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+
+.ctx-size-apply:disabled {
+  cursor: default;
+  opacity: var(--opacity-disabled-soft);
+}
+
+/* 未知模型提示：说明「按默认猜测保守运行」与观测下界，可一键放宽。 */
+.ctx-guess {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--color-warning-ink);
+}
+
+.ctx-guess .ctx-size-apply { flex-shrink: 0; }
 
 .ctx-meta { margin-top: var(--space-4); }
 

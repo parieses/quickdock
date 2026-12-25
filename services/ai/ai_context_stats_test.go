@@ -26,6 +26,10 @@ func TestContextWindowSource(t *testing.T) {
 	if got := contextWindowSource(AIProfile{Model: "gpt-5.4-mini"}); got != "table" {
 		t.Errorf("内置表命中时应为 table，实际 %q", got)
 	}
+	// 内置表没收录、能力快照命中。
+	if got := contextWindowSource(AIProfile{Model: "opencode-go/iceman-contributor-free"}); got != "caps" {
+		t.Errorf("能力快照命中时应为 caps，实际 %q", got)
+	}
 	// 表里没有的名字落到默认。
 	if got := contextWindowSource(AIProfile{Model: "totally-unknown-model-xyz"}); got != "default" {
 		t.Errorf("未知模型应为 default，实际 %q", got)
@@ -207,5 +211,63 @@ func TestAIContextStatsErrors(t *testing.T) {
 	}
 	if res := svc.AIContextStats("no-such-conv"); res.Code == 0 {
 		t.Error("不存在的会话应当失败")
+	}
+}
+
+// 弹框的「已观测最大输入」必须取会话内观测过的最大值，而不是最新一发：
+// 正文压缩后最新一发会变小，只看它会把已知下界报低。
+func TestObservedMaxPrompt(t *testing.T) {
+	svc, d := newTestAIService(t)
+	conv, err := d.CreateAIConversation(db.NewAIConversation{Mode: "chat"})
+	if err != nil {
+		t.Fatalf("建会话失败: %v", err)
+	}
+	rememberRequestSize(conv.ID, 9000)
+	rememberRequestSize(conv.ID, 15000)
+	rememberRequestSize(conv.ID, 12000)
+	t.Cleanup(func() { forgetRequestSize(conv.ID) })
+
+	res := svc.AIContextStats(conv.ID)
+	if res.Code != 0 {
+		t.Fatalf("AIContextStats 失败: %+v", res)
+	}
+	view := res.Data.(AIContextStatsView)
+	if view.ObservedMaxPrompt != 15000 {
+		t.Errorf("已观测最大输入应为 15000，实际 %d", view.ObservedMaxPrompt)
+	}
+	if view.MeasuredTokens != 12000 {
+		t.Errorf("最新一发实测应为 12000，实际 %d", view.MeasuredTokens)
+	}
+}
+
+// 设置页的窗口预览必须复用同一条判定链：能查到的给真来源，查不到给 default。
+func TestAIContextWindowPreview(t *testing.T) {
+	svc, _ := newTestAIService(t)
+
+	if res := svc.AIContextWindowPreview("  "); res.Code != 0 {
+		t.Fatalf("空模型不应报错: %+v", res)
+	} else if p := res.Data.(AIContextWindowPreview); p.Window != 0 || p.Source != "" {
+		t.Errorf("空模型应返回空预览，实际 %+v", p)
+	}
+
+	res := svc.AIContextWindowPreview("gpt-5.4-mini")
+	if res.Code != 0 {
+		t.Fatalf("预览失败: %+v", res)
+	}
+	p := res.Data.(AIContextWindowPreview)
+	if p.Window != 400000 || p.Source != "table" {
+		t.Errorf("gpt-5.4-mini 预览应为 400000/table，实际 %d/%s", p.Window, p.Source)
+	}
+
+	// 能力快照命中。
+	p = svc.AIContextWindowPreview("opencode-go/iceman-contributor-free").Data.(AIContextWindowPreview)
+	if p.Source != "caps" || p.Window <= 0 {
+		t.Errorf("能力快照命中应为 caps 且窗口 > 0，实际 %d/%s", p.Window, p.Source)
+	}
+
+	// 未知模型：落到 32K 保守默认。
+	p = svc.AIContextWindowPreview("totally-unknown-model-xyz").Data.(AIContextWindowPreview)
+	if p.Window != aiContextDefaultWindow || p.Source != "default" {
+		t.Errorf("未知模型应为 %d/default，实际 %d/%s", aiContextDefaultWindow, p.Window, p.Source)
 	}
 }

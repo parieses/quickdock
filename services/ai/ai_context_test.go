@@ -55,6 +55,47 @@ func TestContextWindowOf(t *testing.T) {
 	}
 }
 
+// 能力快照兜住内置表没收录的模型：精确 provider/model 与剥渠道前缀两条路。
+func TestCapsWindowFallback(t *testing.T) {
+	const full = "opencode-go/iceman-contributor-free"
+	const bare = "iceman-contributor-free"
+	if w, _ := capsFor(full); w != 1048576 {
+		t.Fatalf("能力快照精确查询失败: %d", w)
+	}
+	if w := contextWindowOf(AIProfile{Model: full}); w != 1048576 {
+		t.Errorf("contextWindowOf 未用上能力快照: %d", w)
+	}
+	if w := contextWindowOf(AIProfile{Model: bare}); w != 1048576 {
+		t.Errorf("剥渠道前缀后未命中能力快照: %d", w)
+	}
+	if w, o := capsFor("definitely-not-in-caps-xyz"); w != 0 || o != 0 {
+		t.Errorf("未收录模型应返回 0,0，实际 %d,%d", w, o)
+	}
+}
+
+// 超窗报文没给数字时，猜测窗口下调一档并体现在后续判定与来源上。
+func TestLowerWindowGuess(t *testing.T) {
+	const m = "unit-test-no-number-overflow"
+	t.Cleanup(func() { loweredWindows.Delete(m); learnedWindows.Delete(m) })
+	if got := lowerWindowGuess(m, 128000); got != 76800 {
+		t.Fatalf("下调猜测应为 76800，实际 %d", got)
+	}
+	if got := contextWindowOf(AIProfile{Model: m}); got != 76800 {
+		t.Errorf("contextWindowOf 未用下调后的猜测: %d", got)
+	}
+	if got := contextWindowSource(AIProfile{Model: m}); got != "adjusted" {
+		t.Errorf("来源应为 adjusted，实际 %q", got)
+	}
+	if got := contextWindowOf(AIProfile{Model: m, ContextWindow: 64000}); got != 64000 {
+		t.Errorf("显式配置应优先于下调猜测: %d", got)
+	}
+	// 已经从上游学到真值时不再下调。
+	learnedWindows.Store(m, 200000)
+	if got := lowerWindowGuess(m, 200000); got != 200000 {
+		t.Errorf("已学到真值不应再下调，实际 %d", got)
+	}
+}
+
 func TestContextOverflowDetectionAndLearning(t *testing.T) {
 	// DeepSeek / OpenAI 兼容网关的典型超窗报文。
 	err := errors.New(`HTTP 400: {"error":{"message":"This model's maximum context length is 1048576 tokens. However, you requested 1049647 tokens (985647 in the messages, 64000 in the completion). Please reduce the length of the messages or completion.","type":"invalid_request_error"}}`)

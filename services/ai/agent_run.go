@@ -1934,7 +1934,9 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 			// 顺带压输出预留：max_tokens 是预扣而非上限，上游把
 			// 「输入 + 预留输出」一起跟窗口比。只压历史不动它，仍然可能超。
 			if window <= 0 {
-				window = modelContextWindowOf(cfg)
+				// 报错只说「超了」不给数字：按反馈下调猜测，别拿原值继续撞。
+				window = lowerWindowGuess(cfg.Model, modelContextWindowOf(cfg))
+				logger.W("[ai] 超窗报文未给窗口，下调猜测 model=%s window=%d", cfg.Model, window)
 			}
 			if out := window / 8; out >= 512 && (cfg.MaxTokens == 0 || cfg.MaxTokens > out) {
 				cfg.MaxTokens = out

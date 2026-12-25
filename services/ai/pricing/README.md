@@ -46,6 +46,11 @@
 `api-maas-teleai-com` 的中国电信星辰）手工补充在 `p` 里，单位同样是 USD——
 人民币刊例价按 `rate` 折成美元写入（例如 Xing4.1-Preview 输入 1.5 元、输出 6 元）。
 
+同一次刷新还会从该 `api.json` 的 `limit.context` / `limit.output` 生成
+`caps.json`（结构 `{ "at": "...", "c": { "provider/model": [context, output] } }`），
+由 `ai_caps_snapshot.go` 内嵌，给内置窗口表没命中的模型兜底。这份快照**不做
+价格过滤**，因此有窗口但没价格的模型也能覆盖。
+
 ## 为什么不读运行时文件
 
 价格本来可以每次启动去抓，但那样程序就要依赖外部工具的运行目录或在线接口：
