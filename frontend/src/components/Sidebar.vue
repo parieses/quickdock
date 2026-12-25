@@ -257,6 +257,7 @@ const hiddenHasActivity = computed(() => hiddenItems.value.some((it) => !!it.dot
       <button
         v-for="it in navItems"
         :key="it.id"
+        :data-nav-id="it.id"
         :class="['nav-item', { active: it.active, opening: it.busy }]"
         :disabled="it.disabled"
         :title="it.title"

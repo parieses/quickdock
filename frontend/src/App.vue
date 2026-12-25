@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { computed, defineAsyncComponent, nextTick, onMounted, provide, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue';
 import { Events } from '@wailsio/runtime';
 import { useI18n } from 'vue-i18n'
 import { useWorkspaceStore } from './stores/workspace';
@@ -35,6 +35,7 @@ import LockedNotice from './components/LockedNotice.vue';
 import PageLoadError from './components/PageLoadError.vue';
 // 页面注册表：主窗口内容页与侧边栏导航项的单一数据源（替代 currentPage 手动 switch）
 import { findContentPage, findNavEntry, KEEP_ALIVE_PAGES, PAGE_REDIRECTS, retryChunkLoad, type PageContext } from './pages/registry'
+import { useNavPrefs } from './composables/useNavPrefs'
 
 import { writeStored } from './utils/storage'
 // 异步加载的页面级组件（仅在主窗口中用，减少独立窗口的加载体积）
@@ -653,6 +654,71 @@ const activeConfirm = computed(() =>
     ? { id: confirmItems[0].id, message: confirmItems[0].message }
     : null
 )
+
+// ---- 主窗口 ↑/↓ 切换侧栏导航 ----
+// 主窗口里直接按 ↑/↓ 切到侧栏的上一个/下一个可见页面，顺序与显隐读 useNavPrefs
+// （与侧栏渲染同一份，用户拖过序/藏过项后跟着他的偏好走）。
+// 不接管的情况必须想全，否则会和各页自己的方向键操作打架：
+//   · 焦点在输入框/下拉/终端/代码编辑器（contenteditable）→ 方向键归光标；
+//   · 弹窗、菜单、设置面板打开 → 归它们自己，不能在盖住的页面上偷偷切页；
+//   · 当前页自己处理了方向键（剪贴板列表、文件搜索结果等，在 document/元素上
+//     preventDefault）→ 本监听挂 window 冒泡最后跑，看 defaultPrevented 就让行；
+//   · 焦点落在复合控件（AI 审批卡、列表/树/标签页等）→ 方向键是它的内部导航。
+// 只切内容页：ssh / dsh 是唤起独立窗口的入口，不改变 currentPage，箭头落上去
+// 每按一次就弹一次窗口，不是「切菜单」的语义，故跳过。
+const { visibleNav } = useNavPrefs()
+const navSwitchTargets = computed(() => visibleNav.value.filter((e) => e.component))
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  if (!el || typeof el.closest !== 'function') return false
+  if (el.isContentEditable) return true
+  return !!el.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')
+}
+
+function hasBlockingOverlay(): boolean {
+  if (showSettings.value || showQuickStart.value || updatePromptVisible.value || activeConfirm.value) return true
+  // 页面内弹窗靠 v-dialog 给 aria-modal（QdModal 自带 .qd-modal-mask，立即命中）；
+  // 右键菜单/下拉菜单/侧栏右键菜单打开时也不该切页。
+  return !!document.querySelector(
+    '[aria-modal="true"], .qd-modal-mask, [role="menu"], .ctx-menu, .nav-menu, .lock-root'
+  )
+}
+
+function onMainWindowKey(e: KeyboardEvent) {
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+  if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
+  if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return
+  if (!isMainWindow.value || locked.value) return
+  if (isTypingTarget(e.target)) return
+  if (hasBlockingOverlay()) return
+  const active = document.activeElement as HTMLElement | null
+  if (active?.closest?.('.ai-approve-card, [role="listbox"], [role="tree"], [role="grid"], [role="tablist"]')) return
+
+  const list = navSwitchTargets.value
+  if (!list.length) return
+  const cur = list.findIndex((x) => x.id === currentPage.value)
+  const step = e.key === 'ArrowDown' ? 1 : -1
+  const next = cur < 0
+    ? list[step > 0 ? 0 : list.length - 1]
+    : list[(cur + step + list.length) % list.length]
+  if (!next || next.id === currentPage.value) return
+  e.preventDefault()
+  // 焦点本来就在侧栏里时跟着挪到新项：否则焦点还停在旧按钮上，回车会把页面切回去。
+  const focusMoves = !!active?.closest?.('.sidebar-navigator')
+  setPage(next.id)
+  void nextTick(() => {
+    const btn = document.querySelector<HTMLElement>(
+      `.sidebar-navigator .nav-item[data-nav-id="${next.id}"]`
+    )
+    if (!btn) return
+    if (focusMoves) btn.focus({ preventScroll: true })
+    btn.scrollIntoView({ block: 'nearest' })
+  })
+}
+
+onMounted(() => window.addEventListener('keydown', onMainWindowKey))
+onUnmounted(() => window.removeEventListener('keydown', onMainWindowKey))
 </script>
 
 <template>
