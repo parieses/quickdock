@@ -517,6 +517,28 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">总览重做为可定制组件墙：31 张卡，长按编辑布局</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>总览重做为可自由定制的组件墙：31 张卡片、多档尺寸，在「组件中心」按分类挑卡、添加前先选尺寸；每卡右上角齿轮可改尺寸、隐藏或调专属选项；顶部概览读数与快捷动作保留</li>
+          <li>长按任意卡片进入布局编辑：卡片轻微抖动并显示坐标参考格，拖拽或先后点两张卡即可换位，右上角红 × 直接移除卡片，「重置」两步确认恢复默认布局</li>
+          <li>新增四类卡片：定时任务（启用优先、失败置顶、点行直达对应任务）、网络活动（后台外发域名与次数）、系统资源（CPU / 内存 / 多块本地磁盘占用，5 秒刷新，支持 Windows 与 Linux）、网站监控（原「服务健康」改名）</li>
+          <li>总览小组件接入真实数据：热搜、每日一言 / 今日诗词、法定节假日（三源兜底、每月刷新）、7 天天气预报；日历升级万年历（节气 / 节日 / 农历，点开看宜忌干支），今日卡宜忌改一行摘要、点开弹框看全量</li>
+          <li>深色主题去掉冷蓝底改为中性石墨灰，实心强调色与语义文字色分档，层次更清楚</li>
+          <li>主窗口按 ↑ / ↓ 方向键直接切换侧栏页面</li>
+          <li>AI 聊天：运行中排队等待发送的消息可先「修改」再插入，插入位置改为排在触发它的那一回合之后；一轮结束还有未完成的清单项时提示并可一键「接着做」</li>
+          <li>AI 自动识别模型上下文窗口，识别不到时先按保守值运行、可手填覆盖，超窗报错会按反馈下调；内置模型价格单与上下文窗口更新，设置里展示未计价模型明细，回滚会话后提醒模型重读上下文</li>
+          <li>AI 设置新增「推理档位」：按模型配置 off / low / medium / high 等档位，请求时按「参数名 = 参数值」发送，并提供 reasoning_effort / enable_thinking 预设；同一条回复连续多轮工具调用全部失败时自动收敛收尾</li>
+          <li>AI 记忆笔记改为一行一条事实，过期的每日记忆转为「待提炼」再归档</li>
+          <li>修复显卡桌面复制输出黑屏时未被识别、持续重试的问题；诊断页窗口模块清单移除已下线的笔记浮窗；修复 AI 聊天消息区右侧被消息导航压住一小条</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.75</span>
+          <span class="log-date">2026-12-24</span>
           <span class="log-title">录制热键可改绑、快捷键设置合并，F1 闪退修复</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -560,24 +582,6 @@
           <li>取色支持 Ctrl+方向键以 1px 微调；框选时滚轮可在窗口层级间逐层下钻，精确选中被挡住的窗口</li>
           <li>修复系统开启「关闭动画效果」时所有加载转圈静止不动的问题</li>
         </ul>
-      </details>
-
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.72</span>
-          <span class="log-date">2026-12-21</span>
-          <span class="log-title">编辑器终端移到底部，SSH 批量执行边跑边看，OCR 内存大幅回落</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>内置编辑器的终端从左侧栏搬到编辑区底部：可多开标签、每标签左右分屏、面板高度可拖拽，收起或切标签不会断开 shell；菜单栏新增「终端」组，Ctrl+` 显隐、Ctrl+Shift+` 新建、Ctrl+Shift+5 拆分</li>
-          <li>SSH 批量执行支持实时输出：命令跑的过程中展开某台主机就能边跑边看，结束后再以完整结果覆盖；「停止」现在能立刻生效，不再卡在执行中</li>
-          <li>端口转发更顺手：重连失败后可以再次启动、编辑停着的规则不会把它悄悄拉起、新建时勾了自动启动立即生效；面板标题栏新增「?」按钮，给出本地/远程/SOCKS5 三种转发的填写示例</li>
-          <li>文字识别更省内存：修复首次 OCR 时引擎重复加载多份权重导致内存暴涨约 1GB 的问题；识别引擎闲置 10 分钟、剪贴板图片识别完 30 秒后自动释放，环境管理页也可以一键「释放引擎内存」</li>
-          <li>修复在设置里把其他工具设为默认后，Ctrl+K 里的应用和文件被改成用编辑器打开的问题；「设为默认」现在只决定新建条目默认选哪种打开方式</li>
-          <li>诊断页内存读数新增「窗口模块」清单，能对上任务管理器里多个同名的 WebView2 进程；AI 来源按站点去重并默认收起，模型下拉显示完整的厂商/模型名；安装包预压缩前端资源，体积小约 12MB</li>
-        </ul>
-      </details>
       </details>
           </div>
 

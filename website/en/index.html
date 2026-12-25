@@ -517,6 +517,28 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">The dashboard becomes a customizable widget wall: 31 cards, long-press to edit layout</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>The dashboard is rebuilt as a customizable widget wall: 31 cards with multiple size tiers, add cards by category in the Widget Center and pick a size first; the gear at each card's top-right resizes, hides or configures it; overview readouts and quick actions stay on top</li>
+          <li>Long-press any card to enter layout editing: cards jiggle with a reference grid, drag a card onto another or click two cards to swap, the red x at the top-right removes a card, and Reset (two-step) restores the default layout</li>
+          <li>Four new cards: Scheduled Tasks (enabled first, failures on top, click a row to jump to that task), Network Activity (outbound domains and hit counts), System Resources (CPU / memory / local disks, refreshes every 5 seconds, Windows and Linux), and Uptime Monitor (renamed from Service Health)</li>
+          <li>Dashboard widgets now pull real data: trending lists, daily quote / poem, Chinese public holidays (three-source fallback, monthly refresh) and 7-day weather; the calendar becomes a full almanac (solar terms / festivals / lunar date, click for do's and don'ts), and the Today card collapses the almanac to one summary line that opens a full dialog</li>
+          <li>Dark theme switches from cold blue to neutral graphite gray, with solid accent and semantic text colors separated for clearer hierarchy</li>
+          <li>Use the ↑ / ↓ arrow keys in the main window to switch sidebar pages</li>
+          <li>AI chat: queued messages waiting to be sent can be edited before insertion, and a message is now inserted right after the turn that produced it; when a run ends with unfinished checklist items you can click Continue to pick them up in one go</li>
+          <li>AI auto-detects model context windows, runs conservatively on unknown models with manual override, and lowers the window when an overflow error comes back; built-in model price list and context windows updated, unpriced models are itemized in settings, and rolling back a conversation reminds the model to re-read it</li>
+          <li>AI Settings adds Reasoning Levels: configure off / low / medium / high per model and send them as parameter = value, with reasoning_effort / enable_thinking presets; consecutive all-failed tool rounds in a reply now converge and wrap up</li>
+          <li>AI memory notes are now one fact per line, and expired daily memories are marked pending distillation before archiving</li>
+          <li>Fixed GPU desktop duplication output going black without being flagged and retried forever; removed the discontinued Notes floating window from the Window modules diagnostics list; fixed the right edge of AI chat messages being covered by the message navigator</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.75</span>
+          <span class="log-date">2026-12-24</span>
           <span class="log-title">Rebindable recording hotkeys, merged shortcut settings, and an F1 crash fix</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -560,24 +582,6 @@
           <li>Color picker supports Ctrl+arrow keys for 1px adjustments; scroll wheel drills through window layers during region selection</li>
           <li>Fixed all loading spinners freezing when Windows "animation effects" are turned off</li>
         </ul>
-      </details>
-
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.72</span>
-          <span class="log-date">2026-12-21</span>
-          <span class="log-title">Terminal docks below the editor; SSH batch output streams live; OCR memory drops</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>The editor terminal moves from the left sidebar to a bottom panel: multiple tabs, side-by-side split per tab, a draggable panel height, and shells stay alive when the panel is collapsed or tabs are switched; the menu bar gains a Terminal group with Ctrl+` to toggle, Ctrl+Shift+` for a new terminal and Ctrl+Shift+5 to split</li>
-          <li>SSH batch execution streams output live: expand a host while the command is running to watch it, and the final result replaces it when done; Stop now takes effect immediately instead of sticking in the running state</li>
-          <li>Port forwarding is easier to get right: a failed forward can be started again, editing a stopped rule no longer silently starts it, and a new rule with auto-start enabled starts right away; the panel header has a "?" button with fill-in examples for local, remote and SOCKS5 forwards</li>
-          <li>OCR uses far less memory: fixed the first recognition loading multiple weight sets and spiking memory by about 1 GB; the engine is released after 10 idle minutes or 30 seconds after clipboard image recognition finishes, and Environment Manager has a "Free engine memory" button</li>
-          <li>Fixed apps and files in Ctrl+K opening in the editor after another tool was set as default in Settings; "Set as default" now only picks the preset open method for new items</li>
-          <li>Memory diagnostics add a Window modules list that maps the repeated same-name WebView2 processes in Task Manager; AI sources are deduplicated per site and collapsed by default, the model dropdown shows the full provider/model name, and the installer ships gzipped frontend assets (about 12 MB smaller)</li>
-        </ul>
-      </details>
       </details>
           </div>
 

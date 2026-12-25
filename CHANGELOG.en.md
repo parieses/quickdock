@@ -4,6 +4,22 @@
 >
 > Release convention: add a `## vX.Y.Z` section per release (heading exactly matches the tag), optional `YYYY-MM-DD` date line, then `- ` bullets written as user-facing feature descriptions. Historical sections are append-only.
 
+## v0.0.76
+
+2026-12-25
+
+- The dashboard is rebuilt as a customizable widget wall: 31 cards with multiple size tiers, add cards by category in the Widget Center and pick a size first; the gear at each card's top-right resizes, hides or configures it; overview readouts and quick actions stay on top
+- Long-press any card to enter layout editing: cards jiggle with a reference grid, drag a card onto another or click two cards to swap, the red x at the top-right removes a card, and Reset (two-step) restores the default layout
+- Four new cards: Scheduled Tasks (enabled first, failures on top, click a row to jump to that task), Network Activity (outbound domains and hit counts), System Resources (CPU / memory / local disks, refreshes every 5 seconds, Windows and Linux), and Uptime Monitor (renamed from Service Health)
+- Dashboard widgets now pull real data: trending lists, daily quote / poem, Chinese public holidays (three-source fallback, monthly refresh) and 7-day weather; the calendar becomes a full almanac (solar terms / festivals / lunar date, click for do's and don'ts), and the Today card collapses the almanac to one summary line that opens a full dialog
+- Dark theme switches from cold blue to neutral graphite gray, with solid accent and semantic text colors separated for clearer hierarchy
+- Use the ↑ / ↓ arrow keys in the main window to switch sidebar pages
+- AI chat: queued messages waiting to be sent can be edited before insertion, and a message is now inserted right after the turn that produced it; when a run ends with unfinished checklist items you can click Continue to pick them up in one go
+- AI auto-detects model context windows, runs conservatively on unknown models with manual override, and lowers the window when an overflow error comes back; built-in model price list and context windows updated, unpriced models are itemized in settings, and rolling back a conversation reminds the model to re-read it
+- AI Settings adds Reasoning Levels: configure off / low / medium / high per model and send them as parameter = value, with reasoning_effort / enable_thinking presets; consecutive all-failed tool rounds in a reply now converge and wrap up
+- AI memory notes are now one fact per line, and expired daily memories are marked pending distillation before archiving
+- Fixed GPU desktop duplication output going black without being flagged and retried forever; removed the discontinued Notes floating window from the Window modules diagnostics list; fixed the right edge of AI chat messages being covered by the message navigator
+
 ## v0.0.75
 
 2026-12-24
