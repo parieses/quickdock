@@ -2266,7 +2266,7 @@ onScopeDispose(() => {
 }
 
 .kb-msg.user .kb-msg-body {
-  background: var(--color-accent);
+  background: var(--color-accent-fill);
   color: var(--color-accent-text);
   border-bottom-right-radius: var(--radius-xs);
 }
@@ -2699,7 +2699,7 @@ onScopeDispose(() => {
 }
 
 .kb-ov-ask-send:hover:not(:disabled) {
-  background: var(--color-accent);
+  background: var(--color-accent-fill);
   color: var(--color-accent-text);
 }
 

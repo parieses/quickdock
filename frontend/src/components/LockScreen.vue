@@ -449,7 +449,7 @@ onUnmounted(() => {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--color-accent-text);
-  background: var(--color-accent);
+  background: var(--color-accent-fill);
   border: none;
   border-radius: var(--radius-md);
   cursor: pointer;
@@ -457,7 +457,7 @@ onUnmounted(() => {
 }
 
 .lock-go:hover:not(:disabled) {
-  background: var(--color-accent-hover);
+  background: var(--color-accent-fill-hover);
 }
 
 .lock-go:active:not(:disabled) {
@@ -471,7 +471,7 @@ onUnmounted(() => {
 }
 
 .lock-go.is-busy {
-  background: var(--color-accent);
+  background: var(--color-accent-fill);
   color: var(--color-accent-text);
 }
 

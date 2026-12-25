@@ -22,11 +22,11 @@
      原生控件（下拉/滚动条/日期）也按主题着色。 */
   color-scheme: dark;
   /* ===== 表面（暗色，与 --color-bg-* 同值） ===== */
-  --bg-primary: #0c0e13;
-  --bg-secondary: #14171f;
-  --bg-tertiary: #1b202a;
-  --bg-hover: #212734;
-  --bg-active: #2a303e;
+  --bg-primary: #0d0d0f;
+  --bg-secondary: #151517;
+  --bg-tertiary: #1d1d21;
+  --bg-hover: #232327;
+  --bg-active: #2d2d32;
 
   /* ===== 文字 ===== */
   --text-primary: #e8ecf4;
@@ -36,11 +36,11 @@
   --text-placeholder: #59616e; /* 宿主无独立 placeholder 令牌，与 disabled 同值 */
 
   /* ===== 描边 ===== */
-  --border: #232936;
-  --border-strong: #313948;
+  --border: #26262b;
+  --border-strong: #35353b;
   /* 输入框聚焦边框：中性冷灰，与宿主 --color-border-focus-soft 同值。
      聚焦只换 1px 边框色，不画外扩光环；亮蓝 --accent 留给键盘 outline 与主按钮。 */
-  --focus-border: #4a5568;
+  --focus-border: #4c4f57;
 
   /* ===== 品牌 / 状态 ===== */
   --accent: #5b8cff;
@@ -56,10 +56,10 @@
 
   /* ===== 圆角刻度（与 --radius-xs/sm/md/lg 一一对应） ===== */
   --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius: 6px;        /* 历史别名，值等于 --radius-sm（宿主没有 8px 档） */
-  --radius-md: 8px;     /* 中间档：卡片内的小块容器，与宿主同值 */
-  --radius-lg: 10px;
+  --radius-sm: 7px;
+  --radius: 7px;        /* 历史别名，值等于 --radius-sm */
+  --radius-md: 10px;    /* 中间档：卡片内的小块容器，与宿主同值 */
+  --radius-lg: 12px;
   --radius-xl: 14px;
   --radius-pill: 999px;
 
@@ -137,7 +137,7 @@ html[data-backdrop] #app { background: transparent; }
 .p-content { flex: 1; display: flex; flex-direction: column; padding: var(--sp-4); gap: var(--sp-4); overflow-y: auto; }
 
 /* 分区卡片：label 行 + 内容，现代简约的主力容器 */
-.p-section { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-secondary); box-shadow: var(--shadow-card); }
+.p-section { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-secondary); box-shadow: var(--shadow-card); }
 .p-section-label { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.6px; }
 .p-section-label .p-spacer { flex: 1; }
 
@@ -248,7 +248,7 @@ html[data-backdrop] #app { background: transparent; }
 .p-item-label { flex: 1; font-size: var(--fs-md); color: var(--text-primary); }
 .p-item-desc { font-size: var(--fs-xs); color: var(--text-muted); }
 
-.p-card { border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--sp-3); background: var(--bg-secondary); box-shadow: var(--shadow-card); cursor: pointer; transition: border-color var(--transition-fast), background var(--transition-fast), box-shadow var(--transition-fast); }
+.p-card { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--sp-3); background: var(--bg-secondary); box-shadow: var(--shadow-card); cursor: pointer; transition: border-color var(--transition-fast), background var(--transition-fast), box-shadow var(--transition-fast); }
 .p-card:hover { background: var(--bg-hover); border-color: var(--border-strong); box-shadow: var(--shadow-card); }
 
 /* 选中态统一的左缘竖条：列表行 14px，页签与按钮 16px */

@@ -430,9 +430,9 @@ function noMatchHint(row: any): string {
 /* .op-btn / .log-btn 基干已抽到 styles/app.css，这里只留组件自己的差异项。 */
 
 
-.op-btn.primary { background: var(--color-accent); color: var(--color-accent-text); border-color: var(--color-accent); }
+.op-btn.primary { background: var(--color-accent-fill); color: var(--color-accent-text); border-color: var(--color-accent-fill); }
 
-.op-btn.primary:hover:not(:disabled) { background: var(--color-accent-hover); }
+.op-btn.primary:hover:not(:disabled) { background: var(--color-accent-fill-hover); }
 
 .cert-root-line .op-btn { margin-left: auto; }
 
@@ -479,7 +479,7 @@ function noMatchHint(row: any): string {
 
 .env-install-btn {
   flex-shrink: 0; padding: var(--space-4) var(--space-6); border-radius: var(--radius-sm); border: none;
-  background: var(--color-accent); color: var(--color-accent-text); font-size: var(--text-md); font-weight: 500;
+  background: var(--color-accent-fill); color: var(--color-accent-text); font-size: var(--text-md); font-weight: 500;
   cursor: pointer; font-family: inherit; transition: opacity var(--transition-fast);
 }
 

@@ -1194,7 +1194,7 @@ onUnmounted(() => {
   color: var(--color-text-secondary);
 }
 
-.cred-conn.is-on { color: var(--color-success); border-color: var(--color-success); }
+.cred-conn.is-on { color: var(--color-success-ink); border-color: var(--color-success); }
 .cred-conn.is-off { color: var(--color-text-muted); }
 
 .cred-conn-dot {

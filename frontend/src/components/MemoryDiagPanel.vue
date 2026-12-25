@@ -354,7 +354,7 @@ function itemLabel(key: string): string {
 .mem-error {
   margin: 0;
   padding: 0 var(--space-4) var(--space-2);
-  color: var(--color-danger);
+  color: var(--color-danger-ink);
   font-size: var(--text-caption);
 }
 .mem-grid {
@@ -402,7 +402,7 @@ function itemLabel(key: string): string {
 .mem-mod-list li { display: flex; justify-content: space-between; gap: var(--space-2); color: var(--color-text-muted); }
 .mem-mod-list li.is-on .mem-mod-name { color: var(--color-text-primary); }
 .mem-mod-state { font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.mem-mod-state.is-visible { color: var(--color-success); }
+.mem-mod-state.is-visible { color: var(--color-success-ink); }
 .mem-mod-state.is-hidden { color: var(--color-text-secondary); }
 .mem-mod-state.is-off { color: var(--color-text-muted); font-weight: 400; }
 .mem-hint { margin: var(--space-2) 0 0; color: var(--color-text-muted); font-size: var(--text-caption); line-height: 1.5; }

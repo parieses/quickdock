@@ -40,10 +40,10 @@ func windowHWND(win *application.WebviewWindow) uintptr {
 
 // WindowBackground 返回与 App 主题匹配的原生窗口底色，避免黑底露出。
 // 必须与 style.css 的 --color-bg-primary 以及 index.html / plugin.html 的首屏底色同源：
-// 深 #0c0e13 (12,14,19)、浅 #eef0f3 (238,240,243)。改任一处都要同步另两处。
+// 深 #0d0d0f (13,13,15)、浅 #eef0f3 (238,240,243)。改任一处都要同步另两处。
 func WindowBackground(isDark bool) application.RGBA {
 	if isDark {
-		return application.RGBA{Red: 12, Green: 14, Blue: 19, Alpha: 255}
+		return application.RGBA{Red: 13, Green: 13, Blue: 15, Alpha: 255}
 	}
 	return application.RGBA{Red: 238, Green: 240, Blue: 243, Alpha: 255}
 }

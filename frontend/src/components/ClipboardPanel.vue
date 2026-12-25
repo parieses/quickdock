@@ -2353,7 +2353,7 @@ onUnmounted(() => {
 }
 .clipboard-pagination .page-btn:hover:not(:disabled) { background: var(--color-bg-active); color: var(--color-text-primary); }
 .clipboard-pagination .page-btn:disabled { color: var(--color-text-disabled); cursor: default; }
-.clipboard-pagination .page-btn.active { background: var(--color-accent); color: var(--color-accent-text); border-color: var(--color-accent); }
+.clipboard-pagination .page-btn.active { background: var(--color-accent-fill); color: var(--color-accent-text); border-color: var(--color-accent-fill); }
 .clipboard-pagination .page-ellipsis { color: var(--color-text-caption); font-size: var(--text-caption); width: 18px; text-align: center; }
 .clipboard-pagination .page-total { margin-left: var(--space-3); font-size: var(--text-caption); color: var(--color-text-caption); }
 
@@ -2408,9 +2408,9 @@ onUnmounted(() => {
 }
 .cancel-btn:hover { background: var(--color-bg-hover); }
 .save-btn {
-  background: var(--color-accent); color: var(--color-accent-text); border-color: var(--color-accent);
+  background: var(--color-accent-fill); color: var(--color-accent-text); border-color: var(--color-accent-fill);
 }
-.save-btn:hover { background: var(--color-accent-hover); border-color: var(--color-accent-hover); }
+.save-btn:hover { background: var(--color-accent-fill-hover); border-color: var(--color-accent-fill-hover); }
 
 /* 备注行 */
 .item-note {

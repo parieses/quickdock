@@ -529,8 +529,8 @@ const views = computed(() =>
   transition: background var(--transition-fast), border-color var(--transition-fast);
 }
 .qc-opt.is-on .qc-box {
-  border-color: var(--color-accent);
-  background: var(--color-accent);
+  border-color: var(--color-accent-fill);
+  background: var(--color-accent-fill);
   color: var(--color-accent-text);
 }
 .qc-box-plus { border-style: dashed; color: var(--color-text-muted); }
@@ -576,11 +576,11 @@ const views = computed(() =>
   display: inline-flex; align-items: center; justify-content: center;
   width: 28px; height: 28px; padding: 0;
   border: 0; border-radius: var(--radius-full);
-  background: var(--color-accent); color: var(--color-accent-text);
+  background: var(--color-accent-fill); color: var(--color-accent-text);
   cursor: pointer;
   transition: background var(--transition-fast);
 }
-.qc-submit:hover:not(:disabled) { background: var(--color-accent-hover); }
+.qc-submit:hover:not(:disabled) { background: var(--color-accent-fill-hover); }
 .qc-submit:disabled {
   background: var(--color-bg-active); color: var(--color-text-disabled);
   cursor: default;
@@ -596,7 +596,7 @@ const views = computed(() =>
   font-family: inherit; font-size: var(--text-xs); cursor: pointer;
   transition: background var(--transition-fast), border-color var(--transition-fast);
 }
-.qc-next:hover:not(:disabled) { background: var(--color-accent-hover); border-color: var(--color-accent); color: var(--color-accent-text); }
+.qc-next:hover:not(:disabled) { background: var(--color-accent-fill-hover); border-color: var(--color-accent-fill-hover); color: var(--color-accent-text); }
 .qc-next:disabled { background: var(--color-bg-tertiary); border-color: var(--color-border); color: var(--color-text-disabled); cursor: default; }
 /* 「本题不回答」和上面的选项留一点呼吸，避免被误读成第 N+1 个候选项 */
 .qc-skip-q { margin-top: var(--space-2); }

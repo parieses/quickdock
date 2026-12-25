@@ -921,7 +921,7 @@ defineExpose({ focusInput, getQuestion, setQuestion, markCopied })
   height: 30px;
   border: none;
   border-radius: var(--radius-sm);
-  background: var(--color-accent);
+  background: var(--color-accent-fill);
   color: var(--color-accent-text);
   cursor: pointer;
   flex-shrink: 0;

@@ -470,12 +470,12 @@ let configuredFor = ''
 function buildConfig(): Record<string, unknown> {
   const dark = isDark()
   const v = (name: string, fallback: string) => cssVar(name, fallback)
-  const bg = v('--color-bg-primary', dark ? '#0c0e13' : '#ffffff')
-  const card = v('--color-bg-secondary', dark ? '#14171f' : '#fafbfc')
-  const raised = v('--color-bg-tertiary', dark ? '#1b202a' : '#f1f3f6')
+  const bg = v('--color-bg-primary', dark ? '#0d0d0f' : '#ffffff')
+  const card = v('--color-bg-secondary', dark ? '#151517' : '#fafbfc')
+  const raised = v('--color-bg-tertiary', dark ? '#1d1d21' : '#f1f3f6')
   const text = v('--color-text-primary', dark ? '#e8ecf4' : '#232933')
   const sub = v('--color-text-secondary', dark ? '#bfc9d6' : '#5b6270')
-  const line = v('--color-border', dark ? '#232936' : '#dde1e8')
+  const line = v('--color-border', dark ? '#26262b' : '#dde1e8')
   const accent = v('--color-accent', '#5b8cff')
   // 饼图 / 象限图这类靠色相区分的图：默认由 primaryColor 旋出色相，而我们的 primary
   // 是近乎中性的面板底，旋出来是一圈灰。直接给一组品牌色，深浅主题共用。

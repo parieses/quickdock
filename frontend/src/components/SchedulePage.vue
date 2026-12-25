@@ -1722,7 +1722,7 @@ async function openTaskFromCalendar(id: string) {
    蓝=打开应用/网页，琥珀=目录，紫=命令/脚本，玫红=Webhook，青=AI。 */
 .item-icon {
   flex-shrink: 0; width: 34px; height: 34px; display: flex; align-items: center; justify-content: center;
-  border-radius: var(--radius-md); color: var(--color-accent-text); background: var(--color-accent);
+  border-radius: var(--radius-md); color: var(--color-accent-text); background: var(--color-accent-fill);
 }
 .item-icon.a-app,
 .item-icon.a-url { background: var(--color-accent); }
@@ -1890,8 +1890,8 @@ async function openTaskFromCalendar(id: string) {
 .sv-row--head { color: var(--color-text-caption); font-size: var(--text-caption); position: sticky; top: 0; background: var(--color-bg-primary); z-index: 1; }
 .sv-c-task { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-primary); }
 .sv-c-num { text-align: right; font-variant-numeric: tabular-nums; }
-.sv-c-num.bad { color: var(--color-danger); }
+.sv-c-num.bad { color: var(--color-danger-ink); }
 .sv-c-time { color: var(--color-text-caption); }
-.sv-fail { font-style: normal; color: var(--color-danger); }
+.sv-fail { font-style: normal; color: var(--color-danger-ink); }
 
 </style>

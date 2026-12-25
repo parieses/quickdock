@@ -2598,7 +2598,7 @@ onBeforeUnmount(() => {
 }
 
 .ed-tab.has-error {
-  color: var(--color-danger);
+  color: var(--color-danger-ink);
 }
 
 .ed-tab-name {
@@ -2982,11 +2982,11 @@ onBeforeUnmount(() => {
 }
 
 .ed-dirty {
-  color: var(--color-warning);
+  color: var(--color-warning-ink);
 }
 
 .ed-ro {
-  color: var(--color-warning);
+  color: var(--color-warning-ink);
 }
 
 .ed-spacer {
@@ -3141,13 +3141,13 @@ onBeforeUnmount(() => {
   padding: 0 5px;
   border-radius: var(--radius-sm);
   background: var(--color-bg-hover);
-  color: var(--color-warning);
+  color: var(--color-warning-ink);
   font-size: var(--text-xs);
 }
 
 /* 文件已经不在磁盘上了：这一条不是「提醒」，是「只能另存」，颜色要更明确 */
 .ed-recovery-tag.is-strong {
-  color: var(--color-danger);
+  color: var(--color-danger-ink);
 }
 
 .ed-recovery-actions {

@@ -203,7 +203,7 @@ onUnmounted(() => {
 /* QuickDock 自身监听的端口（内置 HTTP 静态服务等）：描边高亮，避免混在系统进程里认不出 */
 .port-row.is-self { border: 1px solid var(--color-accent); background: var(--color-accent-bg); }
 .port-row.is-self:hover { background: var(--color-accent-bg); }
-.port-self-badge { margin-left: var(--space-3); font-size: var(--text-2xs); font-weight: 600; padding: 1px 5px; border-radius: var(--radius-xs); background: var(--color-accent); color: var(--color-accent-text); white-space: nowrap; }
+.port-self-badge { margin-left: var(--space-3); font-size: var(--text-2xs); font-weight: 600; padding: 1px 5px; border-radius: var(--radius-xs); background: var(--color-accent-fill); color: var(--color-accent-text); white-space: nowrap; }
 .port-num { font-size: var(--text-base); font-weight: 600; color: var(--color-text-primary); font-variant-numeric: tabular-nums; min-width: 64px; }
 .port-proto { font-size: var(--text-caption); font-weight: 600; padding: 1px var(--space-3); border-radius: var(--radius-xs); background: var(--color-bg-tertiary); color: var(--color-text-caption); min-width: 38px; text-align: center; }
 .port-proto.proto-udp { color: var(--color-warning-ink); }

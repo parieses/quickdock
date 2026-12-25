@@ -553,7 +553,7 @@ defineExpose({
 
 .ai-hook-ok {
   padding: var(--space-1) 10px; font-size: var(--text-xs); border-radius: var(--radius-xs); cursor: pointer;
-  border: 1px solid var(--color-accent); background: var(--color-accent); color: var(--color-accent-text);
+  border: 1px solid var(--color-accent-fill); background: var(--color-accent-fill); color: var(--color-accent-text);
 }
 
 .ai-hook-no {

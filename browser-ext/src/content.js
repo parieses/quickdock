@@ -253,7 +253,7 @@
       z-index: 2147483647;
       max-width: 360px;
       padding: 6px;
-      background: #1e232d;
+      background: #1e1e21;
       border: 1px solid #2f3745;
       border-radius: 8px;
       box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
@@ -559,7 +559,7 @@
       z-index: 2147483647;
       width: 300px;
       padding: 14px;
-      background: #1e232d;
+      background: #1e1e21;
       border: 1px solid #2f3745;
       border-radius: 10px;
       box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);

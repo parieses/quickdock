@@ -9,12 +9,12 @@ import (
 )
 
 // captionColor 从与内容区同源的中性色算出 DWMWA_CAPTION_COLOR 需要的 COLORREF（0x00BBGGRR）。
-// 深色用 #14171f（--color-bg-secondary），浅色用 #f6f7f9（--color-bg-primary），
+// 深色用 #151517（--color-bg-secondary），浅色用 #f6f7f9（--color-bg-primary），
 // 与 style.css 的窗口底色同源，标题栏不再被 Mica 按壁纸染成暖橙。
 func captionColor(isDark bool) uint32 {
 	r, g, b := byte(0xf6), byte(0xf7), byte(0xf9)
 	if isDark {
-		r, g, b = 0x14, 0x17, 0x1f
+		r, g, b = 0x15, 0x15, 0x17
 	}
 	return uint32(r) | uint32(g)<<8 | uint32(b)<<16
 }

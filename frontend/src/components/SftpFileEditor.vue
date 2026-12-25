@@ -421,8 +421,8 @@ onMounted(load)
 
 .sfe-btn--primary {
   color: var(--color-accent-text);
-  background: var(--color-accent);
-  border-color: var(--color-accent);
+  background: var(--color-accent-fill);
+  border-color: var(--color-accent-fill);
 }
 
 .sfe-btn--primary:disabled {

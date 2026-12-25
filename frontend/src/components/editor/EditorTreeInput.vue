@@ -127,7 +127,7 @@ onMounted(async () => {
 }
 
 .ti-icon.dir {
-  color: var(--color-warning);
+  color: var(--color-warning-ink);
 }
 
 .ti-input {

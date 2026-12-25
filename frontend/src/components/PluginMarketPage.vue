@@ -692,7 +692,7 @@ const autoPoller = usePollScheduler(() => { loadMarket(true) }, { interval: 5 * 
 }
 .action-btn:hover:not(:disabled) { border-color: var(--color-accent); color: var(--color-accent-ink); }
 .action-btn:disabled { color: var(--color-text-disabled); background: var(--color-bg-tertiary); border-color: var(--color-border); cursor: default; }
-.btn-install { background: var(--color-accent); color: var(--color-accent-text); border-color: var(--color-accent); }
+.btn-install { background: var(--color-accent-fill); color: var(--color-accent-text); border-color: var(--color-accent-fill); }
 .btn-install:hover:not(:disabled) { opacity: .9; color: var(--color-accent-text); }
 .btn-upgrade { background: var(--color-warning-bg); color: var(--color-warning-ink); border-color: var(--color-warning-border); }
 .btn-reinstall { color: var(--color-text-secondary); }

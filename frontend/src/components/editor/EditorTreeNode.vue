@@ -333,7 +333,7 @@ function scrollIntoView() {
 }
 
 .tn-icon.dir {
-  color: var(--color-warning);
+  color: var(--color-warning-ink);
 }
 
 .tn-name {

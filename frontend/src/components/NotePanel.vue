@@ -237,7 +237,7 @@ function selSaveAs(e: MouseEvent) {
 .note-ask {
   display: flex; align-items: center; gap: var(--space-2);
   font-size: var(--text-sm); padding: 3px var(--space-4); border-radius: var(--radius-sm); cursor: pointer;
-  background: var(--color-accent); color: var(--color-accent-text); border: none;
+  background: var(--color-accent-fill); color: var(--color-accent-text); border: none;
 }
 .note-ask:disabled { background: var(--color-bg-tertiary); color: var(--color-text-disabled);  cursor: not-allowed; }
 .note-status { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-caption); color: var(--color-text-caption); }
@@ -261,6 +261,6 @@ html.qd-backdrop .note-editor :deep(.cm-gutters) { background-color: transparent
 }
 .note-retry {
   padding: 3px var(--space-5); border-radius: var(--radius-sm); cursor: pointer;
-  font-size: var(--text-sm); color: var(--color-accent-text); background: var(--color-accent); border: none;
+  font-size: var(--text-sm); color: var(--color-accent-text); background: var(--color-accent-fill); border: none;
 }
 </style>

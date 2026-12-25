@@ -303,11 +303,11 @@ function showAllOfDay(ds: string) {
 .cal-today:hover { color: var(--color-text-primary); border-color: var(--color-border-light); }
 .cal-month-count { margin-left: auto; font-size: var(--text-xs); color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
 
-/* 月网格：1px 间隙 + border-light 画线。原来用 --color-border，#232936 在深底上
+/* 月网格：1px 间隙 + border-light 画线。原来用 --color-border，#26262b 在深底上
    几乎看不见，整片格子会糊成一块；提亮一档后边界才立得住。 */
 .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--color-border-light); border: 1px solid var(--color-border-light); border-radius: var(--radius-sm); overflow: hidden; }
 .cal-weekday { padding: var(--space-2); text-align: center; font-size: var(--text-caption); color: var(--color-text-caption); background: var(--color-bg-secondary); }
-/* 格子底用卡片色而不是 bg-primary：后者是全项目最深的一档（#0c0e13），
+/* 格子底用卡片色而不是 bg-primary：后者是全项目最深的一档（#0d0d0f），
    一屏 42 个格子铺上去就是一整块黑板，比周围卡片还暗 —— 日历页因此永远
    看起来"没进材质档"。非当月格子不再另换一个色号（原来换 bg-secondary，
    同样是实色），改成同底色降不透明，与待办日历的 .out-month 同一手法。 */
@@ -370,7 +370,7 @@ html.qd-backdrop .cal-today { background: var(--color-card-bg); }
   border: 1px solid var(--color-accent-border); border-radius: var(--radius-full);
   cursor: pointer;
 }
-.cal-more:hover { color: var(--color-accent-text); background: var(--color-accent); }
+.cal-more:hover { color: var(--color-accent-text); background: var(--color-accent-fill); }
 .cal-more:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
 
 /* 当天时间轴 */

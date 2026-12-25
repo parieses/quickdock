@@ -517,7 +517,7 @@ watch(open, (v) => { if (v) void nextTick(placePanel) })
   border-radius: var(--radius-sm);
   /* 用主色而不是红色：红色留给真正的故障（监控宕机）。
      通知里大部分是「完成任务」，全用红色会和角标的语义脱节。 */
-  background: var(--color-accent);
+  background: var(--color-accent-fill);
   color: var(--color-accent-text);
   font-size: var(--text-2xs); font-weight: 600; line-height: 1;
   font-variant-numeric: tabular-nums;

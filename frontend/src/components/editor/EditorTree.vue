@@ -715,7 +715,7 @@ function onRootDrop(e: DragEvent) {
 
 .tree-root-icon {
   flex: none;
-  color: var(--color-warning);
+  color: var(--color-warning-ink);
 }
 
 .tree-root-name {

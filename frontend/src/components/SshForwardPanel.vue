@@ -694,8 +694,8 @@ onBeforeUnmount(() => {
   border: 1px solid var(--color-border); border-radius: var(--radius-sm); cursor: pointer;
 }
 .sfp-btn:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
-.sfp-btn--primary { color: var(--color-accent-text); background: var(--color-accent); border-color: var(--color-accent); }
-.sfp-btn--primary:hover { color: var(--color-accent-text); background: var(--color-accent-hover); }
+.sfp-btn--primary { color: var(--color-accent-text); background: var(--color-accent-fill); border-color: var(--color-accent-fill); }
+.sfp-btn--primary:hover { color: var(--color-accent-text); background: var(--color-accent-fill-hover); }
 .sfp-btn--primary:disabled { background: var(--color-bg-tertiary); color: var(--color-text-disabled); border-color: var(--color-border); cursor: default; }
 .sfp-btn--danger { color: var(--color-danger-text); background: var(--color-danger); border-color: var(--color-danger); }
 </style>

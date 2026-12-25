@@ -4211,8 +4211,8 @@ const dialogCtx = reactive({
 
 .col-ops { position: relative; display: flex; align-items: center; gap: var(--space-3); flex-shrink: 0; }
 /* .op-btn 基干已抽到 styles/app.css，这里只留本页差异项。 */
-.op-btn.primary { background: var(--color-accent); color: var(--color-accent-text); border-color: var(--color-accent); }
-.op-btn.primary:hover:not(:disabled) { background: var(--color-accent-hover); }
+.op-btn.primary { background: var(--color-accent-fill); color: var(--color-accent-text); border-color: var(--color-accent-fill); }
+.op-btn.primary:hover:not(:disabled) { background: var(--color-accent-fill-hover); }
 .badge.ok { background: var(--color-success-bg); color: var(--color-success-ink); }
 .badge.warn { background: var(--color-warning-bg); color: var(--color-warning-ink); }
 
@@ -4473,7 +4473,7 @@ const dialogCtx = reactive({
 .link-btn:disabled { color: var(--color-text-disabled); border-color: var(--color-border); cursor: default; }
 .env-install-btn {
   flex-shrink: 0; padding: var(--space-4) var(--space-6); border-radius: var(--radius-sm); border: none;
-  background: var(--color-accent); color: var(--color-accent-text); font-size: var(--text-md); font-weight: 500;
+  background: var(--color-accent-fill); color: var(--color-accent-text); font-size: var(--text-md); font-weight: 500;
   cursor: pointer; font-family: inherit; transition: opacity var(--transition-fast);
 }
 .env-install-btn:hover { opacity: 0.9; }

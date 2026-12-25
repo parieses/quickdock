@@ -592,7 +592,7 @@ function usageAgo(ts: number): string {
   font-size: var(--text-xs);
   padding: 1px var(--space-4);
   border-radius: var(--radius-md);
-  background: var(--color-accent);
+  background: var(--color-accent-fill);
   color: var(--color-accent-text);
   flex-shrink: 0;
 }

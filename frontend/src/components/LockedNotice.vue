@@ -102,7 +102,7 @@ async function openMain() {
   font-size: var(--text-sm);
   font-weight: 500;
   color: var(--color-accent-text);
-  background: var(--color-accent);
+  background: var(--color-accent-fill);
   border: none;
   border-radius: var(--radius-md);
   cursor: pointer;
@@ -110,6 +110,6 @@ async function openMain() {
 }
 
 .notice-btn:hover {
-  background: var(--color-accent-hover);
+  background: var(--color-accent-fill-hover);
 }
 </style>

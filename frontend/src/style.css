@@ -31,13 +31,14 @@
   --card-pad: var(--space-6);
   --card-pad-tight: var(--space-5);
 
-  /* 圆角阶梯：4/6/8/12 四档。控件 6、卡片 8、浮层 12。
-     卡片 8 与插件影子令牌 --radius-md 同值（插件 iframe 拿不到宿主变量，
+  /* 圆角阶梯：4/7/10/12 四档。控件 7、卡片 10、浮层 12。
+     卡片 10 与插件影子令牌 --radius-md 同值（插件 iframe 拿不到宿主变量，
      自带一份副本，见 plugins/shared/common.css 与插件仓库的 qd-theme.css）；
-     改这几档等于全应用换一套圆角，不要再在组件里写死 px。 */
+     改这几档等于全应用换一套圆角，不要再在组件里写死 px。
+     xs 4 不再升档：它还供 14px 勾选框与 :focus-visible 焦点环，升到 6 会让小方块变药丸。 */
   --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius-md: 8px;
+  --radius-sm: 7px;
+  --radius-md: 10px;
   --radius-lg: 12px;
   --radius-full: 9999px;
   /* 装饰档：进度格、文字高亮、滚动条这类 1~3px 微圆角。它们不是控件/卡片/浮层，
@@ -59,9 +60,10 @@
      720 会让「存储路径行」（原本按 720 调的一行放下）被卡壁挤到换行 */
   --settings-max: 768px;
 
-  /* 滚动条宽度：::-webkit-scrollbar 读它。抽成变量是为了「消息区与输入框对齐」
-     这类几何计算有个单一来源可查——别再各写各的 6px。 */
-  --scrollbar-w: 6px;
+  /* 滚动条命中区宽度：::-webkit-scrollbar 读它，10px 宽 + thumb 两侧各 3px 透明边界 = 视觉 4px。
+     抽成变量是为了「消息区与输入框对齐」这类几何计算有个单一来源可查——别再各写各的 px。
+     只管视觉宽不管命中区的话，4px 的条指针很难抓住；命中区留 10px 才既细又好拖。 */
+  --scrollbar-w: 10px;
 
   /* AI 输入列的宽度：落地页 hero 的输入框与对话页底部的输入区必须同宽，
      否则「新建任务 → 开始对话」时输入框会突然变宽/变窄，像换了个控件。
@@ -182,11 +184,12 @@
      原来 hover(#282d37) 落在 bg-primary(#121419) 上跳了 22 级亮度，
      鼠标划过一行像开了一盏灯；压深底色 + 收窄跳幅后层级靠"微微抬起"表达。
      2026-11 再拉一档：bg-primary 压到近墨、secondary/tertiary 逐级提亮，
-     面板才像浮在底上，而不是三块同色的灰。色相统一偏冷（蓝相 -8°），
-     与强调色同源，避免中性灰发黄。 */
-  --color-bg-primary: #0c0e13;
-  --color-bg-secondary: #14171f;
-  --color-bg-tertiary: #1b202a;
+     面板才像浮在底上，而不是三块同色的灰。
+     2026-12 去蓝：色相由冷蓝（蓝相 -8°）改为中性石墨，只留 2~3 点蓝防死灰，
+     把色相让给强调蓝与语义色；明度阶梯与 2026-11 完全一致，层级不变。 */
+  --color-bg-primary: #0d0d0f;
+  --color-bg-secondary: #151517;
+  --color-bg-tertiary: #1d1d21;
   /* 窗口铺底专用的一层。关材质时它们只是上面三个 token 的别名（值逐像素相同）；
      只有 html.qd-backdrop 下才被换成 rgba。把「窗口底」和「控件底色」拆成两组
      变量是关键：bg-* 被 90 多个组件当作输入框 / 表格行 / 代码块的底色用，
@@ -200,14 +203,14 @@
   --color-editor-bg: var(--color-bg-secondary);
   --color-acrylic-bg: var(--color-bg-primary);
   --color-settings-bg: var(--color-bg-primary);
-  --color-bg-hover: #212734;
-  --color-bg-active: #2a303e;
+  --color-bg-hover: #232327;
+  --color-bg-active: #2d2d32;
   --color-bg-overlay: rgba(0, 0, 0, 0.58);
   --color-bg-overlay-deep: rgba(0, 0, 0, 0.8); /* 图片全屏查看器等需要深遮罩的场景 */
-  --color-surface: #14171f;
-  --color-surface-elevated: #1b202a;
+  --color-surface: #151517;
+  --color-surface-elevated: #1d1d21;
   --color-text-primary: #e8ecf4;
-  /* 次级文字整体提亮一档：原来 #a3acbb / #74808f / #59616e 在 #14171f 上
+  /* 次级文字整体提亮一档：原来 #a3acbb / #74808f / #59616e 在 #151517 上
      分别只有 7.4 / 4.4 / 2.9 的对比度，路径、命令、日历里的小字读起来很吃力。
      现在 muted 提到 6.6:1（超过 WCAG AA 的 4.5:1），disabled 仍是全阶最暗、
      只用于占位符与禁用态，不会和可点文字混淆。
@@ -223,37 +226,45 @@
      需要更强的存在感就升回 --color-text-secondary，需要更弱就说明它其实该删。
      引用 secondary 而不是写死色值：浅色主题覆盖 --color-text-secondary 时会自动跟随。 */
   --color-text-caption: var(--color-text-secondary);
-  --color-border: #232936;
-  --color-border-light: #313948;
+  --color-border: #26262b;
+  --color-border-light: #35353b;
   /* hairline：1px 内高光/极细分隔。深色下"白 4%"能勾出边缘又不显线 */
   --color-hairline: rgba(255, 255, 255, 0.055);
   --color-border-focus: #5b8cff;
   /* 输入框聚焦边框：中性冷灰，比 hover 明显一档，不用强调蓝、也不外扩光环。
      --color-border-focus 只留给键盘导航的 outline（无障碍需要够显眼）。 */
-  --color-border-focus-soft: #4a5568;
+  --color-border-focus-soft: #4c4f57;
   --color-accent: #5b8cff;
   /* hover 色在深卡片上原为 4.38:1，提到 4.72:1；仍比 base 暗一档，保持「hover 压暗」语义 */
   --color-accent-hover: #4f80f5;
   --color-accent-text: #fff;
-  /* 语义色作文字/图标色时的专用档：深色底上原色本身够亮（4.6~8:1），直接复用。
-     浅色档压深一档，否则 #22c55e / #f59e0b 压在白卡片上只有 2:1，状态字读不清。
-     实心按钮/边框/光晕仍用原色，品牌观感不变。 */
+  /* 实心强调色填充专用档：白字压 --color-accent(#5b8cff) 只有 3.16:1，不达 AA。
+     #4f6be6 与基地同色相、压深一档，白字 4.59:1；只给白字的实心按钮/徽章用，
+     描边、圆点、进度条、浅色文字仍走 --color-accent，色相观感不变。 */
+  --color-accent-fill: #4f6be6;
+  --color-accent-fill-hover: #4260d8;
+  /* 语义色分两层：实心档是原色，文字/图标档是去霓虹的 pastel。
+     深色底上原色本就够亮，但饱和度高得发荧光；状态字改用低饱和的 pastel
+     （绿 #6fd99b / 红 #f28b82 / 黄 #f2b544，对底 7.3~11.1:1），
+     柔底同时由 12% 透明色改为不透明实色，玻璃/壁纸上不再随底色漂移、发脏。
+     浅色档 ink 压深、柔底换浅实色（见浅色主题块）。
+     实心按钮/圆点/进度条/边框仍用 --color-xxx 原色，品牌观感不变。 */
   --color-accent-ink: #5b8cff;
   --color-danger: #ef4444;
-  --color-danger-ink: #ef4444;
-  --color-danger-bg: rgba(239, 68, 68, 0.12);
+  --color-danger-ink: #f28b82;
+  --color-danger-bg: #45272a;
   --color-danger-text: #ffffff;
   --color-success: #22c55e;
-  --color-success-ink: #22c55e;
-  --color-success-bg: rgba(34, 197, 94, 0.12);
+  --color-success-ink: #6fd99b;
+  --color-success-bg: #1e3a2b;
   --color-warning: #f59e0b;
-  --color-warning-ink: #f59e0b;
-  --color-warning-bg: rgba(245, 158, 11, 0.12);
-  --color-warning-border: rgba(245, 158, 11, 0.4);
+  --color-warning-ink: #f2b544;
+  --color-warning-bg: #3f3220;
+  --color-warning-border: rgba(242, 181, 68, 0.4);
   /* 状态色的「描边」档：徽章/按钮边框此前在各组件里散写 rgba(...,0.4~0.45)，
-     深浅主题无法分别调整，故与 -bg 一样收进 token。 */
-  --color-danger-border: rgba(239, 68, 68, 0.4);
-  --color-success-border: rgba(34, 197, 94, 0.4);
+     深浅主题无法分别调整，故与 -bg 一样收进 token；色相跟随 -ink。 */
+  --color-danger-border: rgba(242, 139, 130, 0.4);
+  --color-success-border: rgba(111, 217, 155, 0.4);
   /* 危险按钮 hover 档：原来在组件里用 color-mix(danger 85%, #000) 现算，
      WebView2 旧版不支持 color-mix 时整条 background 静默失效（见 panels.css:408），
      故与主题一起成对定义。 */
@@ -277,10 +288,12 @@
   --color-syntax-number: #e0af68;
   --color-syntax-boolean: #bb9af7;
   --color-syntax-null: #565f89;
-  --color-scrollbar-thumb: #272e39;
-  --color-scrollbar-hover: #3b4353;
+  --color-scrollbar-thumb: #3d3f46;
+  --color-scrollbar-hover: #54575f;
   --color-scrollbar-track: transparent;
-  --color-accent-bg: rgba(91, 140, 255, 0.085);
+  /* 软底一律实色：#1b2236 / #eef1fe 等不随壁纸色漂移，玻璃/材质开或关都成立。
+     以前是 8.5% / 7.5% 透明蓝，叠在壁纸上会混成脏蓝。 */
+  --color-accent-bg: #1b2236;
   --color-accent-border: rgba(91, 140, 255, 0.24);
   --color-accent-muted: rgba(91, 140, 255, 0.5);
   --color-accent-light: #7ea6ff;
@@ -293,9 +306,9 @@
   --color-text-selection-dim: rgba(91, 140, 255, 0.14);
   /* 代码块：AI 助手与笔记预览共用。AI 气泡已改为透明底，
      代码块需要自带底色才能与正文拉开层级，故单列一组 token。 */
-  --color-code-bg: #12161c;
-  --color-code-bar-bg: #191d25;
-  --color-code-inline-bg: #212630;
+  --color-code-bg: #131316;
+  --color-code-bar-bg: #1b1b1f;
+  --color-code-inline-bg: #222226;
   /* 文档/网页内容视口（iframe）：始终白底，模拟浏览器渲染，不随主题变化 */
   --color-content-bg: #ffffff;
   /* 媒体预览视口（网盘图片/视频/文本预览）：始终黑底浅字，模拟播放器/阅读器，
@@ -306,10 +319,10 @@
   /* 终端调色板：xterm 只接受具体色值，无法传 var()，所以这些 token 由
      SshTerminal.vue 用 getComputedStyle 读出实际值再喂给 xterm。
      16 个 ANSI 色 + 背景/前景/光标/选区，两套主题必须一一对应。 */
-  --color-terminal-bg: #0f1116;
+  --color-terminal-bg: #111113;
   /* 同色的不透明副本：光标反色文字、连接遮罩这类「必须盖住底下内容」的地方用。
      材质档位下 --color-terminal-bg 会变成 rgba，拿它当遮罩/文字色会发虚。 */
-  --color-terminal-bg-solid: #0f1116;
+  --color-terminal-bg-solid: #111113;
   --color-terminal-fg: #c6cad3;
   --color-terminal-cursor: #5b8cff;
   --color-terminal-selection: rgba(91, 140, 255, 0.28);
@@ -344,17 +357,19 @@
      --color-select-bg：原选中态用 accent-bg（8.5% 蓝），压在深底上几乎看不出，
      于是又叠了竖条 + 图标变色去凑信号，三个指示器各自都很弱。现在把底色做实，
      竖条只负责"定位在左边缘"，图标不再变色——两个信号，都做足。 */
-  /* 半透值按「叠在 #0c0e13 上还原成原 #171b22」反算：0.66 的 rgba(26,32,44)
-     叠出来约 rgb(21,26,36)，与原色几乎一致——换成中性灰的 rgba(30,35,45) 会
-     把冷蓝调洗掉，整页从"深蓝灰"变"青灰"。 */
-  --color-card-bg: rgba(26, 32, 44, 0.66);
+  /* 半透值按「叠在 #0d0d0f 上还原成卡片色 #17171a」反算：0.66 的 rgba(28,28,32)
+     叠出来约 rgb(23,23,26)，与卡片色一致。底色去蓝后卡片同步转中性灰。 */
+  --color-card-bg: rgba(28, 28, 32, 0.66);
   --card-border-color: var(--color-hairline);
   /* 玻璃强度：卡片与浮层各一档。恒开（方案 A），关材质时背后是实色窗口底，
      模糊不可见也不会出错；开材质后透出壁纸，才是完整效果。 */
   --glass-blur: 18px;
   --glass-sat: 140%;
   --glass-popover-blur: 30px;
-  --color-select-bg: rgba(91, 140, 255, 0.14);
+  /* 选中行底：一律实色（深 #1e283d / 浅 #e4eaf9），不再用 14% 透明蓝——
+     半透明蓝叠在壁纸或玻璃卡上会混成脏蓝，且开/关材质两种观感不一致。
+     材质档不再另设专档覆盖（原先 :root 透明、qd-backdrop 才换实色）。 */
+  --color-select-bg: #1e283d;
   /* 编辑器活动行底色。必须是半透明：CM 的选区层画在内容层之下，
      不透明的活动行背景会把光标所在行的选区高亮整行盖掉（表现为
      「选中时漏一行」，漏的永远是光标那一行，11-12 事故）。 */
@@ -364,20 +379,20 @@
      与 bg-tertiary 的"控件底色"职责不同。旧版材质档把 bg-* 改成半透明时，
      正是这个独立 token 保住了 14px 小方块不发虚；现在 bg-* 恒实色，
      但语义仍独立，不要合并。 */
-  --color-check-bg: #101419;
-  --color-check-border: #3a4353;
+  --color-check-bg: #101012;
+  --color-check-border: #3d3f46;
   /* --color-popover-bg：真正"离开文档流"的那一层（下拉/右键菜单/浮层卡片）。
      卡片半透后，浮层如果也半透同样多，它盖住的卡片内容就会从底下透上来——
      像两层界面叠在一起。所以浮层比卡片实一档（0.88 vs 0.62），并且模糊更重。 */
-  --color-popover-bg: rgba(30, 35, 45, 0.88);
+  --color-popover-bg: rgba(32, 32, 36, 0.88);
   /* --color-modal-bg：模态框（二级弹框）比浮层再亮一档，是面层的第四级。
      浮层的参照物是卡片——只差一档，用户还看得见「下面压着什么」；
      模态的参照物是**遮罩**（黑 58% 压过整页），同样的 popover 色叠上去
-     只剩 #1c212a，跟卡片比只亮 15 级，看起来像贴在底色上、没浮起来。
-     所以模态单独提一档基色（41,49,63 vs 30,35,45），叠遮罩后约 #272e3c：
-     与卡片（#171b22）拉开 16 级，又与浮层同族，不会跳成另一种皮肤。
+     只剩约 #1c1c20，跟卡片比只亮十几级，看起来像贴在底色上、没浮起来。
+     所以模态单独提一档基色（46,46,51 vs 32,32,36），叠遮罩后约 #2c2c31：
+     与卡片（#17171a）拉开 16 级，又与浮层同族，不会跳成另一种皮肤。
      不要改成 var(--color-popover-bg) 的别名——那正是「都太深」的原因。 */
-  --color-modal-bg: rgba(41, 49, 63, 0.94);
+  --color-modal-bg: rgba(46, 46, 51, 0.94);
   --popover-border-color: rgba(255, 255, 255, 0.08);
 
   /* 阴影只保留三层视觉用途（变量名不删：删了存量引用会静默失效）：
@@ -443,6 +458,103 @@
   --shadow-toast-hover: 0 6px 28px rgba(0, 0, 0, 0.55);
   /* 「运行中」绿点的呼吸光晕；原来在 SettingsDSH 里写死 rgba(76,175,80,.8)。 */
   --shadow-success: 0 0 6px rgba(76, 175, 80, 0.8);
+
+  /* ---- 语义扩展色：紫 / 青 / 橙（总览卡片图标底座与小组件），与 success/warning 同两层结构 ---- */
+  --color-violet-ink: #b9a6ff;
+  --color-violet-bg: #2a2545;
+  --color-cyan-ink: #6dd3e0;
+  --color-cyan-bg: #17333a;
+  --color-orange-ink: #f4a261;
+  --color-orange-bg: #3d2b1c;
+  /* 总览画布叠层与阴影：深色=白提亮 */
+  --dash-tint-3: rgba(255, 255, 255, 0.03);
+  --dash-tint-5: rgba(255, 255, 255, 0.05);
+  --dash-tint-6: rgba(232, 236, 244, 0.06);
+  --dash-tint-8: rgba(255, 255, 255, 0.08);
+  --dash-tint-10: rgba(232, 236, 244, 0.10);
+  --dash-tint-16: rgba(255, 255, 255, 0.16);
+  --dash-tint-25: rgba(255, 255, 255, 0.25);
+  --dash-card-border: rgba(232, 236, 244, 0.06);
+  --dash-shadow-card: 0 8px 24px rgba(0, 0, 0, 0.20);
+  --dash-shadow-pop: 0 10px 28px rgba(0, 0, 0, 0.42);
+  --dash-shadow-drag: 0 20px 48px rgba(0, 0, 0, 0.55);
+  --dash-ghost-bg: var(--color-bg-tertiary);
+
+  /* ---- 总览画布（9 列网格）专用令牌：卡片皮肤自带底色与墨色，不随界面主题翻转，深浅同值 ---- */
+  --dash-ico-g1: linear-gradient(145deg, #3d4557, #23262e);
+  --dash-ico-g2: linear-gradient(145deg, #5b4bd6, #3a2fa0);
+  --dash-ico-g3: linear-gradient(145deg, #2e7ad1, #1f4f9e);
+  --dash-ico-g4: linear-gradient(145deg, #fb7299, #d94a78);
+  --dash-ico-g5: linear-gradient(145deg, #d95a4a, #a33a31);
+  --dash-ico-g6: linear-gradient(145deg, #3c8a5a, #276342);
+  --dash-ico-g7: linear-gradient(145deg, #d39a3c, #9c6c1f);
+  --dash-ico-g8: linear-gradient(145deg, #3f8f96, #256166);
+
+  --dash-skin-s1-bg: linear-gradient(135deg, #c9b6f7 0%, #e8c7f0 55%, #f3d3e4 100%);
+  --dash-skin-s1-ink: #2b2145;
+  --dash-skin-s1-bar: rgba(43, 33, 69, 0.16);
+  --dash-skin-s1-accent: #5b4bc4;
+  --dash-skin-s1-mini: rgba(255, 255, 255, 0.36);
+  --dash-skin-s8-bg: linear-gradient(135deg, #ffc2d4, #f08bb4);
+  --dash-skin-s8-ink: #3b1826;
+  --dash-skin-s8-bar: rgba(59, 24, 38, 0.16);
+  --dash-skin-s8-accent: #c2376f;
+  --dash-skin-s8-mini: rgba(255, 255, 255, 0.38);
+  --dash-skin-s2-bg: linear-gradient(135deg, #ffd0a6, #ff9e80);
+  --dash-skin-s2-ink: #3c2014;
+  --dash-skin-s2-bar: rgba(60, 32, 20, 0.16);
+  --dash-skin-s2-accent: #d9642f;
+  --dash-skin-s2-mini: rgba(255, 255, 255, 0.38);
+  --dash-skin-s3-bg: linear-gradient(135deg, #ffe2a8, #f7b955);
+  --dash-skin-s3-ink: #3a2a08;
+  --dash-skin-s3-bar: rgba(58, 42, 8, 0.16);
+  --dash-skin-s3-accent: #b87a14;
+  --dash-skin-s3-mini: rgba(255, 255, 255, 0.38);
+  --dash-skin-s4-bg: linear-gradient(135deg, #bfe8d6, #8fd3c1);
+  --dash-skin-s4-ink: #10352a;
+  --dash-skin-s4-bar: rgba(16, 53, 42, 0.16);
+  --dash-skin-s4-accent: #1f8a6a;
+  --dash-skin-s4-mini: rgba(255, 255, 255, 0.38);
+  --dash-skin-s5-bg: linear-gradient(135deg, #b9dcf4, #7fb8e8);
+  --dash-skin-s5-ink: #0f2a42;
+  --dash-skin-s5-bar: rgba(15, 42, 66, 0.16);
+  --dash-skin-s5-accent: #2a6fb0;
+  --dash-skin-s5-mini: rgba(255, 255, 255, 0.38);
+  --dash-skin-s6-bg: linear-gradient(135deg, #1e2a52, #2a3b6b);
+  --dash-skin-s6-ink: #eaf0ff;
+  --dash-skin-s6-bar: rgba(255, 255, 255, 0.14);
+  --dash-skin-s6-accent: #8fb0ff;
+  --dash-skin-s6-mini: rgba(255, 255, 255, 0.10);
+  --dash-skin-s7-bg: linear-gradient(135deg, #26262b, #3a3a44);
+  --dash-skin-s7-ink: #e8ecf4;
+  --dash-skin-s7-bar: rgba(255, 255, 255, 0.10);
+  --dash-skin-s7-accent: #8ea6ff;
+  --dash-skin-s7-mini: rgba(255, 255, 255, 0.08);
+  --dash-skin-photo-bg: linear-gradient(140deg, #6b4a9c 0%, #d16b8a 48%, #f2b36b 100%);
+  --dash-skin-photo-ink: #fff;
+  --dash-skin-photo-bar: rgba(255, 255, 255, 0.28);
+  --dash-skin-photo-accent: #fff;
+  --dash-skin-photo-mini: rgba(255, 255, 255, 0.16);
+  /* 图片蒙版叠色：rgba(var(--dash-cd-mask-rgb), var(--cd-mask, .25)) */
+  --dash-cd-mask-rgb: 10, 12, 18;
+
+  --dash-cd-fcol-white: #fff;
+  --dash-cd-fcol-purple: #2b2145;
+  --dash-cd-fcol-blue: #1d4f91;
+  --dash-cd-fcol-pink: #a12f68;
+  --dash-cd-fcol-orange: #9a5510;
+  --dash-cd-fcol-green: #16705a;
+
+  --dash-wx-sunny-bg: linear-gradient(150deg, #1f5aa8 0%, #1b3f86 52%, #142c60 100%);
+  --dash-wx-cloudy-bg: linear-gradient(150deg, #33517d 0%, #253c62 52%, #1a2b49 100%);
+  --dash-wx-overcast-bg: linear-gradient(150deg, #3b4559 0%, #2c3547 52%, #1f2635 100%);
+  --dash-wx-rain-bg: linear-gradient(150deg, #27426b 0%, #1c3050 52%, #131f36 100%);
+  --dash-wx-snow-bg: linear-gradient(150deg, #35577d 0%, #274462 52%, #1c324a 100%);
+  --dash-wx-thunder-bg: linear-gradient(150deg, #2b2f5a 0%, #1e2244 52%, #151734 100%);
+  --dash-wx-haze-bg: linear-gradient(150deg, #2a3c63 0%, #1e2c4c 52%, #15203a 100%);
+  --dash-wx-ink: #f4f7ff;
+  --dash-wx-dim: rgba(244, 247, 255, 0.74);
+  --dash-wx-glow: rgba(140, 190, 255, 0.34);
 }
 
 /* ==================== CSS 变量 — 浅色主题 ==================== */
@@ -478,20 +590,24 @@
   /* hover 色原为 3.45:1（浅底），压到 4.67:1；仍比 base 暗一档 */
   --color-accent-hover: #3a65cf;
   --color-accent-text: #fff;
+  /* 实心强调色填充：白字压 #5b8cff 只有 3.16:1，改 #4f6be6（4.59:1）；与深色档同值 */
+  --color-accent-fill: #4f6be6;
+  --color-accent-fill-hover: #4260d8;
   /* 浅色底上 --color-accent 当文字只有 2.95:1，选中态看不清；压深到 5.18:1。
      实心按钮/焦点环仍用 --color-accent，品牌色不变。 */
   --color-accent-ink: #3563c9;
   --color-danger: #ef4444;
   /* ink 档压深到 4.5:1 以上（浅卡 5.43 / 浅底 4.92）；原色留给实心按钮、边框、光晕 */
   --color-danger-ink: #c62828;
-  --color-danger-bg: rgba(239, 68, 68, 0.1);
+  /* 柔底改实色：与深色档对应，不再用 10~14% 透明色叠在壁纸/玻璃上 */
+  --color-danger-bg: #fbe9e9;
   --color-danger-text: #ffffff;
   --color-success: #22c55e;
   --color-success-ink: #137a37;
-  --color-success-bg: rgba(34, 197, 94, 0.12);
+  --color-success-bg: #e4f6ec;
   --color-warning: #f59e0b;
   --color-warning-ink: #a94e08;
-  --color-warning-bg: rgba(245, 158, 11, 0.14);
+  --color-warning-bg: #fbf0df;
   /* 浅色底上描边要更实一点才看得清，故比深色档略高 */
   --color-warning-border: rgba(217, 119, 6, 0.45);
   --color-danger-border: rgba(239, 68, 68, 0.45);
@@ -514,10 +630,10 @@
   --color-syntax-number: #8f6200;
   --color-syntax-boolean: #7c3aed;
   --color-syntax-null: #626a78;
-  --color-scrollbar-thumb: #d2d6dd;
+  --color-scrollbar-thumb: #c3c9d2;
   --color-scrollbar-hover: #b5bbc4;
   --color-scrollbar-track: transparent;
-  --color-accent-bg: rgba(91, 140, 255, 0.075);
+  --color-accent-bg: #eef1fe;
   --color-accent-border: rgba(91, 140, 255, 0.2);
   --color-accent-muted: rgba(91, 140, 255, 0.5);
   /* 原来 light 沿用了深色档的 #7ea6ff，压在白卡片上只有 2.31:1。
@@ -574,7 +690,7 @@
   --glass-blur: 16px;
   --glass-sat: 150%;
   --glass-popover-blur: 28px;
-  --color-select-bg: rgba(91, 140, 255, 0.12);
+  --color-select-bg: #e4eaf9;
   --color-active-line: rgba(15, 18, 24, 0.045);
   /* 浅色未选框是白底 + 灰边：和白卡片同色时才不会像一块脏印子，
      边界靠 --color-check-border 表达（见上：深色是"凹"，浅色是"框"）。 */
@@ -617,6 +733,103 @@
   --shadow-toast-hover: 0 6px 28px rgba(0, 0, 0, 0.2);
   /* 与深色档一一对应：浅底上光晕要收淡，否则绿点会糊成一团 */
   --shadow-success: 0 0 6px rgba(16, 185, 129, 0.35);
+
+  /* ---- 语义扩展色：紫 / 青 / 橙（浅色档压深 ink、柔底换浅实色） ---- */
+  --color-violet-ink: #5b43c7;
+  --color-violet-bg: #ece7fb;
+  --color-cyan-ink: #0b6e7d;
+  --color-cyan-bg: #e0f4f7;
+  --color-orange-ink: #a15210;
+  --color-orange-bg: #fbeee1;
+  /* 总览画布叠层与阴影：浅色=黑压暗 */
+  --dash-tint-3: rgba(15, 18, 24, 0.025);
+  --dash-tint-5: rgba(15, 18, 24, 0.04);
+  --dash-tint-6: rgba(15, 18, 24, 0.05);
+  --dash-tint-8: rgba(15, 18, 24, 0.07);
+  --dash-tint-10: rgba(15, 18, 24, 0.08);
+  --dash-tint-16: rgba(15, 18, 24, 0.10);
+  --dash-tint-25: rgba(15, 18, 24, 0.12);
+  --dash-card-border: var(--color-border);
+  --dash-shadow-card: 0 1px 2px rgba(16, 24, 40, 0.06);
+  --dash-shadow-pop: 0 8px 24px rgba(16, 24, 40, 0.14);
+  --dash-shadow-drag: 0 16px 40px rgba(16, 24, 40, 0.22);
+  --dash-ghost-bg: var(--color-bg-tertiary);
+
+  /* ---- 总览画布（9 列网格）专用令牌：卡片皮肤自带底色与墨色，不随界面主题翻转，深浅同值 ---- */
+  --dash-ico-g1: linear-gradient(145deg, #3d4557, #23262e);
+  --dash-ico-g2: linear-gradient(145deg, #5b4bd6, #3a2fa0);
+  --dash-ico-g3: linear-gradient(145deg, #2e7ad1, #1f4f9e);
+  --dash-ico-g4: linear-gradient(145deg, #fb7299, #d94a78);
+  --dash-ico-g5: linear-gradient(145deg, #d95a4a, #a33a31);
+  --dash-ico-g6: linear-gradient(145deg, #3c8a5a, #276342);
+  --dash-ico-g7: linear-gradient(145deg, #d39a3c, #9c6c1f);
+  --dash-ico-g8: linear-gradient(145deg, #3f8f96, #256166);
+
+  --dash-skin-s1-bg: linear-gradient(135deg, #c9b6f7 0%, #e8c7f0 55%, #f3d3e4 100%);
+  --dash-skin-s1-ink: #2b2145;
+  --dash-skin-s1-bar: rgba(43, 33, 69, 0.16);
+  --dash-skin-s1-accent: #5b4bc4;
+  --dash-skin-s1-mini: rgba(255, 255, 255, 0.36);
+  --dash-skin-s8-bg: linear-gradient(135deg, #ffc2d4, #f08bb4);
+  --dash-skin-s8-ink: #3b1826;
+  --dash-skin-s8-bar: rgba(59, 24, 38, 0.16);
+  --dash-skin-s8-accent: #c2376f;
+  --dash-skin-s8-mini: rgba(255, 255, 255, 0.38);
+  --dash-skin-s2-bg: linear-gradient(135deg, #ffd0a6, #ff9e80);
+  --dash-skin-s2-ink: #3c2014;
+  --dash-skin-s2-bar: rgba(60, 32, 20, 0.16);
+  --dash-skin-s2-accent: #d9642f;
+  --dash-skin-s2-mini: rgba(255, 255, 255, 0.38);
+  --dash-skin-s3-bg: linear-gradient(135deg, #ffe2a8, #f7b955);
+  --dash-skin-s3-ink: #3a2a08;
+  --dash-skin-s3-bar: rgba(58, 42, 8, 0.16);
+  --dash-skin-s3-accent: #b87a14;
+  --dash-skin-s3-mini: rgba(255, 255, 255, 0.38);
+  --dash-skin-s4-bg: linear-gradient(135deg, #bfe8d6, #8fd3c1);
+  --dash-skin-s4-ink: #10352a;
+  --dash-skin-s4-bar: rgba(16, 53, 42, 0.16);
+  --dash-skin-s4-accent: #1f8a6a;
+  --dash-skin-s4-mini: rgba(255, 255, 255, 0.38);
+  --dash-skin-s5-bg: linear-gradient(135deg, #b9dcf4, #7fb8e8);
+  --dash-skin-s5-ink: #0f2a42;
+  --dash-skin-s5-bar: rgba(15, 42, 66, 0.16);
+  --dash-skin-s5-accent: #2a6fb0;
+  --dash-skin-s5-mini: rgba(255, 255, 255, 0.38);
+  --dash-skin-s6-bg: linear-gradient(135deg, #1e2a52, #2a3b6b);
+  --dash-skin-s6-ink: #eaf0ff;
+  --dash-skin-s6-bar: rgba(255, 255, 255, 0.14);
+  --dash-skin-s6-accent: #8fb0ff;
+  --dash-skin-s6-mini: rgba(255, 255, 255, 0.10);
+  --dash-skin-s7-bg: linear-gradient(135deg, #26262b, #3a3a44);
+  --dash-skin-s7-ink: #e8ecf4;
+  --dash-skin-s7-bar: rgba(255, 255, 255, 0.10);
+  --dash-skin-s7-accent: #8ea6ff;
+  --dash-skin-s7-mini: rgba(255, 255, 255, 0.08);
+  --dash-skin-photo-bg: linear-gradient(140deg, #6b4a9c 0%, #d16b8a 48%, #f2b36b 100%);
+  --dash-skin-photo-ink: #fff;
+  --dash-skin-photo-bar: rgba(255, 255, 255, 0.28);
+  --dash-skin-photo-accent: #fff;
+  --dash-skin-photo-mini: rgba(255, 255, 255, 0.16);
+  /* 图片蒙版叠色：rgba(var(--dash-cd-mask-rgb), var(--cd-mask, .25)) */
+  --dash-cd-mask-rgb: 10, 12, 18;
+
+  --dash-cd-fcol-white: #fff;
+  --dash-cd-fcol-purple: #2b2145;
+  --dash-cd-fcol-blue: #1d4f91;
+  --dash-cd-fcol-pink: #a12f68;
+  --dash-cd-fcol-orange: #9a5510;
+  --dash-cd-fcol-green: #16705a;
+
+  --dash-wx-sunny-bg: linear-gradient(150deg, #1f5aa8 0%, #1b3f86 52%, #142c60 100%);
+  --dash-wx-cloudy-bg: linear-gradient(150deg, #33517d 0%, #253c62 52%, #1a2b49 100%);
+  --dash-wx-overcast-bg: linear-gradient(150deg, #3b4559 0%, #2c3547 52%, #1f2635 100%);
+  --dash-wx-rain-bg: linear-gradient(150deg, #27426b 0%, #1c3050 52%, #131f36 100%);
+  --dash-wx-snow-bg: linear-gradient(150deg, #35577d 0%, #274462 52%, #1c324a 100%);
+  --dash-wx-thunder-bg: linear-gradient(150deg, #2b2f5a 0%, #1e2244 52%, #151734 100%);
+  --dash-wx-haze-bg: linear-gradient(150deg, #2a3c63 0%, #1e2c4c 52%, #15203a 100%);
+  --dash-wx-ink: #f4f7ff;
+  --dash-wx-dim: rgba(244, 247, 255, 0.74);
+  --dash-wx-glow: rgba(140, 190, 255, 0.34);
 }
 
 /* ==================== 全局重置 ==================== */
@@ -735,28 +948,25 @@ html.qd-backdrop body {
 }
 
 html.qd-backdrop {
-  --color-window-bg: rgba(12, 14, 19, 0.55);
-  --color-window-bg-2: rgba(20, 23, 31, 0.62);
-  --color-editor-bg: rgba(22, 27, 36, 0.70);
-  --color-acrylic-bg: rgba(12, 14, 19, 0.90);
-  /* 命令面板专档。0.90 是「技术上在透、感知上没透」：实测 0.90 深底合成后
-     (24,26,30)，与实色 (12,14,19) 肉眼无法区分（2026-12-09 用户反馈「材质不生效」
+  --color-window-bg: rgba(13, 13, 15, 0.55);
+  --color-window-bg-2: rgba(21, 21, 24, 0.62);
+  --color-editor-bg: rgba(23, 23, 27, 0.70);
+  --color-acrylic-bg: rgba(13, 13, 15, 0.90);
+  /* 命令面板专档。0.90 是「技术上在透、感知上没透」：实测 0.90 深底合成后与实色
+     (13,13,15) 肉眼无法区分（2026-12-09 用户反馈「材质不生效」
      的真因——链路本身没断）。0.72 时材质占 28%，玻璃感可见；白字压在最亮壁纸
      （240）合成约 (80,83,86) 仍可读。插件窗口 iframe 内容不可控，保持 0.90。 */
-  --color-palette-bg: rgba(12, 14, 19, 0.72);
+  --color-palette-bg: rgba(13, 13, 15, 0.72);
   /* 设置面板刻意**不**在这里改半透明：它是 inset:0 的全屏覆盖层，
      试过 0.92，结果会隐约透出底下被盖住的 Dashboard 卡片轮廓（不只是壁纸），
      像两层界面叠在一起。保持 :root 那个实性别名；命令面板那档才是"中间值"。 */
-  /* 选中态原本是 14% 蓝，材质档下会混进壁纸色变成脏蓝；换成实色蓝灰，
-     关材质时仍用 :root 那档半透明，不受影响。 */
-  --color-select-bg: #1e283d;
   /* 文本选中在材质档要更实一点：半透明蓝压在亮壁纸上会被冲淡到看不出选区。 */
   --color-text-selection: rgba(91, 140, 255, 0.44);
   --color-text-selection-dim: rgba(91, 140, 255, 0.22);
   /* 终端比内容区更实一档：文字多、要压住亮壁纸。与窗口底同 alpha，叠两层后
      终端区材质透过约 10%，长文不会压在高饱和壁纸上读不清；.ssh-side 同样叠两层，
      左右对齐。 */
-  --color-terminal-bg: rgba(15, 17, 22, 0.62);
+  --color-terminal-bg: rgba(17, 17, 19, 0.62);
 }
 
 html.qd-backdrop[data-theme="light"] {
@@ -766,7 +976,6 @@ html.qd-backdrop[data-theme="light"] {
   --color-acrylic-bg: rgba(246, 247, 249, 0.97);
   /* 浅色容错更小（深色文字压亮底），面板档比深色侧再实一档。 */
   --color-palette-bg: rgba(246, 247, 249, 0.92);
-  --color-select-bg: #e4eaf9;
   --color-text-selection: rgba(91, 140, 255, 0.34);
   --color-text-selection-dim: rgba(91, 140, 255, 0.16);
   /* 与深色档同 alpha，压住亮壁纸上的长文；浅色容错更小，不再单独降低。 */
@@ -853,7 +1062,7 @@ html.qd-backdrop .app-content > * > * {
   background: transparent;
 }
 /* 一级页头处在 L3（.app-content > page-shell > .qd-page > .qd-page-header），
-   上面两级子代选择器够不到，于是它在材质模式下仍铺实色 bg-secondary(#14171f)，
+   上面两级子代选择器够不到，于是它在材质模式下仍铺实色 bg-secondary(#151517)，
    紧挨半透明的侧栏就成了一块更深的色板（左上角左右色差）。页头本身不是文字
    承载区，让它透出 .app-content 那唯一一层窗口底，只留 1px 下边线做分隔。 */
 html.qd-backdrop .app-content .qd-page-header {
@@ -984,8 +1193,8 @@ html.qd-backdrop .app-content .feed-page {
 }
 
 /* 看板卡与知识库的 AI 回答气泡原来铺的是 bg-primary / bg-secondary ——
-   两者都是「面板色」，不是「卡片色」。深色档 bg-primary(#0c0e13) 比卡片底
-   (26,32,44,.46) 暗一大截，压在玻璃列里就是一块黑洞。它们是真正浮起的卡片，
+   两者都是「面板色」，不是「卡片色」。深色档 bg-primary(#0d0d0f) 比卡片底
+   rgba(28,28,32,.32) 实底更暗一截，压在玻璃列里就是一块黑洞。它们是真正浮起的卡片，
    改用面层三级里的 card-bg，与其它卡片同一档；浅色档会自动跟随（浅色
    card-bg 比 bg-primary 更白，同样是对的层级）。 */
 html.qd-backdrop .app-content .kanban-card,
@@ -1014,8 +1223,9 @@ html.qd-backdrop .settings-panel {
 }
 
 /* ==================== 滚动条 ==================== */
-/* 默认几乎融进底色，只在指针接近时才显形：6px 的深灰条常驻在窄面板上
-   比内容本身更抢眼（右侧一整列看起来像没对齐的边框）。 */
+/* 命中区 10px、视觉 4px：thumb 两侧各 3px 透明边界（background-clip: padding-box），
+   条子本身细，指针仍好抓。颜色比底亮约 1.8:1，常驻可见但不抢眼；不做默认隐藏
+   （丢滚动可发现性，且 webkit 伪元素上的 opacity 过渡不可靠）。 */
 ::-webkit-scrollbar {
   width: var(--scrollbar-w);
   height: var(--scrollbar-w);
@@ -1023,6 +1233,8 @@ html.qd-backdrop .settings-panel {
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
   background: var(--color-scrollbar-thumb);
+  border: 3px solid transparent;
+  background-clip: padding-box;
   border-radius: var(--radius-full);
   transition: background var(--transition-base);
 }
@@ -1142,14 +1354,6 @@ input[type='radio']:disabled { cursor: not-allowed; opacity: var(--opacity-disab
   color: var(--color-text-caption);
 }
 
-/* ==================== 选中文本 ==================== */
-/* 选中文本：整块实心强调色在密集界面里像"贴了张便签"，半透明底 + 原文字色
-   既看得出选中，又不把一整行字盖掉。 */
-::selection {
-  background: var(--color-accent-muted);
-  color: var(--color-text-primary);
-}
-
 /* ==================== 全局细节 ==================== */
 /* lucide 默认 stroke-width=2，在 13px 的密集界面里偏"重"——一排 16px 图标
    容易连成黑块。收到 1.75 后线条更细，形状仍然清楚。
@@ -1183,7 +1387,7 @@ svg[stroke='currentColor'] { stroke-width: 1.75; }
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--color-accent);
+  background: var(--color-accent-fill);
   color: var(--color-accent-text);
   border: none;
   border-radius: var(--radius-sm);
@@ -1234,7 +1438,7 @@ svg[stroke='currentColor'] { stroke-width: 1.75; }
   transition: background 0.1s;
 }
 .version-item:hover { background: var(--color-bg-hover); }
-.version-item.active { background: var(--color-accent); color: var(--color-accent-text); }
+.version-item.active { background: var(--color-accent-fill); color: var(--color-accent-text); }
 .version-list-note {
   padding: var(--space-3) var(--space-5);
   font-size: var(--text-caption);
@@ -1416,12 +1620,12 @@ svg[stroke='currentColor'] { stroke-width: 1.75; }
 html.qd-backdrop {
   --glass-blur: 22px;
   --glass-popover-blur: 34px;
-  --color-card-bg: rgba(26, 32, 44, 0.32);
+  --color-card-bg: rgba(28, 28, 32, 0.32);
   --card-border-color: rgba(255, 255, 255, 0.11);
-  --color-popover-bg: rgba(30, 35, 45, 0.90);
+  --color-popover-bg: rgba(32, 32, 36, 0.90);
   /* 模态在材质档下不跟着浮层降到 0.90：它要整块盖住遮罩后的页面，
      透太多会让底下的字从弹框里浮上来。比浮层亮一档但略实（0.92）。 */
-  --color-modal-bg: rgba(41, 49, 63, 0.92);
+  --color-modal-bg: rgba(46, 46, 51, 0.92);
 }
 
 html.qd-backdrop[data-theme="light"] {
@@ -1439,9 +1643,9 @@ html.qd-backdrop[data-theme="light"] {
   :root,
   [data-theme="dark"],
   html.qd-backdrop {
-    --color-card-bg: #171b22;
-    --color-popover-bg: #1e232d;
-    --color-modal-bg: #272e3c;
+    --color-card-bg: #17171a;
+    --color-popover-bg: #1e1e21;
+    --color-modal-bg: #2c2c31;
     --card-border-color: transparent;
   }
   [data-theme="light"],
@@ -1455,7 +1659,7 @@ html.qd-backdrop[data-theme="light"] {
 
 /* ==================== 模态内的控件层（深色档） ====================
    模态底（--color-modal-bg）比页面档亮一档，但内部控件还在用页面档的
-   --color-bg-tertiary（#1b202a）：提亮后输入框、分区块变成嵌在亮底上的黑洞，
+   --color-bg-tertiary（#1d1d21）：提亮后输入框、分区块变成嵌在亮底上的黑洞，
    整个弹框看着"不平"——这就是「提亮了还是不协调」的原因，不是亮度本身。
    这几个 token 是继承的，在模态容器上重定义一次，里面所有用它的控件
    （.modal-input / .field-input / .dialog-footer / .project-env …）自动跟随，
@@ -1474,12 +1678,12 @@ html.qd-backdrop[data-theme="light"] {
 [data-theme="dark"] .sstat-dialog,
 [data-theme="dark"] .gen-panel,
 [data-theme="dark"] .cred-panel {
-  /* 取值以模态实渲色 #272e3c 为基准：凹槽压 6~8 级、hover/active 提 6~12 级。
+  /* 取值以模态实渲色 #2c2c31 为基准：凹槽压 6~8 级、hover/active 提 6~12 级。
      差太多会重新变成"挖洞"，差太少按钮会糊在底色里分不出边界。 */
-  --color-bg-secondary: #232936;
-  --color-bg-tertiary: #1f2530;
-  --color-bg-hover: #2f3746;
-  --color-bg-active: #343d4e;
+  --color-bg-secondary: #26262a;
+  --color-bg-tertiary: #222226;
+  --color-bg-hover: #343439;
+  --color-bg-active: #39393f;
 }
 
 /* ==================== 编辑器配色预设 ====================
@@ -1507,6 +1711,8 @@ html.qd-backdrop[data-theme="light"] {
   --color-accent: #88c0d0;
   --color-accent-ink: #8fbcbb;
   --color-accent-bg: rgba(136, 192, 208, 0.16);
+  --color-accent-fill: #3f7c8c;
+  --color-accent-fill-hover: #356f82;
 }
 
 .ed-root[data-edtheme='dracula'] {
@@ -1527,6 +1733,8 @@ html.qd-backdrop[data-theme="light"] {
   --color-accent: #bd93f9;
   --color-accent-ink: #bd93f9;
   --color-accent-bg: rgba(189, 147, 249, 0.16);
+  --color-accent-fill: #7a56d8;
+  --color-accent-fill-hover: #6f4bd0;
 }
 
 .ed-root[data-edtheme='solarized'] {
@@ -1547,4 +1755,6 @@ html.qd-backdrop[data-theme="light"] {
   --color-accent: #268bd2;
   --color-accent-ink: #2aa198;
   --color-accent-bg: rgba(38, 139, 210, 0.16);
+  --color-accent-fill: #1e6fa8;
+  --color-accent-fill-hover: #1a669c;
 }

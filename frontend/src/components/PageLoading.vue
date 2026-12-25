@@ -90,7 +90,7 @@ const { t } = useI18n()
 .pl-actions { display: flex; gap: var(--space-2); margin-left: auto; }
 
 /* 材质档下真实页头是透明的（style.css 的 .qd-page-header 规则），骨架屏必须跟着让开：
-   否则切页那一两百毫秒里先闪一条 #14171f 的实色深横带，等真页头上来又变透明 ——
+   否则切页那一两百毫秒里先闪一条 #151517 的实色深横带，等真页头上来又变透明 ——
    骨架屏本来是"防突兀"的，自己反倒成了最突兀的那一帧。 */
 html.qd-backdrop .pl-header { background: transparent; }
 

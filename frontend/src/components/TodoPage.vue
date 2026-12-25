@@ -2319,7 +2319,7 @@ onUnmounted(() => {
 }
 .focus-hist-badge {
   position: absolute; top: -4px; right: -4px; min-width: 14px; height: 14px;
-  padding: 0 3px; border-radius: var(--radius-full); background: var(--color-accent);
+  padding: 0 3px; border-radius: var(--radius-full); background: var(--color-accent-fill);
   color: var(--color-accent-text); font-size: var(--text-2xs); line-height: 14px; text-align: center; font-weight: 600;
 }
 .focus-hist-pop {
@@ -2595,10 +2595,10 @@ onUnmounted(() => {
 .tag-fbtn.active { background: var(--color-accent-bg); color: var(--color-accent-ink); border-color: var(--color-accent-border); }
 .add-fab {
   width: 30px; height: 30px; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
-  background: var(--color-accent); color: var(--color-accent-text); border: none; border-radius: var(--radius-md);
+  background: var(--color-accent-fill); color: var(--color-accent-text); border: none; border-radius: var(--radius-md);
   cursor: pointer; transition: background var(--transition-fast);
 }
-.add-fab:hover { background: var(--color-accent-hover); }
+.add-fab:hover { background: var(--color-accent-fill-hover); }
 
 /* 行内快速添加：本页最高频的入口，做成"真实的输入控件"——
    实心卡片底 + 1px 描边 + 聚焦时的淡色外环；回车提示贴在右侧。 */

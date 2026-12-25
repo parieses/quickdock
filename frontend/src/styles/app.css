@@ -296,7 +296,7 @@
 .qd-btn:active:not(:disabled), .btn:active:not(:disabled) {
   background: var(--color-bg-active);
   box-shadow: none;
-  transform: translateY(0.5px);
+  transform: translateY(0.5px) scale(.97);
 }
 .qd-btn:disabled, .btn:disabled {
   color: var(--color-text-disabled);
@@ -307,16 +307,21 @@
 }
 
 .qd-btn-primary, .btn-primary {
-  background: var(--color-accent);
+  /* 实心填充走 -fill 而不是 --color-accent：白字压 #5b8cff 只有 3.16:1，
+     -fill #4f6be6 是 4.59:1（AA）；描边/圆点/文字仍用 --color-accent 保持品牌色相 */
+  background: var(--color-accent-fill);
   border-color: transparent;
   color: var(--color-accent-text);
   font-weight: 600;
   box-shadow: inset 0 1px 0 var(--color-hairline), 0 1px 2px var(--color-accent-border);
 }
 .qd-btn-primary:hover, .btn-primary:hover {
-  background: var(--color-accent-hover);
+  background: var(--color-accent-fill-hover);
   border-color: transparent;
   color: var(--color-accent-text);
+}
+.qd-btn-primary:active:not(:disabled), .btn-primary:active:not(:disabled) {
+  transform: translateY(0.5px) scale(.97);
 }
 /* 禁用态不再沿用 accent（半透明蓝）——那看起来仍是「可以点的蓝按钮」，
    只是淡了一点。禁用的语义必须是「现在按不了」，所以整块退回中性表面 +
@@ -396,7 +401,7 @@
     border-color var(--transition-fast), transform var(--transition-fast);
 }
 .qd-icon-btn:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
-.qd-icon-btn:active:not(:disabled) { background: var(--color-bg-active); transform: translateY(0.5px); }
+.qd-icon-btn:active:not(:disabled) { background: var(--color-bg-active); transform: translateY(0.5px) scale(.94); }
 .qd-icon-btn:disabled { color: var(--color-text-disabled); cursor: not-allowed; }
 .qd-icon-btn:disabled:hover { color: var(--color-text-disabled); background: none; }
 
@@ -726,13 +731,13 @@
 
 .ai-go-settings {
   padding: 7px var(--space-6); border: none; border-radius: var(--radius-md);
-  background: var(--color-accent); color: var(--color-accent-text);
+  background: var(--color-accent-fill); color: var(--color-accent-text);
   font-size: var(--text-md); font-weight: 600; cursor: pointer; font-family: inherit;
   box-shadow: inset 0 1px 0 var(--color-hairline);
   transition: background-color var(--transition-fast), transform var(--transition-fast);
 }
-.ai-go-settings:hover { background: var(--color-accent-hover); }
-.ai-go-settings:active { transform: translateY(0.5px); }
+.ai-go-settings:hover { background: var(--color-accent-fill-hover); }
+.ai-go-settings:active { transform: translateY(0.5px) scale(.97); }
 
 /* 加图 / 图片链接 / 增强提示词三枚图标钮：**正方形** 32×32。
    以前是 40×32 的横条——同一排里唯一的长方形，和右边 32px 正圆的发送键
@@ -809,7 +814,7 @@
 
 .ai-url-ok {
   padding: 0 14px; height: 32px; border: none; border-radius: var(--radius-md);
-  background: var(--color-accent); color: var(--color-accent-text);
+  background: var(--color-accent-fill); color: var(--color-accent-text);
   font-size: var(--text-sm); cursor: pointer; font-family: inherit;
 }
 
@@ -920,7 +925,7 @@
   border: 1px solid var(--color-border); border-radius: var(--radius-sm); white-space: nowrap;
 }
 .log-btn:hover { border-color: var(--color-accent); color: var(--color-accent-ink); }
-.log-btn.active { background: var(--color-accent); color: var(--color-accent-text); border-color: var(--color-accent); }
+.log-btn.active { background: var(--color-accent-fill); color: var(--color-accent-text); border-color: var(--color-accent-fill); }
 
 /* 空态基干：EnvCoreDialogs / EnvironmentPage 两份逐字重复 */
 .empty-state { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); padding: 26px 0; }

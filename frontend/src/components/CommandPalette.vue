@@ -1422,7 +1422,7 @@ onUnmounted(() => {
   flex-shrink: 0;
   font-size: var(--text-2xs); line-height: 14px; font-weight: 600;
   padding: 0 5px; border-radius: var(--radius-sm);
-  background: var(--color-accent); color: var(--color-accent-text);
+  background: var(--color-accent-fill); color: var(--color-accent-text);
   letter-spacing: 0.5px; align-self: center;
 }
 
@@ -1479,7 +1479,7 @@ onUnmounted(() => {
    active 保留淡底 + 竖条，selected 只由 result-check 表达，不铺底色、不画竖条。 */
 .result-check {
   display: flex; align-items: center; justify-content: center;
-  width: 18px; height: 18px; border-radius: var(--radius-sm); background: var(--color-accent); color: var(--color-accent-text); flex-shrink: 0;
+  width: 18px; height: 18px; border-radius: var(--radius-sm); background: var(--color-accent-fill); color: var(--color-accent-text); flex-shrink: 0;
 }
 
 .palette-close {

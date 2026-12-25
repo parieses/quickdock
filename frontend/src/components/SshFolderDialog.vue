@@ -271,13 +271,13 @@ function onKeydown(e: KeyboardEvent) {
 
 .fd-btn--primary {
   color: var(--color-accent-text);
-  background: var(--color-accent);
-  border-color: var(--color-accent);
+  background: var(--color-accent-fill);
+  border-color: var(--color-accent-fill);
 }
 
 .fd-btn--primary:hover {
   color: var(--color-accent-text);
-  background: var(--color-accent-hover);
+  background: var(--color-accent-fill-hover);
 }
 
 .fd-enter-active {

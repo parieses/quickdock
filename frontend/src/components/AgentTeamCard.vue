@@ -329,7 +329,7 @@ function stepTarget(st: RunStep): string {
 .qd-team-progress-elapsed { font-family: var(--font-mono); }
 /* 展开后把成员卡包成一个整体面板。
    **外壳不铺底色**（原来铺 --color-bg-secondary）：那是「页面底」那一档的实色
-   #14171f，压在毛玻璃卡片（card-bg 只到 0.3x 透明度）里就是一块近墨的洞——
+   #151517，压在毛玻璃卡片（card-bg 只到 0.3x 透明度）里就是一块近墨的洞——
    整组看起来比周围暗一整档。现在只留一圈极淡描边当分组框，成员卡自己带
    card-bg，色阶和消息卡一致；再叠一层半透反而把透明度连乘得更实。 */
 .qd-team-body {
@@ -413,11 +413,11 @@ function stepTarget(st: RunStep): string {
 }
 .qd-run-step-ms { flex-shrink: 0; color: var(--color-text-muted); font-family: var(--font-mono); }
 .qd-run-step.is-err .qd-run-step-verb,
-.qd-run-step.is-err .qd-run-step-ico { color: var(--color-danger); }
+.qd-run-step.is-err .qd-run-step-ico { color: var(--color-danger-ink); }
 .qd-run-step.is-think .qd-run-step-verb,
 .qd-run-step.is-think .qd-run-step-ico { color: var(--color-text-muted); font-style: italic; }
 .qd-run-steps-empty {
   margin-top: var(--space-1); font-size: var(--text-caption); color: var(--color-text-caption);
 }
-.qd-run-steps-empty.is-err { color: var(--color-danger); }
+.qd-run-steps-empty.is-err { color: var(--color-danger-ink); }
 </style>

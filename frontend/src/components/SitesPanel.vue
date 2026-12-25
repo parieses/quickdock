@@ -831,7 +831,7 @@ onMounted(() => { load(); loadCert() })
 }
 .op-btn:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
 .op-btn.danger { color: var(--color-danger-ink); }
-.op-btn.primary { background: var(--color-accent); color: var(--color-accent-text); border-color: transparent; }
+.op-btn.primary { background: var(--color-accent-fill); color: var(--color-accent-text); border-color: transparent; }
 .link-btn {
   background: none; border: none; padding: 0; font-size: var(--text-sm); font-family: inherit;
   color: var(--color-accent-ink); cursor: pointer;

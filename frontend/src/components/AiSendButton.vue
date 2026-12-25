@@ -37,7 +37,7 @@ defineEmits<{ (e: 'click'): void }>()
   flex-shrink: 0;
   border: none;
   border-radius: 50%;
-  background: var(--color-accent);
+  background: var(--color-accent-fill);
   color: var(--color-accent-text);
   cursor: pointer;
   transition: opacity var(--transition-fast), background-color var(--transition-fast),

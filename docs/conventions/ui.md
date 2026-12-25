@@ -37,30 +37,39 @@
 
 | 语义 | token | 深色 | 浅色 |
 |---|---|---|---|
-| 应用底 | `--color-bg-primary` | `#0c0e13` | `#f6f7f9` |
-| 侧栏 / 页头（外壳） | `--color-bg-secondary` | `#14171f` | `#ffffff` |
-| 控件底 | `--color-bg-tertiary` | `#1b202a` | `#eef0f4` |
-| hover | `--color-bg-hover` | `#212734` | `#eceff4` |
-| 选中/按下 | `--color-bg-active` | `#2a303e` | `#e0e5ed` |
-| **卡片底** | `--color-card-bg` | `#171b22` | `#ffffff` |
-| **卡片描边** | `--card-border-color` | `transparent` | `var(--color-border)` |
-| **浮层底** | `--color-popover-bg` | `#1e232d` | `#ffffff` |
+| 应用底 | `--color-bg-primary` | `#0d0d0f` | `#eef0f3` |
+| 侧栏 / 页头（外壳） | `--color-bg-secondary` | `#151517` | `#fafbfc` |
+| 控件底 | `--color-bg-tertiary` | `#1d1d21` | `#e9ecf1` |
+| hover | `--color-bg-hover` | `#232327` | `#e6eaf0` |
+| 选中/按下 | `--color-bg-active` | `#2d2d32` | `#dde3ec` |
+| **卡片底** | `--color-card-bg` | `rgba(28,28,32,.66)` | `rgba(255,255,255,.76)` |
+| **卡片描边** | `--card-border-color` | `var(--color-hairline)` | `var(--color-border)` |
+| **浮层底** | `--color-popover-bg` | `rgba(32,32,36,.88)` | `rgba(255,255,255,.94)` |
 | **浮层描边** | `--popover-border-color` | `rgba(255,255,255,.08)` | `var(--color-border)` |
-| 正文 | `--color-text-primary` | `#e8ecf4` | `#1a1f27` |
-| 次要 | `--color-text-secondary` | `#bfc9d6` | `#525b68` |
-| 弱 | `--color-text-muted` | `#a5b0c1` | `#6e7683` |
+| 正文 | `--color-text-primary` | `#e8ecf4` | `#232933` |
+| 次要 | `--color-text-secondary` | `#bfc9d6` | `#5b6472` |
+| 弱 | `--color-text-muted` | `#a5b0c1` | `#656e7a` |
 | 禁用 | `--color-text-disabled` | `#8b95a4` | `#9aa2ae` |
-| 分隔线 | `--color-border` | `#232936` | `#dde1e8` |
-| hover 描边 | `--color-border-light` | `#313948` | `#c9cfd9` |
+| 分隔线 | `--color-border` | `#26262b` | `#dde1e8` |
+| hover 描边 | `--color-border-light` | `#35353b` | `#c9cfd9` |
 | 强调 | `--color-accent` | `#5b8cff` | `#5b8cff` |
-| 强调 hover | `--color-accent-hover` | `#4a7af0` | `#4a7af0` |
-| 强调淡底 | `--color-accent-bg` | `rgba(91,140,255,.085)` | `rgba(91,140,255,.075)` |
-| **选中行底** | `--color-select-bg` | `rgba(91,140,255,.14)` | `rgba(91,140,255,.12)` |
-| **勾选框底** | `--color-check-bg` | `#101419` | `#ffffff` |
-| **勾选框边** | `--color-check-border` | `#3a4353` | `#c2c9d4` |
-| 危险 | `--color-danger` / `-bg` / `-border` | `#ef4444` / `.12` / `.40` | `#ef4444` / `.10` / `.45` |
-| 成功 | `--color-success` / `-bg` | `#22c55e` / `.12` | `#22c55e` / `.12` |
-| 警告 | `--color-warning` / `-bg` / `-border` | `#f59e0b` / `.12` / `.40` | `#f59e0b` / `.14` / `.45` |
+| 强调 hover（浅底 / 文字） | `--color-accent-hover` | `#4f80f5` | `#3a65cf` |
+| **实心强调填充**（白字底） | `--color-accent-fill` / `-hover` | `#4f6be6` / `#4260d8` | `#4f6be6` / `#4260d8` |
+| 强调淡底 | `--color-accent-bg` | `#1b2236` | `#eef1fe` |
+| **选中行底** | `--color-select-bg` | `#1e283d` | `#e4eaf9` |
+| **勾选框底** | `--color-check-bg` | `#101012` | `#ffffff` |
+| **勾选框边** | `--color-check-border` | `#3d3f46` | `#c2c9d4` |
+| 危险 | `--color-danger`（实心） / `-ink`（文字） | `#ef4444` / `#f28b82` | `#ef4444` / `#c62828` |
+| 危险柔底 / 描边 | `--color-danger-bg` / `-border` | `#45272a` / `rgba(242,139,130,.4)` | `#fbe9e9` / `rgba(239,68,68,.45)` |
+| 成功 | `--color-success`（实心） / `-ink`（文字） | `#22c55e` / `#6fd99b` | `#22c55e` / `#137a37` |
+| 成功柔底 / 描边 | `--color-success-bg` / `-border` | `#1e3a2b` / `rgba(111,217,155,.4)` | `#e4f6ec` / `rgba(34,197,94,.45)` |
+| 警告 | `--color-warning`（实心） / `-ink`（文字） | `#f59e0b` / `#f2b544` | `#f59e0b` / `#a94e08` |
+| 警告柔底 / 描边 | `--color-warning-bg` / `-border` | `#3f3220` / `rgba(242,181,68,.4)` | `#fbf0df` / `rgba(217,119,6,.45)` |
+
+> 卡片底恒为毛玻璃半透值（`backdrop-filter` 恒开）；不支持模糊的引擎回退为
+> `#17171a` / `#fafbfc`。柔底（`-bg`）一律**实色**，不再用 10~14% 透明色叠在壁纸/卡片上。
+> 语义色分两档：`-ink` 只给文字/图标，`-bg` 只给柔底；实心块、圆点、进度条、描边用不带后缀的
+> `--color-danger/success/warning`。**白字压强调色底一律用 `--color-accent-fill`**，不用 `--color-accent`。
 
 **这三组新 token 是分层方式的核心，用错等于回到旧样式**：
 
@@ -69,7 +78,7 @@
   因为深色有亮度差可读、浅色白压白必须描边。写死 `1px solid var(--color-border)` 会让
   深色卡片又长出一圈亮边。
 - `--color-popover-bg` 是**面层最高的一级**：下拉、右键菜单、命令面板、模态。
-  卡片提到 `#171b22` 后，浮层若还用 `bg-secondary`（`#14171f`）会比它盖住的卡片更暗，
+  卡片提到 `rgba(28,28,32,.66)`（等效 `#17171a`）后，浮层若还用 `bg-secondary`（`#151517`）会比它盖住的卡片更暗，
   看起来像在卡片上挖了个洞。凡是 `position: absolute/fixed` 且会盖住内容的面层，用它。
 - `--color-select-bg` 只给「列表行 / 导航项当前选中」，`--color-accent-bg` 留给
   chip、开关型按钮（`.qd-btn.is-on`、`.seg-btn.active` 这类）。两者不要混用。
@@ -77,8 +86,8 @@
   `bg-tertiary`**：它需要的是「永远实色的凹槽」，与控件底色职责不同。旧版材质档
   曾把 `bg-*` 改成半透明，正是这个独立 token 保住了 14px 小方块不发虚；
   现在 `bg-*` 恒实色，语义仍独立，不要合并。
-- `--color-terminal-bg` 在 `html.qd-backdrop` 下是**半透明**（深 `rgba(15,17,22,.55)` /
-  浅 `rgba(255,255,255,.72)`），关掉材质时是实色。它喂给 xterm 6 的 `theme.background`，
+- `--color-terminal-bg` 在 `html.qd-backdrop` 下是**半透明**（深 `rgba(17,17,19,.62)` /
+  浅 `rgba(255,255,255,.85)`），关掉材质时是实色。它喂给 xterm 6 的 `theme.background`，
   会被原样写成 `.xterm-scrollable-element` 的内联背景（DOM renderer，不需要
   `allowTransparency`）。凡是「必须盖住底下内容」的地方（光标反色文字 `cursorAccent`、
   `.sess-overlay` 连接中/失败遮罩）一律用 `--color-terminal-bg-solid`。
@@ -87,9 +96,9 @@
 
 | token | 深色 | 浅色 | 用在哪 |
 |---|---|---|---|
-| `--color-window-bg` | `rgba(12,14,19,.50)` | `rgba(246,247,249,.72)` | `.app-content`、独立窗口内层根 |
-| `--color-window-bg-2` | `rgba(20,23,31,.58)` | `rgba(255,255,255,.80)` | 主侧栏 `.sidebar` |
-| `--color-acrylic-bg` | `rgba(12,14,19,.90)` | `rgba(246,247,249,.94)` | 命令面板 / 插件窗口 |
+| `--color-window-bg` | `rgba(13,13,15,.55)` | `rgba(246,247,249,.82)` | `.app-content`、独立窗口内层根 |
+| `--color-window-bg-2` | `rgba(21,21,24,.62)` | `rgba(255,255,255,.88)` | 主侧栏 `.sidebar` |
+| `--color-acrylic-bg` | `rgba(13,13,15,.90)` | `rgba(246,247,249,.97)` | 命令面板 / 插件窗口 |
 | `--color-settings-bg` | 实色（= `bg-primary`） | 实色 | 设置面板 |
 
 关材质时这四个都是 `bg-primary/secondary` 的**别名**（值逐像素相同），只有材质档才换成 rgba。
@@ -105,12 +114,12 @@
 内部行头 / 选中态 / 输入框 / 卡片仍由自己的实色 bg-* 兜底。
 例外：盖住底下内容的浮层（网盘预览 `.nd-pv`、命令面板、插件窗口）走更实的
 `--color-acrylic-bg`；文字承载的编辑器 `.ne-editor` 与各类 overlay 保持实色。
-材质档还把 `--color-select-bg` 换成实色蓝灰，避免 14% 蓝底混进壁纸变脏蓝；
-剪贴板列表的选中项改用左竖条 + 内描边，不铺整条实色块。
+`--color-select-bg` 已是全局唯一实色值（深 `#1e283d` / 浅 `#e4eaf9`），材质档不再另设专档覆盖；
+剪贴板列表的选中项仍用左竖条 + 内描边，不铺整条实色块。
 
 ### 文字四档的亮度下限
 
-深色主题下这四档不是"能用就行"的灰，有硬下限（对比度按压在 `--color-bg-primary` `#0c0e13` 上算）：
+深色主题下这四档不是"能用就行"的灰，有硬下限（对比度按压在 `--color-bg-primary` `#0d0d0f` 上算）：
 
 | 档 | 用在哪 | 底线 |
 |---|---|---|
@@ -190,7 +199,7 @@ grep -rn "color: var(--color-text-disabled)" frontend/src --include=*.vue --incl
 | 间距 | `--space-1..11` = 2/4/6/8/12/16/20/24/32/40/48 | 组件内边距与块间距 |
 | 页面留白 | `--page-gutter` 24 / `--page-gutter-tight` 12 | 见 §2.2.1，**只有这两档** |
 | 卡片内边距 | `--card-pad` 16 / `--card-pad-tight` 12 | 内容卡 / 密集列表卡，见 §2.2.1 |
-| 圆角 | `--radius-xs` 4 / `-sm` 6 / `-md` 8 / `-lg` 12 / `-full` | 控件 6、卡片 8、浮层 12；`-md` 与插件影子令牌同值，别跨档用 |
+| 圆角 | `--radius-xs` 4 / `-sm` 7 / `-md` 10 / `-lg` 12 / `-full` | 控件 7、卡片 10、浮层 12；`-md` 与插件影子令牌同值，别跨档用 |
 | 阴影 | `--shadow-card`（静态，深色为 `none`）/ `-md`（中浮层）/ `-pop`=`-lg`（模态、命令面板）/ `-toast` | 只有这四层；`-sm` 是 `-md` 的别名、`-border-right` 已废弃为 `none`，新代码不许用 |
 | 动效 | `--transition-fast` 110ms / `-base` 160ms | 只给 color/background/border，不给尺寸 |
 
@@ -277,7 +286,7 @@ grep -rn "color: var(--color-text-disabled)" frontend/src --include=*.vue --incl
 ### 2.4 说明性小字：弱化只能用一种手段
 
 `font-size: 11px` **加** `color: var(--color-text-muted)` 是双重弱化——小字号本身笔画更细，
-再乘一个更暗的色，同一段话被压两次，在 `#0c0e13` 上对比度掉到 4:1 附近，读起来发糊。
+再乘一个更暗的色，同一段话被压两次，在 `#0d0d0f` 上对比度掉到 4:1 附近，读起来发糊。
 2026-12 起这类文字统一走 caption 档，**只降字号、不再降色**：
 
 ```css
@@ -629,7 +638,7 @@ color: var(--color-text-caption); /* = text-secondary，随主题跟随 */
 | 用 `--shadow-border` 做页头分隔 | 底色压深后 `0 1px 0 rgba(0,0,0,.08)` 几乎不可见，页头悬空 | `border-bottom: 1px solid var(--color-border)` |
 | 阴影做层级 | 深浅主题差异被放大、边缘发糊 | 底色差 + 1px 线；阴影只留给浮层 |
 | 容器叠三层装饰（底色 + 描边 + 内高光） | 一堆卡片同屏时每张都带一圈亮边，整页发毛 | 只留一层：深色靠 `--color-card-bg` 的亮度差，浅色靠 `--card-border-color` |
-| 圆角随手写 10/14/16 | 与 token 阶梯对不上，将来改全局圆角必漏 | 只用 4/6/8/12 四档（`--radius-xs/sm/md/lg`） |
+| 圆角随手写 10/14/16 | 与 token 阶梯对不上，将来改全局圆角必漏 | 只用 4/7/10/12 四档（`--radius-xs/sm/md/lg`） |
 | 按钮只写 padding 不定高 | 26/30/35 三种"差不多高"的按钮同屏，看着像三个产品拼的 | 定高 + `0 Npx` + `inline-flex` 居中，见 §3.2 四档 |
 | 浮层用 `bg-secondary` / `--color-surface` | 比卡片暗一档，下拉盖在卡片上像挖了个洞 | `--color-popover-bg` |
 | 材质档位下给 `.sess` / `.ssh-term` 铺实色 | 连接后右侧终端整片死黑，和左侧透材质割裂；半透明叠三层后材质只剩 2% | `style.css` 里 `html.qd-backdrop .sess, .ssh-term { background: transparent }`，只留 `.ssh-page` 与 xterm 两层 |
@@ -665,7 +674,7 @@ color: var(--color-text-caption); /* = text-secondary，随主题跟随 */
   标记由 MutationObserver 盯 `.qd-backdrop` 补发 —— 材质是异步确定的，常晚于 iframe onload。
 - **插件窗口只允许一层铺底**：`.plugin-standalone`（App.vue 外壳）与 `.pf-iframe` 都必须透明，
   唯一那层在 `.plugin-window`（PluginPage.vue 根节点），材质档用更实的
-  `--color-acrylic-bg`（0.90 / 0.94）—— iframe 内容是透明的，窗口底太透会让插件正文
+  `--color-acrylic-bg`（深 0.90 / 浅 0.97）—— iframe 内容是透明的，窗口底太透会让插件正文
   直接压在壁纸上。三层半透明叠乘后材质透过率只剩 12%，症状是「窗口有材质、页面看不出」。
 - 本仓库 `plugins/shared/common.css` 是插件仓库模板的副本（主程序启动时同步给旧插件兜底注入），
   **不在它上面改样式**。
@@ -676,7 +685,7 @@ color: var(--color-text-caption); /* = text-secondary，随主题跟随 */
 - **插件管理页 / 插件市场页**是普通业务页：`.qd-page-header` + `.qd-btn*`，不另起页头。
 - **插件窗口外壳 `PluginPage.vue`** 的标题栏是 36px（窗口小，不套 44px 页头），颜色与描边仍走 token。
 - **插件窗口底色**由 Go 侧 `pluginWindowBackground()` 决定，**必须与 `--color-bg-primary` 同值**
-  （当前深 `#0c0e13` / 浅 `#f6f7f9`）。改配色时两处一起改，否则内容渲染前首帧会闪一块异色底。
+  （当前深 `#0d0d0f` / 浅 `#f6f7f9`）。改配色时两处一起改，否则内容渲染前首帧会闪一块异色底。
   材质档 `.plugin-window` 是 0.90 / 0.94，与首帧实色只差 10%，比旧版 0.50 更不容易看出闪。
 
 ---

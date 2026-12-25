@@ -1446,13 +1446,13 @@ onBeforeUnmount(() => {
 
 .batch-run {
   color: var(--color-accent-text);
-  background: var(--color-accent);
-  border-color: var(--color-accent);
+  background: var(--color-accent-fill);
+  border-color: var(--color-accent-fill);
 }
 
 .batch-run:hover:not(:disabled) {
-  background: var(--color-accent-hover);
-  border-color: var(--color-accent-hover);
+  background: var(--color-accent-fill-hover);
+  border-color: var(--color-accent-fill-hover);
 }
 
 .batch-run.danger {

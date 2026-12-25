@@ -117,8 +117,8 @@ function buildOption() {
       const pc = s.pointColors?.[j]
       if (pc) return { value: v, itemStyle: { color: resolveChartColor(c, pc, i) } }
       // 空日子留一条浅色短线，和有量的柱子明确区分（重写前纯 CSS 柱条的语义）。
-      // 用 borderLight 而不是 bgTertiary：实测深色主题下卡片底 #171b22 与
-      // bgTertiary #1b202a 只差 4~5 级亮度，2px 短线整根融进背景，
+      // 用 borderLight 而不是 bgTertiary：实测深色主题下卡片底 #17171a 与
+      // bgTertiary #1d1d21 只差 4~5 级亮度，2px 短线整根融进背景，
       // 看上去像「柱子缺了两天」而不是「那两天没调用」。
       if (props.barMinHeight > 0 && !v) {
         return { value: v, itemStyle: { color: c.borderLight } }

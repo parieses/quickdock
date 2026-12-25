@@ -1455,7 +1455,7 @@ onUnmounted(() => {
   position: absolute; top: -5px; right: -5px;
   font-size: var(--text-2xs); line-height: 13px; font-weight: 700;
   padding: 0 4px; border-radius: var(--radius-sm);
-  background: var(--color-accent); color: var(--color-accent-text);
+  background: var(--color-accent-fill); color: var(--color-accent-text);
   letter-spacing: 0.3px;
   box-shadow: 0 0 0 2px var(--color-card-bg);
 }
@@ -1674,7 +1674,7 @@ onUnmounted(() => {
   border-color: var(--color-accent-border-strong);
   color: var(--color-accent-ink);
 }
-.card-cta.is-primary:hover { background: var(--color-accent); border-color: transparent; color: var(--color-accent-text); }
+.card-cta.is-primary:hover { background: var(--color-accent-fill); border-color: transparent; color: var(--color-accent-text); }
 .card-cta:disabled { color: var(--color-text-disabled); cursor: default; }
 /* 常驻卸载入口：沿用同一枚胶囊的尺寸，只用危险色区分，不引入新 token */
 .card-uninstall { color: var(--color-danger-ink); }

@@ -155,7 +155,7 @@ const { t } = useI18n()
   height: 15px;
   padding: 0 4px;
   border-radius: var(--radius-full);
-  background: var(--color-accent);
+  background: var(--color-accent-fill);
   color: var(--color-accent-text);
   font-size: var(--text-2xs);
   font-weight: 600;

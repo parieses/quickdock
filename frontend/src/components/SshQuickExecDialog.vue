@@ -715,13 +715,13 @@ onBeforeUnmount(() => {
   font-size: var(--text-sm);
   font-family: inherit;
   color: var(--color-accent-text);
-  background: var(--color-accent);
-  border: 1px solid var(--color-accent);
+  background: var(--color-accent-fill);
+  border: 1px solid var(--color-accent-fill);
   border-radius: var(--radius-xs);
   cursor: pointer;
   transition: background var(--transition-fast), border-color var(--transition-fast);
 }
-.qex-run:hover:not(:disabled) { background: var(--color-accent-hover); border-color: var(--color-accent-hover); }
+.qex-run:hover:not(:disabled) { background: var(--color-accent-fill-hover); border-color: var(--color-accent-fill-hover); }
 .qex-run.danger {
   color: var(--color-danger-text);
   background: var(--color-danger-bg);

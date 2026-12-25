@@ -223,7 +223,7 @@ onMounted(() => nextTick(scrollBottom))
   border: 1px solid var(--color-border); border-radius: var(--radius-sm);
 }
 .rv-btn:hover { border-color: var(--color-accent); color: var(--color-accent-ink); }
-.rv-btn.active { background: var(--color-accent); color: var(--color-accent-text); border-color: var(--color-accent); }
+.rv-btn.active { background: var(--color-accent-fill); color: var(--color-accent-text); border-color: var(--color-accent-fill); }
 .rv-badge {
   min-width: 14px; padding: 0 3px; border-radius: var(--radius-sm); font-size: var(--text-2xs); line-height: 14px;
   text-align: center; background: var(--color-danger); color: var(--color-danger-text);
@@ -251,6 +251,6 @@ onMounted(() => nextTick(scrollBottom))
   user-select: none; font-variant-numeric: tabular-nums;
 }
 .rv-txt { flex: 1; min-width: 0; }
-.rv-hit { background: var(--color-accent); color: var(--color-accent-text); border-radius: var(--radius-2xs); }
+.rv-hit { background: var(--color-accent-fill); color: var(--color-accent-text); border-radius: var(--radius-2xs); }
 .rv-trunc { font-size: var(--text-caption); color: var(--color-text-caption); }
 </style>

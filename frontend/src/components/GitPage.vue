@@ -3499,7 +3499,7 @@ const dialogCtx = reactive({
   cursor: pointer;
   white-space: nowrap;
 }
-.bar-sync-fail:hover:not(:disabled) { border-color: var(--color-warning-ink); }
+.bar-sync-fail:hover:not(:disabled) { border-color: var(--color-warning); }
 .bar-sync-fail:disabled { opacity: 0.5; cursor: default; }
 .bar-actions { display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; }
 /* 按钮高度走 .qd-btn 基准 28px：原来压到 26px，与页头其他 28px 控件不齐 */
@@ -3510,7 +3510,7 @@ const dialogCtx = reactive({
 .btn-badge {
   display: inline-flex; align-items: center; justify-content: center; gap: 1px;
   min-width: 15px; height: 15px; padding: 0 3px; border-radius: var(--radius-full);
-  background: var(--color-accent); color: var(--color-accent-text);
+  background: var(--color-accent-fill); color: var(--color-accent-text);
   font-family: var(--font-mono); font-size: var(--text-2xs); line-height: 1;
 }
 /* 徽章挂在实心的主按钮上时，蓝底压蓝底会糊成一团：反成白底蓝字 */
