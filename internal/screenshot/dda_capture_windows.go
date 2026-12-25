@@ -99,7 +99,8 @@ type ddaOut struct {
 
 	w, h    int
 	fails   int
-	reason  string // 非空 = 永久拉黑原因（本进程内不再尝试）
+	dead    bool   // 已拉黑：本进程内不再尝试（与 reason 分开，避免空 reason 漏拉黑）
+	reason  string // 拉黑原因（供日志与诊断）
 	lastErr string // 最近一次临时失败的描述（供拉黑日志引用）
 }
 
@@ -240,11 +241,15 @@ func ddaEnsure(ref ddaOutputRef) *ddaOut {
 		o = &ddaOut{}
 		ddaMan.outs[ref.key] = o
 	}
-	if o.reason != "" {
+	if o.dead {
 		return nil
 	}
 	if o.dup == nil {
 		if err := o.init(ref); err != nil {
+			// 临时失败也记下原因：此前只在永久不兼容分支写 reason，
+			// lastErr 为空时 blacklist("") 会让「已拉黑」判断失效，
+			// 每次抓屏重试一次、重打一条「不可用（）」日志。
+			o.lastErr = err.Error()
 			if o.reason != "" {
 				// 永久性不兼容（旋转/格式/尺寸）：立刻拉黑并释放资源，
 				// 否则设备与复制会话会一直挂在 map 里泄漏。
@@ -268,6 +273,13 @@ func ddaEnsure(ref ddaOutputRef) *ddaOut {
 // BitBlt 路径完全一致，且不再产生任何日志噪声。
 func (o *ddaOut) blacklist(reason string) {
 	o.teardown()
+	if reason == "" {
+		reason = o.lastErr
+	}
+	if reason == "" {
+		reason = "未知原因"
+	}
+	o.dead = true
 	o.reason = reason
 	logger.W("[screenshot] DDA 输出不可用（%s），该输出此后直接回退 BitBlt", reason)
 }
