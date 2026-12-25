@@ -2261,10 +2261,13 @@ interface DragState {
   active: boolean
   ghost: HTMLElement | null
   target: HTMLElement | null
+  /** 落点在空白网格上时的插入位置（before=null 表示插到最后）；压到卡片上时为 null */
+  empty: { before: DashCardId | null } | null
   offX: number
   offY: number
 }
 let dragState: DragState | null = null
+const dropEmpty = ref(false)
 
 // 长按进入编辑态：按下 500ms 不动进编辑并接着拖；位移超 8px 或松手取消。
 // 卡片里的按钮/链接/输入框不参与长按，否则长按「刷新」这类按钮会误触。
@@ -2315,7 +2318,7 @@ function onGridPointerDown(e: PointerEvent) {
 function trackDrag(card: HTMLElement, x: number, y: number, active: boolean) {
   dragState = {
     id: card.dataset.id || '', el: card, startX: x, startY: y,
-    active: false, ghost: null, target: null, offX: 0, offY: 0,
+    active: false, ghost: null, target: null, empty: null, offX: 0, offY: 0,
   }
   window.addEventListener('pointermove', onDragMove, { passive: false })
   window.addEventListener('pointerup', onDragEnd)
@@ -2349,6 +2352,50 @@ function activateDrag(d: DragState) {
   picked.value = null
 }
 
+// 空白格落点 → 插入位置：网格流式布局按 visibleCards 顺序摆放，找第一张起点落在落点之后
+// （更靠下，或同一行的更靠右）的卡，把拖拽卡插到它前面；落点在最末行之下则插到最后。
+// 压到空白处但顺序不会有变化时（== 原位置）返回 null，避免显示无效高亮。
+function insertBeforeAt(x: number, y: number, dragId: DashCardId): { before: DashCardId | null } | null {
+  const grid = gridEl.value
+  if (!grid) return null
+  const gr = grid.getBoundingClientRect()
+  if (x < gr.left || x > gr.right || y < gr.top || y > gr.bottom) return null
+  const vis = dashPrefs.visibleCards.value
+  let before: DashCardId | null = null
+  for (const id of vis) {
+    if (id === dragId) continue
+    const el = grid.querySelector<HTMLElement>(`.w[data-id="${id}"]`)
+    if (!el) continue
+    const r = el.getBoundingClientRect()
+    if (r.top > y || (y >= r.top && y <= r.bottom && r.left > x)) { before = id; break }
+  }
+  const vi = vis.indexOf(dragId)
+  const rest = vis.filter((id) => id !== dragId)
+  const at = before ? rest.indexOf(before) : rest.length
+  if (at < 0 || at === vi) return null
+  return { before }
+}
+
+// 把卡片插到 before 之前（before=null 插到最后）：只动完整顺序里的位置，隐藏卡原地不动
+function moveCardBefore(id: DashCardId, before: DashCardId | null) {
+  const vis = dashPrefs.visibleCards.value
+  const vi = vis.indexOf(id)
+  if (vi < 0) return
+  const rest = vis.filter((x) => x !== id)
+  const vat = before ? rest.indexOf(before) : rest.length
+  if (vat < 0 || vat === vi) return
+  const ids = dashPrefs.orderedCards.value.slice()
+  ids.splice(ids.indexOf(id), 1)
+  const at = before ? ids.indexOf(before) : ids.length
+  if (at < 0) return
+  ids.splice(at, 0, id)
+  if (!dashPrefs.reorderCards(ids)) return
+  picked.value = null
+  flashCards(id, id)
+  toast.success(t('dashwMoved', { name: cardTitle(id) }))
+  if (editing.value) void nextTick(() => { buildGuide(); refreshEditDelBtns() })
+}
+
 function onDragMove(e: PointerEvent) {
   const d = dragState
   if (!d) return
@@ -2366,6 +2413,8 @@ function onDragMove(e: PointerEvent) {
     d.target = target
     target?.classList.add('drop')
   }
+  d.empty = target ? null : insertBeforeAt(e.clientX, e.clientY, d.id as DashCardId)
+  dropEmpty.value = !!d.empty
 }
 
 function onDragEnd() {
@@ -2374,6 +2423,7 @@ function onDragEnd() {
   window.removeEventListener('pointercancel', onDragEnd)
   const d = dragState
   dragState = null
+  dropEmpty.value = false
   if (!d) return
   if (d.active) {
     d.ghost?.parentNode?.removeChild(d.ghost)
@@ -2381,6 +2431,7 @@ function onDragEnd() {
     d.target?.classList.remove('drop')
     const to = d.target?.dataset.id as DashCardId | undefined
     if (to && to !== d.id) swapCards(d.id as DashCardId, to)
+    else if (!d.target && d.empty) moveCardBefore(d.id as DashCardId, d.empty.before)
     return
   }
   handleTap(d.id as DashCardId)
@@ -3246,7 +3297,7 @@ onUnmounted(() => {
           </span>
         </div>
         <div v-if="dashLoaded" class="grid-wrap">
-          <div ref="gridEl" class="grid" :class="{ editing }" :style="gridRowStyle" @pointerdown="onGridPointerDown">
+          <div ref="gridEl" class="grid" :class="{ editing, 'drop-empty': dropEmpty }" :style="gridRowStyle" @pointerdown="onGridPointerDown">
 
         <!-- 今日卡与系统概览：作为整行卡纳入网格，可隐藏、可调尺寸与排序 -->
         <section
@@ -6026,6 +6077,8 @@ onUnmounted(() => {
   opacity: 0; transition: opacity .15s ease;
 }
 .grid.editing + .guide { opacity: 1; }
+/* 拖到空白网格上松手会插入到该位置：整块网格给一圈虚线提示 */
+.grid.drop-empty { outline: 2px dashed var(--color-accent); outline-offset: 4px; border-radius: var(--radius-lg); }
 .guide .gcell {
   border: 1px dashed var(--color-accent-border); border-radius: var(--radius-md);
   background: var(--dash-tint-3);
@@ -6259,8 +6312,14 @@ onUnmounted(() => {
 .cd-mascot { position: absolute; right: 8px; bottom: 2px; width: 86px; height: 108px; pointer-events: none; z-index: 1; }
 .cd-mascot svg { width: 100%; height: 100%; display: block; }
 
-/* 倒计时卡高度固定 3 行，按容器高度收缩内容，避免出滚动条或裁掉底部指标小格 */
-@container (max-height: 178px) {
+/* 倒计时卡高度固定 3 行，按容器高度收缩内容，避免出滚动条或裁掉底部指标小格。
+   阈值用 em 而不是 px：容器 font-size = body = --text-md（随「文字大小」设置放大），
+   em 阈值跟着一起放大，字体调大时 2 行卡（≤212px）会自动落进紧凑档而不溢出。 */
+/* 临界区（小屏行高 80~92px 时的 6×2 / 9×2 卡）：只收掉小格第三行，四格与数值留全 */
+@container (max-height: 15.4em) {
+  .cd-mini .m3 { display: none; }
+}
+@container (max-height: 13.7em) {
   .w.is-cd .cd-inner { padding: 6px 12px; }
   .cd-time { font-size: var(--text-2xl); margin-top: 0; }
   .cd-bar-row { gap: 2px; margin-top: 0; }
@@ -6269,8 +6328,16 @@ onUnmounted(() => {
   .cd-mini .m3 { display: none; }
   .cd-mascot { width: 68px; height: 86px; }
 }
+/* 极小卡体（行高落到下限 64px 且字体有放大）：紧凑档仍放不下时再收掉进度条下的小字，四格数值保底 */
+@container (max-height: 10.2em) {
+  .cd-meta { display: none; }
+}
+@container (max-height: 9.5em) {
+  .cd-bar-row { display: none; }
+  .cd-minis { margin-top: 0; }
+}
 /* 宽窗口/全屏（卡高富余）：时间与指标放大、吉祥物跟着长，宽卡（6 档）再给吉祥物让更多位 */
-@container (min-height: 250px) {
+@container (min-height: 19.2em) {
   .w.is-cd .cd-time { font-size: var(--text-5xl); }
   .w.is-cd .cd-minis { margin-top: 12px; gap: 8px; }
   .w.is-cd .cd-mini { padding: 7px 9px 6px; }
