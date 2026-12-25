@@ -1,11 +1,30 @@
 // widgetMeta.ts — 总览「小组件」元数据唯一表（纯数据，不 import 组件）
 //
-// 网格是 9 列 × 64px 行高（间距 12px）：普通卡默认 3×3（占 1/3 行，一行 3 张），
-// 宽卡 6 格占 2/3 行，整行卡 9 格（网址导航 / 最近使用）。sizes 里列出该卡开放给
-// 用户在卡片设置里选择的档位（首项为默认）；只列一项即固定尺寸。
+// 网格是 14 列（间距 12px，行高由 applyGridRowHeight() 按列宽换算并封顶 100px，与列宽解耦）：
+// 列宽 ≈ 行高 × 0.63，所以正方形档是 3×2（≈208×212）/ 5×3（≈364×324），
+// 不是旧 9 列时代的 2×2 / 3×3——那时候单元格本身就是正方形。
+// 普通卡默认 5×3（约等于旧 9 列下的 3×3），加宽 6/9 格，整行卡 14 格。
+// 4 格宽（≈289px）是紧凑卡档：放进 5+5+4 / 4+4+6 三张一排时正好铺满整行。
+// 3×2 是最小正方形档，只给单一主体的卡（下一个假期 / 吃什么 / 木鱼 / 每日一言 / 纪念日）。
+// sizes 里列出该卡开放给用户在卡片设置里选择的档位（首项为默认）；只列一项即固定尺寸。
+// 选档原则（按卡片内容定档，不是每张都摆满所有宽高组合）：
+// - 高度：2 行（≈212px）给单/双行信息与 ≤4 行短列表；3 行（≈324px）标准列表与图表；
+//   4 行（≈436px）只给日历 / 诗词 / 热搜这类真需要长内容的卡。
+// - 宽度：多列/长列表卡才开放 9 格（内部双列排版）；单一主体卡（下一个假期 / 吃什么 /
+//   木鱼 / 换算）宽度上限 6 格——拉到 9 格只是居中留白；整行 14 格只给今日卡 / 导航 / 最近使用。
+//   今日卡与系统概览另有 7×3 半行高卡档（14 列的一半，内部改 4×2 / 上下两段铺满），可与另一张 7 格卡并排。
+// - 内容高度固定的卡（下一个假期 / 吃什么 / 木鱼 / 换算 / 本周复盘 / 每日一言）
+//   不提供 9×3 这种「又宽又高」的空档，只有内容真的会多出来的卡才加高。
+// - 小尺寸：3×2（≈208×212）是所有常用卡（天气 / 健康 / 待办 / 倒计时 / 日历 /
+//   换算 / 接下来等）都开放的最小正方形档，内容各自收敛到单主体；它可与
+//   6+5+3、5+3+3+3、4+4+3+3 等组合把 14 列行铺满。
+
 // defaultHidden 的卡首次使用时不摆到总览上，只在组件中心出现，点「添加」才上墙；
 // 老用户已保存的显隐与顺序保持不变（仅新上架且默认隐藏的卡自动收起）。
-// 数组顺序就是默认顺序。新增小组件 = 在 WIDGET_META 加一项 + 在 DashboardPage 模板里
+// 默认只摆 5 张：今日 / 系统概览 / 接下来 / 端口占用 / 邮件验证码（全是软件自己对接的数据）；
+// 其余（含需要用户自己添数据的木鱼 / 纪念日 / 导航 / 吃什么等）默认收起，从组件中心添加。
+// 数组顺序就是默认顺序（默认可见的 5 张排最前，凑满 4+5+5=14 列一行）。
+// 新增小组件 = 在 WIDGET_META 加一项 + 在 DashboardPage 模板里
 // 加一张卡 + 图标在 DashboardWidgetCenter 的 ICONS 表里登记。
 
 /** 组件中心分类（chips 过滤用） */
@@ -16,9 +35,10 @@ export type WidgetIcon =
   | 'CloudSun' | 'ListTodo' | 'Activity' | 'Clock' | 'Globe' | 'History' | 'Layers'
   | 'SquareCheckBig' | 'Terminal' | 'Mail' | 'Plug' | 'Server' | 'FolderGit2' | 'Sparkles'
   | 'TrendingUp' | 'NotebookPen' | 'CalendarDays' | 'Flag' | 'Utensils' | 'Calculator'
-  | 'Heart' | 'Target' | 'CircleDot' | 'Quote' | 'Feather' | 'Flame'
+  | 'Heart' | 'Target' | 'CircleDot' | 'Quote' | 'Feather' | 'Flame' | 'Sun' | 'Gauge'
+  | 'AlarmClock' | 'Network' | 'Cpu'
 
-/** 卡片可选尺寸（宽, 高），单位是 9 列网格的格子数 */
+/** 卡片可选尺寸（宽, 高），单位是 14 列网格的格子数 */
 export type WidgetSize = readonly [number, number]
 
 export interface WidgetMeta {
@@ -34,123 +54,143 @@ export interface WidgetMeta {
   sizes: readonly WidgetSize[]
   /** 首次使用时是否默认隐藏（只在组件中心可见） */
   defaultHidden?: boolean
-  /** 卡片设置里是否附带专属说明（占位用；实际文案在卡片设置弹框里按 id 判断） */
-  hasSettings?: boolean
 }
 
 export const WIDGET_META: readonly WidgetMeta[] = [
   {
-    id: 'weather', titleKey: 'dashWeatherTitle', descKey: 'dashWeatherDesc', icon: 'CloudSun',
-    category: 'info', w: 3, h: 3, sizes: [[3, 3], [6, 3]],
+    id: 'daybar', titleKey: 'dashDaybarTitle', descKey: 'widgetDescDaybar', icon: 'Sun',
+    category: 'info', w: 14, h: 2, sizes: [[14, 2], [14, 1], [7, 3]],
   },
   {
-    id: 'todo', titleKey: 'dash_today_todo', descKey: 'widgetDescTodo', icon: 'SquareCheckBig',
-    category: 'efficiency', w: 3, h: 3, sizes: [[3, 3], [3, 4], [6, 3]],
-  },
-  {
-    id: 'monitor', titleKey: 'dash_health', descKey: 'widgetDescHealth', icon: 'Activity',
-    category: 'dev', w: 3, h: 3, sizes: [[3, 3], [6, 3]],
-  },
-  {
-    id: 'countdown', titleKey: 'dashCountdownTitle', descKey: 'dashCountdownDesc', icon: 'Clock',
-    category: 'efficiency', w: 3, h: 3, sizes: [[3, 3]], hasSettings: true,
-  },
-  {
-    id: 'launchpad', titleKey: 'dashLaunchpadTitle', descKey: 'dashLaunchpadDesc', icon: 'Globe',
-    category: 'info', w: 9, h: 3, sizes: [[9, 3]],
-  },
-  {
-    id: 'recent', titleKey: 'dash_recent_global', descKey: 'widgetDescRecent', icon: 'History',
-    category: 'info', w: 9, h: 2, sizes: [[9, 2]],
+    id: 'overview', titleKey: 'dash_overview_title', descKey: 'dash_overview_hint', icon: 'Gauge',
+    category: 'info', w: 14, h: 1, sizes: [[14, 1], [14, 2], [7, 3]],
   },
   {
     id: 'next', titleKey: 'dashNextTitle', descKey: 'widgetDescNext', icon: 'ListTodo',
-    category: 'efficiency', w: 3, h: 3, sizes: [[3, 3], [6, 3]],
-  },
-  {
-    id: 'shelf', titleKey: 'shelfTitle', descKey: 'widgetDescShelf', icon: 'Layers',
-    category: 'efficiency', w: 3, h: 3, sizes: [[3, 3], [3, 4], [6, 3]], defaultHidden: true,
-  },
-  {
-    id: 'scripts', titleKey: 'dash_scripts', descKey: 'widgetDescScripts', icon: 'Terminal',
-    category: 'dev', w: 3, h: 3, sizes: [[3, 3], [6, 3]], defaultHidden: true,
-  },
-  {
-    id: 'mail', titleKey: 'mailTitle', descKey: 'widgetDescMail', icon: 'Mail',
-    category: 'info', w: 3, h: 3, sizes: [[3, 3], [6, 3]], defaultHidden: true,
+    category: 'efficiency', w: 4, h: 3, sizes: [[4, 3], [5, 3], [5, 2], [9, 3], [9, 2], [3, 2]],
   },
   {
     id: 'ports', titleKey: 'dash_ports', descKey: 'widgetDescPorts', icon: 'Plug',
-    category: 'dev', w: 3, h: 3, sizes: [[3, 3], [6, 3]], defaultHidden: true,
+    category: 'dev', w: 5, h: 3, sizes: [[5, 3], [5, 2], [9, 3], [9, 2]],
   },
   {
-    id: 'resident', titleKey: 'dash_env_resident', descKey: 'widgetDescResident', icon: 'Server',
-    category: 'dev', w: 3, h: 3, sizes: [[3, 3], [3, 4], [6, 3]], defaultHidden: true,
+    id: 'mail', titleKey: 'mailTitle', descKey: 'widgetDescMail', icon: 'Mail',
+    category: 'info', w: 5, h: 3, sizes: [[5, 3], [5, 2], [9, 3], [9, 2]],
   },
   {
-    id: 'git', titleKey: 'dash_git', descKey: 'widgetDescGit', icon: 'FolderGit2',
-    category: 'dev', w: 3, h: 3, sizes: [[3, 3], [6, 3]], defaultHidden: true,
+    id: 'countdown', titleKey: 'dashCountdownTitle', descKey: 'dashCountdownDesc', icon: 'Clock',
+    category: 'efficiency', w: 6, h: 2, sizes: [[6, 2], [9, 2], [3, 2]], defaultHidden: true,
   },
   {
-    id: 'ai', titleKey: 'dash_ai_usage', descKey: 'widgetDescAiUsage', icon: 'Sparkles',
-    category: 'dev', w: 3, h: 3, sizes: [[3, 3], [6, 3]], defaultHidden: true,
-  },
-  {
-    id: 'review', titleKey: 'dash_review_title', descKey: 'widgetDescReview', icon: 'TrendingUp',
-    category: 'efficiency', w: 3, h: 3, sizes: [[3, 3], [6, 3]], defaultHidden: true,
-  },
-  {
-    id: 'notes', titleKey: 'dashNotesTitle', descKey: 'dashNotesDesc', icon: 'NotebookPen',
-    category: 'efficiency', w: 3, h: 3, sizes: [[3, 3], [3, 4], [6, 3]], defaultHidden: true,
-  },
-  {
-    id: 'calendar', titleKey: 'dashCalendarTitle', descKey: 'dashCalendarDesc', icon: 'CalendarDays',
-    category: 'efficiency', w: 3, h: 3, sizes: [[3, 3]],
-  },
-  {
-    id: 'holiday', titleKey: 'dashHolidayTitle', descKey: 'dashHolidayDesc', icon: 'Flag',
-    category: 'info', w: 3, h: 3, sizes: [[3, 3]],
-  },
-  {
-    id: 'eats', titleKey: 'dashEatsTitle', descKey: 'dashEatsDesc', icon: 'Utensils',
-    category: 'life', w: 3, h: 3, sizes: [[3, 3]],
-  },
-  {
-    id: 'conv', titleKey: 'dashConvTitle', descKey: 'dashConvDesc', icon: 'Calculator',
-    category: 'efficiency', w: 3, h: 3, sizes: [[3, 3]], defaultHidden: true,
-  },
-  {
-    id: 'anniv', titleKey: 'dashAnnivTitle', descKey: 'dashAnnivDesc', icon: 'Heart',
-    category: 'efficiency', w: 3, h: 3, sizes: [[3, 3], [3, 4]], defaultHidden: true,
-  },
-  {
-    id: 'habit', titleKey: 'dashHabitTitle', descKey: 'dashHabitDesc', icon: 'Target',
-    category: 'efficiency', w: 3, h: 3, sizes: [[3, 3], [3, 4], [6, 3]], defaultHidden: true,
-  },
-  {
-    id: 'muyu', titleKey: 'dashMuyuTitle', descKey: 'dashMuyuDesc', icon: 'CircleDot',
-    category: 'life', w: 3, h: 3, sizes: [[3, 3]], defaultHidden: true,
+    id: 'monitor', titleKey: 'dash_health', descKey: 'widgetDescHealth', icon: 'Activity',
+    category: 'dev', w: 5, h: 2, sizes: [[5, 2], [5, 3], [9, 3], [9, 2], [3, 2]], defaultHidden: true,
   },
   {
     id: 'quote', titleKey: 'dashQuoteTitle', descKey: 'dashQuoteDesc', icon: 'Quote',
-    category: 'info', w: 3, h: 3, sizes: [[3, 3]], defaultHidden: true,
+    category: 'info', w: 3, h: 2, sizes: [[3, 2], [4, 2], [5, 3], [9, 2]], defaultHidden: true,
+  },
+  {
+    id: 'weather', titleKey: 'dashWeatherTitle', descKey: 'dashWeatherDesc', icon: 'CloudSun',
+    category: 'info', w: 6, h: 3, sizes: [[6, 3], [6, 2], [9, 3], [9, 2], [3, 2]], defaultHidden: true,
+  },
+  {
+    id: 'holiday', titleKey: 'dashHolidayTitle', descKey: 'dashHolidayDesc', icon: 'Flag',
+    category: 'info', w: 4, h: 3, sizes: [[4, 3], [5, 3], [6, 3], [3, 2]], defaultHidden: true,
+  },
+  {
+    id: 'conv', titleKey: 'dashConvTitle', descKey: 'dashConvDesc', icon: 'Calculator',
+    category: 'efficiency', w: 4, h: 3, sizes: [[4, 3], [5, 3], [6, 3], [3, 2]], defaultHidden: true,
+  },
+  {
+    id: 'launchpad', titleKey: 'dashLaunchpadTitle', descKey: 'dashLaunchpadDesc', icon: 'Globe',
+    category: 'info', w: 14, h: 2, sizes: [[14, 2], [14, 3]], defaultHidden: true,
+  },
+  {
+    id: 'recent', titleKey: 'dash_recent_global', descKey: 'widgetDescRecent', icon: 'History',
+    category: 'info', w: 14, h: 2, sizes: [[14, 2], [9, 3], [9, 2]], defaultHidden: true,
+  },
+  {
+    id: 'todo', titleKey: 'dash_today_todo', descKey: 'widgetDescTodo', icon: 'SquareCheckBig',
+    category: 'efficiency', w: 5, h: 3, sizes: [[5, 3], [5, 2], [9, 3], [9, 2], [3, 2]], defaultHidden: true,
+  },
+  {
+    id: 'calendar', titleKey: 'dashCalendarTitle', descKey: 'dashCalendarDesc', icon: 'CalendarDays',
+    category: 'efficiency', w: 5, h: 3, sizes: [[5, 3], [6, 3], [9, 3], [9, 4], [3, 2]], defaultHidden: true,
+  },
+  {
+    id: 'eats', titleKey: 'dashEatsTitle', descKey: 'dashEatsDesc', icon: 'Utensils',
+    category: 'life', w: 4, h: 3, sizes: [[4, 3], [5, 3], [6, 3], [3, 2]], defaultHidden: true,
+  },
+  {
+    id: 'shelf', titleKey: 'shelfTitle', descKey: 'widgetDescShelf', icon: 'Layers',
+    category: 'efficiency', w: 5, h: 3, sizes: [[5, 3], [5, 2], [9, 3], [9, 2]], defaultHidden: true,
+  },
+  {
+    id: 'scripts', titleKey: 'dash_scripts', descKey: 'widgetDescScripts', icon: 'Terminal',
+    category: 'dev', w: 5, h: 3, sizes: [[5, 3], [5, 2], [9, 3], [9, 2]], defaultHidden: true,
+  },
+  {
+    id: 'resident', titleKey: 'dash_env_resident', descKey: 'widgetDescResident', icon: 'Server',
+    category: 'dev', w: 5, h: 3, sizes: [[5, 3], [5, 2], [9, 3], [9, 2]], defaultHidden: true,
+  },
+  {
+    id: 'git', titleKey: 'dash_git', descKey: 'widgetDescGit', icon: 'FolderGit2',
+    category: 'dev', w: 5, h: 3, sizes: [[5, 3], [5, 2], [9, 3], [9, 2]], defaultHidden: true,
+  },
+  {
+    id: 'ai', titleKey: 'dash_ai_usage', descKey: 'widgetDescAiUsage', icon: 'Sparkles',
+    category: 'dev', w: 5, h: 3, sizes: [[5, 3], [5, 2], [9, 3], [9, 2]], defaultHidden: true,
+  },
+  {
+    id: 'review', titleKey: 'dash_review_title', descKey: 'widgetDescReview', icon: 'TrendingUp',
+    category: 'efficiency', w: 5, h: 3, sizes: [[5, 3], [5, 2], [9, 2]], defaultHidden: true,
+  },
+  {
+    id: 'notes', titleKey: 'dashNotesTitle', descKey: 'widgetDescNotes', icon: 'NotebookPen',
+    category: 'efficiency', w: 5, h: 3, sizes: [[5, 3], [5, 2], [9, 3], [9, 2]], defaultHidden: true,
+  },
+  {
+    id: 'anniv', titleKey: 'dashAnnivTitle', descKey: 'dashAnnivDesc', icon: 'Heart',
+    category: 'efficiency', w: 5, h: 3, sizes: [[5, 3], [5, 2], [9, 3], [9, 2], [3, 2]], defaultHidden: true,
+  },
+  {
+    id: 'habit', titleKey: 'dashHabitTitle', descKey: 'dashHabitDesc', icon: 'Target',
+    category: 'efficiency', w: 5, h: 3, sizes: [[5, 3], [5, 2], [9, 3], [9, 2]], defaultHidden: true,
+  },
+  {
+    id: 'muyu', titleKey: 'dashMuyuTitle', descKey: 'dashMuyuDesc', icon: 'CircleDot',
+    category: 'life', w: 5, h: 3, sizes: [[5, 3], [4, 3], [3, 2]], defaultHidden: true,
   },
   {
     id: 'poem', titleKey: 'dashPoemTitle', descKey: 'dashPoemDesc', icon: 'Feather',
-    category: 'info', w: 3, h: 3, sizes: [[3, 3]], defaultHidden: true,
+    category: 'info', w: 5, h: 3, sizes: [[5, 3], [5, 4], [6, 3], [9, 3]], defaultHidden: true,
   },
   {
     id: 'hot', titleKey: 'dashHotTitle', descKey: 'dashHotDesc', icon: 'Flame',
-    category: 'info', w: 3, h: 3, sizes: [[3, 3], [3, 4], [6, 3]], defaultHidden: true,
+    category: 'info', w: 5, h: 3, sizes: [[5, 3], [5, 4], [9, 3], [9, 4]], defaultHidden: true,
+  },
+  {
+    id: 'schedule', titleKey: 'navSchedule', descKey: 'widgetDescSchedule', icon: 'AlarmClock',
+    category: 'efficiency', w: 5, h: 3, sizes: [[5, 3], [5, 2], [9, 3], [9, 2], [3, 2]], defaultHidden: true,
+  },
+  {
+    id: 'netact', titleKey: 'navNetwork', descKey: 'widgetDescNetAct', icon: 'Network',
+    category: 'dev', w: 5, h: 3, sizes: [[5, 3], [5, 2], [9, 3], [9, 2], [3, 2]], defaultHidden: true,
+  },
+  {
+    id: 'sysres', titleKey: 'dashResTitle', descKey: 'widgetDescSysRes', icon: 'Cpu',
+    category: 'dev', w: 5, h: 3, sizes: [[5, 3], [5, 2], [9, 3], [9, 2], [3, 2]], defaultHidden: true,
   },
 ]
 
 /** 总览卡片 id 联合类型（新增组件追加在这里） */
 export type DashCardId =
+  | 'daybar' | 'overview'
   | 'weather' | 'todo' | 'monitor' | 'countdown' | 'launchpad' | 'recent' | 'next'
   | 'shelf' | 'scripts' | 'mail' | 'ports' | 'resident' | 'git' | 'ai' | 'review'
   | 'notes' | 'calendar' | 'holiday' | 'eats' | 'conv' | 'anniv' | 'habit'
   | 'muyu' | 'quote' | 'poem' | 'hot'
+  | 'schedule' | 'netact' | 'sysres'
 
 export const WIDGET_META_BY_ID: Record<string, WidgetMeta> = Object.fromEntries(
   WIDGET_META.map((m) => [m.id, m]),
@@ -160,8 +200,8 @@ export function widgetMeta(id: string): WidgetMeta | undefined {
   return WIDGET_META_BY_ID[id]
 }
 
-/** 某张卡的尺寸档（非法 id 回退到 3×3） */
+/** 某张卡的尺寸档（非法 id 回退到 5×3） */
 export function widgetSizesOf(id: string): readonly WidgetSize[] {
   const meta = WIDGET_META_BY_ID[id]
-  return meta ? meta.sizes : [[3, 3]]
+  return meta ? meta.sizes : [[5, 3]]
 }

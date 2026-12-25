@@ -20,8 +20,8 @@ package holidaycn
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"quickdock/internal/publicapi"
@@ -64,12 +64,10 @@ type Info struct {
 	TodayWorkday bool `json:"todayWorkday"`
 }
 
-const cacheTTL = 30 * 24 * time.Hour
-
-type yearData struct {
-	days []dayEntry
-	at   time.Time
-}
+const (
+	cacheTTL    = 30 * 24 * time.Hour
+	negCacheTTL = 2 * time.Minute
+)
 
 type dayEntry struct {
 	Name     string `json:"name"`
@@ -77,20 +75,18 @@ type dayEntry struct {
 	IsOffDay bool   `json:"isOffDay"`
 }
 
-var (
-	yearMu  sync.Mutex
-	yearCab = map[int]*yearData{}
-)
+var yearCache = publicapi.NewCachedFetch[[]dayEntry](cacheTTL, negCacheTTL)
 
 const dateLayout = "2006-01-02"
 
-// Fetch 计算当前「下一个假期」视图。now 由调用方传入，便于测试。
-func Fetch(now time.Time) (Info, error) {
+// Fetch 计算当前「下一个假期」视图。now 由调用方传入，便于测试；
+// force=true 供手动刷新跳过缓存（仍合并同 key 并发）。
+func Fetch(now time.Time, force bool) (Info, error) {
 	// 跨年边界取两年；下一年的文件没发布时 loadYear 返回错误，跳过即可。
 	days := make([]dayEntry, 0, 64)
 	var errs []string
 	for _, y := range []int{now.Year(), now.Year() + 1} {
-		d, err := loadYear(y)
+		d, err := loadYear(y, force)
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("%d: %v", y, err))
 			continue
@@ -196,42 +192,32 @@ func nextDay(date string) string {
 	return t.AddDate(0, 0, 1).Format(dateLayout)
 }
 
-// loadYear 取某年的 holiday-cn 数据：内存缓存（30 天）→ 三个 CDN 依次兜底。
-func loadYear(year int) ([]dayEntry, error) {
-	yearMu.Lock()
-	if c, ok := yearCab[year]; ok && c != nil && time.Since(c.at) < cacheTTL {
-		days := c.days
-		yearMu.Unlock()
+// loadYear 取某年的 holiday-cn 数据：30 天缓存 / 2 分钟失败负缓存 / 并发合并 → 三个 CDN 依次兜底。
+func loadYear(year int, force bool) ([]dayEntry, error) {
+	return yearCache.Get(strconv.Itoa(year), force, func() ([]dayEntry, error) {
+		var days []dayEntry
+		var lastErr error
+		for _, tpl := range urls {
+			var resp struct {
+				Days []dayEntry `json:"days"`
+			}
+			if err := publicapi.GetJSON(fmt.Sprintf(tpl, year), &resp, "", nil); err != nil {
+				lastErr = err
+				continue
+			}
+			if len(resp.Days) == 0 {
+				lastErr = fmt.Errorf("%d.json 返回为空", year)
+				continue
+			}
+			days = resp.Days
+			break
+		}
+		if len(days) == 0 {
+			if lastErr != nil {
+				return nil, fmt.Errorf("年份 %d: %w", year, lastErr)
+			}
+			return nil, fmt.Errorf("年份 %d: 所有源都不可用", year)
+		}
 		return days, nil
-	}
-	yearMu.Unlock()
-
-	var days []dayEntry
-	var lastErr error
-	for _, tpl := range urls {
-		var resp struct {
-			Days []dayEntry `json:"days"`
-		}
-		if err := publicapi.GetJSON(fmt.Sprintf(tpl, year), &resp, "", nil); err != nil {
-			lastErr = err
-			continue
-		}
-		if len(resp.Days) == 0 {
-			lastErr = fmt.Errorf("%d.json 返回为空", year)
-			continue
-		}
-		days = resp.Days
-		break
-	}
-	if len(days) == 0 {
-		if lastErr != nil {
-			return nil, fmt.Errorf("年份 %d: %w", year, lastErr)
-		}
-		return nil, fmt.Errorf("年份 %d: 所有源都不可用", year)
-	}
-
-	yearMu.Lock()
-	yearCab[year] = &yearData{days: days, at: time.Now()}
-	yearMu.Unlock()
-	return days, nil
+	})
 }

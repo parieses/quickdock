@@ -32,6 +32,8 @@ export interface CountdownState {
   incomeType: 'month' | 'day'
   workMode: 'statutory' | 'weekday'
   lunch: boolean
+  lunchStart: string
+  lunchEnd: string
   items: { payday: boolean; rest: boolean; holiday: boolean; earned: boolean }
   mascot: 'cat' | 'bird' | 'none'
   bg: 'theme' | 'color' | 'photo'
@@ -39,19 +41,9 @@ export interface CountdownState {
   fontColor: 'auto' | 'white' | 'purple' | 'blue' | 'pink' | 'orange' | 'green'
 }
 
+/** 推荐菜单：默认数据为空，用户在「菜单管理」里自己加；点「填入推荐菜单」时一次性灌入。 */
 const DEFAULT_EATS = ['番茄炒蛋', '红烧肉', '麻辣烫', '黄焖鸡', '兰州拉面', '沙县小吃', '汉堡', '寿司',
   '蛋炒饭', '饺子', '轻食沙拉', '烤肉', '酸菜鱼', '盖浇饭', '螺蛳粉', '咖喱饭']
-const DEFAULT_ANNIV: AnnivItem[] = [
-  { id: 'a1', name: '入职纪念日', date: '2024-03-01' },
-  { id: 'a2', name: '在一起', date: '2023-05-20' },
-  { id: 'a3', name: '生日', date: '1998-09-12' },
-]
-const DEFAULT_HABITS = (): HabitItem[] => [
-  { id: 'h1', name: '早起', done: {} },
-  { id: 'h2', name: '喝够 8 杯水', done: {} },
-  { id: 'h3', name: '阅读 30 分钟', done: {} },
-  { id: 'h4', name: '运动', done: {} },
-]
 export const CD_SKINS = ['s1', 's8', 's2', 's3', 's4', 's5', 's6', 's7'] as const
 export const CD_SKIN_KEYS: Record<string, string> = {
   s1: 'dashwCdSkinS1', s8: 'dashwCdSkinS8', s2: 'dashwCdSkinS2', s3: 'dashwCdSkinS3',
@@ -101,32 +93,54 @@ function fmtDur(ms: number): string {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60
   return `${pad2(h)}:${pad2(m)}:${pad2(sec)}`
 }
+/** localState 存储版本：v2 起默认数据全空（功德 0、纪念日/习惯/菜单/网址导航空），
+ *  旧版本把演示数据（128 功德、3 条纪念日、4 个习惯、16 道菜、内置网址）存进了
+ *  localStorage，读到时若与旧默认完全一致就忽略，回落到新的空默认。 */
+const STORE_VERSION = 2
 function defaultState() {
   return {
+    v: STORE_VERSION,
     cd: {
       preset: 's1', start: '08:30', end: '17:30', payday: 15, income: 8500, incomeType: 'month',
-      workMode: 'statutory', lunch: false,
+      workMode: 'statutory', lunch: false, lunchStart: '12:00', lunchEnd: '13:00',
       items: { payday: true, rest: true, holiday: true, earned: true },
       mascot: 'cat', bg: 'color', mask: 25, fontColor: 'auto',
     } as CountdownState,
-    lp: { group: 'all', rows: 2, showName: true, items: LP_ITEMS.map((x) => ({ ...x })) },
+    lp: { group: 'all', rows: 2, showName: true, items: [] as LpItem[] },
     conv: { cat: 'length', from: 'm', to: 'km', val: '1' },
-    muyu: { merit: 128 },
-    eats: { cur: '番茄炒蛋', items: [...DEFAULT_EATS] },
+    muyu: { merit: 0 },
+    eats: { cur: '', items: [] as string[] },
     quote: { idx: 0 },
-    anniv: { items: DEFAULT_ANNIV.map((x) => ({ ...x })) },
+    anniv: { items: [] as AnnivItem[] },
     poem: { idx: 0 },
     hot: { source: 'douyin' as HotSourceId, page: 0 },
-    habit: { items: DEFAULT_HABITS() },
+    habit: { items: [] as HabitItem[] },
   }
 }
 type LocalState = ReturnType<typeof defaultState>
+
+/** 旧版默认演示数据特征：与旧默认值完全一致就当作「用户没动过」，回落到空默认 */
+function isLegacyDefaultLp(items: LpItem[]): boolean {
+  return items.length === LP_ITEMS.length && LP_ITEMS.every((it, i) => items[i].id === it.id)
+}
+function isLegacyDefaultAnniv(items: AnnivItem[]): boolean {
+  const ids = ['a1', 'a2', 'a3']
+  return items.length === ids.length && items.every((x, i) => x.id === ids[i])
+}
+function isLegacyDefaultHabit(items: HabitItem[]): boolean {
+  const ids = ['h1', 'h2', 'h3', 'h4']
+  return items.length === ids.length && items.every((x, i) => x.id === ids[i])
+}
+function isLegacyDefaultEats(items: string[]): boolean {
+  return items.length === DEFAULT_EATS.length && items.every((x, i) => x === DEFAULT_EATS[i])
+}
 
 function loadLocal(): LocalState {
   const d = defaultState()
   try {
     const raw = JSON.parse(localStorage.getItem(STORE_KEY) || 'null')
     if (!raw || typeof raw !== 'object') return d
+    const legacy = raw.v !== STORE_VERSION
     const cd = raw.cd
     if (cd && typeof cd === 'object') {
       if (CD_SKINS.includes(cd.preset)) d.cd.preset = cd.preset
@@ -137,6 +151,8 @@ function loadLocal(): LocalState {
       if (cd.incomeType === 'day') d.cd.incomeType = 'day'
       if (cd.workMode === 'weekday') d.cd.workMode = 'weekday'
       if (typeof cd.lunch === 'boolean') d.cd.lunch = cd.lunch
+      if (typeof cd.lunchStart === 'string') d.cd.lunchStart = cd.lunchStart
+      if (typeof cd.lunchEnd === 'string') d.cd.lunchEnd = cd.lunchEnd
       if (cd.items && typeof cd.items === 'object') {
         for (const k of ['payday', 'rest', 'holiday', 'earned'] as const) {
           if (typeof cd.items[k] === 'boolean') d.cd.items[k] = cd.items[k]
@@ -149,8 +165,7 @@ function loadLocal(): LocalState {
     }
     if (raw.lp && Array.isArray(raw.lp.items)) {
       const items = raw.lp.items.filter((x: any) => x && typeof x.name === 'string' && typeof x.url === 'string')
-      if (items.length) {
-        d.lp.items = items.map((x: any) => ({
+        .map((x: any) => ({
           id: typeof x.id === 'string' ? x.id : uid(),
           name: String(x.name).slice(0, 40),
           url: String(x.url),
@@ -158,7 +173,7 @@ function loadLocal(): LocalState {
           cls: typeof x.cls === 'string' ? x.cls : 'g1',
           group: typeof x.group === 'string' && x.group !== 'all' ? x.group : 'common',
         }))
-      }
+      if (items.length && !(legacy && isLegacyDefaultLp(items))) d.lp.items = items
       if (typeof raw.lp.group === 'string' && LP_FILTERS.some((f) => f[0] === raw.lp.group)) d.lp.group = raw.lp.group
       if (typeof raw.lp.showName === 'boolean') d.lp.showName = raw.lp.showName
     }
@@ -172,23 +187,29 @@ function loadLocal(): LocalState {
       else d.conv.to = Object.keys(units)[Math.min(1, Object.keys(units).length - 1)]
       if (typeof raw.conv.val === 'string') d.conv.val = raw.conv.val
     }
-    if (raw.muyu && Number.isFinite(Number(raw.muyu.merit))) d.muyu.merit = Math.max(0, Math.floor(Number(raw.muyu.merit)))
+    if (raw.muyu && Number.isFinite(Number(raw.muyu.merit))) {
+      const n = Math.max(0, Math.floor(Number(raw.muyu.merit)))
+      if (!(legacy && n === 128)) d.muyu.merit = n
+    }
     if (raw.eats && Array.isArray(raw.eats.items)) {
       const items = raw.eats.items.filter((x: any) => typeof x === 'string' && x.trim()).map((x: string) => x.slice(0, 20))
-      if (items.length) d.eats.items = items
-      if (typeof raw.eats.cur === 'string' && raw.eats.cur) d.eats.cur = raw.eats.cur
+      const legacyDemo = legacy && isLegacyDefaultEats(items)
+      if (items.length && !legacyDemo) d.eats.items = items
+      if (typeof raw.eats.cur === 'string' && raw.eats.cur && !legacyDemo) d.eats.cur = raw.eats.cur
     }
     if (raw.quote && Number.isFinite(Number(raw.quote.idx))) d.quote.idx = Number(raw.quote.idx) % 10
     if (raw.poem && Number.isFinite(Number(raw.poem.idx))) d.poem.idx = Number(raw.poem.idx) % 8
     if (raw.anniv && Array.isArray(raw.anniv.items)) {
-      d.anniv.items = raw.anniv.items
+      const items = raw.anniv.items
         .filter((x: any) => x && typeof x.name === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.date || ''))
         .map((x: any) => ({ id: typeof x.id === 'string' ? x.id : uid(), name: x.name.slice(0, 30), date: x.date }))
+      if (!(legacy && isLegacyDefaultAnniv(items))) d.anniv.items = items
     }
     if (raw.habit && Array.isArray(raw.habit.items)) {
-      d.habit.items = raw.habit.items
+      const items = raw.habit.items
         .filter((x: any) => x && typeof x.name === 'string')
         .map((x: any) => ({ id: typeof x.id === 'string' ? x.id : uid(), name: x.name.slice(0, 30), done: x.done && typeof x.done === 'object' ? x.done : {} }))
+      if (!(legacy && isLegacyDefaultHabit(items))) d.habit.items = items
     }
     if (raw.hot && typeof raw.hot === 'object') {
       if (HOT_SOURCE_IDS.includes(raw.hot.source)) d.hot.source = raw.hot.source
@@ -200,14 +221,24 @@ function loadLocal(): LocalState {
   return d
 }
 
-/** 下班倒计时纯计算：总览卡与设置弹窗预览共用，保证预览和落盘后的读数完全一致。 */
-export function cdView(st: CountdownState, cur: Date, t: (key: string, params?: any) => string) {
+/** 假期视图的倒计时入参：与 holidayInfo 同形，便于总览卡与设置弹窗直接传入。 */
+export interface CdHoliday {
+  name: string
+  startIn: number
+  inProgress: boolean
+}
+
+/** 下班倒计时纯计算：总览卡与设置弹窗预览共用，保证预览和落盘后的读数完全一致。
+ *  holiday 由 holiday-cn 视图注入（取不到时回退内置演示表），不再硬编码固定节日日期。 */
+export function cdView(st: CountdownState, cur: Date, t: (key: string, params?: any) => string, holiday?: CdHoliday | null) {
   const [sh, sm] = String(st.start || '08:30').split(':').map((x) => Number(x) || 0)
   const [eh, em] = String(st.end || '17:30').split(':').map((x) => Number(x) || 0)
   const startAt = new Date(cur); startAt.setHours(sh, sm, 0, 0)
   const endAt = new Date(cur); endAt.setHours(eh, em, 0, 0)
-  const lunch1 = new Date(cur); lunch1.setHours(12, 0, 0, 0)
-  const lunch2 = new Date(cur); lunch2.setHours(13, 0, 0, 0)
+  const [lh, lm] = String(st.lunchStart || '12:00').split(':').map((x) => Number(x) || 0)
+  const [l2h, l2m] = String(st.lunchEnd || '13:00').split(':').map((x) => Number(x) || 0)
+  const lunch1 = new Date(cur); lunch1.setHours(lh, lm, 0, 0)
+  const lunch2 = new Date(cur); lunch2.setHours(l2h, l2m, 0, 0)
   let total = Math.max(60000, endAt.getTime() - startAt.getTime())
   if (st.lunch) {
     total = Math.max(3600000, total - Math.max(0, Math.min(endAt.getTime(), lunch2.getTime()) - Math.max(startAt.getTime(), lunch1.getTime())))
@@ -238,18 +269,10 @@ export function cdView(st: CountdownState, cur: Date, t: (key: string, params?: 
   else if (wd === 6) { restVal = t('dashwCdToday'); restSub = t('dashwCdRestSat') }
   else { restVal = t('dashwCdDays', { n: 6 - wd }); restSub = t('dashwCdRestSat') }
 
-  const festivals = [[1, 1, 'dashwHolidayNewYear'], [4, 5, 'dashwHolidayQingming'], [5, 1, 'dashwHolidayLabor'], [10, 1, 'dashwHolidayNational']] as const
-  let best: { dt: Date; key: string } | null = null
-  for (let yi = 0; yi <= 1; yi++) {
-    for (const f of festivals) {
-      const dt = new Date(cur.getFullYear() + yi, f[0] - 1, f[1])
-      if (dt < d0) continue
-      if (!best || dt < best.dt) best = { dt, key: f[2] }
-    }
-  }
-  const holDiff = best ? Math.round((best.dt.getTime() - d0.getTime()) / 86400000) : 0
-  const holSub = best ? (holDiff <= 0 ? t('dashwCdHolidayToday') : t('dashwCdHolidaySub', { n: holDiff })) : ''
-  const holName = best ? t(best.key) : '—'
+  const holName = holiday?.name || '—'
+  const holSub = holiday?.name
+    ? (holiday.inProgress ? t('dashwCdHolidayToday') : t('dashwCdHolidaySub', { n: Math.max(0, holiday.startIn) }))
+    : ''
 
   const income = Math.max(0, Number(st.income) || 0)
   const daily = st.incomeType === 'day' ? income : income / 21.75
@@ -274,22 +297,31 @@ export function useDashWidgets() {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(state)) } catch { /* 存储满时忽略，本次会话仍可用 */ }
   }, { deep: true })
 
-  // 预览模式（浏览器里没有 Wails 桥）不发绑定调用：每张卡都会走 catch 路径，
-  // 只会刷出一串错误日志，演示数据本身已经够看效果了。
-  const PREVIEW = import.meta.env.DEV && window.location.search.includes('preview=1')
-
   // ---------------- 每秒时钟（倒计时 / 日历"今天"都读它） ----------------
   // 页面不可见时 WebView 会把定时器节流到极慢，读数会停在旧值——正好符合
   // 「不在前台可以不动」的语义：后台不空转，回前台 visibilitychange 立即补一拍重算。
+  // 随总览激活态挂/摘（KeepAlive deactivate 时也要停，不能留在后台跑）。
   const clock = ref(Date.now())
   const tickClock = () => { clock.value = Date.now() }
-  window.setInterval(() => { if (!document.hidden) tickClock() }, 1000)
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) tickClock() })
+  const onVisible = () => { if (!document.hidden) tickClock() }
+  let clockTimer: number | null = null
+  function attachClock() {
+    if (clockTimer !== null) return
+    tickClock()
+    clockTimer = window.setInterval(onVisible, 1000)
+    document.addEventListener('visibilitychange', onVisible)
+  }
+  function detachClock() {
+    if (clockTimer === null) return
+    window.clearInterval(clockTimer)
+    clockTimer = null
+    document.removeEventListener('visibilitychange', onVisible)
+  }
   const now = computed(() => new Date(clock.value))
   const today = computed(() => ymd(now.value))
 
   // ---------------- 倒计时 ----------------
-  const cd = computed(() => cdView(state.cd, now.value, t))
+  const cd = computed(() => cdView(state.cd, now.value, t, holidayInfo.value))
 
   // ---------------- 假期 ----------------
   // 真实数据来自 holiday-cn（国务院公告），后端算好「下一个假期」视图；
@@ -304,6 +336,7 @@ export function useDashWidgets() {
     more: { name: string; date: string; days: number }[]
   }
   const holidayRemote = ref<HolidayView | null>(null)
+  const holidayDemo = ref(true)
   const holidayInfo = computed<HolidayView | null>(() => {
     if (holidayRemote.value) return holidayRemote.value
     const t0 = now.value
@@ -330,7 +363,7 @@ export function useDashWidgets() {
       })),
     }
   })
-  async function loadHoliday() {
+  async function loadHoliday(force = false) {
     try {
       const info = unwrap<{
         current: { name: string; start: string; end: string; days: number }
@@ -338,7 +371,7 @@ export function useDashWidgets() {
         inProgress: boolean
         daysLeft: number
         later: { name: string; start: string; end: string; days: number }[]
-      }>(await NextHoliday())
+      }>(await NextHoliday(force))
       if (!info) throw new Error('假期数据为空')
       const base = new Date(now.value.getFullYear(), now.value.getMonth(), now.value.getDate())
       const h = info.inProgress ? info.current : info.next
@@ -353,9 +386,11 @@ export function useDashWidgets() {
           name: x.name, date: x.start.slice(5), days: Math.max(0, dayDiff(base, parseDate(x.start))),
         })),
       }
+      holidayDemo.value = false
     } catch (e) {
       // 静默回退内置演示表：假期数据 30 天才更新一次，失败多半是网络问题，
       // 不值得为它弹 toast 打断用户；下次进页面会再试。
+      holidayDemo.value = true
       logErr('dash.holiday', e)
     }
   }
@@ -493,9 +528,9 @@ export function useDashWidgets() {
   const poemItem = ref<DashPoem>({
     title: POEM_LIST[0].title, author: POEM_LIST[0].author, lines: POEM_LIST[0].lines, demo: true,
   })
-  async function fetchQuote(silent: boolean): Promise<boolean> {
+  async function fetchQuote(silent: boolean, force = false): Promise<boolean> {
     try {
-      const r = unwrap<{ text: string; from?: string; author?: string }>(await Quote())
+      const r = unwrap<{ text: string; from?: string; author?: string }>(await Quote(force))
       if (!r || !r.text) throw new Error('一言数据为空')
       quoteItem.value = { t: r.text, f: r.from || r.author || '', demo: false }
       return true
@@ -505,9 +540,9 @@ export function useDashWidgets() {
       return false
     }
   }
-  async function fetchPoem(silent: boolean): Promise<boolean> {
+  async function fetchPoem(silent: boolean, force = false): Promise<boolean> {
     try {
-      const r = unwrap<{ content: string; origin?: string; author?: string }>(await Poem())
+      const r = unwrap<{ content: string; origin?: string; author?: string }>(await Poem(force))
       if (!r || !r.content) throw new Error('诗词数据为空')
       poemItem.value = { title: r.origin || '', author: r.author || '', lines: [r.content], demo: false }
       return true
@@ -517,8 +552,8 @@ export function useDashWidgets() {
       return false
     }
   }
-  async function nextQuote() { return fetchQuote(false) }
-  async function nextPoem() { return fetchPoem(false) }
+  async function nextQuote() { return fetchQuote(false, true) }
+  async function nextPoem() { return fetchPoem(false, true) }
 
   // ---------------- 纪念日 ----------------
   function annivInfo(item: AnnivItem) {
@@ -605,12 +640,12 @@ export function useDashWidgets() {
     if (n >= 1e4) return (n / 1e4).toFixed(1).replace(/\.0$/, '') + '万'
     return String(Math.round(n))
   }
-  async function loadHot(opts: { silent?: boolean } = {}): Promise<boolean> {
+  async function loadHot(opts: { silent?: boolean; force?: boolean } = {}): Promise<boolean> {
     if (hotLoading.value) return false
     hotLoading.value = true
     try {
       const r = unwrap<{ rank?: number; title: string; url?: string; hot?: string }[]>(
-        await HotList(state.hot.source))
+        await HotList(state.hot.source, !!opts.force))
       if (!r || !r.length) throw new Error('热搜数据为空')
       hotItems.value = r.map((x, i) => ({
         rank: x.rank || i + 1, title: x.title, url: x.url || '', hot: fmtHot(x.hot || ''),
@@ -634,7 +669,7 @@ export function useDashWidgets() {
     state.hot.page = 0
     void loadHot()
   }
-  function hotRefresh() { return loadHot() }
+  function hotRefresh() { return loadHot({ force: true }) }
 
   // ---------------- 日历 ----------------
   const calView = reactive({ y: new Date().getFullYear(), m: new Date().getMonth() })
@@ -678,18 +713,10 @@ export function useDashWidgets() {
     return list
   })
 
-  // 首次进入页面就拉一轮外部数据（各自静默失败回演示表）；预览模式跳过。
-  if (!PREVIEW) {
-    void fetchQuote(true)
-    void fetchPoem(true)
-    void loadHoliday()
-    void loadHot({ silent: true })
-  }
-
   return {
-    state, t, now, today,
+    state, t, now, today, attachClock, detachClock,
     cd,
-    holidayInfo, loadHoliday,
+    holidayInfo, holidayDemo, loadHoliday, fetchQuote, fetchPoem,
     lpVisible, lpGroupLabel, addLpItem, removeLpItem,
     convUnits, convResult, setConvCat, swapConv, clearConv, convUnitName,
     hitMuyu, resetMuyu,
@@ -697,7 +724,7 @@ export function useDashWidgets() {
     quoteItem, poemItem, nextQuote, nextPoem,
     annivInfo, addAnniv, removeAnniv,
     weekDays, habitDoneToday, toggleHabit, addHabit, removeHabit,
-    hotList, hotDemo, hotLoading, hotRefresh, nextHotPage, setHotSource,
+    hotList, hotDemo, hotLoading, loadHot, hotRefresh, nextHotPage, setHotSource,
     calView, calMove, calToday, calTitle, calWeekHead, calCells,
   }
 }

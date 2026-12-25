@@ -4,23 +4,23 @@
  *
  * 总览页头的「添加组件」入口打开这里。元数据只读 pages/dashboard/widgetMeta.ts，
  * 添加/显示直接落回 dashPrefs（app_state KV），与卡片设置浮层实时同步。
- * 网址导航 / 自定义图标两个页签在 P3 接入。
  */
 import { computed, ref, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  Activity, Calculator, CalendarDays, Check, CircleDot, Clock, CloudSun, Feather, Flag,
-  Flame, FolderGit2, Globe, Heart, History, Layers, ListTodo, Mail, NotebookPen,
-  Plug, Quote, Search, Server, Sparkles, SquareCheckBig, Target, Terminal, TrendingUp,
+  Activity, AlarmClock, Calculator, CalendarDays, CircleDot, Clock, CloudSun, Cpu, Feather, Flag,
+  Flame, FolderGit2, Gauge, Globe, Heart, History, Layers, ListTodo, Mail, Network, NotebookPen,
+  Plug, Quote, Server, Sparkles, SquareCheckBig, Sun, Target, Terminal, TrendingUp,
   Utensils,
 } from '@lucide/vue'
 import QdModal from '../QdModal.vue'
-import { dashPrefs, type DashCardId } from '../../composables/useDashPrefs'
+import QdSearchBox from '../QdSearchBox.vue'
+import { dashPrefs, type DashCardId, type WidgetSize } from '../../composables/useDashPrefs'
 import { useToast } from '../../composables/useToast'
 import { WIDGET_META, type WidgetCategory, type WidgetIcon, type WidgetMeta } from '../../pages/dashboard/widgetMeta'
 
 const props = defineProps<{ modelValue: boolean }>()
-const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
+const emit = defineEmits<{ 'update:modelValue': [value: boolean]; added: [id: string] }>()
 
 const { t } = useI18n()
 const toast = useToast()
@@ -29,7 +29,8 @@ const ICONS: Record<WidgetIcon, Component> = {
   CloudSun, ListTodo, Activity, Clock, Globe, History, Layers,
   SquareCheckBig, Terminal, Mail, Plug, Server, FolderGit2, Sparkles,
   TrendingUp, NotebookPen, CalendarDays, Flag, Utensils, Calculator,
-  Heart, Target, CircleDot, Quote, Feather, Flame,
+  Heart, Target, CircleDot, Quote, Feather, Flame, Sun, Gauge,
+  AlarmClock, Network, Cpu,
 }
 
 type CatKey = 'all' | WidgetCategory
@@ -44,11 +45,14 @@ const CAT_LABEL: Record<CatKey, string> = {
 
 const q = ref('')
 const cat = ref<CatKey>('all')
+/** 正在选尺寸的卡片 id（点「添加」先展开尺寸档，选完才真正上墙） */
+const expandingId = ref<string | null>(null)
 
 watch(() => props.modelValue, (open) => {
   if (open) {
     q.value = ''
     cat.value = 'all'
+    expandingId.value = null
   }
 })
 
@@ -65,11 +69,46 @@ function isAdded(id: string): boolean {
   return dashPrefs.visibleCards.value.includes(id as DashCardId)
 }
 
-function addWidget(m: WidgetMeta) {
+/** 尺寸档相对默认档的标签（默认 / 加宽 / 加高 …），与卡片设置浮层同一口径 */
+function sizeLabel(m: WidgetMeta, sz: WidgetSize): string {
+  const def = m.sizes[0] || [m.w, m.h]
+  const dw = sz[0] - def[0]
+  const dh = sz[1] - def[1]
+  if (!dw && !dh) return t('dashwSizeDefault')
+  if (dw > 0 && dh > 0) return t('dashwSizeBigger')
+  if (dw > 0 && dh === 0) return t('dashwSizeWide')
+  if (dw === 0 && dh > 0) return t('dashwSizeTall')
+  if (dw > 0 && dh < 0) return t('dashwSizeWideLow')
+  if (dw < 0 && dh === 0) return t('dashwSizeCompact')
+  if (dw === 0 && dh < 0) return t('dashwSizeShort')
+  if (dw < 0 && dh > 0) return t('dashwSizeHalfTall')
+  return t('dashwSizeCompact')
+}
+
+function startAdd(m: WidgetMeta) {
+  if (isAdded(m.id)) return
+  if (m.sizes.length <= 1) { confirmAdd(m, null); return }
+  expandingId.value = expandingId.value === m.id ? null : m.id
+}
+
+function confirmAdd(m: WidgetMeta, sz: WidgetSize | null) {
   const id = m.id as DashCardId
   if (isAdded(id)) return
   dashPrefs.showCard(id)
+  if (sz && (sz[0] !== m.w || sz[1] !== m.h)) dashPrefs.setWidgetSize(id, sz[0], sz[1])
+  expandingId.value = null
   toast.success(t('widgetAddedToast', { name: t(m.titleKey) }))
+  emit('added', id)
+}
+
+function removeWidget(m: WidgetMeta) {
+  const id = m.id as DashCardId
+  if (!isAdded(id)) return
+  if (!dashPrefs.hideCard(id)) {
+    toast.error(t('dashCardKeepOne'))
+    return
+  }
+  toast.success(t('widgetHiddenToast', { name: t(m.titleKey) }))
 }
 </script>
 
@@ -82,16 +121,11 @@ function addWidget(m: WidgetMeta) {
   >
     <div class="wc">
       <div class="wc-tools">
-        <div class="wc-search">
-          <Search :size="14" class="wc-search-ic" />
-          <input
-            v-model="q"
-            class="wc-search-input"
-            :placeholder="t('widgetCenterSearch')"
-            :aria-label="t('widgetCenterSearch')"
-            spellcheck="false"
-          />
-        </div>
+        <QdSearchBox
+          v-model="q"
+          class="wc-search"
+          :placeholder="t('widgetCenterSearch')"
+        />
         <div class="wc-cats" role="tablist" :aria-label="t('widgetCenterCategories')">
           <button
             v-for="c in CAT_TABS"
@@ -116,11 +150,26 @@ function addWidget(m: WidgetMeta) {
               <span class="wc-tag">{{ t(CAT_LABEL[m.category]) }}</span>
             </div>
             <p class="wc-desc">{{ t(m.descKey) }}</p>
-            <div class="wc-action">
-              <button v-if="isAdded(m.id)" type="button" class="qd-btn wc-added" disabled>
-                <Check :size="12" />{{ t('widgetAdded') }}
+            <div v-if="!isAdded(m.id) && expandingId === m.id" class="wc-sizes">
+              <button
+                v-for="sz in m.sizes"
+                :key="sz[0] + 'x' + sz[1]"
+                type="button"
+                class="wc-size"
+                @click="confirmAdd(m, sz)"
+              >
+                <span class="wc-size-wh">{{ sz[0] }}×{{ sz[1] }}</span>
+                <span class="wc-size-tag">{{ sizeLabel(m, sz) }}</span>
               </button>
-              <button v-else type="button" class="qd-btn qd-btn-primary" @click="addWidget(m)">
+            </div>
+            <div class="wc-action">
+              <button v-if="isAdded(m.id)" type="button" class="qd-btn" @click="removeWidget(m)">
+                {{ t('widgetHide') }}
+              </button>
+              <button v-else-if="expandingId === m.id" type="button" class="qd-btn" @click="expandingId = null">
+                {{ t('dashwCancel') }}
+              </button>
+              <button v-else type="button" class="qd-btn qd-btn-primary" @click="startAdd(m)">
                 {{ t('widgetAdd') }}
               </button>
             </div>
@@ -147,32 +196,9 @@ function addWidget(m: WidgetMeta) {
   flex-wrap: wrap;
 }
 .wc-search {
-  position: relative;
   flex: 1 1 220px;
   min-width: 180px;
-  display: flex;
-  align-items: center;
 }
-.wc-search-ic {
-  position: absolute;
-  left: var(--space-4);
-  color: var(--color-text-muted);
-  pointer-events: none;
-}
-.wc-search-input {
-  width: 100%;
-  height: 32px;
-  padding: 0 var(--space-4) 0 30px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-primary);
-  color: var(--color-text-primary);
-  font-size: var(--text-sm);
-  font-family: inherit;
-  outline: none;
-}
-.wc-search-input::placeholder { color: var(--color-text-muted); }
-.wc-search-input:focus { border-color: var(--color-accent); }
 .wc-cats {
   display: flex;
   align-items: center;
@@ -268,12 +294,45 @@ function addWidget(m: WidgetMeta) {
 .wc-action {
   display: flex;
   justify-content: flex-end;
+  gap: var(--space-2);
   margin-top: auto;
 }
-.wc-added:disabled {
-  opacity: 0.75;
-  cursor: default;
+.wc-sizes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
+.wc-size {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  min-width: 64px;
+  padding: 5px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast), color var(--transition-fast);
+}
+.wc-size:hover {
+  border-color: var(--color-accent-border);
+  background: var(--color-accent-bg);
+  color: var(--color-accent-ink);
+}
+.wc-size-wh {
+  font-family: var(--font-mono);
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.wc-size-tag {
+  font-size: var(--text-2xs);
+  color: var(--color-text-disabled);
+}
+.wc-size:hover .wc-size-tag { color: inherit; opacity: .8; }
 .wc-empty {
   padding: var(--space-7) 0;
   text-align: center;

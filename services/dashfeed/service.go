@@ -30,27 +30,28 @@ func NewDashFeedService(app *services.AppService) *DashFeedService {
 	return &DashFeedService{app: app}
 }
 
-// HotList 取一个源的热搜榜。source 取 hotlist.Source* 常量，未知值回落抖音。
-func (s *DashFeedService) HotList(source string) *services.ApiResult {
-	items, err := hotlist.Fetch(source)
+// HotList 取一个源的热搜榜。source 取 hotlist.Source* 常量，未知值回落抖音；
+// force=true 供卡片手动刷新即时重拉。
+func (s *DashFeedService) HotList(source string, force bool) *services.ApiResult {
+	items, err := hotlist.Fetch(source, force)
 	if err != nil {
 		return services.Fail(err)
 	}
 	return services.Ok(items)
 }
 
-// Quote 取一句每日一言。
-func (s *DashFeedService) Quote() *services.ApiResult {
-	q, err := verse.FetchQuote()
+// Quote 取一句每日一言。force=true 供「换一条」即时重拉。
+func (s *DashFeedService) Quote(force bool) *services.ApiResult {
+	q, err := verse.FetchQuote(force)
 	if err != nil {
 		return services.Fail(err)
 	}
 	return services.Ok(q)
 }
 
-// Poem 取一句今日诗词。
-func (s *DashFeedService) Poem() *services.ApiResult {
-	p, err := verse.FetchPoem()
+// Poem 取一句今日诗词。force=true 供「换一首」即时重拉。
+func (s *DashFeedService) Poem(force bool) *services.ApiResult {
+	p, err := verse.FetchPoem(force)
 	if err != nil {
 		return services.Fail(err)
 	}
@@ -58,8 +59,8 @@ func (s *DashFeedService) Poem() *services.ApiResult {
 }
 
 // NextHoliday 计算下一个假期视图（ holiday-cn 数据，跨年取两年份文件）。
-func (s *DashFeedService) NextHoliday() *services.ApiResult {
-	info, err := holidaycn.Fetch(time.Now())
+func (s *DashFeedService) NextHoliday(force bool) *services.ApiResult {
+	info, err := holidaycn.Fetch(time.Now(), force)
 	if err != nil {
 		return services.Fail(err)
 	}

@@ -1,0 +1,103 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const state = vi.hoisted(() => ({
+  kv: new Map<string, string>(),
+  writes: [] as string[],
+}))
+
+vi.mock('../../bindings/quickdock/services/appservice', () => ({
+  GetValue: vi.fn(async (key: string) => ({ code: 0, data: state.kv.get(key) ?? '' })),
+  SetValue: vi.fn(async (key: string, value: string) => {
+    state.writes.push(value)
+    state.kv.set(key, value)
+    return { code: 0 }
+  }),
+}))
+vi.mock('../utils/api', () => ({ unwrap: (r: any) => r?.data }))
+vi.mock('../utils/logger', () => ({ logErr: vi.fn() }))
+
+async function loadPrefs(raw = '') {
+  vi.resetModules()
+  state.kv.clear()
+  state.writes.length = 0
+  if (raw) state.kv.set('dashboard_cards', raw)
+  const mod = await import('./useDashPrefs')
+  await mod.loadDashCards()
+  return mod
+}
+
+describe('useDashPrefs 总览卡片偏好', () => {
+  beforeEach(() => {
+    state.kv.clear()
+    state.writes.length = 0
+  })
+
+  it('默认只摊 5 张卡（今日 / 概览 / 接下来 / 端口 / 邮件），其余默认隐藏但仍排进完整顺序', async () => {
+    const m = await loadPrefs()
+    expect(m.DASH_CARDS.length).toBe(31)
+    expect(m.dashPrefs.orderedCards.value.length).toBe(31)
+    expect(m.dashPrefs.visibleCards.value).toEqual(['daybar', 'overview', 'next', 'ports', 'mail'])
+    expect(m.dashPrefs.hiddenCards.value).toContain('weather')
+    expect(m.dashPrefs.hiddenCards.value).toContain('hot')
+  })
+
+  it('旧 9 列尺寸与 spans 折算到 14 列档位，非法值回落默认', async () => {
+    const m = await loadPrefs(JSON.stringify({
+      order: [], hidden: [],
+      sizes: { todo: [6, 3], weather: [9, 9] },
+      spans: { monitor: 6 },
+    }))
+    // 旧 6 列宽 → 9 列；旧 9 列宽对 weather 无对应档 → 回落默认 6×3
+    expect(m.dashPrefs.widgetSize('todo')).toEqual([9, 3])
+    expect(m.dashPrefs.widgetSize('weather')).toEqual([6, 3])
+    expect(m.dashPrefs.widgetSize('monitor')).toEqual([9, 3])
+  })
+
+  it('v2 偏好直读：4 列紧凑档生效，旧列数被过滤', async () => {
+    const m = await loadPrefs(JSON.stringify({
+      v: 2, order: [], hidden: [],
+      sizes: { holiday: [4, 3], todo: [3, 3], weather: [9, 2] },
+    }))
+    expect(m.dashPrefs.widgetSize('holiday')).toEqual([4, 3])
+    expect(m.dashPrefs.widgetSize('todo')).toEqual([5, 3])
+    expect(m.dashPrefs.widgetSize('weather')).toEqual([9, 2])
+  })
+
+  it('v2 → v3：显隐重置为新默认；未拖过卡换用新默认顺序，拖过的自定义顺序保留', async () => {
+    const v2Order = [
+      'daybar', 'overview', 'countdown', 'monitor', 'quote', 'weather', 'holiday', 'conv', 'launchpad',
+      'recent', 'todo', 'calendar', 'eats', 'next', 'shelf', 'scripts', 'mail', 'ports', 'resident',
+      'git', 'ai', 'review', 'notes', 'anniv', 'habit', 'muyu', 'poem', 'hot',
+    ]
+    const a = await loadPrefs(JSON.stringify({ v: 2, order: v2Order, hidden: ['hot'], sizes: { todo: [9, 3] } }))
+    expect(a.dashPrefs.visibleCards.value).toEqual(['daybar', 'overview', 'next', 'ports', 'mail'])
+    expect(a.dashPrefs.orderedCards.value).toEqual([...a.DASH_CARDS])
+    expect(a.dashPrefs.widgetSize('todo')).toEqual([9, 3])
+
+    const custom = [v2Order[0], v2Order[1], ...v2Order.slice(2).reverse()]
+    const b = await loadPrefs(JSON.stringify({ v: 2, order: custom, hidden: [] }))
+    // 自定义顺序保留：反转后 ports/mail 排在 next 前面
+    expect(b.dashPrefs.visibleCards.value).toEqual(['daybar', 'overview', 'ports', 'mail', 'next'])
+    expect(b.dashPrefs.orderedCards.value[b.DASH_CARDS.length - 1]).toBe('countdown')
+  })
+
+  it('reorderCards 拒绝重复 id，合法重排生效', async () => {
+    const m = await loadPrefs()
+    const ids = m.dashPrefs.orderedCards.value
+    expect(m.dashPrefs.reorderCards([ids[0], ids[0], ...ids.slice(2)])).toBe(false)
+    expect(m.dashPrefs.orderedCards.value).toEqual(ids)
+    const swapped = [ids[1], ids[0], ...ids.slice(2)]
+    expect(m.dashPrefs.reorderCards(swapped)).toBe(true)
+    expect(m.dashPrefs.orderedCards.value).toEqual(swapped)
+  })
+
+  it('连续写入按调用顺序串行，最后一次落盘含全部变更', async () => {
+    const m = await loadPrefs()
+    expect(m.dashPrefs.hideCard('ports')).toBe(true)
+    expect(m.dashPrefs.hideCard('mail')).toBe(true)
+    await vi.waitFor(() => expect(state.writes.length).toBe(2))
+    const last = JSON.parse(state.writes[1])
+    expect(last.hidden).toContain('ports')
+    expect(last.hidden).toContain('mail')
+  })
+})

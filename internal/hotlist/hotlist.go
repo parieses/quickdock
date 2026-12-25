@@ -18,7 +18,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"sync"
 	"time"
 
 	"quickdock/internal/publicapi"
@@ -43,20 +42,13 @@ type Item struct {
 }
 
 const (
-	cacheTTL = 10 * time.Minute
+	cacheTTL    = 10 * time.Minute
+	negCacheTTL = 2 * time.Minute
 	// limit 每个源最多取多少条。卡片分页在本地切，这里取 50 足够翻两页。
 	limit = 50
 )
 
-type cacheEntry struct {
-	items []Item
-	at    time.Time
-}
-
-var (
-	cacheMu sync.Mutex
-	cache   = map[string]cacheEntry{}
-)
+var cache = publicapi.NewCachedFetch[[]Item](cacheTTL, negCacheTTL)
 
 // NormalizeSource 把外部传来的源 id 收敛到已知值，未知一律回落 douyin。
 func NormalizeSource(s string) string {
@@ -68,39 +60,29 @@ func NormalizeSource(s string) string {
 	}
 }
 
-// Fetch 取指定源的热搜榜（带 10 分钟缓存）。失败返回错误，调用方按失败态渲染。
-func Fetch(source string) ([]Item, error) {
+// Fetch 取指定源的热搜榜（10 分钟缓存、失败 2 分钟负缓存、并发合并）。
+// force=true 供卡片「刷新」按钮即时重拉，跳过缓存。
+func Fetch(source string, force bool) ([]Item, error) {
 	src := NormalizeSource(source)
-
-	cacheMu.Lock()
-	if c, ok := cache[src]; ok && time.Since(c.at) < cacheTTL {
-		items := c.items
-		cacheMu.Unlock()
+	return cache.Get(src, force, func() ([]Item, error) {
+		var items []Item
+		var err error
+		switch src {
+		case SourceZhihu:
+			items, err = fetchZhihu()
+		case SourceBaidu:
+			items, err = fetchBaidu()
+		default:
+			items, err = fetchDouyin()
+		}
+		if err != nil {
+			return nil, err
+		}
+		if len(items) == 0 {
+			return nil, fmt.Errorf("热搜数据为空")
+		}
 		return items, nil
-	}
-	cacheMu.Unlock()
-
-	var items []Item
-	var err error
-	switch src {
-	case SourceZhihu:
-		items, err = fetchZhihu()
-	case SourceBaidu:
-		items, err = fetchBaidu()
-	default:
-		items, err = fetchDouyin()
-	}
-	if err != nil {
-		return nil, err
-	}
-	if len(items) == 0 {
-		return nil, fmt.Errorf("热搜数据为空")
-	}
-
-	cacheMu.Lock()
-	cache[src] = cacheEntry{items: items, at: time.Now()}
-	cacheMu.Unlock()
-	return items, nil
+	})
 }
 
 func fetchDouyin() ([]Item, error) {
@@ -239,16 +221,4 @@ type baiduRow struct {
 	URL    string `json:"url"`
 	IsTop  bool   `json:"isTop"`
 	HotTag string `json:"hotTag"`
-}
-
-// jsonAny 百度 content 里既有「嵌套一层 content 的组」，也有直接是条目的
-// 结构，用一个宽容的中间结构把两种形态都接住，字段缺失时零值跳过。
-type jsonAny struct {
-	Row     baiduRow `json:"-"`
-	Content []struct {
-		Word   string `json:"word"`
-		URL    string `json:"url"`
-		IsTop  bool   `json:"isTop"`
-		HotTag string `json:"hotTag"`
-	} `json:"content"`
 }

@@ -7,13 +7,13 @@
 //     token 接口一天只返回同一句、还得持久化 token，「换一首」按钮就没意义了；
 //     all.json 每次随机返回一句带出处的话，正好匹配卡片的交互。
 //
-// 各自缓存 60 秒：卡片频繁点「换一条」也不会变成对公共接口的连点。
+// 各自缓存 60 秒、失败负缓存 2 分钟、同 key 并发合并；卡片「换一条/换一首」
+// 传 force=true 绕过缓存，否则 60 秒内按钮会永远返回同一句。
 package verse
 
 import (
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"quickdock/internal/publicapi"
@@ -35,82 +35,56 @@ type Poem struct {
 	Author  string `json:"author,omitempty"`
 }
 
-const quoteTTL = 60 * time.Second
-const poemTTL = 60 * time.Second
-
-var (
-	qMu       sync.Mutex
-	qCache    Quote
-	qCachedAt time.Time
-
-	pMu       sync.Mutex
-	pCache    Poem
-	pCachedAt time.Time
+const (
+	quoteTTL    = 60 * time.Second
+	poemTTL     = 60 * time.Second
+	negCacheTTL = 2 * time.Minute
 )
 
-// FetchQuote 取一句每日一言（带 60s 缓存）。
-func FetchQuote() (Quote, error) {
-	qMu.Lock()
-	q := qCache
-	fresh := time.Since(qCachedAt) < quoteTTL
-	qMu.Unlock()
-	if fresh && q.Text != "" {
-		return q, nil
-	}
+var (
+	qCache = publicapi.NewCachedFetch[Quote](quoteTTL, negCacheTTL)
+	pCache = publicapi.NewCachedFetch[Poem](poemTTL, negCacheTTL)
+)
 
-	var resp struct {
-		Hitokoto string `json:"hitokoto"`
-		From     string `json:"from"`
-		FromWho  string `json:"from_who"`
-	}
-	if err := publicapi.GetJSON(
-		"https://v1.hitokoto.cn/?c=d&c=i&c=k&encode=json",
-		&resp, "", nil,
-	); err != nil {
-		return Quote{}, fmt.Errorf("每日一言: %w", err)
-	}
-	if strings.TrimSpace(resp.Hitokoto) == "" {
-		return Quote{}, fmt.Errorf("每日一言: 返回为空")
-	}
-
-	q = Quote{Text: resp.Hitokoto, From: resp.From, Author: resp.FromWho}
-	qMu.Lock()
-	qCache = q
-	qCachedAt = time.Now()
-	qMu.Unlock()
-	return q, nil
+// FetchQuote 取一句每日一言。force=true 供「换一条」即时重拉。
+func FetchQuote(force bool) (Quote, error) {
+	return qCache.Get("quote", force, func() (Quote, error) {
+		var resp struct {
+			Hitokoto string `json:"hitokoto"`
+			From     string `json:"from"`
+			FromWho  string `json:"from_who"`
+		}
+		if err := publicapi.GetJSON(
+			"https://v1.hitokoto.cn/?c=d&c=i&c=k&encode=json",
+			&resp, "", nil,
+		); err != nil {
+			return Quote{}, fmt.Errorf("每日一言: %w", err)
+		}
+		if strings.TrimSpace(resp.Hitokoto) == "" {
+			return Quote{}, fmt.Errorf("每日一言: 返回为空")
+		}
+		return Quote{Text: resp.Hitokoto, From: resp.From, Author: resp.FromWho}, nil
+	})
 }
 
-// FetchPoem 取一句今日诗词（带 60s 缓存）。
-func FetchPoem() (Poem, error) {
-	pMu.Lock()
-	p := pCache
-	fresh := time.Since(pCachedAt) < poemTTL
-	pMu.Unlock()
-	if fresh && p.Content != "" {
-		return p, nil
-	}
-
-	var resp struct {
-		Content  string `json:"content"`
-		Origin   string `json:"origin"`
-		Author   string `json:"author"`
-		Category string `json:"category"`
-	}
-	if err := publicapi.GetJSON(
-		"https://v1.jinrishici.com/all.json",
-		&resp, "", nil,
-	); err != nil {
-		return Poem{}, fmt.Errorf("今日诗词: %w", err)
-	}
-	if strings.TrimSpace(resp.Content) == "" {
-		return Poem{}, fmt.Errorf("今日诗词: 返回为空")
-	}
-
-	p = Poem{Content: resp.Content, Origin: resp.Origin, Author: resp.Author}
-	pMu.Lock()
-	pCache = p
-	pCachedAt = time.Now()
-	pMu.Unlock()
-	return p, nil
+// FetchPoem 取一句今日诗词。force=true 供「换一首」即时重拉。
+func FetchPoem(force bool) (Poem, error) {
+	return pCache.Get("poem", force, func() (Poem, error) {
+		var resp struct {
+			Content  string `json:"content"`
+			Origin   string `json:"origin"`
+			Author   string `json:"author"`
+			Category string `json:"category"`
+		}
+		if err := publicapi.GetJSON(
+			"https://v1.jinrishici.com/all.json",
+			&resp, "", nil,
+		); err != nil {
+			return Poem{}, fmt.Errorf("今日诗词: %w", err)
+		}
+		if strings.TrimSpace(resp.Content) == "" {
+			return Poem{}, fmt.Errorf("今日诗词: 返回为空")
+		}
+		return Poem{Content: resp.Content, Origin: resp.Origin, Author: resp.Author}, nil
+	})
 }

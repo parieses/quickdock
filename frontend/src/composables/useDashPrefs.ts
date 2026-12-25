@@ -5,11 +5,11 @@
 // 顺序含隐藏项，恢复时原地回归。
 // 尺寸（sizes）只存与默认值不同的 [宽, 高]；旧版本的 spans（只有宽度 3/6）读到时
 // 自动折算成 sizes，其余多余字段忽略，降级打开不崩。
-// 旧版本把两份偏好写进 localStorage（qd_dash_hidden / qd_dash_order），
-// 首次从 KV 读到空值时接管旧值，避免老用户升级后卡片排版被重置。
+// v3 起默认只摆 5 张卡（今日 / 系统概览 / 接下来 / 端口占用 / 邮件验证码），
+// 旧版本（无 v / v2）读到一律套用新默认显隐；未拖过顺序的也换用新默认顺序。
 //
 // 单例：卡片区与组件中心必须看到同一份；读只做一次（两条入口共享同一个 Promise），
-// 写按序号丢弃过期响应，防止慢响应覆盖刚改过的顺序。
+// 写按调用顺序串行入队，防止慢响应覆盖刚改过的顺序。
 
 import { computed, ref } from 'vue'
 import { GetValue, SetValue } from '../../bindings/quickdock/services/appservice'
@@ -36,14 +36,12 @@ interface DashCardPrefs {
   sizes: Record<string, WidgetSize>
 }
 
-const LEGACY_HIDDEN_KEY = 'qd_dash_hidden'
-const LEGACY_ORDER_KEY = 'qd_dash_order'
-
 const hiddenIds = ref<string[]>([])
 const orderIds = ref<string[]>([])
 const sizeMap = ref<Record<string, WidgetSize>>({})
 let loadPromise: Promise<void> | null = null
 let writeSeq = 0
+let writeChain: Promise<void> = Promise.resolve()
 
 function stringsOf(raw: unknown): string[] {
   return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : []
@@ -54,42 +52,78 @@ function isPair(raw: unknown): raw is [number, number] {
     typeof raw[0] === 'number' && typeof raw[1] === 'number'
 }
 
+/** 偏好结构版本：v2 = 14 列网格；v3 = 默认只摆 5 张卡（今日 / 概览 / 接下来 / 端口 / 邮件），
+ *  旧版本数据读到时重置显隐（未拖过顺序的同时换用新默认顺序）。 */
+const CARDS_VERSION = 3
+
+/** v2 时代的清单顺序：用户没拖过卡时落盘的就是这一份，升级 v3 时据此换用新默认顺序 */
+const V2_DEFAULT_ORDER: readonly string[] = [
+  'daybar', 'overview', 'countdown', 'monitor', 'quote', 'weather', 'holiday', 'conv', 'launchpad',
+  'recent', 'todo', 'calendar', 'eats', 'next', 'shelf', 'scripts', 'mail', 'ports', 'resident',
+  'git', 'ai', 'review', 'notes', 'anniv', 'habit', 'muyu', 'poem', 'hot',
+]
+
+function defaultHiddenIds(): string[] {
+  return WIDGET_META.filter((m) => m.defaultHidden).map((m) => m.id)
+}
+
+/** 旧 9 列网格宽度档 → 14 列像素等价档（3→5、4→6、6→9、9→14） */
+const LEGACY_WIDTH_9_TO_14: Record<number, number> = { 3: 5, 4: 6, 6: 9, 9: 14 }
+
+/** 旧宽度折算到该卡现存的尺寸档：先找同高，找不到就取同位宽的首档；不存在返回 null */
+function migrateLegacySize(id: string, oldW: number, oldH: number): WidgetSize | null {
+  const meta = WIDGET_META_BY_ID[id]
+  const w = LEGACY_WIDTH_9_TO_14[oldW]
+  if (!meta || !w) return null
+  const hit = meta.sizes.find((s) => s[0] === w && s[1] === oldH) ||
+    meta.sizes.find((s) => s[0] === w)
+  return hit ? [hit[0], hit[1]] : null
+}
+
+function defaultPrefs(): DashCardPrefs {
+  return { order: [], hidden: defaultHiddenIds(), sizes: {} }
+}
+
 function parsePrefs(raw: string): DashCardPrefs {
   try {
     const obj: unknown = JSON.parse(raw)
-    if (!obj || typeof obj !== 'object') return { order: [], hidden: [], sizes: {} }
+    if (!obj || typeof obj !== 'object') return defaultPrefs()
     const v = obj as Record<string, unknown>
+    const ver = typeof v.v === 'number' ? v.v : 0
+    const legacySize = ver < 2 // 无 v 的历史数据按 9 列网格的宽度折算
     const sizes: Record<string, WidgetSize> = {}
     const sizesRaw = v.sizes && typeof v.sizes === 'object' ? (v.sizes as Record<string, unknown>) : {}
     for (const [id, val] of Object.entries(sizesRaw)) {
       if (!WIDGET_META_BY_ID[id] || !isPair(val)) continue
+      if (legacySize) {
+        const mig = migrateLegacySize(id, val[0], val[1])
+        if (mig) sizes[id] = mig
+        continue
+      }
       const allow = widgetSizesOf(id)
       if (allow.some((s) => s[0] === val[0] && s[1] === val[1])) sizes[id] = [val[0], val[1]]
     }
-    // 兼容旧版 spans（宽 3/6，无高度）：宽度映射到新尺寸档，高度沿用该卡默认
+    // 兼容旧版 spans（9 列网格下只存宽度 3/6，无高度）：折算到 14 列档位
     const spansRaw = v.spans && typeof v.spans === 'object' ? (v.spans as Record<string, unknown>) : {}
     for (const [id, val] of Object.entries(spansRaw)) {
       if (sizes[id]) continue
       const meta = WIDGET_META_BY_ID[id]
       if (!meta || typeof val !== 'number') continue
-      const hit = meta.sizes.find((s) => s[0] === val && s[1] === meta.h)
-      if (hit) sizes[id] = [hit[0], hit[1]]
+      // spans 没有高度信息：优先按旧版默认 3 行折算，找不到再退回该卡当前默认高度
+      const mig = migrateLegacySize(id, val, 3) || migrateLegacySize(id, val, meta.h)
+      if (mig) sizes[id] = mig
     }
-    return { order: stringsOf(v.order), hidden: stringsOf(v.hidden), sizes }
-  } catch {
-    return { order: [], hidden: [], sizes: {} }
-  }
-}
-
-function legacyPrefs(): DashCardPrefs {
-  try {
-    return {
-      order: stringsOf(JSON.parse(localStorage.getItem(LEGACY_ORDER_KEY) || '[]')),
-      hidden: stringsOf(JSON.parse(localStorage.getItem(LEGACY_HIDDEN_KEY) || '[]')),
-      sizes: {},
+    let order = stringsOf(v.order)
+    let hidden = stringsOf(v.hidden)
+    if (ver < 3) {
+      // v3 起默认只摊 5 张卡：旧数据一律套用新默认显隐；未拖过顺序的也换用新默认顺序
+      hidden = defaultHiddenIds()
+      if (order.length === V2_DEFAULT_ORDER.length &&
+        order.every((id, i) => id === V2_DEFAULT_ORDER[i])) order = []
     }
+    return { order, hidden, sizes }
   } catch {
-    return { order: [], hidden: [], sizes: {} }
+    return defaultPrefs()
   }
 }
 
@@ -119,10 +153,10 @@ export function loadDashCards(): Promise<void> {
     loadPromise = (async () => {
       try {
         const raw = unwrap<string>(await GetValue(DASH_CARDS_KEY)) || ''
-        applyPrefs(raw ? parsePrefs(raw) : legacyPrefs())
+        applyPrefs(raw ? parsePrefs(raw) : defaultPrefs())
       } catch (e) {
         logErr('dashboard.cards.load', e)
-        applyPrefs(legacyPrefs())
+        applyPrefs(defaultPrefs())
       }
     })()
   }
@@ -136,11 +170,13 @@ function persist() {
     const meta = WIDGET_META_BY_ID[id]
     if (meta && (val[0] !== meta.w || val[1] !== meta.h)) sizes[id] = val
   }
-  const payload = JSON.stringify({ order: orderedCards.value, hidden: hiddenIds.value, sizes })
-  void SetValue(DASH_CARDS_KEY, payload).catch((e) => {
-    if (seq !== writeSeq) return
-    logErr('dashboard.cards.save', e)
-  })
+  const payload = JSON.stringify({ v: CARDS_VERSION, order: orderedCards.value, hidden: hiddenIds.value, sizes })
+  writeChain = writeChain
+    .then(async () => { await SetValue(DASH_CARDS_KEY, payload) })
+    .catch((e) => {
+      if (seq !== writeSeq) return
+      logErr('dashboard.cards.save', e)
+    })
 }
 
 /**
@@ -187,14 +223,14 @@ const hiddenCards = computed<DashCardId[]>(() =>
 /** 某张卡当前生效的尺寸：用户改过且在可选档里就用用户的，否则用元数据默认值 */
 function widgetSize(id: DashCardId): WidgetSize {
   const meta = WIDGET_META_BY_ID[id]
-  const fallback: WidgetSize = meta ? [meta.w, meta.h] : [3, 3]
+  const fallback: WidgetSize = meta ? [meta.w, meta.h] : [5, 3]
   if (!meta) return fallback
   const raw = sizeMap.value[id]
   if (raw && meta.sizes.some((s) => s[0] === raw[0] && s[1] === raw[1])) return raw
   return fallback
 }
 
-/** 宽度档（3 / 6 / 9）：给 CSS 的 is-w6 / is-w9 判断用 */
+/** 宽度档（14 列网格下为 4 / 5 / 6 / 9 / 14）：给 CSS 的 is-w{列数} 判断用 */
 function widgetWidth(id: DashCardId): number {
   return widgetSize(id)[0]
 }
@@ -213,19 +249,6 @@ function setWidgetSize(id: DashCardId, w: number, h: number): boolean {
   return true
 }
 
-// 旧版宽度接口：保留给既有调用方（设置页 / 旧代码），内部落到 sizes 上
-function widgetSpan(id: DashCardId): 3 | 6 {
-  const w = widgetWidth(id)
-  return w === 6 ? 6 : 3
-}
-function widgetSpanClass(id: DashCardId): string {
-  return widgetSpan(id) === 6 ? 'span-6' : 'span-3'
-}
-function setWidgetSpan(id: DashCardId, span: number): boolean {
-  const cur = widgetSize(id)
-  return setWidgetSize(id, span, cur[1])
-}
-
 function hideCard(id: DashCardId): boolean {
   if (hiddenIds.value.includes(id)) return true
   // 至少留一张可见卡，否则卡片区空掉看起来像加载失败
@@ -241,28 +264,10 @@ function showCard(id: DashCardId) {
   persist()
 }
 
-function showAllCards() {
-  if (!hiddenIds.value.length) return
-  hiddenIds.value = []
-  persist()
-}
-
-/** 上移/下移以完整顺序（含隐藏卡）为基准，恢复的卡才回得到原位 */
-function moveCard(id: DashCardId, dir: -1 | 1): boolean {
-  const ids = orderedCards.value.slice()
-  const i = ids.indexOf(id)
-  const j = i + dir
-  if (i < 0 || j < 0 || j >= ids.length) return false
-  ;[ids[i], ids[j]] = [ids[j], ids[i]]
-  orderIds.value = ids
-  persist()
-  return true
-}
-
-/** 拖拽重排：走与 moveCard 同一份完整顺序，隐藏项保留位置 */
+/** 拖拽重排：走完整顺序（含隐藏卡），隐藏项保留位置 */
 function reorderCards(ids: string[]): boolean {
   const current = orderedCards.value
-  if (ids.length !== current.length) return false
+  if (ids.length !== current.length || new Set(ids).size !== ids.length) return false
   const known = new Set<string>(current)
   if (ids.some((id) => !known.has(id))) return false
   if (ids.every((id, i) => id === current[i])) return false
@@ -284,12 +289,6 @@ function swapCards(a: string, b: string): boolean {
   return true
 }
 
-function canMoveUp(id: DashCardId) { return orderedCards.value.indexOf(id) > 0 }
-function canMoveDown(id: DashCardId) {
-  const i = orderedCards.value.indexOf(id)
-  return i >= 0 && i < orderedCards.value.length - 1
-}
-
 function resetCards() {
   const defaultHidden = WIDGET_META.filter((m) => m.defaultHidden).map((m) => m.id)
   const sameHidden = defaultHidden.length === hiddenIds.value.length &&
@@ -304,14 +303,12 @@ function resetCards() {
 
 export const dashPrefs = {
   orderedCards, visibleCards, hiddenCards,
-  hideCard, showCard, showAllCards, moveCard, reorderCards, swapCards,
-  canMoveUp, canMoveDown, resetCards,
+  hideCard, showCard, reorderCards, swapCards, resetCards,
   widgetSize, widgetWidth, setWidgetSize,
-  widgetSpan, widgetSpanClass, setWidgetSpan,
 }
 
 /** 尺寸档列表（组件中心 / 卡片设置弹框读） */
 export function widgetSizeOptions(id: string): readonly WidgetSize[] {
   const meta = WIDGET_META_BY_ID[id]
-  return meta ? meta.sizes : [[3, 3]]
+  return meta ? meta.sizes : [[5, 3]]
 }

@@ -60,7 +60,10 @@ import { DSHStatus } from '../../bindings/quickdock/services/dsh/dshservice'
 // 状态轮询与时间档切换，不再参与 refreshAll。
 import { DashboardSnapshot, ReviewWeek } from '../../bindings/quickdock/services/dashboard/dashboardservice'
 import { FeedCounts } from '../../bindings/quickdock/services/feed/feedservice'
-import { GetValue, SetValue } from '../../bindings/quickdock/services/appservice'
+import { GetValue, SetValue, ListScheduledTasks } from '../../bindings/quickdock/services/appservice'
+import { Snapshot as NetActivitySnapshot } from '../../bindings/quickdock/services/netactivity/netactivityservice'
+import { GetResourceStats } from '../../bindings/quickdock/services/system/systemservice'
+import { formatBytes } from '../utils/bytes'
 import { OpenItem, OpenItemWithQuery } from '../../bindings/quickdock/services/collection/collectionservice'
 import {
   GetConfig, SetConfig, TestConnection, GetCodes, Refresh as RefreshMail, Dismiss, RemoveAccount,
@@ -81,7 +84,7 @@ import {
   ExternalLink, Link,
   NotebookPen, Sparkles, FileCode2, Pencil, TrendingUp, Bookmark, Blocks,
   Clock, Globe, History, SquareCheckBig, Terminal, Flag, Utensils, Calculator, Heart,
-  Target, CircleDot, Quote, Feather, Flame, Palette,
+  Target, CircleDot, Quote, Feather, Flame, Palette, Gauge, AlarmClock, Network, Cpu,
 } from '@lucide/vue'
 import TypeIcon from './TypeIcon.vue'
 import MailDetailDialog from './MailDetailDialog.vue'
@@ -188,7 +191,6 @@ const showYiJiDetail = ref(false)
 // 不占文档流、不受任何祖先裁剪。定位范式与 NotificationCenter 一致。
 const DAY_PANEL_W = 340
 const MAIL_PANEL_W = 340
-const dayGearEl = ref<HTMLElement | null>(null)
 const daySettingsEl = ref<HTMLElement | null>(null)
 const daySettingsPos = ref<Record<string, string>>({})
 // 邮件账号设置与「日期/天气」是两个独立浮层，共用同一套定位算法。
@@ -224,7 +226,12 @@ function placeFloating(anchor: HTMLElement | null, pos: { value: Record<string, 
   }
 }
 
-function placeDaySettings() { placeFloating(dayGearEl.value, daySettingsPos, DAY_PANEL_W) }
+function placeDaySettings() {
+  // 锚点取今日卡头部右侧（原来的齿轮位置）；今日卡被隐藏时退到天气卡头部
+  const anchor = document.querySelector<HTMLElement>('.w.daybar .db-actions')
+    ?? document.querySelector<HTMLElement>('.w.is-wx .wx-acts')
+  placeFloating(anchor, daySettingsPos, DAY_PANEL_W)
+}
 function placeMailSettings() { placeFloating(mailGearEl.value, mailSettingsPos, MAIL_PANEL_W) }
 
 // 置物架的「添加」菜单：文件与文件夹只能分两次选（对话框互斥），但入口可以收成
@@ -249,7 +256,7 @@ function toggleShelfMenu() {
 }
 function closeShelfMenu() { showShelfMenu.value = false }
 
-function placeAllFloating() { placeDaySettings(); placeMailSettings(); placeShelfMenu() }
+function placeAllFloating() { placeDaySettings(); placeMailSettings(); placeShelfMenu(); placeCardSettings() }
 
 function closeDaySettings() { showDaySettings.value = false }
 function closeMailSettings() { showMailSettings.value = false }
@@ -258,9 +265,15 @@ function closeMailSettings() { showMailSettings.value = false }
 // 随 DOM 一起消失、click 永远收不到（同 NotificationCenter）。
 function onDayDocDown(e: MouseEvent) {
   const node = (e.target as Node | null) || document.body
+  if (cardSettingsId.value) {
+    if (cardSettingsEl.value?.contains(node)) return
+    // 卡片右上角的设置按钮（以及天气 / 概览 / 今日卡的同功能按钮）不在这里关：
+    // 由按钮的 click 自己切换开合，否则 mousedown 先关掉、click 又打开一次。
+    if ((node as HTMLElement).closest?.('.gear, .wx-btn, .db-icon-btn, .qc-link')) return
+    closeCardSettings()
+  }
   if (showDaySettings.value) {
     if (daySettingsEl.value?.contains(node)) return
-    if (dayGearEl.value?.contains(node)) return
     closeDaySettings()
   }
   if (showMailSettings.value) {
@@ -278,12 +291,13 @@ function onDayDocDown(e: MouseEvent) {
 }
 
 // 输入法组词时的 Esc 是「取消候选」，不能拿来收起内容。
-// 收起顺序固定「先弹层、后任务」：设置浮层优先，其次才是内联的宜忌详情；
+// 收起顺序固定「先弹层、后任务」：设置浮层优先，其次才是宜忌全量弹窗；
 // 同一次 Esc 只做一件事，拦住冒泡，别顺手触发全局「收起任务」的快捷键。
 function onDayKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
   if (e.isComposing || e.keyCode === 229) return
-  if (showMailSettings.value) closeMailSettings()
+  if (cardSettingsId.value) closeCardSettings()
+  else if (showMailSettings.value) closeMailSettings()
   else if (showShelfMenu.value) closeShelfMenu()
   else if (showDaySettings.value) closeDaySettings()
   else if (showYiJiDetail.value) showYiJiDetail.value = false
@@ -296,6 +310,10 @@ function onDayKeydown(e: KeyboardEvent) {
 // 面板内部自己的滚动（城市结果列表 / 面板超高）不算，否则一滚列表就把设置关了。
 function onDayScroll(e: Event) {
   const target = e.target as Node | null
+  if (cardSettingsId.value) {
+    if (target && cardSettingsEl.value?.contains(target)) return
+    closeCardSettings()
+  }
   if (showDaySettings.value) {
     if (target && daySettingsEl.value?.contains(target)) return
     closeDaySettings()
@@ -676,6 +694,7 @@ const shelfItems = ref<ShelfItem[]>([])
 const shelfDragOver = ref(false)
 let offShelfChanged: (() => void) | null = null
 let offMailChanged: (() => void) | null = null
+let offItemIcon: (() => void) | null = null
 // dsh 进程生命周期：常驻服务卡上那一行原来只在整页刷新时更新，
 // 服务崩了（或 reaper 自动重拉成功）卡片会一直显示旧状态。
 let offDshExited: (() => void) | null = null
@@ -958,6 +977,8 @@ const monLogs = ref<Record<string, CheckPoint[]>>({})
 // 首次加载从 true 起：六块读数在数据到位前必须显示占位符，不能先摆一排 0
 // 冒充真实值（0 个待办 / 0 个端口和「还没读」在视觉上无法区分）。
 const loading = ref(true)
+// 卡片偏好（顺序/显隐/尺寸）读回来之前不渲染网格，否则先闪一遍全套 28 张卡
+const dashLoaded = ref(false)
 const failed = ref<Record<string, boolean>>({})
 // 后端 800ms 没回来但仍在后台补数据的路：显示「加载中」而不是「加载失败」。
 const pending = ref<Record<string, boolean>>({})
@@ -1511,6 +1532,134 @@ function nextTimeText(ts: number): string {
   })
 }
 
+// ---- 定时任务卡 ----
+function schedTs(s: string): number {
+  const ts = new Date((s || '').replace(' ', 'T')).getTime()
+  return Number.isFinite(ts) ? ts : Number.MAX_SAFE_INTEGER
+}
+/** 非待办重复任务：启用优先、上次失败置顶，同类按下次触发时间升序。 */
+const scheduleTasks = computed<ScheduledTask[]>(() => {
+  const rank = (s: ScheduledTask) => (s.enabled ? 0 : 2) + (s.lastStatus === 'fail' ? 0 : 1)
+  return schedules.value
+    .filter(s => s.action !== 'todo')
+    .sort((a, b) => rank(a) - rank(b) || schedTs(a.nextRun) - schedTs(b.nextRun))
+})
+const schedEnabledCount = computed(() => scheduleTasks.value.filter(s => s.enabled).length)
+function schedDot(s: ScheduledTask): string {
+  if (!s.enabled) return 'never'
+  return s.lastStatus === 'fail' ? 'fail' : s.lastStatus === 'ok' ? 'ok' : 'never'
+}
+function schedRightText(s: ScheduledTask): string {
+  if (!s.enabled) return t('dashScheduleOff')
+  const ts = schedTs(s.nextRun)
+  return ts === Number.MAX_SAFE_INTEGER ? '—' : nextTimeText(ts)
+}
+function openScheduleCard(s: ScheduledTask) { navigateTo('schedule', s.id) }
+let schedSeq = 0
+const schedFailed = ref(false)
+/** 60 秒轮询只重拉任务清单，不走九路快照（不必为一张卡扫端口与 Git）。 */
+async function loadSchedules() {
+  const seq = ++schedSeq
+  try {
+    const list = (unwrap<ScheduledTask[]>(await ListScheduledTasks()) as ScheduledTask[] | null) ?? []
+    if (seq !== schedSeq || disposed) return
+    schedules.value = list
+    schedFailed.value = false
+  } catch (e) {
+    if (seq !== schedSeq || disposed) return
+    schedFailed.value = true
+    logErr('dashboard.schedules', e)
+  }
+}
+
+// ---- 网络活动卡（QuickDock 后台模块外发记录，内存快照） ----
+interface NetActEntry {
+  domain: string
+  host: string
+  count: number
+  lastAt: string
+  lastStatus: number
+  lastError: string
+  bytes: number
+}
+const netActs = ref<NetActEntry[]>([])
+const netActFailed = ref(false)
+const netActLoading = ref(false)
+let netActSeq = 0
+const netActList = computed(() =>
+  [...netActs.value].sort((a, b) => b.count - a.count || b.bytes - a.bytes))
+const NET_DOMAIN_KEYS: Record<string, string> = {
+  feed: 'mod_feed', bookmarkHealth: 'mod_bookmarkHealth', monitor: 'mod_monitor', update: 'mod_update',
+}
+function netDomainText(d: string): string {
+  const k = NET_DOMAIN_KEYS[d]
+  return k ? t(k) : d
+}
+function netTimeText(s: string): string { return (s || '').slice(5, 16) }
+async function loadNetAct() {
+  if (PREVIEW) return
+  const seq = ++netActSeq
+  if (!netActs.value.length) netActLoading.value = true
+  try {
+    const res = unwrap<{ entries?: NetActEntry[] }>(await NetActivitySnapshot())
+    if (seq !== netActSeq || disposed) return
+    netActs.value = res?.entries ?? []
+    netActFailed.value = false
+  } catch (e) {
+    if (seq !== netActSeq || disposed) return
+    netActFailed.value = true
+    logErr('dashboard.netact', e)
+  } finally {
+    if (seq === netActSeq) netActLoading.value = false
+  }
+}
+
+// ---- 系统资源卡（宿主 CPU / 内存 / 本地磁盘，5 秒轮询） ----
+interface SysResDisk {
+  mount: string
+  used: number
+  total: number
+}
+interface SysResData {
+  supported: boolean
+  cpuPercent: number
+  cpuCores: number
+  memUsed: number
+  memTotal: number
+  disks: SysResDisk[]
+  uptimeSec: number
+  updatedAt: string
+}
+const sysres = ref<SysResData | null>(null)
+const sysresFailed = ref(false)
+const sysresLoading = ref(false)
+let sysresSeq = 0
+function pctOf(used: number, total: number): number {
+  if (!(total > 0)) return 0
+  return Math.max(0, Math.min(100, (used / total) * 100))
+}
+const sysresCpuPct = computed(() => Math.max(0, Math.min(100, sysres.value?.cpuPercent ?? 0)))
+const sysresMemPct = computed(() => pctOf(sysres.value?.memUsed ?? 0, sysres.value?.memTotal ?? 0))
+const sysresDisks = computed(() => (sysres.value?.disks ?? []).map(d => ({ ...d, pct: pctOf(d.used, d.total) })))
+function resLevel(p: number): string { return p >= 90 ? 'hot' : p >= 70 ? 'warn' : '' }
+async function loadSysRes() {
+  if (PREVIEW) return
+  const seq = ++sysresSeq
+  if (!sysres.value) sysresLoading.value = true
+  try {
+    const res = unwrap<SysResData>(await GetResourceStats())
+    if (seq !== sysresSeq || disposed) return
+    sysres.value = res || null
+    sysresFailed.value = false
+  } catch (e) {
+    if (seq !== sysresSeq || disposed) return
+    sysresFailed.value = true
+    logErr('dashboard.sysres', e)
+  } finally {
+    if (seq === sysresSeq) sysresLoading.value = false
+  }
+}
+
 /** 今日那一行（daily 的 key 是 YYYY-MM-DD，与 todayStr 同一口径，可直接查）。 */
 const aiToday = computed<AICostEntry | null>(
   () => aiUsage.value?.daily.find(d => d.key === todayStr.value) ?? null,
@@ -1785,7 +1934,7 @@ function refreshDayIfNeeded() {
   nowTick.value = Date.now()
   if (dayInfo.value.date !== localISO(new Date(nowTick.value))) {
     dayInfo.value = describeDay()
-    showYiJiDetail.value = false // 昨天展开的全量宜忌别留在今天
+    showYiJiDetail.value = false // 昨天打开的宜忌弹窗别留在今天
   }
 }
 
@@ -1795,6 +1944,12 @@ async function refreshAll(silent = false) {
     // 一次 IPC 取回九路；单路失败在 loadSnapshot 内就地降级，这里只兜整体异常。
     // 订阅未读 / 复盘与九路并行：它俩各走一条独立查询，串在后面只会让首屏多等一轮。
     await Promise.all([loadSnapshot(), loadDigest()])
+    // 偏好未到位时 visibleCards 还是全量，别替隐藏卡白打请求
+    if (dashLoaded.value) {
+      if (cardVisible('netact')) void loadNetAct()
+      if (cardVisible('sysres')) void loadSysRes()
+      if (cardVisible('schedule')) void loadSchedules()
+    }
   } catch (e) {
     logErr('dashboard.refreshAll', e)
   } finally {
@@ -1841,6 +1996,15 @@ async function loadDigest() {
 watch(() => dashPrefs.visibleCards.value.includes('review'), (on) => {
   if (on && !review.value && !reviewLoading.value) void loadDigest()
 })
+watch(() => dashPrefs.visibleCards.value.includes('netact'), (on) => {
+  if (on && !PREVIEW) void loadNetAct()
+})
+watch(() => dashPrefs.visibleCards.value.includes('sysres'), (on) => {
+  if (on && !PREVIEW) void loadSysRes()
+})
+watch(() => dashPrefs.visibleCards.value.includes('schedule'), (on) => {
+  if (on && !PREVIEW) void loadSchedules()
+})
 
 // ---- 交互 ----
 /** 切到某个页面。target 非空时要求目标页定位到那一项（仓库 / 端口区块 / 运行时）。 */
@@ -1860,6 +2024,14 @@ function goOverdue() {
 // ---- 卡片显隐 / 排序 / 尺寸 ----
 const showWidgetCenter = ref(false)
 function openWidgetCenter() { showWidgetCenter.value = true }
+function onWidgetAdded(id: string) {
+  showWidgetCenter.value = false
+  void nextTick(() => {
+    const el = gridEl.value?.querySelector<HTMLElement>(`[data-id="${id}"]`)
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    flashCards(id, id)
+  })
+}
 function cardVisible(id: DashCardId) { return dashPrefs.visibleCards.value.includes(id) }
 function cardOrder(id: DashCardId): number {
   // 排序走 CSS order（grid item 支持），避免重排 DOM 打断各卡内部状态（展开的菜单等）。
@@ -1868,24 +2040,29 @@ function cardOrder(id: DashCardId): number {
 function cardTitle(id: DashCardId): string { return t(DASH_CARD_TITLE_KEYS[id]) }
 
 const CARD_COLOR: Record<string, string> = {
+  daybar: 'b', overview: 'c',
   weather: 'c', todo: 'b', monitor: 'g', countdown: 'v', launchpad: 'c', recent: 'b',
   next: 'a', shelf: 'c', scripts: 'v', mail: 'a', ports: 'o', resident: 'g', git: 'b',
   ai: 'v', review: 'a', notes: 'a', calendar: 'b', holiday: 'v', eats: 'r', conv: 'b',
   anniv: 'r', habit: 'g', muyu: 'o', quote: 'a', poem: 'c', hot: 'o',
+  schedule: 'a', netact: 'v', sysres: 'c',
 }
 const CARD_ICONS: Record<string, Component> = {
+  daybar: Sun, overview: Gauge,
   weather: CloudSun, todo: SquareCheckBig, monitor: Activity, countdown: Clock,
   launchpad: Globe, recent: History, next: ListTodo, shelf: Layers, scripts: Terminal,
   mail: Mail, ports: Plug, resident: Server, git: FolderGit2, ai: Sparkles,
   review: TrendingUp, notes: NotebookPen, calendar: CalendarDays, holiday: Flag,
   eats: Utensils, conv: Calculator, anniv: Heart, habit: Target, muyu: CircleDot,
   quote: Quote, poem: Feather, hot: Flame,
+  schedule: AlarmClock, netact: Network, sysres: Cpu,
 }
 function cardColor(id: string): string { return CARD_COLOR[id] || 'b' }
 function cardIcon(id: string): Component { return CARD_ICONS[id] || CloudSun }
-function cardWidthClass(id: DashCardId): string {
-  const w = dashPrefs.widgetSize(id)[0]
-  return w === 9 ? 'is-w9' : w === 6 ? 'is-w6' : ''
+function cardSizeClass(id: DashCardId): string {
+  // 尺寸档类：宽度档 is-w{4|5|6|9|14} 决定列数/内部重排，高度档 is-h{1..4} 决定露出行数与密度
+  const [w, h] = dashPrefs.widgetSize(id)
+  return `is-w${w} is-h${h}`
 }
 function cardStyle(id: DashCardId): Record<string, string> {
   const [w, h] = dashPrefs.widgetSize(id)
@@ -1896,19 +2073,10 @@ function sizeBadge(id: DashCardId): string {
   return t('dashwSizeBadge', { w, h })
 }
 
-// 组件中心（页头「组件」按钮打开）
-function toggleCard(id: DashCardId) {
-  if (cardVisible(id)) {
-    if (!dashPrefs.hideCard(id)) toast.error(t('dashCardKeepOne'))
-  } else {
-    dashPrefs.showCard(id)
-  }
-}
-
 // ---- 轻量小组件（本地状态与纯前端逻辑） ----
 const dw = useDashWidgets()
 const {
-  state: wState, now: wNow, today: wToday, cd: wCd, holidayInfo: wHoliday,
+  state: wState, now: wNow, today: wToday, cd: wCd, holidayInfo: wHoliday, holidayDemo: wHolidayDemo,
   lpVisible: wLpVisible, convUnits: wConvUnits,
   convResult: wConvResult, weekDays: wWeekDays, habitDoneToday: wHabitDoneToday,
   quoteItem: wQuote, poemItem: wPoem,
@@ -1916,6 +2084,18 @@ const {
   calTitle: wCalTitle, calWeekHead: wCalWeekHead, calCells: wCalCells,
   annivInfo, calMove, calToday, setHotSource, toggleHabit,
 } = dw
+
+// 外部数据卡首显才请求：隐藏卡不白打外网，每张卡只拉一轮，
+// 失败走内置演示表 + 角标，用户可点卡片上的刷新按钮 force 重拉。
+const feedsLoaded = { holiday: false, quote: false, poem: false, hot: false }
+function loadWidgetFeeds() {
+  if (PREVIEW) return
+  if (cardVisible('holiday') && !feedsLoaded.holiday) { feedsLoaded.holiday = true; void dw.loadHoliday() }
+  if (cardVisible('quote') && !feedsLoaded.quote) { feedsLoaded.quote = true; void dw.fetchQuote(true) }
+  if (cardVisible('poem') && !feedsLoaded.poem) { feedsLoaded.poem = true; void dw.fetchPoem(true) }
+  if (cardVisible('hot') && !feedsLoaded.hot) { feedsLoaded.hot = true; void dw.loadHot({ silent: true }) }
+}
+watch(() => dashPrefs.visibleCards.value.join(','), loadWidgetFeeds)
 
 // ---- 编辑布局：拖拽 / 点选交换 ----
 const editing = ref(false)
@@ -1953,23 +2133,46 @@ function handleTap(id: DashCardId) {
   swapCards(picked.value, id)
 }
 
-// 行高跟随窗口宽度：格子恒 9 列不折叠，列宽 = (网格宽 − 8×间距) / 9，
-// 行高取列宽一半（Demo 比例），最低 44px 保证窄窗口仍可读。
+// 网格恒 14 列不折叠：列宽 = (网格宽 − 13×间距) / 14。
+// 列宽很细（约 60px），行高与列宽解耦：按列宽 ×1.65 换算并封顶 100px、下限 64px，
+// 让 2/3/4 行卡高度在全屏、窗口、窄窗下都稳定（2 行约 212px），不会随列宽一起塌下去。
 // 用内联样式而非 CSS 变量，buildGuide 直接读 computed 的 px 值不用猜单位。
+const GRID_COLS = 14
+const GRID_ROW_MIN = 64
+const GRID_ROW_MAX = 100
+const GRID_ROW_RATIO = 1.65
 const gridRowStyle = ref<Record<string, string>>({})
+// 只认元素宽度变化：ResizeObserver 在行高变化时也会回调，值没变就不写，避免循环。
 function applyGridRowHeight() {
   const el = gridEl.value
-  if (!el) return
+  if (!el || !el.clientWidth) return
   const gap = parseFloat(getComputedStyle(el).columnGap) || 12
-  const cell = (el.clientWidth - 8 * gap) / 9
-  gridRowStyle.value = { gridAutoRows: `${Math.max(44, Math.round(cell / 2))}px` }
+  const cell = (el.clientWidth - (GRID_COLS - 1) * gap) / GRID_COLS
+  const row = Math.round(cell * GRID_ROW_RATIO)
+  const px = `${Math.min(GRID_ROW_MAX, Math.max(GRID_ROW_MIN, row))}px`
+  if (gridRowStyle.value.gridAutoRows === px) return
+  gridRowStyle.value = { gridAutoRows: px }
+}
+// 窗口最大化/还原时 WebView 的 window resize 不一定送达（实测点全屏再还原行高不变），
+// 直接观察网格自身宽度，任何布局变化都能补一拍。
+let gridRO: ResizeObserver | null = null
+function observeGrid() {
+  if (gridRO || typeof ResizeObserver === 'undefined') return
+  const el = gridEl.value
+  if (!el) return
+  gridRO = new ResizeObserver(onGridResize)
+  gridRO.observe(el)
+}
+function unobserveGrid() {
+  gridRO?.disconnect()
+  gridRO = null
 }
 
 function buildGuide() {
   const el = gridEl.value
   if (!el) return
   const cs = getComputedStyle(el)
-  const cols = (cs.gridTemplateColumns || '').split(' ').filter(Boolean).length || 9
+  const cols = (cs.gridTemplateColumns || '').split(' ').filter(Boolean).length || GRID_COLS
   const gapX = parseFloat(cs.columnGap) || 12
   const gapY = parseFloat(cs.rowGap) || 12
   const rh = parseFloat(cs.gridAutoRows) || 64
@@ -1982,6 +2185,37 @@ function buildGuide() {
   guideCells.value = rows * cols
 }
 
+// 编辑态红 X：每张卡右上角浮一个移除按钮。按钮挂在 .grid-wrap 的浮层里（不塞进 .grid，
+// 否则会打断 `.grid.editing + .guide` 的相邻选择器），位置按卡片实际 rect 计算，
+// 卡片重排 / 尺寸变化 / 窗口缩放后重算。
+const editDelBtns = ref<{ id: DashCardId; style: Record<string, string> }[]>([])
+function refreshEditDelBtns() {
+  if (!editing.value || !gridEl.value) { editDelBtns.value = []; return }
+  const wrap = gridEl.value.parentElement
+  if (!wrap) return
+  const wr = wrap.getBoundingClientRect()
+  const out: { id: DashCardId; style: Record<string, string> }[] = []
+  gridEl.value.querySelectorAll<HTMLElement>('.w[data-id]').forEach((el) => {
+    const r = el.getBoundingClientRect()
+    out.push({
+      id: el.dataset.id as DashCardId,
+      style: { '--dx': `${r.right - wr.left}px`, '--dy': `${r.top - wr.top}px` },
+    })
+  })
+  editDelBtns.value = out
+}
+watch(editing, (on) => {
+  if (on) void nextTick(refreshEditDelBtns)
+  else editDelBtns.value = []
+}, { flush: 'post' })
+watch(
+  () => `${dashPrefs.visibleCards.value.join('|')}#${dashPrefs.orderedCards.value.join('|')}`,
+  () => { if (editing.value) void nextTick(refreshEditDelBtns) },
+)
+
+const resetArm = ref(false)
+let resetTimer: number | null = null
+
 function setEditing(on: boolean) {
   if (editing.value === on) return
   editing.value = on
@@ -1991,16 +2225,28 @@ function setEditing(on: boolean) {
     void nextTick(buildGuide)
   } else {
     guideCells.value = 0
+    resetArm.value = false
+    if (resetTimer !== null) { clearTimeout(resetTimer); resetTimer = null }
   }
 }
-function toggleEditing() { setEditing(!editing.value) }
-
+// 重置会清掉顺序 / 尺寸 / 显隐，不可撤销：点一次变红，4 秒内再点一次才真正执行
+function armReset() {
+  resetArm.value = true
+  if (resetTimer !== null) clearTimeout(resetTimer)
+  resetTimer = window.setTimeout(() => { resetArm.value = false; resetTimer = null }, 4000)
+}
+function confirmReset() {
+  if (resetTimer !== null) { clearTimeout(resetTimer); resetTimer = null }
+  resetArm.value = false
+  if (dashPrefs.resetCards()) toast.success(t('dashCardResetDone'))
+}
 function onGridResize() {
   applyGridRowHeight()
-  if (editing.value) void nextTick(buildGuide)
+  if (editing.value) void nextTick(() => { buildGuide(); refreshEditDelBtns() })
 }
 function onEditKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return
+  if (e.defaultPrevented) return  // Esc 已被上层浮层（设置面板 / 卡片浮层）消费
   if (!editing.value || anyModalOpen.value) return
   setEditing(false)
   e.preventDefault()
@@ -2020,51 +2266,95 @@ interface DragState {
 }
 let dragState: DragState | null = null
 
+// 长按进入编辑态：按下 500ms 不动进编辑并接着拖；位移超 8px 或松手取消。
+// 卡片里的按钮/链接/输入框不参与长按，否则长按「刷新」这类按钮会误触。
+const LONG_PRESS_MS = 500
+const IDLE_INTERACTIVE = 'button, a, input, textarea, select, label, [contenteditable], [role="button"]'
+let longPressTimer: number | null = null
+let idlePress: { card: HTMLElement; x: number; y: number } | null = null
+
+function cancelIdlePress() {
+  if (longPressTimer !== null) { clearTimeout(longPressTimer); longPressTimer = null }
+  idlePress = null
+  window.removeEventListener('pointermove', onIdleMove)
+  window.removeEventListener('pointerup', cancelIdlePress)
+  window.removeEventListener('pointercancel', cancelIdlePress)
+}
+function onIdleMove(e: PointerEvent) {
+  if (idlePress && Math.hypot(e.clientX - idlePress.x, e.clientY - idlePress.y) > 8) cancelIdlePress()
+}
+
 function onGridPointerDown(e: PointerEvent) {
-  if (!editing.value || e.button !== 0) return
+  if (e.button !== 0) return
   const grid = gridEl.value
   if (!grid) return
   const target = e.target as HTMLElement | null
   const card = target?.closest?.('.w') as HTMLElement | null
   if (!card || !grid.contains(card)) return
-  e.preventDefault()
+  if (editing.value) {
+    // 编辑态里齿轮 / 卡片内操作按钮照常可点（改尺寸、隐藏、刷新），不参与拖拽
+    if (target?.closest?.('.gear, .wx-btn, .db-icon-btn, .qc-link')) return
+    e.preventDefault()
+    trackDrag(card, e.clientX, e.clientY, false)
+    return
+  }
+  if (target?.closest?.(IDLE_INTERACTIVE)) return
+  cancelIdlePress()
+  idlePress = { card, x: e.clientX, y: e.clientY }
+  longPressTimer = window.setTimeout(() => {
+    const p = idlePress
+    cancelIdlePress()
+    if (!p) return
+    setEditing(true) // 只进入编辑态；按下拖动留给编辑态里的下一次按压，避免长按瞬间手抖就变拖动
+  }, LONG_PRESS_MS)
+  window.addEventListener('pointermove', onIdleMove)
+  window.addEventListener('pointerup', cancelIdlePress)
+  window.addEventListener('pointercancel', cancelIdlePress)
+}
+
+function trackDrag(card: HTMLElement, x: number, y: number, active: boolean) {
   dragState = {
-    id: card.dataset.id || '', el: card, startX: e.clientX, startY: e.clientY,
+    id: card.dataset.id || '', el: card, startX: x, startY: y,
     active: false, ghost: null, target: null, offX: 0, offY: 0,
   }
   window.addEventListener('pointermove', onDragMove, { passive: false })
   window.addEventListener('pointerup', onDragEnd)
   window.addEventListener('pointercancel', onDragEnd)
+  if (active && dragState) activateDrag(dragState)
+}
+
+function activateDrag(d: DragState) {
+  d.active = true
+  const r = d.el.getBoundingClientRect()
+  d.offX = d.startX - r.left
+  d.offY = d.startY - r.top
+  const g = d.el.cloneNode(true) as HTMLElement
+  g.classList.add('drag-ghost')
+  g.classList.remove('picked', 'drop', 'dragging', 'flash')
+  g.style.left = '0'
+  g.style.top = '0'
+  g.style.width = r.width + 'px'
+  g.style.height = r.height + 'px'
+  // 起始位置先摆在原位：长按触发的拖拽没有后续 move 事件，不设会闪一下左上角
+  g.style.transform = `translate(${r.left}px,${r.top}px)`
+  g.style.order = ''
+  const srcBodies = d.el.querySelectorAll('.body')
+  g.querySelectorAll('.body').forEach((b, i) => {
+    const sb = srcBodies[i] as HTMLElement | undefined
+    if (sb) (b as HTMLElement).scrollTop = sb.scrollTop
+  })
+  document.body.appendChild(g)
+  d.ghost = g
+  d.el.classList.add('dragging')
+  picked.value = null
 }
 
 function onDragMove(e: PointerEvent) {
   const d = dragState
   if (!d) return
-  const dx = e.clientX - d.startX
-  const dy = e.clientY - d.startY
   if (!d.active) {
-    if (Math.hypot(dx, dy) < 6) return
-    d.active = true
-    const r = d.el.getBoundingClientRect()
-    d.offX = d.startX - r.left
-    d.offY = d.startY - r.top
-    const g = d.el.cloneNode(true) as HTMLElement
-    g.classList.add('drag-ghost')
-    g.classList.remove('picked', 'drop', 'dragging', 'flash')
-    g.style.left = '0'
-    g.style.top = '0'
-    g.style.width = r.width + 'px'
-    g.style.height = r.height + 'px'
-    g.style.order = ''
-    const srcBodies = d.el.querySelectorAll('.body')
-    g.querySelectorAll('.body').forEach((b, i) => {
-      const sb = srcBodies[i] as HTMLElement | undefined
-      if (sb) (b as HTMLElement).scrollTop = sb.scrollTop
-    })
-    document.body.appendChild(g)
-    d.ghost = g
-    d.el.classList.add('dragging')
-    picked.value = null
+    if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 6) return
+    activateDrag(d)
   }
   e.preventDefault()
   if (d.ghost) d.ghost.style.transform = `translate(${e.clientX - d.offX}px,${e.clientY - d.offY}px)`
@@ -2104,24 +2394,60 @@ const cardSettingsOpen = computed<boolean>({
 })
 const cardSettingsMeta = computed(() => (cardSettingsId.value ? widgetMeta(cardSettingsId.value) : undefined))
 const cardSettingsSizes = computed<readonly WidgetSize[]>(() =>
-  (cardSettingsId.value ? widgetSizeOptions(cardSettingsId.value) : [[3, 3]]))
+  (cardSettingsId.value ? widgetSizeOptions(cardSettingsId.value) : [[5, 3]]))
 const cardSettingsCur = computed<WidgetSize>(() =>
-  (cardSettingsId.value ? dashPrefs.widgetSize(cardSettingsId.value) : [3, 3]))
+  (cardSettingsId.value ? dashPrefs.widgetSize(cardSettingsId.value) : [5, 3]))
+
+// 设置浮层锚到「卡片」而不是齿轮：默认摆在卡片下方（不遮正在改的卡），
+// 下方放不下再由 placeFloating 翻到卡片上方；改尺寸后卡片下缘变了要重摆一次。
+const CARD_SETTINGS_W = 340
+const cardSettingsEl = ref<HTMLElement | null>(null)
+const cardSettingsPos = ref<Record<string, string>>({})
+let cardSettingsAnchor: HTMLElement | null = null
+function placeCardSettings() {
+  if (!cardSettingsId.value) return
+  const anchor = cardSettingsAnchor
+    ?? gridEl.value?.querySelector<HTMLElement>(`.w[data-id="${cardSettingsId.value}"]`)
+  if (anchor) placeFloating(anchor, cardSettingsPos, CARD_SETTINGS_W)
+}
+function closeCardSettings() { cardSettingsId.value = null }
+watch(cardSettingsId, (v) => {
+  if (!v) return
+  placeCardSettings()
+  void nextTick(placeCardSettings)
+})
 
 function sizeTag(id: string, sz: WidgetSize): string {
-  const opts = widgetSizeOptions(id)
-  const def = opts[0] || [3, 3]
-  if (sz[0] === def[0] && sz[1] === def[1]) return t('dashwSizeDefault')
-  if (sz[0] > def[0]) return t('dashwSizeWide')
-  if (sz[1] > def[1]) return t('dashwSizeTall')
-  return t('dashwSizeDefault')
+  const def = widgetSizeOptions(id)[0] || [5, 3]
+  const dw = sz[0] - def[0]
+  const dh = sz[1] - def[1]
+  if (!dw && !dh) return t('dashwSizeDefault')
+  if (dw > 0 && dh > 0) return t('dashwSizeBigger')
+  if (dw > 0 && dh === 0) return t('dashwSizeWide')
+  if (dw === 0 && dh > 0) return t('dashwSizeTall')
+  if (dw > 0 && dh < 0) return t('dashwSizeWideLow')
+  if (dw < 0 && dh === 0) return t('dashwSizeCompact')
+  if (dw === 0 && dh < 0) return t('dashwSizeShort')
+  if (dw < 0 && dh > 0) return t('dashwSizeHalfTall')
+  return t('dashwSizeCompact')
 }
-function openCardSettings(id: DashCardId) { cardSettingsId.value = id }
+function openCardSettings(id: DashCardId) {
+  if (cardSettingsId.value === id) { closeCardSettings(); return }
+  cardSettingsAnchor = gridEl.value?.querySelector<HTMLElement>(`.w[data-id="${id}"]`)
+    ?? document.querySelector<HTMLElement>(`.w[data-id="${id}"]`)
+  cardSettingsId.value = id
+  placeCardSettings()
+  void nextTick(placeCardSettings)
+}
 function changeCardSize(w: number, h: number) {
   const id = cardSettingsId.value
   if (!id) return
   if (dashPrefs.setWidgetSize(id, w, h)) {
     toast.success(t('dashwSizeChanged', { name: cardTitle(id), w, h }))
+    void nextTick(() => {
+      placeCardSettings()
+      if (editing.value) { buildGuide(); refreshEditDelBtns() }
+    })
   }
 }
 function hideCardFromSettings() {
@@ -2133,6 +2459,17 @@ function hideCardFromSettings() {
   }
   toast.success(t('dashwHiddenToast', { name: cardTitle(id) }))
   cardSettingsId.value = null
+  if (editing.value) void nextTick(buildGuide)
+}
+/** 编辑态点卡片右上角红 X：从总览移除（落进隐藏，可在组件中心重新添加） */
+function removeCard(id: DashCardId) {
+  if (!cardVisible(id)) return
+  if (!dashPrefs.hideCard(id)) {
+    toast.error(t('dashCardKeepOne'))
+    return
+  }
+  if (cardSettingsId.value === id) closeCardSettings()
+  toast.success(t('dashwHiddenToast', { name: cardTitle(id) }))
 }
 
 const cardSettingsTitle = computed(() => (cardSettingsId.value
@@ -2147,7 +2484,7 @@ function openCardOwnSettings() {
   cardSettingsId.value = null
   if (id === 'countdown') openCdSettings()
   else if (id === 'launchpad') openLpSettings()
-  else if (id === 'weather') showDaySettings.value = true
+  else if (id === 'weather' || id === 'daybar') showDaySettings.value = true
   else if (id === 'mail') openMailSettings()
 }
 
@@ -2188,7 +2525,7 @@ const cdDraftSkin = computed(() => {
   return st.bg === 'color' ? ((CD_SKINS as readonly string[]).includes(st.preset) ? st.preset : 's1')
     : st.bg === 'photo' ? 'photo' : 'theme'
 })
-const cdDraftView = computed(() => cdView(cdDraft.value, dw.now.value, t))
+const cdDraftView = computed(() => cdView(cdDraft.value, dw.now.value, t, wHoliday.value))
 const cdDraftMinis = computed<[string, string][]>(() => {
   const v = cdDraftView.value
   const it = cdDraft.value.items
@@ -2220,6 +2557,7 @@ function openCdSettings() {
 function saveCdSettings() {
   const d = cdDraft.value
   if (d.start >= d.end) { toast.error(t('dashwCdTimeInvalid')); return }
+  if (d.lunch && d.lunchStart >= d.lunchEnd) { toast.error(t('dashwCdLunchInvalid')); return }
   d.payday = Math.min(31, Math.max(1, parseInt(String(d.payday), 10) || 15))
   d.income = Math.max(0, Number(d.income) || 0)
   d.mask = Math.min(70, Math.max(0, Number(d.mask) || 0))
@@ -2232,11 +2570,11 @@ function saveCdSettings() {
 const WX_TONE_LIST = ['sunny', 'cloudy', 'overcast', 'haze', 'rain', 'snow', 'thunder', 'haze']
 const wxTone = computed(() => WX_TONE_LIST[weatherGroup(weather.value?.code ?? -1)] ?? 'haze')
 // 未来几天预报：后端只填充 open-meteo / wttr 两个免 key 源；其余源 daily 为空、
-// 整行隐藏。3×3 卡放 4 天，6×3 加宽卡放满 6 天。
+// 整行隐藏。6 格卡放 4 天，9 格加宽卡放满 6 天。
 const wxDaily = computed(() => {
   const arr = weather.value?.daily
   if (!arr || arr.length < 2) return []
-  const wide = dashPrefs.widgetWidth('weather') >= 6
+  const wide = dashPrefs.widgetWidth('weather') >= 9
   return arr.slice(1, wide ? 7 : 5).map((d, i) => ({
     date: d.date,
     label: i === 0 ? t('dashwWeatherTomorrow') : new Date(d.date + 'T12:00:00')
@@ -2253,9 +2591,11 @@ const lpAllOpen = ref(false)
 const lpEditGroup = ref('common')
 const lpNewName = ref('')
 const lpNewUrl = ref('')
+// 导航图标每行个数：14 列整行卡（约 1000px）下 10 列更贴 iTab 的密度，与 .lp-grid 列数保持一致
+const LP_COLS = 10
 const lpShown = computed(() => {
   const items = wLpVisible.value
-  const max = wState.lp.rows * 8
+  const max = wState.lp.rows * LP_COLS
   const more = items.length > max
   return {
     items: more ? items.slice(0, max - 1) : items.slice(0, max),
@@ -2521,6 +2861,13 @@ async function toggleTodo(x: Todo) {
   }
 }
 
+/** 点待办标题直达该条（复用「逾期读数 / 接下来」的 pendingOpenTodoId 定位通道）。 */
+function openTodo(x: Todo) {
+  if (editing.value) return
+  pendingOpenTodoId.value = x.id
+  navigate('todo')
+}
+
 // 带 {query} 的 quicklink 不能直接打开原始模板：先弹同款内联输入框收一个 q，
 // 再由后端把 {query} 替换掉。条目内容以库为准，前端只回传 id + query。
 const inlineQuicklink = ref<CollectionItem | null>(null)
@@ -2699,6 +3046,7 @@ function seedPreview() {
 // 同一轮顺带读一次天气快照：纯本地 IPC，后端 30 分钟换新后最多 1 分钟就能看到，
 // 但不会因此产生任何外网请求。
 let timer: ReturnType<typeof setInterval> | null = null
+let resTimer: ReturnType<typeof setInterval> | null = null
 // onMounted 是 async：HMR 换模块时旧组件已卸载，但它的 await 链可能还在往下跑。
 // 卸载即置位，每个 await 之后都判一次，别让旧模块继续写状态、发 IPC，
 // 更别在卸载钩子里碰到「上一次热更新已经删掉」的变量。
@@ -2716,14 +3064,20 @@ let attached = false
 function attachGlobal() {
   if (attached) return
   attached = true
+  dw.attachClock()
   window.addEventListener('resize', placeAllFloating)
   window.addEventListener('resize', onGridResize)
-  void nextTick(applyGridRowHeight)
+  void nextTick(() => { applyGridRowHeight(); observeGrid() })
   window.addEventListener('scroll', onDayScroll, true)
   document.addEventListener('mousedown', onDayDocDown, true)
   document.addEventListener('keydown', onDayKeydown)
   document.addEventListener('keydown', onEditKeydown)
   // 后端换快照 / 拖入文件后主动推事件，前端不必轮询外网。
+  offItemIcon = Events.On('quickdock:item:icon', (ev: any) => {
+    const p = ev?.data ?? ev
+    const it = items.value.find((i) => i.id === p?.id)
+    if (it && p?.icon) it.icon = p.icon
+  })
   offMailChanged = Events.On('mailbox:changed', () => { void loadMailCodes() })
   offShelfChanged = Events.On('shelf:changed', () => { void loadShelf() })
   offDshExited = Events.On('quickdock:dsh:exited', () => { if (!disposed) void loadDshOnly() })
@@ -2732,23 +3086,33 @@ function attachGlobal() {
   offScriptRun = Events.On('quickdock:script:run', () => { if (!disposed) void loadSnapshot() })
   if (!PREVIEW && timer === null) {
     timer = setInterval(() => {
-      void loadMonitors()
+      if (cardVisible('monitor')) void loadMonitors()
       void loadDigest()               // 订阅未读读数 / 复盘数字跟着走，不必手动刷新
       refreshDayIfNeeded()            // 内含 nowTick 推进：验证码过期/问候/今日口径一起走动
-      void loadWeather()
-      void loadMailCodes()            // 纯本地 IPC，兼作事件丢失时的兜底
+      if (cardVisible('weather')) void loadWeather()
+      if (cardVisible('mail')) void loadMailCodes()  // 纯本地 IPC，兼作事件丢失时的兜底
+      if (cardVisible('schedule')) void loadSchedules()
+      if (cardVisible('netact')) void loadNetAct()
     }, 60000)
+  }
+  if (!PREVIEW && resTimer === null) {
+    resTimer = setInterval(() => {
+      if (cardVisible('sysres')) void loadSysRes()
+    }, 5000)
   }
 }
 function detachGlobal() {
   if (!attached) return
   attached = false
+  dw.detachClock()
   window.removeEventListener('resize', placeAllFloating)
   window.removeEventListener('resize', onGridResize)
+  unobserveGrid()
   window.removeEventListener('scroll', onDayScroll, true)
   document.removeEventListener('mousedown', onDayDocDown, true)
   document.removeEventListener('keydown', onDayKeydown)
   document.removeEventListener('keydown', onEditKeydown)
+  offItemIcon?.(); offItemIcon = null
   offMailChanged?.(); offMailChanged = null
   offShelfChanged?.(); offShelfChanged = null
   offDshExited?.(); offDshExited = null
@@ -2756,6 +3120,7 @@ function detachGlobal() {
   offScriptChanged?.(); offScriptChanged = null
   offScriptRun?.(); offScriptRun = null
   if (timer !== null) { clearInterval(timer); timer = null }
+  if (resTimer !== null) { clearInterval(resTimer); resTimer = null }
 }
 
 // stale-while-revalidate：切回来先整块显示上次的卡片，再静默补一次。
@@ -2782,15 +3147,21 @@ function stopPage() {
 onMounted(async () => {
   // 浮层监听要先注册：预览模式下面也要能开设置面板，不能被下面的 return 跳过。
   attachGlobal()
-  // 网页图标由后端后台抓取，回来后只补这一格的图标，不重拉整张卡片。
-  Events.On('quickdock:item:icon', (ev: any) => {
-    const p = ev?.data ?? ev
-    const it = items.value.find((i) => i.id === p?.id)
-    if (it && p?.icon) it.icon = p.icon
-  })
   lastRefresh.value = new Date()
-  // 卡片顺序与显隐从 app_state 读一次（与总览齿轮共用同一份单例偏好）
-  void loadDashCards()
+  // 卡片顺序与显隐从 app_state 读一次（与总览齿轮共用同一份单例偏好），
+  // 偏好到位后再按可见卡拉外部数据，避免隐藏卡白打请求。
+  void loadDashCards().then(async () => {
+    dashLoaded.value = true
+    await nextTick()
+    applyGridRowHeight()
+    observeGrid()
+    loadWidgetFeeds()
+    if (!PREVIEW) {
+      if (cardVisible('netact')) void loadNetAct()
+      if (cardVisible('sysres')) void loadSysRes()
+      if (cardVisible('schedule')) void loadSchedules()
+    }
+  })
   if (PREVIEW) { seedPreview(); loading.value = false; startPage(); return }
   void refreshAll()
   void loadRecentNotes()
@@ -2834,10 +3205,6 @@ onUnmounted(() => {
                   @click="openWidgetCenter()">
             <Blocks :size="13" />{{ t('dashAddWidget') }}
           </button>
-          <button class="qd-btn" :class="{ 'is-on': editing }" :title="editing ? t('dashwEditDone') : t('dashwEditLayout')"
-                  :aria-pressed="editing" @click="toggleEditing()">
-            <Check v-if="editing" :size="13" /><Pencil v-else :size="13" />{{ editing ? t('dashwEditDone') : t('dashwEditLayout') }}
-          </button>
           <button class="qd-icon-btn" :title="t('dash_refresh')" :aria-label="t('dash_refresh')"
                   :disabled="loading" @click="refreshAll()">
             <RefreshCw :size="14" :class="{ spin: loading }" />
@@ -2864,20 +3231,36 @@ onUnmounted(() => {
 
     <div class="qd-page-body">
       <div class="dash">
-        <!-- 「今日」卡放在最上：问候 + 公历/农历/节气/天气都是「开工第一眼」的信息。
-             问候原本是下面概览带的第一列，只有一行大字、下面整片空白；挪到这里当
-             卡片头部，后面跟一句实时状态副句，层次和密度都更合理。
-             做成通栏而不是第七张卡片：插进 6 列网格会让某行只剩 2 格、空 4 格。 -->
-        <section class="daybar">
+        <!-- 固定格子网格：14 列（细列）。普通卡 5×3，紧凑 4 格，加宽 6/9 格，整行 14 格。
+             卡片显隐/顺序/尺寸都来自 dashPrefs，缺省沿用 widgetMeta 的默认值。
+             布局编辑：拖一张卡到另一张卡上松手交换，或点一张再点另一张；坐标格由 .guide 显示。 -->
+        <!-- 编辑布局提示条：长按任意卡片进入，拖拽 / 点选交换的规则写在这里 -->
+        <div v-if="editing" class="edit-bar">
+          <Pencil :size="13" />
+          <span class="edit-hint">{{ pickedTitle ? t('dashwPicked', { name: pickedTitle }) : t('dashwEditHint') }}</span>
+          <span class="edit-tools">
+            <button v-if="!resetArm" class="btn sm" type="button" @click="armReset()">{{ t('dashCardReset') }}</button>
+            <button v-else class="btn sm btn-danger" type="button" @click="confirmReset()">{{ t('dashCardResetConfirm') }}</button>
+            <span class="esc">{{ t('dashwEscHint') }}</span>
+            <button class="btn btn-primary sm" type="button" @click="setEditing(false)">{{ t('dashwEditDone') }}</button>
+          </span>
+        </div>
+        <div v-if="dashLoaded" class="grid-wrap">
+          <div ref="gridEl" class="grid" :class="{ editing }" :style="gridRowStyle" @pointerdown="onGridPointerDown">
+
+        <!-- 今日卡与系统概览：作为整行卡纳入网格，可隐藏、可调尺寸与排序 -->
+        <section
+          v-if="cardVisible('daybar')" class="w daybar"
+          :class="[cardSizeClass('daybar'), { picked: picked === 'daybar', flash: flashIds.includes('daybar') }]"
+          data-id="daybar" :data-size="sizeBadge('daybar')" :style="cardStyle('daybar')">
           <div class="db-head">
             <span class="db-greeting">{{ greeting }}</span>
             <span class="db-note">{{ dayNote }}</span>
-            <!-- 刷新与设置归到头部右侧成一组：不再压在天气文字里，降级态也留着齿轮 -->
+            <!-- 只留一枚卡片设置按钮（与其余卡一致）；日期/天气设置走弹窗里的专属入口 -->
             <div class="db-actions">
-              <button ref="dayGearEl" class="db-icon-btn" :title="t('daybarSettingsTitle')"
-                      @click="showDaySettings = !showDaySettings">
-                <Settings2 :size="14" />
-              </button>
+              <button class="db-icon-btn" type="button" :title="t('dashCardSettingsTitle')"
+                      :aria-label="t('dashCardSettingsTitle')"
+                      @click.stop="openCardSettings('daybar')"><Settings2 :size="12" /></button>
             </div>
           </div>
 
@@ -2902,39 +3285,20 @@ onUnmounted(() => {
                 <span v-if="festivalText" class="db-festival">{{ festivalText }}</span>
               </div>
 
-              <!-- 宜忌默认只给一行摘要，全量与神煞要点开才铺开，别把信息条撑爆。
+              <!-- 宜忌默认只给一行摘要，点开在弹窗里看全量，不撑高卡片、不动网格。
                    词条是规则库返回的中文术语，英文界面也保留汉字（见 utils/huangli.ts）。 -->
               <div v-if="dayPrefs.showYiJi" class="db-yiji">
                 <template v-if="huangli">
                   <button class="db-yiji-toggle"
-                          :title="showYiJiDetail ? t('daybarYiJiCollapse') : t('daybarYiJiExpand')"
-                          :aria-expanded="showYiJiDetail"
-                          @click="showYiJiDetail = !showYiJiDetail">
+                          :title="t('daybarYiJiExpand')"
+                          aria-haspopup="dialog"
+                          @click="showYiJiDetail = true">
                     <span class="yj-tag yi">{{ t('daybarYi') }}</span>
                     <span class="yj-words">{{ yiBrief }}<span v-if="yiRest" class="yj-more">{{ t('daybarYiJiMore', { n: yiRest }) }}</span></span>
                     <span class="yj-tag ji">{{ t('daybarJi') }}</span>
                     <span class="yj-words">{{ jiBrief }}<span v-if="jiRest" class="yj-more">{{ t('daybarYiJiMore', { n: jiRest }) }}</span></span>
-                    <ChevronDown :size="12" class="yj-chev" :class="{ open: showYiJiDetail }" />
+                    <ChevronRight :size="12" class="yj-chev" />
                   </button>
-                  <div v-if="showYiJiDetail" class="db-yiji-detail">
-                    <div class="yj-row">
-                      <span class="yj-label yi">{{ t('daybarYi') }}</span>
-                      <span class="yj-full">{{ huangli.yi.join(' · ') }}</span>
-                    </div>
-                    <div class="yj-row">
-                      <span class="yj-label ji">{{ t('daybarJi') }}</span>
-                      <span class="yj-full">{{ huangli.ji.join(' · ') }}</span>
-                    </div>
-                    <div class="yj-facts">
-                      <span><b>{{ t('daybarYiJiGanZhi') }}</b>{{ huangli.ganzhi }} · {{ huangli.naYin }}</span>
-                      <span><b>{{ t('daybarYiJiZhiXing') }}</b>{{ huangli.zhiXing }}</span>
-                      <span><b>{{ t('daybarYiJiChong') }}</b>{{ huangli.chong }} · {{ t('daybarYiJiSha', { n: huangli.sha }) }}</span>
-                      <span><b>{{ t('daybarYiJiJiShen') }}</b>{{ huangli.jiShen.join(' ') }}</span>
-                      <span><b>{{ t('daybarYiJiXiongSha') }}</b>{{ huangli.xiongSha.join(' ') }}</span>
-                      <span><b>{{ t('daybarYiJiPengZu') }}</b>{{ huangli.pengZuGan }} · {{ huangli.pengZuZhi }}</span>
-                    </div>
-                    <span class="yj-disclaimer">{{ t('daybarYiJiHint') }}</span>
-                  </div>
                 </template>
                 <span v-else class="yj-empty">{{ t('daybarYiJiEmpty') }}</span>
               </div>
@@ -2947,7 +3311,10 @@ onUnmounted(() => {
         <!-- 概览带下移：问候搬走后第一列会整块空掉，所以补一行卡头（状态点 +
              更新时间 + 跳转提示），并把四个读数扩成六个。新增两项取本页已有的
              items / gitRepos，不新增请求、不新增后端方法。 -->
-        <section class="band">
+        <section
+          v-if="cardVisible('overview')" class="w band"
+          :class="[cardSizeClass('overview'), { picked: picked === 'overview', flash: flashIds.includes('overview') }]"
+          data-id="overview" :data-size="sizeBadge('overview')" :style="cardStyle('overview')">
           <div class="band-head">
             <span class="band-head-dot" :class="{ alert: overviewAlert }"></span>
             <span class="band-head-title">{{ t('dash_overview_title') }}</span>
@@ -2956,6 +3323,9 @@ onUnmounted(() => {
                   :title="t('dash_freshness_hint')">{{ t('dash_overview_updated', { time: lastRefreshText }) }}</span>
             <button v-if="dataFreshness === 'stale' || dataFreshness === 'old'" class="qc-link band-refresh"
                     :title="t('dash_refresh')" @click="() => refreshAll()">{{ t('retry') }}</button>
+            <button class="db-icon-btn" type="button" :title="t('dashCardSettingsTitle')"
+                    :aria-label="t('dashCardSettingsTitle')"
+                    @click.stop="openCardSettings('overview')"><Settings2 :size="12" /></button>
           </div>
           <div class="band-grid">
             <button class="readout" :class="{ 'is-failed': readoutFailed.todo }" @click="goOverdue">
@@ -3221,26 +3591,10 @@ onUnmounted(() => {
           </div>
         </Teleport>
 
-        <!-- 编辑布局提示条：只在编辑态出现，拖拽 / 点选交换的规则写在这里，不用记 -->
-        <div v-if="editing" class="edit-bar">
-          <Pencil :size="13" />
-          <span class="edit-hint">{{ pickedTitle ? t('dashwPicked', { name: pickedTitle }) : t('dashwEditHint') }}</span>
-          <span class="edit-tools">
-            <button class="btn sm" type="button" @click="dashPrefs.resetCards()">{{ t('dashCardReset') }}</button>
-            <span class="esc">{{ t('dashwEscHint') }}</span>
-          </span>
-        </div>
-
-        <!-- 固定格子网格：9 列 × 64px 行高。普通卡 3×3，加宽 6 格占 2/3 行，整行 9 格。
-             卡片显隐/顺序/尺寸都来自 dashPrefs，缺省沿用 widgetMeta 的默认值。
-             布局编辑：拖一张卡到另一张卡上松手交换，或点一张再点另一张；坐标格由 .guide 显示。 -->
-        <div class="grid-wrap">
-          <div ref="gridEl" class="grid" :class="{ editing }" :style="gridRowStyle" @pointerdown="onGridPointerDown">
-
             <!-- 天气：整卡皮肤，点城市名打开日期/天气设置，右上角可刷新与卡片设置 -->
             <section
               v-if="cardVisible('weather')" class="w is-wx"
-              :class="[cardWidthClass('weather'), 'wx-' + wxTone, { picked: picked === 'weather', flash: flashIds.includes('weather') }]"
+              :class="[cardSizeClass('weather'), 'wx-' + wxTone, { picked: picked === 'weather', flash: flashIds.includes('weather') }]"
               data-id="weather" :data-size="sizeBadge('weather')" :style="cardStyle('weather')">
               <div class="wx-glow"></div>
               <div class="wx-inner">
@@ -3292,8 +3646,8 @@ onUnmounted(() => {
                     <span>{{ t('dashwWeatherWind', { n: Math.round(weather.wind) }) }}</span>
                   </div>
                   <!-- 未来几天预报：open-meteo / wttr 两个免 key 源才有，和风 / 彩云
-                       未接入时 daily 为空，整行隐藏不画空壳。加宽 6 格展示全部 6 天，
-                       普通 3 格只放 4 天，塞不下就少放。 -->
+                       未接入时 daily 为空，整行隐藏不画空壳。加宽 9 格展示全部 6 天，
+                       普通 6 格只放 4 天，塞不下就少放。 -->
                   <div v-if="wxDaily.length" class="wx-days">
                     <div v-for="d in wxDaily" :key="d.date" class="wx-day">
                       <span class="wx-day-n">{{ d.label }}</span>
@@ -3308,7 +3662,7 @@ onUnmounted(() => {
             <!-- 今日待办 -->
             <section
               v-if="cardVisible('todo')" class="w"
-              :class="[cardWidthClass('todo'), { picked: picked === 'todo', flash: flashIds.includes('todo') }]"
+              :class="[cardSizeClass('todo'), { picked: picked === 'todo', flash: flashIds.includes('todo') }]"
               data-id="todo" :data-size="sizeBadge('todo')" :style="cardStyle('todo')">
               <div class="head">
                 <span class="chip-ic b"><component :is="cardIcon('todo')" :size="12" /></span>
@@ -3327,7 +3681,7 @@ onUnmounted(() => {
                   <div v-for="x in todoList" :key="x.id" class="todo">
                     <button class="box" type="button" :title="t('dash_mark_done')" :aria-label="t('dash_mark_done')"
                             @click="toggleTodo(x)"><Check :size="10" /></button>
-                    <span class="t" :title="x.title">{{ x.title }}</span>
+                    <button class="t" type="button" :title="x.title" @click="openTodo(x)">{{ x.title }}</button>
                     <span v-if="x.dueDate && x.dueDate < todayStr" class="tag red">{{ t('dash_overdue') }}</span>
                     <span v-else-if="x.dueDate === todayStr" class="tag amber">{{ t('dash_due_today') }}</span>
                   </div>
@@ -3338,7 +3692,7 @@ onUnmounted(() => {
             <!-- 服务健康 -->
             <section
               v-if="cardVisible('monitor')" class="w"
-              :class="[cardWidthClass('monitor'), { picked: picked === 'monitor', flash: flashIds.includes('monitor') }]"
+              :class="[cardSizeClass('monitor'), { picked: picked === 'monitor', flash: flashIds.includes('monitor') }]"
               data-id="monitor" :data-size="sizeBadge('monitor')" :style="cardStyle('monitor')">
               <div class="head">
                 <span class="chip-ic g"><component :is="cardIcon('monitor')" :size="12" /></span>
@@ -3364,10 +3718,119 @@ onUnmounted(() => {
               </div>
             </section>
 
+            <!-- 定时任务：启用的任务按下次触发排序，上次失败置顶 -->
+            <section
+              v-if="cardVisible('schedule')" class="w"
+              :class="[cardSizeClass('schedule'), { picked: picked === 'schedule', flash: flashIds.includes('schedule') }]"
+              data-id="schedule" :data-size="sizeBadge('schedule')" :style="cardStyle('schedule')">
+              <div class="head">
+                <span class="chip-ic a"><component :is="cardIcon('schedule')" :size="12" /></span>
+                <span class="title">{{ cardTitle('schedule') }}</span>
+                <span v-if="schedEnabledCount" class="badge">{{ schedEnabledCount }}</span>
+                <button class="link" type="button" @click="go('schedule')">{{ t('dash_view_all') }} ›</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('schedule')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <div v-if="schedFailed && !scheduleTasks.length" class="empty">
+                  {{ t('dash_load_failed') }}<button class="qc-link" type="button" @click="loadSchedules()">{{ t('retry') }}</button>
+                </div>
+                <div v-else-if="!scheduleTasks.length" class="empty">{{ t('dashScheduleEmpty') }}</div>
+                <template v-else>
+                  <button v-for="s in scheduleTasks" :key="s.id" class="qrow sched-row" type="button"
+                          :class="{ off: !s.enabled }" :title="s.name" @click="openScheduleCard(s)">
+                    <span class="q-dot" :class="schedDot(s)"></span>
+                    <span class="q-t">{{ s.name }}</span>
+                    <span class="q-s">{{ schedRightText(s) }}</span>
+                  </button>
+                </template>
+              </div>
+            </section>
+
+            <!-- 网络活动：QuickDock 后台模块的外发记录（只在内存，重启清空） -->
+            <section
+              v-if="cardVisible('netact')" class="w"
+              :class="[cardSizeClass('netact'), { picked: picked === 'netact', flash: flashIds.includes('netact') }]"
+              data-id="netact" :data-size="sizeBadge('netact')" :style="cardStyle('netact')">
+              <div class="head">
+                <span class="chip-ic v"><component :is="cardIcon('netact')" :size="12" /></span>
+                <span class="title">{{ cardTitle('netact') }}</span>
+                <span v-if="netActList.length" class="badge">{{ netActList.length }}</span>
+                <button class="link" type="button" @click="emit('open-settings', 'network')">{{ t('dash_view_all') }} ›</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('netact')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <div v-if="netActFailed && !netActList.length" class="empty">
+                  {{ t('dash_load_failed') }}<button class="qc-link" type="button" @click="loadNetAct()">{{ t('retry') }}</button>
+                </div>
+                <div v-else-if="netActLoading && !netActList.length" class="empty">{{ t('loading') }}</div>
+                <div v-else-if="!netActList.length" class="empty">{{ t('dashNetActEmpty') }}</div>
+                <template v-else>
+                  <button v-for="e in netActList" :key="e.domain + '|' + e.host" class="qrow net-row" type="button"
+                          :title="e.host + ' · ' + netTimeText(e.lastAt)" @click="emit('open-settings', 'network')">
+                    <span class="q-dot" :class="e.lastError || e.lastStatus >= 400 ? 'fail' : 'ok'"></span>
+                    <span class="q-meta">
+                      <span class="q-name">{{ e.host }}</span>
+                      <span class="q-sub">{{ t('dashNetActRow', { domain: netDomainText(e.domain), n: e.count }) }}</span>
+                    </span>
+                    <span class="q-s">{{ e.bytes ? formatBytes(e.bytes, '—') : '—' }}</span>
+                  </button>
+                </template>
+              </div>
+            </section>
+
+            <!-- 系统资源：宿主 CPU / 内存 / 系统盘，5 秒轮询 -->
+            <section
+              v-if="cardVisible('sysres')" class="w"
+              :class="[cardSizeClass('sysres'), { picked: picked === 'sysres', flash: flashIds.includes('sysres') }]"
+              data-id="sysres" :data-size="sizeBadge('sysres')" :style="cardStyle('sysres')">
+              <div class="head">
+                <span class="chip-ic c"><component :is="cardIcon('sysres')" :size="12" /></span>
+                <span class="title">{{ cardTitle('sysres') }}</span>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('sysres')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <div v-if="sysresFailed && !sysres" class="empty">
+                  {{ t('dash_load_failed') }}<button class="qc-link" type="button" @click="loadSysRes()">{{ t('retry') }}</button>
+                </div>
+                <div v-else-if="sysresLoading && !sysres" class="empty">{{ t('loading') }}</div>
+                <div v-else-if="sysres && !sysres.supported" class="empty">{{ t('dashResUnsupported') }}</div>
+                <div v-else-if="!sysres" class="empty">{{ t('loading') }}</div>
+                <div v-else class="res-grid">
+                  <div class="res-cell">
+                    <div class="res-top">
+                      <span class="res-k">{{ t('dashResCpu') }}</span>
+                      <span class="res-sub">{{ t('dashResCores', { n: sysres.cpuCores }) }}</span>
+                      <span class="res-v">{{ sysresCpuPct.toFixed(0) }}%</span>
+                    </div>
+                    <div class="res-bar" :class="resLevel(sysresCpuPct)"><i :style="{ width: sysresCpuPct.toFixed(1) + '%' }"></i></div>
+                  </div>
+                  <div class="res-cell">
+                    <div class="res-top">
+                      <span class="res-k">{{ t('dashResMem') }}</span>
+                      <span class="res-sub">{{ formatBytes(sysres.memUsed, '—') }} / {{ formatBytes(sysres.memTotal, '—') }}</span>
+                      <span class="res-v">{{ sysresMemPct.toFixed(0) }}%</span>
+                    </div>
+                    <div class="res-bar" :class="resLevel(sysresMemPct)"><i :style="{ width: sysresMemPct.toFixed(1) + '%' }"></i></div>
+                  </div>
+                  <div v-for="d in sysresDisks" :key="d.mount" class="res-cell" :title="d.mount">
+                    <div class="res-top">
+                      <span class="res-k">{{ t('dashResDisk') }}<span class="res-mount">{{ d.mount }}</span></span>
+                      <span class="res-sub">{{ formatBytes(d.used, '—') }} / {{ formatBytes(d.total, '—') }}</span>
+                      <span class="res-v">{{ d.pct.toFixed(0) }}%</span>
+                    </div>
+                    <div class="res-bar" :class="resLevel(d.pct)"><i :style="{ width: d.pct.toFixed(1) + '%' }"></i></div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
             <!-- 下班倒计时：整卡皮肤（8 套配色 / 跟随主题 / 图片蒙版），设置进专属弹框 -->
             <section
               v-if="cardVisible('countdown')" class="w"
-              :class="[cardWidthClass('countdown'), cdCardClass, { picked: picked === 'countdown', flash: flashIds.includes('countdown') }]"
+              :class="[cardSizeClass('countdown'), cdCardClass, { picked: picked === 'countdown', flash: flashIds.includes('countdown') }]"
               data-id="countdown" :data-size="sizeBadge('countdown')" :style="[cardStyle('countdown'), cdStyle]">
               <div class="cd-orn"></div>
               <div class="cd-inner">
@@ -3438,7 +3901,7 @@ onUnmounted(() => {
             <!-- 接下来 -->
             <section
               v-if="cardVisible('next')" class="w"
-              :class="[cardWidthClass('next'), { picked: picked === 'next', flash: flashIds.includes('next') }]"
+              :class="[cardSizeClass('next'), { picked: picked === 'next', flash: flashIds.includes('next') }]"
               data-id="next" :data-size="sizeBadge('next')" :style="cardStyle('next')">
               <div class="head">
                 <span class="chip-ic a"><component :is="cardIcon('next')" :size="12" /></span>
@@ -3466,7 +3929,7 @@ onUnmounted(() => {
             <!-- 最近使用（整行） -->
             <section
               v-if="cardVisible('recent')" class="w"
-              :class="[cardWidthClass('recent'), { picked: picked === 'recent', flash: flashIds.includes('recent') }]"
+              :class="[cardSizeClass('recent'), { picked: picked === 'recent', flash: flashIds.includes('recent') }]"
               data-id="recent" :data-size="sizeBadge('recent')" :style="cardStyle('recent')">
               <div class="head">
                 <span class="chip-ic b"><component :is="cardIcon('recent')" :size="12" /></span>
@@ -3511,7 +3974,7 @@ onUnmounted(() => {
             <!-- 备忘录：最近笔记 + 快速记一条（后端 services/note） -->
             <section
               v-if="cardVisible('notes')" class="w"
-              :class="[cardWidthClass('notes'), { picked: picked === 'notes', flash: flashIds.includes('notes') }]"
+              :class="[cardSizeClass('notes'), { picked: picked === 'notes', flash: flashIds.includes('notes') }]"
               data-id="notes" :data-size="sizeBadge('notes')" :style="cardStyle('notes')">
               <div class="head">
                 <span class="chip-ic a"><component :is="cardIcon('notes')" :size="12" /></span>
@@ -3550,7 +4013,7 @@ onUnmounted(() => {
             <!-- 文件置物架：拖入走 Wails WindowFilesDropped（data-file-drop-target 是投递目标） -->
             <section
               v-if="cardVisible('shelf')" class="w"
-              :class="[cardWidthClass('shelf'), { picked: picked === 'shelf', flash: flashIds.includes('shelf') }]"
+              :class="[cardSizeClass('shelf'), { picked: picked === 'shelf', flash: flashIds.includes('shelf') }]"
               data-id="shelf" :data-size="sizeBadge('shelf')" :style="cardStyle('shelf')">
               <div class="head">
                 <span class="chip-ic c"><component :is="cardIcon('shelf')" :size="12" /></span>
@@ -3604,7 +4067,7 @@ onUnmounted(() => {
             <!-- 脚本任务 -->
             <section
               v-if="cardVisible('scripts')" class="w"
-              :class="[cardWidthClass('scripts'), { picked: picked === 'scripts', flash: flashIds.includes('scripts') }]"
+              :class="[cardSizeClass('scripts'), { picked: picked === 'scripts', flash: flashIds.includes('scripts') }]"
               data-id="scripts" :data-size="sizeBadge('scripts')" :style="cardStyle('scripts')">
               <div class="head">
                 <span class="chip-ic v"><component :is="cardIcon('scripts')" :size="12" /></span>
@@ -3631,7 +4094,7 @@ onUnmounted(() => {
             <!-- 邮件验证码 -->
             <section
               v-if="cardVisible('mail')" class="w"
-              :class="[cardWidthClass('mail'), { picked: picked === 'mail', flash: flashIds.includes('mail') }]"
+              :class="[cardSizeClass('mail'), { picked: picked === 'mail', flash: flashIds.includes('mail') }]"
               data-id="mail" :data-size="sizeBadge('mail')" :style="cardStyle('mail')">
               <div class="head">
                 <span class="chip-ic a"><component :is="cardIcon('mail')" :size="12" /></span>
@@ -3680,7 +4143,7 @@ onUnmounted(() => {
             <!-- 端口占用 -->
             <section
               v-if="cardVisible('ports')" class="w"
-              :class="[cardWidthClass('ports'), { picked: picked === 'ports', flash: flashIds.includes('ports') }]"
+              :class="[cardSizeClass('ports'), { picked: picked === 'ports', flash: flashIds.includes('ports') }]"
               data-id="ports" :data-size="sizeBadge('ports')" :style="cardStyle('ports')">
               <div class="head">
                 <span class="chip-ic o"><component :is="cardIcon('ports')" :size="12" /></span>
@@ -3709,7 +4172,7 @@ onUnmounted(() => {
             <!-- 常驻服务 -->
             <section
               v-if="cardVisible('resident')" class="w"
-              :class="[cardWidthClass('resident'), { picked: picked === 'resident', flash: flashIds.includes('resident') }]"
+              :class="[cardSizeClass('resident'), { picked: picked === 'resident', flash: flashIds.includes('resident') }]"
               data-id="resident" :data-size="sizeBadge('resident')" :style="cardStyle('resident')">
               <div class="head">
                 <span class="chip-ic g"><component :is="cardIcon('resident')" :size="12" /></span>
@@ -3738,7 +4201,7 @@ onUnmounted(() => {
             <!-- Git 仓库 -->
             <section
               v-if="cardVisible('git')" class="w"
-              :class="[cardWidthClass('git'), { picked: picked === 'git', flash: flashIds.includes('git') }]"
+              :class="[cardSizeClass('git'), { picked: picked === 'git', flash: flashIds.includes('git') }]"
               data-id="git" :data-size="sizeBadge('git')" :style="cardStyle('git')">
               <div class="head">
                 <span class="chip-ic b"><component :is="cardIcon('git')" :size="12" /></span>
@@ -3772,7 +4235,7 @@ onUnmounted(() => {
             <!-- AI 用量 -->
             <section
               v-if="cardVisible('ai')" class="w"
-              :class="[cardWidthClass('ai'), { picked: picked === 'ai', flash: flashIds.includes('ai') }]"
+              :class="[cardSizeClass('ai'), { picked: picked === 'ai', flash: flashIds.includes('ai') }]"
               data-id="ai" :data-size="sizeBadge('ai')" :style="cardStyle('ai')">
               <div class="head">
                 <span class="chip-ic v"><component :is="cardIcon('ai')" :size="12" /></span>
@@ -3816,7 +4279,7 @@ onUnmounted(() => {
             <!-- 本周复盘 -->
             <section
               v-if="cardVisible('review')" class="w"
-              :class="[cardWidthClass('review'), { picked: picked === 'review', flash: flashIds.includes('review') }]"
+              :class="[cardSizeClass('review'), { picked: picked === 'review', flash: flashIds.includes('review') }]"
               data-id="review" :data-size="sizeBadge('review')" :style="cardStyle('review')">
               <div class="head">
                 <span class="chip-ic a"><component :is="cardIcon('review')" :size="12" /></span>
@@ -3857,7 +4320,7 @@ onUnmounted(() => {
             <!-- 网址导航 -->
             <section
               v-if="cardVisible('launchpad')" class="w"
-              :class="[cardWidthClass('launchpad'), { picked: picked === 'launchpad', flash: flashIds.includes('launchpad') }]"
+              :class="[cardSizeClass('launchpad'), { picked: picked === 'launchpad', flash: flashIds.includes('launchpad') }]"
               data-id="launchpad" :data-size="sizeBadge('launchpad')" :style="cardStyle('launchpad')">
               <div class="head">
                 <span class="chip-ic c"><component :is="cardIcon('launchpad')" :size="12" /></span>
@@ -3892,7 +4355,7 @@ onUnmounted(() => {
             <!-- 换算器 -->
             <section
               v-if="cardVisible('conv')" class="w"
-              :class="[cardWidthClass('conv'), { picked: picked === 'conv', flash: flashIds.includes('conv') }]"
+              :class="[cardSizeClass('conv'), { picked: picked === 'conv', flash: flashIds.includes('conv') }]"
               data-id="conv" :data-size="sizeBadge('conv')" :style="cardStyle('conv')">
               <div class="head">
                 <span class="chip-ic b"><component :is="cardIcon('conv')" :size="12" /></span>
@@ -3932,7 +4395,7 @@ onUnmounted(() => {
             <!-- 电子木鱼 -->
             <section
               v-if="cardVisible('muyu')" class="w"
-              :class="[cardWidthClass('muyu'), { picked: picked === 'muyu', flash: flashIds.includes('muyu') }]"
+              :class="[cardSizeClass('muyu'), { picked: picked === 'muyu', flash: flashIds.includes('muyu') }]"
               data-id="muyu" :data-size="sizeBadge('muyu')" :style="cardStyle('muyu')">
               <div class="head">
                 <span class="chip-ic o"><component :is="cardIcon('muyu')" :size="12" /></span>
@@ -3961,17 +4424,19 @@ onUnmounted(() => {
                   </button>
                   <span class="muyu-pop" :class="{ go: muyuPop }" aria-hidden="true">+1</span>
                 </div>
-                <div class="muyu-count">
-                  <span>{{ t('dashwMuyuMeritLabel') }}</span><b :class="{ bump: muyuHit }">{{ wState.muyu.merit }}</b>
+                <div class="muyu-side">
+                  <div class="muyu-count">
+                    <span>{{ t('dashwMuyuMeritLabel') }}</span><b :class="{ bump: muyuHit }">{{ wState.muyu.merit }}</b>
+                  </div>
+                  <div class="muyu-tip">{{ t('dashwMuyuTip') }}</div>
                 </div>
-                <div class="muyu-tip">{{ t('dashwMuyuTip') }}</div>
               </div>
             </section>
 
             <!-- 今天吃什么 -->
             <section
               v-if="cardVisible('eats')" class="w"
-              :class="[cardWidthClass('eats'), { picked: picked === 'eats', flash: flashIds.includes('eats') }]"
+              :class="[cardSizeClass('eats'), { picked: picked === 'eats', flash: flashIds.includes('eats') }]"
               data-id="eats" :data-size="sizeBadge('eats')" :style="cardStyle('eats')">
               <div class="head">
                 <span class="chip-ic r"><component :is="cardIcon('eats')" :size="12" /></span>
@@ -3981,17 +4446,25 @@ onUnmounted(() => {
                         @click.stop="openCardSettings('eats')"><Settings2 :size="12" /></button>
               </div>
               <div class="body eats-body">
-                <div class="eats-plate"><Utensils :size="24" /></div>
-                <div :key="eatsKey" class="eats-name swap">{{ eatsCur }}</div>
-                <div class="eats-sub">{{ t('dashwEatsSub') }}</div>
-                <button class="btn btn-primary eats-btn" type="button" @click="onEatsRoll()">{{ t('dashwEatsRoll') }}</button>
+                <template v-if="wState.eats.items.length">
+                  <div class="eats-plate"><Utensils :size="24" /></div>
+                  <div class="eats-side">
+                    <div :key="eatsKey" class="eats-name swap">{{ eatsCur }}</div>
+                    <div class="eats-sub">{{ t('dashwEatsSub') }}</div>
+                    <button class="btn btn-primary eats-btn" type="button" @click="onEatsRoll()">{{ t('dashwEatsRoll') }}</button>
+                  </div>
+                </template>
+                <div v-else class="eats-side">
+                  <div class="eats-empty">{{ t('dashwEatsEmpty') }}</div>
+                  <button class="btn btn-primary eats-btn" type="button" @click="eatsModalOpen = true">{{ t('dashwEatsMenu') }}</button>
+                </div>
               </div>
             </section>
 
             <!-- 每日一言 -->
             <section
               v-if="cardVisible('quote')" class="w"
-              :class="[cardWidthClass('quote'), { picked: picked === 'quote', flash: flashIds.includes('quote') }]"
+              :class="[cardSizeClass('quote'), { picked: picked === 'quote', flash: flashIds.includes('quote') }]"
               data-id="quote" :data-size="sizeBadge('quote')" :style="cardStyle('quote')">
               <div class="head">
                 <span class="chip-ic a"><component :is="cardIcon('quote')" :size="12" /></span>
@@ -4006,13 +4479,14 @@ onUnmounted(() => {
                   <div :key="quoteKey" class="quote-text swap">{{ wQuote.t }}</div>
                   <div class="quote-from">— {{ wQuote.f }}</div>
                 </div>
+                <div v-if="wQuote.demo" class="hot-demo-line">{{ t('dashwHotDemo') }}</div>
               </div>
             </section>
 
             <!-- 下一个假期 -->
             <section
               v-if="cardVisible('holiday')" class="w"
-              :class="[cardWidthClass('holiday'), { picked: picked === 'holiday', flash: flashIds.includes('holiday') }]"
+              :class="[cardSizeClass('holiday'), { picked: picked === 'holiday', flash: flashIds.includes('holiday') }]"
               data-id="holiday" :data-size="sizeBadge('holiday')" :style="cardStyle('holiday')">
               <div class="head">
                 <span class="chip-ic v"><component :is="cardIcon('holiday')" :size="12" /></span>
@@ -4043,18 +4517,19 @@ onUnmounted(() => {
                   </div>
                 </template>
                 <div v-else class="empty">{{ t('dashwHolidayEmpty') }}</div>
+                <div v-if="wHolidayDemo" class="hot-demo-line">{{ t('dashwHotDemo') }}</div>
               </div>
             </section>
 
             <!-- 纪念日 -->
             <section
               v-if="cardVisible('anniv')" class="w"
-              :class="[cardWidthClass('anniv'), { picked: picked === 'anniv', flash: flashIds.includes('anniv') }]"
+              :class="[cardSizeClass('anniv'), { picked: picked === 'anniv', flash: flashIds.includes('anniv') }]"
               data-id="anniv" :data-size="sizeBadge('anniv')" :style="cardStyle('anniv')">
               <div class="head">
                 <span class="chip-ic r"><component :is="cardIcon('anniv')" :size="12" /></span>
                 <span class="title">{{ cardTitle('anniv') }}</span>
-                <span class="badge">{{ wState.anniv.items.length }}</span>
+                <span v-if="wState.anniv.items.length" class="badge">{{ wState.anniv.items.length }}</span>
                 <button class="link" type="button" @click="openAnnivManage()">{{ t('dashwAnnivManage') }}</button>
                 <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
                         @click.stop="openCardSettings('anniv')"><Settings2 :size="12" /></button>
@@ -4080,7 +4555,7 @@ onUnmounted(() => {
             <!-- 今日诗词 -->
             <section
               v-if="cardVisible('poem')" class="w"
-              :class="[cardWidthClass('poem'), { picked: picked === 'poem', flash: flashIds.includes('poem') }]"
+              :class="[cardSizeClass('poem'), { picked: picked === 'poem', flash: flashIds.includes('poem') }]"
               data-id="poem" :data-size="sizeBadge('poem')" :style="cardStyle('poem')">
               <div class="head">
                 <span class="chip-ic c"><component :is="cardIcon('poem')" :size="12" /></span>
@@ -4097,13 +4572,14 @@ onUnmounted(() => {
                     <span v-for="l in wPoem.lines" :key="l">{{ l }}</span>
                   </div>
                 </div>
+                <div v-if="wPoem.demo" class="hot-demo-line">{{ t('dashwHotDemo') }}</div>
               </div>
             </section>
 
             <!-- 日历 -->
             <section
               v-if="cardVisible('calendar')" class="w"
-              :class="[cardWidthClass('calendar'), { picked: picked === 'calendar', flash: flashIds.includes('calendar') }]"
+              :class="[cardSizeClass('calendar'), { picked: picked === 'calendar', flash: flashIds.includes('calendar') }]"
               data-id="calendar" :data-size="sizeBadge('calendar')" :style="cardStyle('calendar')">
               <div class="head">
                 <span class="chip-ic b"><component :is="cardIcon('calendar')" :size="12" /></span>
@@ -4157,7 +4633,7 @@ onUnmounted(() => {
             <!-- 热搜榜 -->
             <section
               v-if="cardVisible('hot')" class="w"
-              :class="[cardWidthClass('hot'), { picked: picked === 'hot', flash: flashIds.includes('hot') }]"
+              :class="[cardSizeClass('hot'), { picked: picked === 'hot', flash: flashIds.includes('hot') }]"
               data-id="hot" :data-size="sizeBadge('hot')" :style="cardStyle('hot')">
               <div class="head">
                 <span class="chip-ic o"><component :is="cardIcon('hot')" :size="12" /></span>
@@ -4187,12 +4663,12 @@ onUnmounted(() => {
             <!-- 习惯养成 -->
             <section
               v-if="cardVisible('habit')" class="w"
-              :class="[cardWidthClass('habit'), { picked: picked === 'habit', flash: flashIds.includes('habit') }]"
+              :class="[cardSizeClass('habit'), { picked: picked === 'habit', flash: flashIds.includes('habit') }]"
               data-id="habit" :data-size="sizeBadge('habit')" :style="cardStyle('habit')">
               <div class="head">
                 <span class="chip-ic g"><component :is="cardIcon('habit')" :size="12" /></span>
                 <span class="title">{{ cardTitle('habit') }}</span>
-                <span class="badge">{{ t('dashwHabitDoneToday', { done: wHabitDoneToday, total: wState.habit.items.length }) }}</span>
+                <span v-if="wState.habit.items.length" class="badge">{{ t('dashwHabitDoneToday', { done: wHabitDoneToday, total: wState.habit.items.length }) }}</span>
                 <button class="link" type="button" @click="openHabitManage()">{{ t('dashwHabitManage') }}</button>
                 <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
                         @click.stop="openCardSettings('habit')"><Settings2 :size="12" /></button>
@@ -4217,10 +4693,32 @@ onUnmounted(() => {
           <div class="guide" :style="guideStyle" aria-hidden="true">
             <div v-for="i in guideCells" :key="i" class="gcell"></div>
           </div>
+          <!-- 编辑态红 X：每张卡右上角，点击移除卡片（位置运行时按卡片 rect 算，见 refreshEditDelBtns） -->
+          <div v-if="editing" class="edit-del-layer">
+            <button
+              v-for="b in editDelBtns"
+              :key="b.id"
+              class="edit-del"
+              type="button"
+              :style="b.style"
+              :title="t('dashwHideCard')"
+              :aria-label="t('dashwHideCard')"
+              @click.stop="removeCard(b.id)"
+              @pointerdown.stop
+            ><X :size="12" /></button>
+          </div>
         </div>
 
-        <!-- 卡片设置：通用弹框（信息 + 尺寸档 + 隐藏），专属设置走各自入口 -->
-        <QdModal v-if="cardSettingsOpen" v-model="cardSettingsOpen" :title="cardSettingsTitle" width="480px">
+        <!-- 卡片设置：锚在卡片旁的浮层（信息 + 尺寸档 + 隐藏），不遮正在调的卡，专属设置走各自入口 -->
+        <Teleport to="body">
+          <div v-if="cardSettingsOpen" ref="cardSettingsEl" class="cs-pop" :style="cardSettingsPos"
+               role="dialog" :aria-label="cardSettingsTitle" @click.stop @pointerdown.stop>
+          <div class="cs-pop-head">
+            <span class="cs-pop-title">{{ cardSettingsTitle }}</span>
+            <button class="db-icon-btn" type="button" :aria-label="t('dashwCancel')" @click="closeCardSettings()">
+              <X :size="13" />
+            </button>
+          </div>
           <div class="set-info">
             <span class="wc-ico" :class="cardSettingsColor">
               <component v-if="cardSettingsIcon" :is="cardSettingsIcon" :size="14" />
@@ -4246,18 +4744,47 @@ onUnmounted(() => {
             <div class="sz-hint">{{ t('dashwSizeHint') }}</div>
           </div>
           <div class="set-note">
-            {{ t(cardSettingsResizable ? 'dashwHideNote' : 'dashwHideNoteFixed') }} {{ t('dashwCardSettingsExtra') }}
+            {{ t(cardSettingsResizable ? 'dashwHideNote' : 'dashwHideNoteFixed') }}
           </div>
-          <template #footer>
-            <button v-if="cardSettingsId === 'countdown' || cardSettingsId === 'launchpad' || cardSettingsId === 'weather' || cardSettingsId === 'mail'"
+          <div class="cs-pop-foot">
+            <button v-if="cardSettingsId === 'countdown' || cardSettingsId === 'launchpad' || cardSettingsId === 'weather' || cardSettingsId === 'mail' || cardSettingsId === 'daybar'"
                     class="qd-btn" type="button" @click="openCardOwnSettings()">
               {{ cardSettingsId === 'countdown' ? t('dashwCdSettingsTitle')
                 : cardSettingsId === 'launchpad' ? t('dashwLpSettings')
-                  : cardSettingsId === 'weather' ? t('dashwWeatherSettingsBtn') : t('mailSettings') }}
+                  : cardSettingsId === 'weather' ? t('dashwWeatherSettingsBtn')
+                    : cardSettingsId === 'daybar' ? t('daybarSettingsTitle') : t('mailSettings') }}
             </button>
-            <button class="qd-btn" type="button" @click="cardSettingsOpen = false">{{ t('dashwCancel') }}</button>
             <button class="qd-btn qd-btn-danger" type="button" @click="hideCardFromSettings()">{{ t('dashwHideCard') }}</button>
-          </template>
+          </div>
+          </div>
+        </Teleport>
+
+        <!-- 今日宜忌全量：弹框展示，卡片本身不放大、不占额外行 -->
+        <QdModal v-if="showYiJiDetail" v-model="showYiJiDetail" :title="t('daybarYiJiFullTitle')" width="min(620px, 92vw)">
+          <div v-if="huangli" class="yj-m">
+            <div class="yj-m-meta">
+              <span class="yj-m-date">{{ solarMonthYear }} {{ solarDay }} · {{ weekdayText }}</span>
+              <span v-if="lunarLine" class="yj-m-lunar">{{ lunarLine }}</span>
+            </div>
+            <div class="yj-m-row">
+              <span class="yj-label yi">{{ t('daybarYi') }}</span>
+              <span class="yj-m-words">{{ huangli.yi.join(' · ') }}</span>
+            </div>
+            <div class="yj-m-row">
+              <span class="yj-label ji">{{ t('daybarJi') }}</span>
+              <span class="yj-m-words">{{ huangli.ji.join(' · ') }}</span>
+            </div>
+            <div class="yj-m-facts">
+              <span><b>{{ t('daybarYiJiGanZhi') }}</b>{{ huangli.ganzhi }} · {{ huangli.naYin }}</span>
+              <span><b>{{ t('daybarYiJiZhiXing') }}</b>{{ huangli.zhiXing }}</span>
+              <span><b>{{ t('daybarYiJiChong') }}</b>{{ huangli.chong }} · {{ t('daybarYiJiSha', { n: huangli.sha }) }}</span>
+              <span><b>{{ t('daybarYiJiJiShen') }}</b>{{ huangli.jiShen.join(' ') }}</span>
+              <span><b>{{ t('daybarYiJiXiongSha') }}</b>{{ huangli.xiongSha.join(' ') }}</span>
+              <span><b>{{ t('daybarYiJiPengZu') }}</b>{{ huangli.pengZuGan }} · {{ huangli.pengZuZhi }}</span>
+            </div>
+            <span class="yj-m-note">{{ t('daybarYiJiHint') }}</span>
+          </div>
+          <span v-else class="yj-empty">{{ t('daybarYiJiEmpty') }}</span>
         </QdModal>
 
         <!-- 下班倒计时设置：左预览 · 右 tab（基础设置 / 外观） -->
@@ -4337,6 +4864,11 @@ onUnmounted(() => {
                     <div class="frow">
                       <span class="fl">{{ t('dashwCdLunch') }}</span>
                       <span class="fc">
+                        <template v-if="cdDraft.lunch">
+                          <input v-model="cdDraft.lunchStart" class="input time" type="time" :aria-label="t('dashwCdLunchStart')" />
+                          <span class="sep">{{ t('dashwCdTo') }}</span>
+                          <input v-model="cdDraft.lunchEnd" class="input time" type="time" :aria-label="t('dashwCdLunchEnd')" />
+                        </template>
                         <QdSwitch :model-value="cdDraft.lunch" :label="t('dashwCdLunch')"
                                   @update:model-value="cdDraft.lunch = $event" />
                       </span>
@@ -4630,7 +5162,7 @@ onUnmounted(() => {
     <TodayDialog :visible="todayOpen" @close="todayOpen = false" />
 
     <!-- 组件中心：页头「组件」按钮与设置浮层底部入口打开 -->
-    <DashboardWidgetCenter v-model="showWidgetCenter" />
+    <DashboardWidgetCenter v-model="showWidgetCenter" @added="onWidgetAdded" />
   </div>
 </template>
 
@@ -4645,17 +5177,12 @@ onUnmounted(() => {
 /* ---- 概览带：卡头 + 六读数共用一根线 ----
  * 问候搬到上面的「今日」卡后，原第一列会整块空掉；改成一条窄卡头 + 六等分网格，
  * 既补上留白，也把读数从四个扩到六个（新增两项取本页已有数据，不发新请求）。 */
-.band {
-  display: flex; flex-direction: column;
-  background: var(--color-card-bg);
-  border: 1px solid var(--card-border-color);
-  border-radius: var(--radius-md);
-  /* 抬起来的板：否则读数和页面底色几乎同层 */
-  box-shadow: var(--shadow-card);
-  overflow: hidden;
-}
+/* 外壳沿用 .w 统一背景/边框/圆角/阴影。读数带默认 14×1/14×2，高度随行高变：
+   纵向余量由 .band-grid 撑开、读数自身居中，高卡时放大数字，矮卡时收紧内边距。 */
+.w.band { container-type: size; }
 .band-head {
   display: flex; align-items: center; gap: var(--space-3);
+  flex-shrink: 0;
   padding: var(--space-4) var(--space-6);
 }
 .band-head-dot {
@@ -4666,14 +5193,23 @@ onUnmounted(() => {
 .band-head-title { font-size: var(--text-sm); font-weight: 600; color: var(--color-text-secondary); }
 .band-head-hint { font-size: var(--text-caption); color: var(--color-text-caption); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .band-head-meta { margin-left: auto; flex-shrink: 0; font-size: var(--text-caption); color: var(--color-text-caption); white-space: nowrap; }
+.band-head .qc-link { display: inline-flex; align-items: center; flex-shrink: 0; }
 /* 七格读数：前六格是「现在」，末格是订阅未读。窄屏两列时末格跨两列，
    否则右下角会空一格、还缺一条横线。 */
-.band-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.band-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); flex: 1; }
 .band-grid > * + * { border-left: 1px solid var(--color-border); }
+/* 7 格宽（半行，约 514~834px）或窄窗口下 7 列并排每格只剩 ~70px：改 4×2 两行，
+   末格跨两列把右下角补满；第 5 项是第二行首格，去掉左竖线改加上横线 */
+@container (max-width: 860px) {
+  .band-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .band-grid > :nth-child(5) { border-left: 0; }
+  .band-grid > :nth-child(n+5) { border-top: 1px solid var(--color-border); }
+  .band-grid > :last-child { grid-column: span 2; }
+}
 
 /* 读数三行全部左对齐：数字是主角，foot 只是注脚，右对齐的对角线留白反而显得散 */
 .readout {
-  display: flex; flex-direction: column; gap: var(--space-1); min-width: 0;
+  display: flex; flex-direction: column; justify-content: center; gap: var(--space-1); min-width: 0;
   padding: var(--space-4) var(--space-5);
   background: none; border: 0; font: inherit; text-align: left; color: inherit;
   cursor: pointer; transition: background-color var(--transition-fast);
@@ -4699,6 +5235,22 @@ onUnmounted(() => {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .r-foot.danger { color: var(--color-danger-ink); }
+/* 读数带高卡（14×2 等）：放大数字、拉开行距；矮卡（窄窗 9×1）收紧内边距 */
+@container (min-height: 150px) {
+  .r-num { font-size: var(--text-3xl); }
+  .readout { gap: var(--space-2); }
+}
+/* 14×2 等高卡：数字再放大一档，别让读数带上下空半截 */
+@container (min-height: 230px) {
+  .r-num { font-size: var(--text-4xl); }
+  .readout { gap: var(--space-3); padding-block: var(--space-5); }
+  .r-label { font-size: var(--text-sm); }
+}
+@container (max-height: 110px) {
+  .readout { padding: var(--space-2) var(--space-4); gap: 0; }
+  .r-label, .r-foot { line-height: 1.3; }
+  .r-num { font-size: var(--text-xl); }
+}
 /* 异常读数只染数字——一排四个数字里，颜色比符号更快被看见。
    再加一档很轻的呼吸（2.4s、opacity 1→0.55）：静止的红字在深色底上容易被当成装饰，
    动起来才会被真正读到；幅度压得很小，不是闪烁。 */
@@ -4719,22 +5271,6 @@ onUnmounted(() => {
 .readout.is-failed .r-num { color: var(--color-text-muted); }
 .dash-card-gear { margin-left: var(--space-2); }
 
-/* 接下来 + 近 7 天活动 */
-/* 卡身的左右内边距只能靠这里补：.card 自身没有 padding（只有 .card-head 有），
-   不加的话磁贴和底部的活动条会顶到卡片边框、比标题左缘还外一截。 */
-.next-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-2); padding-inline: var(--card-pad); }
-.next-item {
-  display: flex; flex-direction: column; gap: 2px; text-align: left;
-  padding: var(--space-2) var(--space-3);
-  background: var(--color-bg-tertiary); border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-sm); cursor: pointer;
-}
-.next-item:hover { border-color: var(--color-accent); }
-.next-time { font-size: var(--text-caption); color: var(--color-text-caption); }
-/* 主次两级：任务名粗一档、副标签降到 muted。原来两者都是 secondary，
-   全局提亮之后几乎同级，一行里读不出哪个是主角。 */
-.next-label { font-size: var(--text-sm); font-weight: 600; color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.next-sub { font-size: var(--text-caption); color: var(--color-text-caption); }
 .activity-strip {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
   /* 上下留白之外还要左右缩进：这一条是整块铺到卡边的（靠 border-top 当分隔线），
@@ -4749,69 +5285,6 @@ onUnmounted(() => {
   padding: 2px var(--space-2); border-radius: var(--radius-sm);
   background: var(--color-bg-tertiary);
 }
-
-/* 卡片显隐/排序配置条 */
-.dash-card-settings {
-  background: var(--color-card-bg);
-  border: 1px solid var(--card-border-color);
-  border-radius: var(--radius-md);
-  padding: var(--space-4) var(--space-5);
-}
-.dcs-head { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-3); }
-.dcs-hint { color: var(--color-text-caption); font-size: var(--text-caption); }
-.dcs-head .qc-link { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-1); }
-.dcs-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--space-2); }
-.dcs-row {
-  display: flex; align-items: center; gap: var(--space-2);
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--color-border-light); border-radius: var(--radius-sm);
-  cursor: grab;
-  transition: opacity var(--transition-fast), box-shadow var(--transition-fast);
-}
-.dcs-row:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-.dcs-row.dragging { opacity: 0.45; }
-/* 落点指示线沿用 SettingsNav 的 inset 画法，不加额外 DOM */
-.dcs-row.drop-before { box-shadow: inset 0 2px 0 0 var(--color-accent); }
-.dcs-row.is-hidden { opacity: 0.55; }
-.dcs-grip { color: var(--color-text-muted); flex-shrink: 0; }
-.dcs-name { flex: 1; font-size: var(--text-sm); color: var(--color-text-primary); }
-.dcs-actions { display: flex; align-items: center; gap: 2px; }
-.dcs-span {
-  display: inline-flex;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-xs);
-  overflow: hidden;
-  flex-shrink: 0;
-}
-.dcs-span-btn {
-  padding: 1px var(--space-2);
-  border: none;
-  background: transparent;
-  color: var(--color-text-muted);
-  font-size: var(--text-caption);
-  font-family: inherit;
-  cursor: pointer;
-}
-.dcs-span-btn:hover { color: var(--color-text-primary); }
-.dcs-span-btn.active { background: var(--color-accent-bg); color: var(--color-accent-ink); }
-.dcs-foot {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: var(--space-3);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--color-border);
-}
-.dcs-foot .qc-link { display: inline-flex; align-items: center; gap: var(--space-1); }
-
-.cards {
-  display: grid; gap: var(--space-5);
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-}
-/* 只有两档宽度，这样任何断点下的节奏都一样：
-   span-3 = 半行（6 列里 3 列 / 2 列里 1 列）、span-6 = 整行。
-   三档以上（2/3/4/6）混排时，2 列布局里会出现「半格落单」——奇数张 span-2 必然留空。 */
-.span-3 { grid-column: span 3; }
-.span-6 { grid-column: 1 / -1; }
 
 .card {
   background: var(--color-card-bg);
@@ -5107,56 +5580,6 @@ onUnmounted(() => {
 .qc-drop.over, .qc-drop.file-drop-target-active { background: var(--color-accent-bg); }
 .qc-port { width: 76px; flex-shrink: 0; }
 
-/* ---- AI 用量 ----
- * 左「今日 / 七日」两个钱数、右柱状条与模型占比：钱是结论，柱与占比是佐证，
- * 所以左边给固定窄栏（数字不会因为窗口宽度变来变去），右边吃掉剩余宽度。
- *
- * 柱宽必须封顶：flex:1 在千像素宽的卡里会让 7 根柱变成 7 个方块，看着像色块不像图。
- * 封顶后多出来的宽度交给 space-between 摊到间隙上。
- * 模型占比用「换行胶囊」而不是等分栅格——模型名长度能差一倍，栅格一定会出现两项贴合。 */
-.ai-body {
-  display: flex; align-items: stretch; gap: var(--space-6);
-  padding: var(--space-4) var(--space-5);
-}
-.ai-side {
-  display: flex; gap: var(--space-6); flex-shrink: 0;
-  padding-right: var(--space-5); border-right: 1px solid var(--color-border);
-}
-.ai-stat { display: flex; flex-direction: column; gap: 1px; min-width: 84px; }
-.ai-label { font-size: var(--text-caption); color: var(--color-text-caption); }
-.ai-num {
-  font-family: var(--font-mono); font-variant-numeric: tabular-nums;
-  font-size: var(--text-2xl); font-weight: 600;  line-height: 1.25;
-  color: var(--color-text-primary);
-}
-.ai-sub { font-size: var(--text-caption); color: var(--color-text-caption); white-space: nowrap; }
-.ai-chart { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-3); }
-/* 柱条基线：重写前由 .ai-bars 自己画，换成图形库后图表组件只管画布，
-   基线留在外层，免得和图表内部的圆角/overflow 样式打架。 */
-.ai-bars { border-bottom: 1px solid var(--color-border); }
-/* 模型占比：等分整行。
- * 这里不能用固定列数或按内容自宽——前者遇到名字长短不一会挤到一起，
- * 后者（原先的胶囊流）在 1600px 宽的卡里只排到左边半行，右边一片空白。
- * flex:1 1 0 让每项等分、恰好铺满；名字给 min-width:0 + ellipsis 才不会撑破。 */
-.ai-models {
-  list-style: none; margin: 0; padding: 0;
-  display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-3);
-}
-/* 基宽 130 起、可换行：半行卡里三个模型会折成两行，宽卡里仍是一行均分。
- * 底色用 bg-hover 而不是 bg-tertiary：卡片底 #17171a 与 tertiary #1d1d21 只差
- * 4~5 级亮度，胶囊底等于不存在，右端那个「89%」看起来像悬在柱子下面的横轴刻度，
- * 而不是和左边模型名一组。 */
-.ai-model {
-  flex: 1 1 130px; min-width: 0;
-  display: inline-flex; align-items: center; gap: var(--space-3);
-  padding: 3px 9px; border-radius: var(--radius-sm);
-  background: var(--color-bg-hover); font-size: var(--text-xs);
-}
-.ai-model-name {
-  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--color-text-secondary);
-}
-.ai-model-pct { flex-shrink: 0; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
 
 /* 内联 {query} 输入条：与命令面板的 quicklink 二级态同款，仅换作用域前缀 */
 .dash-inline-bar {
@@ -5240,12 +5663,6 @@ onUnmounted(() => {
   color: var(--color-text-primary);
 }
 .row-icon { color: var(--color-text-muted); flex-shrink: 0; }
-/* 语言短标签（PY/JS/GO…）：等宽 + 描边，比彩色药丸安静，一行里不抢标题。 */
-.scr-tag {
-  flex-shrink: 0; font-family: var(--font-mono); font-size: var(--text-2xs);
-  line-height: 1.6; padding: 0 4px; border-radius: var(--radius-xs);
-  color: var(--color-text-muted); border: 1px solid var(--color-border);
-}
 .row-target {
   max-width: 46%; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: var(--font-mono); font-size: var(--text-caption); color: var(--color-text-caption);
@@ -5297,50 +5714,18 @@ onUnmounted(() => {
 .spin { animation: dash-spin 900ms linear infinite; }
 @keyframes dash-spin { to { transform: rotate(360deg); } }
 
-/* 断点只改列数、不改宽度档：6 列时 span-3 是半行；2 列时它也就是一列（auto）；
- * 单列时一律整行。因为只有 3/6 两档，任何宽度下都是「整行 / 半半」的同一节奏。
- *
- * 铁律：**span 永远不要大于当前列数**。`grid-column: span 3` 落在 2 列网格里不报错，
- * 浏览器会补一条隐式列来容纳它，于是同一行的卡宽度不一致（曾表现为
- * 「全屏能铺满、默认窗口下右边空一块」）。加卡片时先想 2 列布局怎么排。 */
 @media (max-width: 1360px) {
-  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .span-3 { grid-column: auto; }   /* 半行：2 列里就是一列 */
-  .span-6 { grid-column: 1 / -1; }
   .ribbon.mini { width: 96px; }
 }
 
-@media (max-width: 1080px) {
-  .cards { grid-template-columns: minmax(0, 1fr); }
-  .span-3 { grid-column: 1 / -1; }   /* 单列下没有「半行」，一律整行 */
-  /* AI 卡在窄屏横排会被压扁：左栏两个钱数是固定宽，柱子只剩几十像素。
-     改成上下叠，分隔线从竖线换横线。 */
-  .ai-body { flex-direction: column; gap: var(--space-4); }
-  .ai-side {
-    padding-right: 0; padding-bottom: var(--space-4);
-    border-right: 0; border-bottom: 1px solid var(--color-border);
-  }
-  .band-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  /* 七个读数两两成行：奇数在左列，右边框当列间线；第三格起补行间横线 */
-  .band-grid > * + * { border-left: 0; }
-  .band-grid > .readout:nth-child(odd) { border-right: 1px solid var(--color-border); }
-  .band-grid > .readout:nth-child(n+3) { border-top: 1px solid var(--color-border); }
-  /* 七格凑不成整行：末格（订阅未读）占满最后一行，否则右下空一格 */
-  .band-grid > .readout:last-child { grid-column: span 2; border-right: 0; }
-}
 
 /* ---- 今日卡：头部是问候 + 实时状态，主体靠竖线分三段 ---- */
-.daybar {
-  position: relative;
-  display: flex; flex-direction: column;
-  background: var(--color-card-bg);
-  border: 1px solid var(--card-border-color);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-card);
-  overflow: hidden;
+.w.daybar {
+  container-type: size;
 }
 .db-head {
   display: flex; align-items: center; gap: var(--space-4);
+  flex-shrink: 0;
   min-height: 42px; padding: var(--space-2) var(--space-6);
   border-bottom: 1px solid var(--color-border);
 }
@@ -5354,7 +5739,8 @@ onUnmounted(() => {
 }
 .db-body {
   display: flex; align-items: center; gap: var(--space-6);
-  min-height: 68px; padding: var(--space-4) var(--card-pad);
+  flex: 1; min-height: 0;
+  padding: var(--space-4) var(--card-pad);
 }
 .db-date { display: flex; align-items: center; gap: var(--space-4); flex-shrink: 0; }
 .db-day {
@@ -5407,31 +5793,29 @@ onUnmounted(() => {
   overflow: hidden; text-overflow: ellipsis;
 }
 .yj-more { margin-left: 3px; color: var(--color-text-muted); }
-.yj-chev {
-  flex-shrink: 0; margin-left: auto; color: var(--color-text-muted);
-  transition: transform var(--transition-fast);
-}
-.yj-chev.open { transform: rotate(180deg); }
+.yj-chev { flex-shrink: 0; margin-left: auto; color: var(--color-text-muted); }
 .yj-empty { font-size: var(--text-caption); color: var(--color-text-caption); }
 
-.db-yiji-detail {
-  display: flex; flex-direction: column; gap: var(--space-2);
-  max-height: 172px; overflow-y: auto;
-  padding: var(--space-3);
+/* 宜忌全量弹窗内容：卡内只留一行摘要，详情不再撑高卡片 */
+.yj-m { display: flex; flex-direction: column; gap: var(--space-4); }
+.yj-m-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4); }
+.yj-m-date { font-size: var(--text-sm); font-weight: 600; color: var(--color-text-primary); }
+.yj-m-lunar { font-size: var(--text-caption); color: var(--color-text-caption); }
+.yj-m-row { display: flex; align-items: flex-start; gap: var(--space-3); }
+.yj-m .yj-label { padding: 0 7px; margin-top: 1px; font-size: var(--text-xs); line-height: 20px; }
+.yj-m-words { flex: 1; min-width: 0; font-size: var(--text-sm); line-height: 1.8; color: var(--color-text-secondary); }
+.yj-m-facts {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-5);
+  padding: var(--space-4);
   background: var(--color-bg-tertiary);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs); line-height: 1.7; color: var(--color-text-secondary);
 }
-.yj-row { display: flex; align-items: baseline; gap: var(--space-3); font-size: var(--text-xs); line-height: 1.7; }
-.yj-full { min-width: 0; color: var(--color-text-secondary); }
-.yj-facts {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1) var(--space-4);
-  padding-top: 5px; border-top: 1px solid var(--color-border);
-  font-size: var(--text-caption); line-height: 1.7; color: var(--color-text-caption);
-}
-.yj-facts > span { min-width: 0; }
-.yj-facts b { margin-right: var(--space-2); font-weight: 500; color: var(--color-text-muted); }
-.yj-disclaimer { font-size: var(--text-caption); color: var(--color-text-caption); }
+.yj-m-facts > span { min-width: 0; }
+.yj-m-facts b { margin-right: var(--space-2); font-weight: 600; color: var(--color-text-muted); }
+.yj-m-note { font-size: var(--text-caption); color: var(--color-text-caption); }
 .db-pref-hint { font-size: var(--text-caption); line-height: 1.5; color: var(--color-text-caption); }
 /* 当前生效的数据源：单独一行，不然会和上面的说明挤成一条长句 */
 .db-src-now { display: block; margin-top: var(--space-1); color: var(--color-text-secondary); }
@@ -5441,6 +5825,68 @@ onUnmounted(() => {
 .db-key-row .btn { flex-shrink: 0; }
 .db-key-row .db-pref-hint { margin: 0; }
 .db-key-warn { display: block; margin-top: var(--space-1); color: var(--color-warning-ink); }
+
+/* 今日卡高度分档（写在基础规则之后，同特异性才压得住）：
+   矮卡（14×1）收掉问候副文案、收紧头尾，避免内容被裁；
+   高卡（14×2 等）内容已在 .db-body 垂直居中，再放大日期与间距，别让下半截全空。 */
+@container (max-height: 150px) {
+  .db-head { min-height: 32px; padding: 4px var(--space-4); }
+  .db-note { display: none; }
+  .db-body { min-height: 48px; padding: 6px var(--space-4); gap: var(--space-4); }
+  .db-day { font-size: var(--text-3xl); }
+}
+@container (min-height: 200px) {
+  .db-greeting { font-size: var(--text-2xl); }
+  .db-body { gap: var(--space-8); }
+  .db-day { font-size: var(--text-5xl); }
+  .db-lunar { gap: var(--space-3); }
+  .db-yiji { gap: var(--space-3); }
+}
+/* 窄窗口（今日卡恒为 9 格通栏，宽度照样会变窄）：农历段折到第二行，优先保日期与宜忌完整；
+   14×1 矮卡不折行（卡高放不下两行，硬折会被裁） */
+@container (max-width: 860px) and (min-height: 170px) {
+  .db-body { flex-wrap: wrap; gap: var(--space-4); }
+  .db-note { display: none; }
+  .db-lunar { border-left: 0; padding-left: 0; flex-basis: 100%; order: 2; }
+}
+/* 7 格宽且高（7×3）或窄窗高卡：宽度并排不下，上下两段整体居中（不再 space-evenly 摊开，避免留白显得空） */
+@container (max-width: 860px) and (min-height: 260px) {
+  .db-body { align-content: center; gap: var(--space-5); }
+  .db-lunar { gap: var(--space-4); }
+}
+/* 14×1 矮条：整卡压成一行信息条（问候 | 日期 | 农历/节气 | 宜忌），
+   横向铺满，不再照搬 14×2 把农历竖堆三行挤在左半截。展开宜忌时仍是竖排。 */
+.w.daybar.is-h1 { flex-direction: row; align-items: center; }
+.w.daybar.is-h1 .db-head {
+  min-height: 0; padding: var(--space-2) var(--space-4);
+  border-bottom: 0; gap: var(--space-3);
+}
+.w.daybar.is-h1 .db-greeting { font-size: var(--text-md); }
+.w.daybar.is-h1 .db-note { display: none; }
+.w.daybar.is-h1 .db-actions {
+  position: absolute; top: 50%; right: var(--space-4); transform: translateY(-50%); margin-left: 0;
+}
+.w.daybar.is-h1 .db-body {
+  flex: 1; min-width: 0; min-height: 0; flex-wrap: nowrap;
+  align-items: center; gap: var(--space-5);
+  padding: var(--space-2) 42px var(--space-2) 0;
+  overflow: hidden;
+}
+.w.daybar.is-h1 .db-date { gap: var(--space-3); }
+.w.daybar.is-h1 .db-day { font-size: var(--text-3xl); }
+.w.daybar.is-h1 .db-date-meta { gap: 0; }
+.w.daybar.is-h1 .db-lunar {
+  flex: 0 1 auto; min-width: 0; flex-wrap: nowrap;
+  flex-direction: row; align-items: center; gap: var(--space-4);
+  padding-left: var(--space-5);
+}
+.w.daybar.is-h1 .db-lunar-main { flex-wrap: nowrap; min-width: 0; overflow: hidden; }
+.w.daybar.is-h1 .db-lunar-sub { flex-wrap: nowrap; }
+.w.daybar.is-h1 .db-yiji { flex: 1 1 auto; min-width: 0; }
+/* 一行装不下时优先收掉节气/节日徽章，保日期与宜忌 */
+@container (max-width: 900px) {
+  .w.daybar.is-h1 .db-lunar-sub { display: none; }
+}
 
 /* 邮箱配置教程：链接用按钮 + openExternal，不用裸 <a>（WebView 会把应用界面导航走）。 */
 .mail-guide { margin-top: var(--space-3); }
@@ -5541,21 +5987,21 @@ onUnmounted(() => {
 .rv-mini-foot { margin-top: var(--space-4); font-family: monospace; font-size: var(--text-caption); color: var(--color-text-caption); }
 
 @media (max-width: 1080px) {
-  .db-body { flex-wrap: wrap; gap: var(--space-4); }
-  .db-note { display: none; } /* 头部变窄，先让位给问候和右侧两枚按钮 */
-  .db-lunar { border-left: 0; padding-left: 0; flex-basis: 100%; order: 2; }
-  .yj-facts { grid-template-columns: minmax(0, 1fr); } /* 窄屏详情改单列，别把词条挤断 */
   .db-settings { width: min(340px, calc(100vw - 24px)); }
+}
+@media (max-width: 640px) {
+  .yj-m-facts { grid-template-columns: minmax(0, 1fr); } /* 窄屏详情改单列，别把词条挤断 */
 }
 
 /* ===================================================================
-   总览画布网格（9 列 × 64px 行高）
+   总览画布网格（14 列；行高由 applyGridRowHeight() 内联覆盖）
    卡片皮肤配色全部来自 style.css 的 --dash-* / --color-* 令牌，
    组件内不写硬编码色值。
    =================================================================== */
 
 /* 编辑态提示条 */
 .edit-bar {
+  position: sticky; top: 0; z-index: 40;
   display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap;
   padding: var(--space-4) var(--space-5); border-radius: var(--radius-md);
   background: var(--color-accent-bg); border: 1px dashed var(--color-accent-border);
@@ -5569,10 +6015,10 @@ onUnmounted(() => {
 .grid-wrap { position: relative; }
 .grid {
   position: relative; z-index: 1;
-  display: grid; grid-template-columns: repeat(9, minmax(0, 1fr));
+  display: grid; grid-template-columns: repeat(14, minmax(0, 1fr));
   grid-auto-rows: 64px; /* 实际行高由 applyGridRowHeight() 按窗口宽度内联覆盖 */
   gap: var(--space-5);
-  grid-auto-flow: row dense;
+  grid-auto-flow: row;
 }
 .guide {
   position: absolute; inset: 0; z-index: 0; pointer-events: none;
@@ -5629,11 +6075,14 @@ onUnmounted(() => {
 .w .link:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
 .w .link:disabled { opacity: var(--opacity-disabled); cursor: default; }
 .w .gear {
-  width: 22px; height: 22px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
+  margin-left: auto; /* 卡头没有 .link 时（下一个假期/备忘录）齿轮仍贴最右 */
+  width: 26px; height: 26px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
   border: 0; background: none; padding: 0; border-radius: 6px; color: var(--color-text-disabled); cursor: pointer;
   transition: color .12s, background .12s;
 }
 .w .gear:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
+/* 有 .link 时由 .link 的 auto 边距把整组推到最右，齿轮不再抢剩余空间（否则空白会均分成两半） */
+.w .link + .gear { margin-left: 0; }
 .w .link:focus-visible, .w .gear:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
 
 /* 卡高固定 → 内容放不下时只在卡内纵向滚动 */
@@ -5644,21 +6093,18 @@ onUnmounted(() => {
 }
 .w .body > * { flex-shrink: 0; }
 .w .body::-webkit-scrollbar,
-.cd-inner::-webkit-scrollbar,
 .cs-body::-webkit-scrollbar,
 .bm-list::-webkit-scrollbar { width: 10px; height: 10px; }
 .w .body::-webkit-scrollbar-track,
-.cd-inner::-webkit-scrollbar-track,
 .cs-body::-webkit-scrollbar-track,
 .bm-list::-webkit-scrollbar-track { background: transparent; }
 .w .body::-webkit-scrollbar-thumb,
-.cd-inner::-webkit-scrollbar-thumb,
 .cs-body::-webkit-scrollbar-thumb,
 .bm-list::-webkit-scrollbar-thumb {
   background-color: var(--color-scrollbar-thumb); border: 3px solid transparent; border-radius: 999px;
   background-clip: padding-box;
 }
-.w .body::-webkit-scrollbar-thumb:hover, .cd-inner::-webkit-scrollbar-thumb:hover {
+.w .body::-webkit-scrollbar-thumb:hover {
   background-color: var(--color-scrollbar-hover);
 }
 .w .body.over { outline: 2px dashed var(--color-accent); outline-offset: -4px; background: var(--color-accent-bg); }
@@ -5704,7 +6150,12 @@ onUnmounted(() => {
   transition: background .12s, border-color .12s;
 }
 .todo:hover .box { border-color: var(--color-accent); }
-.todo .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo .t {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.todo .t:hover { color: var(--color-text-primary); }
+.todo .t:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; border-radius: 3px; }
 .todo .tag { font-size: var(--text-2xs); padding: 0 6px; border-radius: var(--radius-full); flex-shrink: 0; white-space: nowrap; }
 .tag.red { color: var(--color-danger-ink); background: var(--color-danger-bg); }
 .tag.amber { color: var(--color-warning-ink); background: var(--color-warning-bg); }
@@ -5762,6 +6213,7 @@ onUnmounted(() => {
 
 .w.is-cd {
   display: flex; flex-direction: column; position: relative; overflow: hidden;
+  container-type: size;
   background: var(--cd-bg, var(--color-card-bg)); color: var(--cd-font, var(--cd-ink, var(--color-text-primary)));
   border: 1px solid var(--color-hairline);
   transition: box-shadow .15s ease, border-color .15s ease, opacity .12s ease;
@@ -5774,7 +6226,7 @@ onUnmounted(() => {
 .w.is-cd.skin-theme .cd-orn, .w.is-cd.skin-photo .cd-orn,
 .w.is-cd.skin-s6 .cd-orn, .w.is-cd.skin-s7 .cd-orn { display: none; }
 .w.is-cd .cd-inner {
-  position: relative; z-index: 1; flex: 1; min-height: 0; overflow-y: auto;
+  position: relative; z-index: 1; flex: 1; min-height: 0; overflow: clip;
   padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 2px;
 }
 .w.is-cd .cd-inner > * { flex-shrink: 0; }
@@ -5807,6 +6259,29 @@ onUnmounted(() => {
 .cd-mascot { position: absolute; right: 8px; bottom: 2px; width: 86px; height: 108px; pointer-events: none; z-index: 1; }
 .cd-mascot svg { width: 100%; height: 100%; display: block; }
 
+/* 倒计时卡高度固定 3 行，按容器高度收缩内容，避免出滚动条或裁掉底部指标小格 */
+@container (max-height: 178px) {
+  .w.is-cd .cd-inner { padding: 6px 12px; }
+  .cd-time { font-size: var(--text-2xl); margin-top: 0; }
+  .cd-bar-row { gap: 2px; margin-top: 0; }
+  .cd-minis { margin-top: 2px; }
+  .cd-mini { padding: 3px 6px 2px; gap: 0; }
+  .cd-mini .m3 { display: none; }
+  .cd-mascot { width: 68px; height: 86px; }
+}
+/* 宽窗口/全屏（卡高富余）：时间与指标放大、吉祥物跟着长，宽卡（6 档）再给吉祥物让更多位 */
+@container (min-height: 250px) {
+  .w.is-cd .cd-time { font-size: var(--text-5xl); }
+  .w.is-cd .cd-minis { margin-top: 12px; gap: 8px; }
+  .w.is-cd .cd-mini { padding: 7px 9px 6px; }
+  .w.is-cd .cd-mini .m2 { font-size: var(--text-lg); }
+  .w.is-cd .cd-mascot { width: 112px; height: 140px; }
+  .w.is-cd:not(.no-mascot) .cd-minis { max-width: calc(100% - 118px); }
+  .w.is-w9.is-cd .cd-mascot { width: 132px; height: 164px; }
+  .w.is-w9.is-cd:not(.no-mascot) .cd-minis { max-width: calc(100% - 138px); }
+  .w.is-w9.is-cd .cd-bar-row { max-width: 42%; }
+}
+
 /* ---- 天气卡（整卡皮肤） ----
    卡体高度固定 3 行（窗口窄时行高最低 44px），内容必须自己收敛：
    1) 排版按最小可读压紧，常见行高（56px 上下）下整卡刚好放下、不出卡内滚动；
@@ -5835,7 +6310,7 @@ onUnmounted(() => {
 }
 .w.is-wx .wx-inner {
   position: relative; z-index: 1; flex: 1; min-height: 0;
-  overflow-y: auto; overflow-x: hidden; /* 横向滚动条会吃掉 10px 卡体高度，宁可裁掉也不出横条 */
+  overflow: clip; /* 天气卡高度固定，不出滚动条；clip 不创建滚动容器，不会残留滚动位置 */
   display: flex; flex-direction: column; padding: 11px 14px;
 }
 .wx-top { display: flex; align-items: flex-start; gap: var(--space-4); }
@@ -5871,7 +6346,6 @@ onUnmounted(() => {
   padding-top: var(--space-2);
   border-top: 1px solid var(--wx-dim);
 }
-.w.is-w6[data-id="weather"] .wx-days { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .wx-day { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
 .wx-day-n { font-size: var(--text-2xs); line-height: 1.2; color: var(--wx-dim); white-space: nowrap; }
 .wx-day-ic { color: var(--wx-ink); opacity: .85; }
@@ -5889,14 +6363,20 @@ onUnmounted(() => {
    卡体 ≤152px（理论到不了，兜底）时预报行也保不住，只留大温度 + 天气描述；
    卡体 ≥250px（宽窗口/全屏）时温度恢复大字号。 */
 @container (max-height: 178px) {
-  .w.is-wx .wx-inner { padding: 9px 12px; }
+  .w.is-wx .wx-inner { padding: 8px 12px; }
   .wx-extra { display: none; }
+  .wx-days { margin-top: 4px; padding-top: 4px; }
 }
 @container (max-height: 152px) {
   .wx-days { display: none; }
 }
 @container (min-height: 250px) {
   .wx-temp { font-size: var(--text-5xl); letter-spacing: -1.5px; }
+}
+/* 宽窗口/全屏：预报行跟着拉开，卡体不显得上密下空 */
+@container (min-height: 320px) {
+  .w.is-wx .wx-days { gap: var(--space-3); margin-top: var(--space-3); padding-top: var(--space-3); }
+  .wx-day { gap: 3px; }
 }
 
 /* ---- 网址导航 ---- */
@@ -5908,7 +6388,7 @@ onUnmounted(() => {
 }
 .lp-gtab:hover { color: var(--color-text-primary); }
 .lp-gtab.on { color: var(--color-text-primary); background: var(--color-bg-hover); }
-.lp-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 8px 6px; }
+.lp-grid { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 8px 6px; }
 .lp-tile {
   display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0;
   background: none; border: 0; padding: 0; color: inherit; cursor: pointer;
@@ -5944,7 +6424,7 @@ onUnmounted(() => {
 .lp-all-item .tx span { font-size: var(--text-xs); color: var(--color-text-disabled); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---- 接下来 ---- */
-.next-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.next-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .next-item {
   display: flex; flex-direction: column; gap: 1px; padding: 8px 9px; border-radius: 9px;
   background: var(--dash-tint-3); border: 1px solid var(--dash-card-border); min-width: 0;
@@ -6009,22 +6489,24 @@ onUnmounted(() => {
 .git-ok { color: var(--color-success-ink); display: inline-flex; flex-shrink: 0; }
 .git-br { font-size: var(--text-2xs); color: var(--color-text-disabled); font-family: var(--font-mono); flex-shrink: 0; max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ---- AI 用量 ---- */
+/* ---- AI 用量 ----
+ * 左「今日 / 近 N 天」两个钱数、右柱状条与模型占比。
+ * 柱区吃满剩余高度（3 行卡矮一些、4 行卡更高），模型行单行省略，避免纵向滚动条。 */
 .ai-body { display: flex; gap: 12px; flex: 1; min-height: 0; }
-.ai-side { display: flex; flex-direction: column; gap: 9px; flex-shrink: 0; }
-.ai-stat { display: flex; flex-direction: column; gap: 1px; }
+.ai-side { display: flex; flex-direction: column; justify-content: center; gap: 9px; flex-shrink: 0; min-width: 0; }
+.ai-stat { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .ai-label { font-size: var(--text-2xs); color: var(--color-text-disabled); }
 .ai-num { font-family: var(--font-mono); font-size: var(--text-xl); font-weight: 600; color: var(--color-text-primary); line-height: 1.25; font-variant-numeric: tabular-nums; }
-.ai-sub { font-size: var(--text-2xs); color: var(--color-text-disabled); white-space: nowrap; }
-.ai-chart { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
-.ai-bars { display: flex; align-items: flex-end; gap: 4px; height: 68px; flex-shrink: 0; padding-bottom: 3px; border-bottom: 1px solid var(--dash-tint-8); }
-.ai-bar { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; }
-.ai-bar i { display: block; width: 100%; max-width: 18px; margin: 0 auto; border-radius: 4px 4px 2px 2px; background: var(--color-accent-border); transition: background .12s; }
+.ai-sub { font-size: var(--text-2xs); color: var(--color-text-disabled); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-chart { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 7px; }
+.ai-bars { display: flex; align-items: stretch; gap: 4px; flex: 1 1 0; min-height: 44px; padding-bottom: 3px; border-bottom: 1px solid var(--dash-tint-8); }
+.ai-bar { position: relative; flex: 1; min-width: 0; }
+.ai-bar i { position: absolute; left: 0; right: 0; bottom: 0; max-width: 18px; margin: 0 auto; border-radius: 4px 4px 2px 2px; background: var(--color-accent-border); transition: background .12s; }
 .ai-bar:hover i { background: var(--color-accent-light); }
 .ai-bar.zero i { background: var(--dash-tint-10); }
-.ai-models { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.ai-models { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; flex-shrink: 0; min-height: 0; overflow: hidden; }
 .ai-model { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: var(--text-2xs); color: var(--color-text-muted); min-width: 0; }
-.ai-model span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-model span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-model b { font-family: var(--font-mono); font-weight: 500; color: var(--color-text-secondary); flex-shrink: 0; }
 
 /* ---- 本周复盘 ---- */
@@ -6064,6 +6546,7 @@ onUnmounted(() => {
 
 /* ---- 电子木鱼 ---- */
 .muyu-body { align-items: center; justify-content: center; gap: 4px; padding-bottom: 10px; }
+.muyu-side { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .muyu-stage { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; }
 .muyu-btn { position: relative; width: 92px; height: 80px; border: 0; background: none; padding: 0; cursor: pointer; color: inherit; -webkit-tap-highlight-color: transparent; }
 .muyu-btn svg { width: 100%; height: 100%; display: block; filter: drop-shadow(0 6px 10px var(--dash-shadow-card)); }
@@ -6085,6 +6568,7 @@ onUnmounted(() => {
 
 /* ---- 今天吃什么 ---- */
 .eats-body { align-items: center; justify-content: center; gap: 5px; padding-bottom: 10px; text-align: center; }
+.eats-side { display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
 .eats-plate {
   width: 52px; height: 52px; border-radius: 50%; background: var(--color-warning-bg); color: var(--color-warning-ink);
   display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 6px var(--dash-tint-5);
@@ -6092,6 +6576,7 @@ onUnmounted(() => {
 .eats-name { font-size: var(--text-xl); font-weight: 700; line-height: 1.3; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-primary); }
 .eats-name.swap { animation: swapIn .24s ease; }
 .eats-sub { font-size: var(--text-xs); color: var(--color-text-disabled); }
+.eats-empty { font-size: var(--text-sm); color: var(--color-text-muted); line-height: 1.5; max-width: 100%; text-align: center; }
 .eats-btn { height: 28px; padding: 0 16px; margin-top: 3px; font-size: var(--text-sm); }
 @keyframes swapIn { 0% { opacity: 0; transform: translateY(4px) scale(.96); } 100% { opacity: 1; transform: none; } }
 
@@ -6152,7 +6637,7 @@ onUnmounted(() => {
 .cal-nav.cal-now:hover { color: var(--color-accent); }
 .cal-wk { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; padding: 0 2px; margin-bottom: 2px; }
 .cal-wk span { text-align: center; font-size: var(--text-2xs); color: var(--color-text-disabled); }
-.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px 2px; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px 2px; flex: 1; align-content: stretch; }
 /* 万年历格子：主行公历日 + 副行（节气/节日/农历日），副行 9px 不喧宾夺主 */
 .cal-d {
   min-height: 32px; border: 0; background: none; color: var(--color-text-secondary);
@@ -6221,11 +6706,38 @@ onUnmounted(() => {
 .hot-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); }
 .hot-item:hover .hot-t { color: var(--color-text-primary); }
 .hot-h { flex-shrink: 0; font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--color-text-disabled); }
-/* 演示数据提示：接口不可用回退内置表时出现在卡体底部，提醒这不是实时榜单 */
+/* 演示数据提示：热搜/一言/诗词/假期接口不可用回退内置表时出现在卡体底部 */
 .hot-demo-line {
   padding: var(--space-2) 0 0; text-align: center;
   font-size: var(--text-2xs); color: var(--color-text-caption);
 }
+
+/* ---- 定时任务 / 网络活动 ---- */
+.sched-row.off .q-t { color: var(--color-text-disabled); }
+.sched-row.off .q-dot { opacity: .45; }
+.net-row .q-meta { gap: 0; }
+
+/* ---- 系统资源 ---- */
+.res-grid { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin-block: auto; }
+.res-cell { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.res-top { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.res-k { flex-shrink: 0; font-size: var(--text-sm); color: var(--color-text-secondary); }
+.res-mount { margin-left: 2px; font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--color-text-disabled); }
+.res-sub {
+  flex: 1; min-width: 0; font-family: var(--font-mono); font-size: var(--text-2xs);
+  color: var(--color-text-disabled); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.res-v {
+  flex-shrink: 0; font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 600;
+  color: var(--color-text-primary); font-variant-numeric: tabular-nums;
+}
+.res-bar { height: 5px; border-radius: var(--radius-full); background: var(--dash-tint-8); overflow: hidden; }
+.res-bar i {
+  display: block; height: 100%; border-radius: inherit; background: var(--color-accent);
+  transition: width .4s ease;
+}
+.res-bar.warn i { background: var(--color-warning-ink); }
+.res-bar.hot i { background: var(--color-danger-ink); }
 
 /* ---- 习惯养成 ---- */
 .hb-list { display: flex; flex-direction: column; gap: 6px; }
@@ -6248,10 +6760,35 @@ onUnmounted(() => {
   outline: 1px dashed var(--color-accent-border-strong); outline-offset: 2px;
   box-shadow: var(--dash-shadow-drag);
   touch-action: none; user-select: none; -webkit-user-select: none;
+  transform-origin: 50% 50%;
+  /* 坐标格在卡片背后，半透明卡底会把它透出来糊成一片：编辑态垫一层实底合成同样观感 */
+  background: linear-gradient(var(--color-card-bg), var(--color-card-bg)), var(--color-bg-primary);
+  animation: wJiggle .3s ease-in-out infinite alternate;
+}
+/* 倒计时皮肤自带整块背景（照片/纯色），不要被上面的合底盖掉 */
+.grid.editing .w.is-cd { background: var(--cd-bg, var(--color-card-bg)); }
+.grid.editing .w.is-cd.skin-theme { background: linear-gradient(var(--color-card-bg), var(--color-card-bg)), var(--color-bg-primary); }
+/* 进入排版态的「可拖」抖动。全局 reduced-motion 兜底会压成 0.01ms 单次，
+   这里像 spinner 一样豁免（这是模式状态信号，不是装饰）；各卡错开相位更像 iOS 图标。 */
+.grid.editing .w:nth-child(3n) { animation-duration: .34s; animation-delay: -.12s; }
+.grid.editing .w:nth-child(3n + 2) { animation-duration: .26s; animation-delay: -.2s; }
+@keyframes wJiggle {
+  0% { transform: rotate(-0.6deg) translateY(0); }
+  100% { transform: rotate(0.6deg) translateY(-1px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .grid.editing .w {
+    animation-duration: .3s !important;
+    animation-iteration-count: infinite !important;
+  }
 }
 .grid.editing .w > * { pointer-events: none; }
+/* 编辑态也要能改尺寸 / 隐藏：卡头齿轮与同功能按钮保持可点，其余仍交给拖拽 */
+.grid.editing .w .gear,
+.grid.editing .w .wx-btn,
+.grid.editing .w .db-icon-btn,
+.grid.editing .w[data-id="overview"] .qc-link { pointer-events: auto; }
 .grid.editing .w .body { overflow-y: hidden; }
-.grid.editing .w.is-cd .cd-inner, .grid.editing .w.is-wx .wx-inner { overflow-y: hidden; }
 .grid.editing .w::after {
   content: attr(data-size);
   position: absolute; top: -10px; left: 10px; z-index: 3;
@@ -6263,11 +6800,27 @@ onUnmounted(() => {
   outline: 2px solid var(--color-accent); border-color: var(--color-accent);
   box-shadow: 0 0 0 4px var(--color-accent-flash), var(--dash-shadow-drag);
 }
-.grid.editing .w.dragging { opacity: 0.30; }
+.grid.editing .w.dragging { opacity: 0.30; animation: none; }
 .grid.editing .w.drop {
   outline: 2px solid var(--color-accent); border-color: var(--color-accent);
   box-shadow: 0 0 0 4px var(--color-accent-flash), var(--dash-shadow-drag);
 }
+/* 编辑态红 X：浮层不参与拖拽（pointer-events: none），只有按钮本身可点 */
+.edit-del-layer {
+  position: absolute; inset: 0; z-index: 4; pointer-events: none;
+}
+.edit-del {
+  position: absolute; top: var(--dy); left: var(--dx);
+  transform: translate(-50%, -50%);
+  width: 24px; height: 24px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 2px solid var(--color-bg-primary); border-radius: var(--radius-full);
+  background: var(--color-danger); color: var(--color-danger-text);
+  box-shadow: var(--dash-shadow-drag); cursor: pointer; pointer-events: auto;
+  transition: transform .12s ease, background-color .12s ease;
+}
+.edit-del:hover { transform: translate(-50%, -50%) scale(1.12); background: var(--color-danger-hover); }
+.edit-del:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .w.drag-ghost {
   position: fixed; z-index: 900; pointer-events: none; margin: 0;
   overflow: hidden; transition: none; cursor: grabbing;
@@ -6290,32 +6843,383 @@ onUnmounted(() => {
   100% { box-shadow: var(--dash-shadow-card); }
 }
 
-/* ---- 加宽档：6 格（2/3 行）时把内容铺开；加高只是多露出几行，不用改结构 ---- */
-.w.is-w6[data-id="todo"] .body,
-.w.is-w6[data-id="monitor"] .body,
-.w.is-w6[data-id="hot"] .body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 16px; align-content: start; }
-.w.is-w6[data-id="todo"] .body > .empty,
-.w.is-w6[data-id="monitor"] .body > .empty,
-.w.is-w6[data-id="hot"] .body > .empty { grid-column: 1 / -1; }
-.w.is-w6[data-id="monitor"] .svc { width: auto; margin: 0; }
-.w.is-w6[data-id="hot"] .hot-item { width: auto; margin: 0; }
-.w.is-w6[data-id="notes"] .notes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
-.w.is-w6[data-id="notes"] .notes > .empty { grid-column: 1 / -1; }
-.w.is-w6[data-id="shelf"] .body,
-.w.is-w6[data-id="scripts"] .body,
-.w.is-w6[data-id="mail"] .body,
-.w.is-w6[data-id="ports"] .body,
-.w.is-w6[data-id="resident"] .body,
-.w.is-w6[data-id="git"] .body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; align-content: start; }
-.w.is-w6 .qrow { width: auto; margin: 0; }
-.w.is-w6 .qrow > .empty, .w.is-w6 .body > .empty { grid-column: 1 / -1; }
-.w.is-w6[data-id="review"] .rv-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.w.is-w6[data-id="ai"] .ai-bars { height: 92px; }
-.w.is-w6[data-id="ai"] .ai-bar i { max-width: 34px; }
-.w.is-w6[data-id="next"] .next-grid { grid-template-columns: repeat(4, 1fr); }
-.w.is-w6[data-id="weather"] .wx-inner { padding: 16px 22px; }
-.w.is-w6[data-id="weather"] .wx-temp { font-size: var(--text-5xl); }
-.w.is-w6[data-id="weather"] .wx-range { font-size: var(--text-md); padding-bottom: 8px; }
+/* ===================================================================
+   分档布局（14 列网格）
+   宽度档：is-w4 紧凑(≈277px) / is-w5 标准(≈349) / is-w6 舒展(≈422) /
+           is-w9 宽(≈639) / is-w14 整行(≈1000)
+   高度档：is-h1..is-h4，决定露出行数与纵向密度。
+   每张卡的每个可用档位都是独立排版，不是同一套 CSS 拉宽缩小。
+   =================================================================== */
+
+/* ---- 待办 ---- */
+.w.is-w5[data-id="todo"] .todo { padding: 2px 0; }
+.w.is-h2[data-id="todo"] .body > .todo:nth-child(n+5) { display: none; }         /* 5×2：4 条 */
+.w.is-w5.is-h3[data-id="todo"] .body > .todo:nth-child(n+9) { display: none; }   /* 5×3：8 条 */
+.w.is-w9[data-id="todo"] .body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 16px; align-content: start; }
+.w.is-w9[data-id="todo"] .body > .empty { grid-column: 1 / -1; }
+.w.is-w9.is-h2[data-id="todo"] .body > .todo:nth-child(n+11) { display: none; }  /* 9×2：每列 5 条（共 10） */
+.w.is-w9.is-h3[data-id="todo"] .body > .todo:nth-child(n+17) { display: none; }  /* 9×3：每列 8 条（共 16） */
+
+/* ---- 服务健康 ---- */
+.w.is-h2[data-id="monitor"] .body > .svc:nth-child(n+5) { display: none; }
+.w.is-w5.is-h3[data-id="monitor"] .body > .svc:nth-child(n+9) { display: none; }
+.w.is-w9[data-id="monitor"] .body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 16px; align-content: start; }
+.w.is-w9[data-id="monitor"] .body > .empty { grid-column: 1 / -1; }
+.w.is-w9[data-id="monitor"] .svc { width: auto; margin: 0; }
+.w.is-w9.is-h2[data-id="monitor"] .body > .svc:nth-child(n+11) { display: none; }  /* 9×2：每列 5 条 */
+.w.is-w9.is-h3[data-id="monitor"] .body > .svc:nth-child(n+17) { display: none; }  /* 9×3：每列 8 条 */
+
+/* ---- 接下来：单项约 72px（时间 + 标题 + 副行） ---- */
+.w.is-w5[data-id="next"] .next-grid { grid-template-columns: 1fr; }
+.w.is-w4[data-id="next"] .next-grid { grid-template-columns: 1fr; }              /* 4×3 默认档：单列 */
+.w.is-w4.is-h3[data-id="next"] .next-item:nth-child(n+4) { display: none; }     /* 4×3：3 项 */
+.w.is-h2[data-id="next"] .next-item:nth-child(n+3) { display: none; }            /* 5×2：2 项 */
+.w.is-w5.is-h3[data-id="next"] .next-item:nth-child(n+4) { display: none; }     /* 5×3：3 项，第 4 项会探出卡底 */
+.w.is-w9[data-id="next"] .next-grid { grid-template-columns: repeat(4, 1fr); }   /* 9×2：一行 4 项 */
+.w.is-w9.is-h2[data-id="next"] .next-item:nth-child(n+9) { display: none; }      /* 9×2：4 列 × 2 行 = 8 项 */
+.w.is-w9.is-h3[data-id="next"] .next-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } /* 9×3：两列舒展 */
+.w.is-w9.is-h3[data-id="next"] .next-item:nth-child(n+7) { display: none; }      /* 9×3：2 列 × 3 行 = 6 项 */
+
+/* ---- 紧凑列表卡 ----
+   行高按内容分两类（5×2 内高 ≈156px / 5×3 ≈268px / 5×4 ≈380px）：
+   - 两行卡（q-meta：名称 + 副行）单行 ≈46.5px，加 7px 行距 → 3 / 5 / 7 条；9 宽双列行距 4px → 6 / 10 条
+   - 单行卡（q-t / q-s 一排）≈30px → 4 / 7 / 10 条；9 宽双列 → 8 / 14 条 */
+.w.is-h2[data-id="shelf"] .body > .qrow:nth-child(n+4),
+.w.is-h2[data-id="mail"] .body > .qrow:nth-child(n+4),
+.w.is-h2[data-id="netact"] .body > .qrow:nth-child(n+4) { display: none; }                 /* 5×2：3 条 */
+.w.is-w5.is-h3[data-id="shelf"] .body > .qrow:nth-child(n+6),
+.w.is-w5.is-h3[data-id="mail"] .body > .qrow:nth-child(n+6),
+.w.is-w5.is-h3[data-id="netact"] .body > .qrow:nth-child(n+6) { display: none; }           /* 5×3：5 条 */
+.w.is-w9.is-h2[data-id="shelf"] .body > .qrow:nth-child(n+7),
+.w.is-w9.is-h2[data-id="mail"] .body > .qrow:nth-child(n+7),
+.w.is-w9.is-h2[data-id="netact"] .body > .qrow:nth-child(n+7) { display: none; }           /* 9×2：3 行 × 2 列 = 6 条 */
+.w.is-w9.is-h3[data-id="shelf"] .body > .qrow:nth-child(n+11),
+.w.is-w9.is-h3[data-id="mail"] .body > .qrow:nth-child(n+11),
+.w.is-w9.is-h3[data-id="netact"] .body > .qrow:nth-child(n+11) { display: none; }          /* 9×3：5 行 × 2 列 = 10 条 */
+
+.w.is-h2[data-id="scripts"] .body > .qrow:nth-child(n+5),
+.w.is-h2[data-id="ports"] .body > .qrow:nth-child(n+5),
+.w.is-h2[data-id="resident"] .body > .qrow:nth-child(n+5),
+.w.is-h2[data-id="git"] .body > .qrow:nth-child(n+5),
+.w.is-h2[data-id="schedule"] .body > .qrow:nth-child(n+5) { display: none; }               /* 5×2：4 条 */
+.w.is-w5.is-h3[data-id="scripts"] .body > .qrow:nth-child(n+8),
+.w.is-w5.is-h3[data-id="ports"] .body > .qrow:nth-child(n+8),
+.w.is-w5.is-h3[data-id="resident"] .body > .qrow:nth-child(n+8),
+.w.is-w5.is-h3[data-id="git"] .body > .qrow:nth-child(n+8),
+.w.is-w5.is-h3[data-id="schedule"] .body > .qrow:nth-child(n+8) { display: none; }         /* 5×3：7 条 */
+.w.is-w9.is-h2[data-id="scripts"] .body > .qrow:nth-child(n+9),
+.w.is-w9.is-h2[data-id="ports"] .body > .qrow:nth-child(n+9),
+.w.is-w9.is-h2[data-id="resident"] .body > .qrow:nth-child(n+9),
+.w.is-w9.is-h2[data-id="git"] .body > .qrow:nth-child(n+9),
+.w.is-w9.is-h2[data-id="schedule"] .body > .qrow:nth-child(n+9) { display: none; }         /* 9×2：4 行 × 2 列 = 8 条 */
+/* 9×2 双列需覆写 is-h2 的 n+5 / n+4 单列上限（特异度更高） */
+.w.is-w9.is-h2[data-id="schedule"] .body > .qrow:nth-child(-n+8) { display: flex; }
+.w.is-w9.is-h2[data-id="netact"] .body > .qrow:nth-child(-n+6) { display: flex; }
+.w.is-w9.is-h3[data-id="scripts"] .body > .qrow:nth-child(n+15),
+.w.is-w9.is-h3[data-id="ports"] .body > .qrow:nth-child(n+15),
+.w.is-w9.is-h3[data-id="resident"] .body > .qrow:nth-child(n+15),
+.w.is-w9.is-h3[data-id="git"] .body > .qrow:nth-child(n+15),
+.w.is-w9.is-h3[data-id="schedule"] .body > .qrow:nth-child(n+15) { display: none; }        /* 9×3：7 行 × 2 列 = 14 条 */
+.w.is-w9[data-id="shelf"] .body,
+.w.is-w9[data-id="scripts"] .body,
+.w.is-w9[data-id="mail"] .body,
+.w.is-w9[data-id="ports"] .body,
+.w.is-w9[data-id="resident"] .body,
+.w.is-w9[data-id="git"] .body,
+.w.is-w9[data-id="schedule"] .body,
+.w.is-w9[data-id="netact"] .body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; align-content: start; }
+.w.is-w9 .qrow { width: auto; margin: 0; }
+.w.is-w9 .qrow > .empty, .w.is-w9 .body > .empty { grid-column: 1 / -1; }
+
+/* ---- 备忘录：体部上方固定一条输入框（约 47px），余下给列表 ---- */
+.w.is-w5.is-h2[data-id="notes"] .notes > .qrow:nth-child(n+3) { display: none; }   /* 5×2：2 条 */
+.w.is-w5.is-h3[data-id="notes"] .notes > .qrow:nth-child(n+5) { display: none; }   /* 5×3：4 条 */
+.w.is-w9.is-h2[data-id="notes"] .notes > .qrow:nth-child(n+5) { display: none; }   /* 9×2：2 行 × 2 列 = 4 条 */
+.w.is-w9.is-h3[data-id="notes"] .notes > .qrow:nth-child(n+9) { display: none; }   /* 9×3：4 行 × 2 列 = 8 条 */
+.w.is-w9[data-id="notes"] .notes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
+.w.is-w9[data-id="notes"] .notes > .empty { grid-column: 1 / -1; }
+
+/* ---- AI 用量 ---- */
+.w.is-w5[data-id="ai"] .ai-body { flex-direction: column; gap: 8px; }
+.w.is-w5[data-id="ai"] .ai-side { flex-direction: row; gap: 18px; justify-content: flex-start; }
+.w.is-w5[data-id="ai"] .ai-side .ai-stat { flex: 1; }
+.w.is-w5.is-h2[data-id="ai"] .ai-models { display: none; }
+.w.is-w5.is-h2[data-id="ai"] .ai-bars { min-height: 26px; }
+.w.is-w9[data-id="ai"] .ai-bar i { max-width: 34px; }
+
+/* ---- 系统资源 ---- */
+.w.is-w9[data-id="sysres"] .res-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 18px; align-content: center;
+}
+
+/* ---- 本周复盘 ---- */
+.w.is-w5.is-h2[data-id="review"] .rv-foot { display: none; }
+.w.is-w9[data-id="review"] .rv-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+/* ---- 纪念日 ---- */
+.w.is-w5[data-id="anniv"] .an-item { padding: 6px 8px; gap: 1px; }
+.w.is-w5[data-id="anniv"] .an-date { display: none; }
+.w.is-h2[data-id="anniv"] .an-list > .an-item:nth-child(n+3) { display: none; }
+.w.is-w5.is-h3[data-id="anniv"] .an-list > .an-item:nth-child(n+5) { display: none; }   /* 5×3：4 条，第 5 条会探出卡片底 */
+.w.is-w9[data-id="anniv"] .an-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 10px; align-content: start; }
+.w.is-w9.is-h2[data-id="anniv"] .an-list > .an-item:nth-child(n+5) { display: none; }
+.w.is-w9.is-h3[data-id="anniv"] .an-list > .an-item:nth-child(n+9) { display: none; }   /* 9×3：4 行 × 2 列 = 8 条 */
+
+/* ---- 习惯养成：每行约 21px，行距 7 → 5 宽 5×2 五条 / 5×3 九条；9 宽双列行距 6 ---- */
+.w.is-w5[data-id="habit"] .hb-row { gap: 6px; }
+.w.is-w5[data-id="habit"] .hb-dot { width: 19px; height: 19px; font-size: 10px; }
+.w.is-w5.is-h2[data-id="habit"] .hb-list > .hb-row:nth-child(n+6) { display: none; }
+.w.is-w5.is-h3[data-id="habit"] .hb-list > .hb-row:nth-child(n+10) { display: none; }
+.w.is-w9.is-h2[data-id="habit"] .hb-list > .hb-row:nth-child(n+11) { display: none; }
+.w.is-w9.is-h3[data-id="habit"] .hb-list > .hb-row:nth-child(n+19) { display: none; }
+.w.is-w9[data-id="habit"] .hb-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; }
+
+/* ---- 热搜榜 ---- */
+.w.is-w5[data-id="hot"] .hot-srcs { display: none; }   /* 5 格卡头放不下切源按钮 */
+.w.is-w5[data-id="hot"] .hot-h { display: none; }
+.w.is-w5.is-h3[data-id="hot"] .body > .hot-item:nth-child(n+7) { display: none; }
+.w.is-w5.is-h4[data-id="hot"] .body > .hot-item:nth-child(n+11) { display: none; }
+.w.is-w9[data-id="hot"] .body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 16px; align-content: start; }
+.w.is-w9[data-id="hot"] .body > .empty { grid-column: 1 / -1; }
+.w.is-w9[data-id="hot"] .hot-item { width: auto; margin: 0; }
+.w.is-w9.is-h3[data-id="hot"] .body > .hot-item:nth-child(n+11) { display: none; }   /* 9×3：5 行 × 2 列 = 10 条 */
+.w.is-w9.is-h4[data-id="hot"] .body > .hot-item:nth-child(n+15) { display: none; }   /* 9×4：7 行 × 2 列 = 14 条 */
+.w.is-w9 .hot-demo-line { grid-column: 1 / -1; }
+
+/* ---- 紧凑正方形档：3 格 ≈208px × 2 行 ≈212px（列宽≈行高的一半时是真方形），
+       只给单一主体的卡；卡头保留主操作（换一条 / 刷新 / 查看全部），过长时标题先省略 ---- */
+.w.is-w3 .head { gap: var(--space-2); }   /* 208px 卡头：收紧间距给标题 / 主操作留位 */
+.w.is-w3[data-id="holiday"] .hol-list { display: none; }
+.w.is-w3[data-id="holiday"] .hol-hero { flex: 1; justify-content: center; padding: 4px 2px; text-align: center; }
+.w.is-w3[data-id="holiday"] .hol-kicker { font-size: var(--text-xs); }
+.w.is-w3[data-id="holiday"] .hol-days b { font-size: var(--text-2xl); }
+.w.is-w3[data-id="holiday"] .hol-sub { font-size: var(--text-2xs); }
+.w.is-w3[data-id="eats"] .eats-plate { display: none; }
+.w.is-w3[data-id="eats"] .eats-body { gap: 3px; padding-bottom: 4px; }
+.w.is-w3[data-id="eats"] .eats-name { font-size: var(--text-lg); }
+.w.is-w3[data-id="eats"] .eats-sub { font-size: var(--text-2xs); }
+.w.is-w3[data-id="eats"] .eats-btn { height: 26px; padding: 0 12px; }
+.w.is-w3[data-id="muyu"] .muyu-body { gap: 2px; padding-bottom: 6px; }
+.w.is-w3[data-id="muyu"] .muyu-btn { width: 62px; height: 54px; }
+.w.is-w3[data-id="muyu"] .muyu-tip { display: none; }
+.w.is-w3[data-id="muyu"] .muyu-count b { font-size: var(--text-2xl); }
+.w.is-w3[data-id="quote"] .quote-mark,
+.w.is-w3[data-id="quote"] .quote-from { display: none; }
+.w.is-w3[data-id="quote"] .quote-wrap { padding: 0; }
+.w.is-w3[data-id="quote"] .quote-text {
+  font-size: var(--text-sm); line-height: 1.7;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.w.is-w3[data-id="anniv"] .badge { display: none; }
+.w.is-w3[data-id="anniv"] .an-item { padding: 7px 9px; }
+.w.is-w3[data-id="anniv"] .an-list > .an-item:nth-child(n+2) { display: none; }
+.w.is-w3[data-id="anniv"] .an-date { display: none; }
+
+/* 3×2 扩展：常用卡各给一个最小正方形档，内容只保留单一主体，便于与 6/5/4 格拼满一行 */
+/* 天气：只留当天（图标 + 温度 + 高低温 + 天气描述），去掉预报 / 体感 / 更新时间 */
+.w.is-w3[data-id="weather"] .wx-inner { padding: 9px 11px; }
+.w.is-w3[data-id="weather"] .wx-city { font-size: var(--text-sm); }
+.w.is-w3[data-id="weather"] .wx-main { margin-top: auto; gap: 6px; }
+.w.is-w3[data-id="weather"] .wx-ic { width: 26px; height: 26px; }
+.w.is-w3[data-id="weather"] .wx-temp { font-size: var(--text-4xl); letter-spacing: -.5px; }
+.w.is-w3[data-id="weather"] .wx-range { padding-bottom: 3px; font-size: var(--text-2xs); }
+.w.is-w3[data-id="weather"] .wx-kind-row { margin-top: 2px; margin-bottom: auto; }
+.w.is-w3[data-id="weather"] .wx-extra,
+.w.is-w3[data-id="weather"] .wx-days,
+.w.is-w3[data-id="weather"] .wx-foot { display: none; }
+/* 服务健康：小方格放 6 项（覆盖 is-h2 的 n+5 上限） */
+.w.is-w3[data-id="monitor"] .body { padding: 2px 4px 10px 11px; gap: 2px; }
+.w.is-w3[data-id="monitor"] .svc { padding: 3px 4px; }
+.w.is-w3[data-id="monitor"] .body > .svc:nth-child(-n+6) { display: flex; }   /* 矮卡上限 4 → 小方格放 6 项 */
+
+/* 定时任务 / 网络活动：小方格压紧行距、隐藏 badge，给标题与操作留位 */
+.w.is-w3[data-id="schedule"] .body,
+.w.is-w3[data-id="netact"] .body { gap: 2px; padding: 2px 4px 10px 11px; }
+.w.is-w3[data-id="schedule"] .qrow,
+.w.is-w3[data-id="netact"] .qrow { padding: 3px 4px; }
+.w.is-w3[data-id="schedule"] .badge,
+.w.is-w3[data-id="netact"] .badge { display: none; }
+/* 系统资源：小方格只留指标名 + 盘符 + 百分比 + 细条，数值细节收掉 */
+.w.is-w3[data-id="sysres"] .head { gap: 4px; }
+.w.is-w3[data-id="sysres"] .res-grid { gap: 8px; }
+.w.is-w3[data-id="sysres"] .res-cell { gap: 3px; }
+.w.is-w3[data-id="sysres"] .res-sub { display: none; }
+/* 矮卡（h2）多块磁盘时压紧行距并收起数值，避免非编辑态还要滚动；9 宽三列放得下，不压 */
+.w.is-h2:not(.is-w9)[data-id="sysres"] .res-grid { gap: 4px; }
+.w.is-h2:not(.is-w9)[data-id="sysres"] .res-cell { gap: 2px; }
+.w.is-h2:not(.is-w9)[data-id="sysres"] .res-sub { display: none; }
+.w.is-h2:not(.is-w9)[data-id="sysres"] .res-k,
+.w.is-h2:not(.is-w9)[data-id="sysres"] .res-v { font-size: var(--text-xs); line-height: 1.25; }
+.w.is-h2:not(.is-w9)[data-id="sysres"] .res-bar { height: 4px; }
+
+/* 待办：6 条，行距压紧 */
+.w.is-w3[data-id="todo"] .body { padding: 2px 4px 10px 11px; gap: 5px; }
+.w.is-w3[data-id="todo"] .todo { gap: 7px; }
+.w.is-w3[data-id="todo"] .body > .todo:nth-child(-n+6) { display: flex; }      /* 矮卡上限 4 → 小方格放 6 条 */
+/* 接下来：只露最近 1 项，竖直居中 */
+.w.is-w3[data-id="next"] .next-grid { grid-template-columns: 1fr; }
+.w.is-w3[data-id="next"] .next-item:nth-child(n+2) { display: none; }
+.w.is-w3[data-id="next"] .body { justify-content: center; gap: 0; }
+.w.is-w3[data-id="next"] .next-item { padding: 10px; gap: 2px; }
+/* 下班倒计时：只留时间 + 进度条（角色 / 指标小格收起），时间贴中段 */
+.w.is-w3[data-id="countdown"] .cd-inner { padding: 9px 11px; }
+.w.is-w3[data-id="countdown"] .cd-top { gap: 6px; }
+.w.is-w3[data-id="countdown"] .cd-label { font-size: var(--text-sm); }
+.w.is-w3[data-id="countdown"] .cd-time { font-size: var(--text-3xl); margin-top: auto; }
+.w.is-w3[data-id="countdown"] .cd-bar-row { margin-top: 2px; margin-bottom: auto; max-width: 100%; }
+.w.is-w3[data-id="countdown"] .cd-mascot,
+.w.is-w3[data-id="countdown"] .cd-minis { display: none; }
+/* 换算器：收掉分类与等式，只留两行输入输出 + 交换按钮 */
+.w.is-w3[data-id="conv"] .body { justify-content: center; gap: 6px; padding: 2px 10px 10px 11px; }
+.w.is-w3[data-id="conv"] .cv-cats,
+.w.is-w3[data-id="conv"] .cv-eq { display: none; }
+.w.is-w3[data-id="conv"] .cv-row { gap: 4px; }
+.w.is-w3[data-id="conv"] .cv-row .cv-val,
+.w.is-w3[data-id="conv"] .cv-row .cv-out { height: 30px; font-size: var(--text-md); }
+.w.is-w3[data-id="conv"] .cv-row .cv-unit { width: 58px; height: 30px; padding: 0 16px 0 6px; font-size: var(--text-xs); background-position: calc(100% - 9px) 11px, calc(100% - 5px) 11px; }
+/* 日历：迷你月历（去掉图标 / 农历副行 / 详情 / 回到今天），只留月份切换与日期网格 */
+.w.is-w3[data-id="calendar"] .head { gap: 4px; padding: 9px 8px 4px 10px; }
+.w.is-w3[data-id="calendar"] .head .chip-ic { display: none; }
+.w.is-w3[data-id="calendar"] .cal-now { display: none; }
+.w.is-w3[data-id="calendar"] .cal-ctl { gap: 0; }
+.w.is-w3[data-id="calendar"] .cal-ym { min-width: 0; }
+.w.is-w3[data-id="calendar"] .cal-nav { width: 18px; }
+.w.is-w3[data-id="calendar"] .gear { margin-left: 0; }
+.w.is-w3[data-id="calendar"] .body { padding: 0 6px 6px; gap: 0; overflow: hidden; }
+.w.is-w3[data-id="calendar"] .cal-detail,
+.w.is-w3[data-id="calendar"] .cal-d i { display: none; }
+.w.is-w3[data-id="calendar"] .cal-wk { margin-bottom: 0; }
+.w.is-w3[data-id="calendar"] .cal-grid { gap: 0; }
+.w.is-w3[data-id="calendar"] .cal-d { min-height: 0; padding: 0; font-size: var(--text-2xs); border-radius: 4px; }
+
+/* ---- 日历 ---- */
+/* 5 格：纯月历（隐藏农历副行与选中日详情） */
+.w.is-w5[data-id="calendar"] .cal-d i,
+.w.is-w5[data-id="calendar"] .cal-detail { display: none; }
+.w.is-w5[data-id="calendar"] .cal-d { min-height: 30px; font-size: var(--text-sm); }
+/* 6 格：月历 + 农历副行，详情收起 */
+.w.is-w6[data-id="calendar"] .cal-detail { display: none; }
+.w.is-w6[data-id="calendar"] .cal-d { min-height: 36px; font-size: var(--text-sm); }
+/* 9 格：左月历 + 右选中日详情（两栏） */
+.w.is-w9[data-id="calendar"] .body {
+  display: grid; grid-template-columns: minmax(0, 1fr) 224px;
+  grid-template-rows: auto 1fr; column-gap: 16px; align-content: start;
+}
+.w.is-w9[data-id="calendar"] .cal-wk { grid-column: 1; grid-row: 1; }
+.w.is-w9[data-id="calendar"] .cal-grid { grid-column: 1; grid-row: 2; }
+.w.is-w9[data-id="calendar"] .cal-detail {
+  grid-column: 2; grid-row: 1 / span 2; margin-top: 0; padding: 0 0 0 14px;
+  border-top: 0; border-left: 1px dashed var(--color-hairline); justify-content: center;
+}
+.w.is-w9[data-id="calendar"] .cal-d { min-height: 38px; font-size: var(--text-sm); }
+.w.is-w9.is-h4[data-id="calendar"] .cal-d { min-height: 46px; }
+
+/* ---- 下一个假期 ---- */
+.w.is-w4[data-id="holiday"] .hol-list { display: none; }
+.w.is-w4[data-id="holiday"] .hol-hero { flex: 1; justify-content: center; padding: 6px 8px; }
+.w.is-w4[data-id="holiday"] .hol-days b { font-size: var(--text-3xl); }
+.w.is-h3[data-id="holiday"] .hol-row:nth-child(n+4) { display: none; }
+.w.is-w6[data-id="holiday"] .hol-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 12px; }
+
+/* ---- 今天吃什么 ---- */
+.w.is-w4[data-id="eats"] .eats-plate { display: none; }
+.w.is-w4[data-id="eats"] .eats-body { gap: 3px; padding-bottom: 6px; }
+.w.is-w4[data-id="eats"] .eats-name { font-size: var(--text-lg); }
+.w.is-w6[data-id="eats"] .eats-body { flex-direction: row; justify-content: flex-start; gap: 16px; padding-inline: 14px; text-align: left; }
+.w.is-w6[data-id="eats"] .eats-side { align-items: flex-start; }
+.w.is-w6[data-id="eats"] .eats-name { font-size: var(--text-2xl); }
+
+/* ---- 电子木鱼 ---- */
+.w.is-w4[data-id="muyu"] .muyu-btn { width: 68px; height: 60px; }
+.w.is-w4[data-id="muyu"] .muyu-tip { display: none; }
+.w.is-w4[data-id="muyu"] .muyu-count b { font-size: var(--text-2xl); }
+
+/* ---- 换算器 ---- */
+.w.is-w4[data-id="conv"] .cv-cats { display: none; }
+.w.is-w4[data-id="conv"] .cv-row .cv-unit { width: 68px; }
+.w.is-w4[data-id="conv"] .cv-eq { display: none; }
+.w.is-w6[data-id="conv"] .cv-row .cv-unit { width: 104px; }
+
+/* ---- 每日一言 ---- */
+.w.is-w4[data-id="quote"] .quote-mark,
+.w.is-w4[data-id="quote"] .quote-from { display: none; }
+.w.is-w4[data-id="quote"] .quote-wrap { padding: 0; }
+.w.is-w4[data-id="quote"] .quote-text {
+  font-size: var(--text-sm); line-height: 1.7;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.w.is-w9[data-id="quote"] .quote-wrap { width: 100%; max-width: 640px; margin-inline: auto; align-items: center; text-align: center; }
+.w.is-w9[data-id="quote"] .quote-mark { display: none; }
+.w.is-w9[data-id="quote"] .quote-text { font-size: var(--text-xl); line-height: 2; }
+.w.is-w9[data-id="quote"] .quote-from { text-align: center; }
+.w.is-w9.is-h2[data-id="quote"] .quote-text {
+  font-size: var(--text-lg); line-height: 1.8;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+
+/* ---- 今日诗词 ---- */
+.w.is-w5.is-h3[data-id="poem"] .pm-lines span:nth-child(n+7) { display: none; }   /* 5×3：最多 6 句（4 句诗能整首放下） */
+.w.is-w6[data-id="poem"] .pm-title { font-size: var(--text-lg); }
+.w.is-w6[data-id="poem"] .pm-lines { font-size: var(--text-lg); line-height: 1.85; }
+.w.is-w9[data-id="poem"] .pm-wrap { width: 100%; max-width: 640px; margin-inline: auto; }
+.w.is-w9[data-id="poem"] .pm-lines { display: block; column-count: 2; column-gap: 28px; text-align: center; font-size: var(--text-lg); }
+.w.is-w9[data-id="poem"] .pm-lines span { display: block; break-inside: avoid; }
+
+/* ---- 最近使用 ---- */
+.w.is-w14[data-id="recent"] .recent-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.w.is-w14[data-id="recent"] .recent-item { flex: none; }
+.w.is-w9[data-id="recent"] .recent-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 8px; }
+.w.is-w9[data-id="recent"] .recent-item { flex: none; }
+.w.is-w9.is-h2[data-id="recent"] .recent-item:nth-child(n+7) { display: none; }   /* 9×2：2 列 × 3 行 = 6 项 */
+.w.is-w9.is-h3[data-id="recent"] .recent-item:nth-child(n+11) { display: none; }  /* 9×3：2 列 × 5 行 = 10 项 */
+
+/* ---- 天气 ---- */
+/* 6 格：单列标准排版；6×2 矮卡只留大温度 + 描述 */
+.w.is-w6.is-h2[data-id="weather"] .wx-days,
+.w.is-w6.is-h2[data-id="weather"] .wx-extra { display: none; }
+.w.is-w6.is-h2[data-id="weather"] .wx-temp { font-size: var(--text-5xl); }
+/* 9 格：左右分栏——左当天（温度/描述/体感），右 6 天预报纵列 */
+.w.is-w9[data-id="weather"] .wx-inner {
+  display: grid; grid-template-columns: minmax(0, 1fr) 204px;
+  grid-template-rows: auto auto auto 1fr; column-gap: 18px; padding-inline: 22px;
+}
+.w.is-w9[data-id="weather"] .wx-top { grid-column: 1 / -1; }
+.w.is-w9[data-id="weather"] .wx-main { grid-column: 1; grid-row: 2; }
+.w.is-w9[data-id="weather"] .wx-kind-row { grid-column: 1; grid-row: 3; }
+.w.is-w9[data-id="weather"] .wx-extra { grid-column: 1; grid-row: 4; align-self: end; margin-top: 0; }
+.w.is-w9[data-id="weather"] .wx-days {
+  grid-column: 2; grid-row: 2 / -1; align-self: stretch;
+  display: flex; flex-direction: column; justify-content: center; gap: 5px;
+  margin-top: 0; padding: 0 0 0 16px; border-top: 0; border-left: 1px solid var(--dash-tint-16);
+}
+.w.is-w9[data-id="weather"] .wx-day { flex-direction: row; justify-content: space-between; gap: 8px; }
+.w.is-w9[data-id="weather"] .wx-day-n { flex: 1; text-align: left; font-size: var(--text-xs); }
+.w.is-w9[data-id="weather"] .wx-day-r { font-size: var(--text-xs); }
+.w.is-w9[data-id="weather"] .wx-empty,
+.w.is-w9[data-id="weather"] .wx-more { grid-column: 1 / -1; }
+.w.is-w9[data-id="weather"] .wx-temp { font-size: var(--text-5xl); letter-spacing: -1.5px; }
+.w.is-w9[data-id="weather"] .wx-range { font-size: var(--text-md); padding-bottom: 8px; }
+/* 9×2：矮卡右列只露 4 天，左列收掉体感行 */
+.w.is-w9.is-h2[data-id="weather"] .wx-day:nth-child(n+5) { display: none; }
+.w.is-w9.is-h2[data-id="weather"] .wx-extra { display: none; }
+
+/* ---- 下班倒计时：9 格宽卡放大时间、进度条与吉祥物（h2 卡 212px 内生效） ---- */
+.w.is-w9.is-cd .cd-time { font-size: var(--text-5xl); }
+.w.is-w9.is-cd .cd-mascot { width: 112px; height: 140px; }
+.w.is-w9.is-cd:not(.no-mascot) .cd-minis { max-width: calc(100% - 122px); }
+.w.is-w9.is-cd .cd-bar-row { max-width: 48%; }
+
+/* 加高但内容行数固定时（纪念日/习惯/复盘/换算/假期）竖直居中，避免下半截空着；
+   用首尾 auto margin 而非 justify-content:center，内容超高时 margin 归零，滚动仍能到顶 */
+.w[data-id="anniv"] .an-list,
+.w[data-id="habit"] .hb-list { margin-block: auto; }
+.w[data-id="review"] .body > :first-child,
+.w[data-id="conv"] .body > :first-child,
+.w[data-id="holiday"] .body > :first-child { margin-top: auto; }
+.w[data-id="review"] .body > :last-child,
+.w[data-id="conv"] .body > :last-child,
+.w[data-id="holiday"] .body > :last-child { margin-bottom: auto; }
+
 
 /* ===================================================================
    弹框内样式（QdModal 插槽内容，scoped 仍生效）
@@ -6373,6 +7277,20 @@ onUnmounted(() => {
 .icon-x:hover { background: var(--color-danger-bg); color: var(--color-danger-ink); }
 
 /* 卡片设置 */
+/* 卡片设置浮层：Teleport 到 body + fixed 锚定卡片（复用 placeFloating） */
+.cs-pop {
+  position: fixed; z-index: var(--z-settings);
+  display: flex; flex-direction: column; gap: var(--space-3);
+  width: min(340px, calc(100vw - 24px)); padding: var(--space-5);
+  max-height: calc(100vh - 24px); overflow-y: auto;
+  background: var(--color-popover-bg); border: 1px solid var(--popover-border-color);
+  border-radius: var(--radius-md); box-shadow: var(--shadow-lg);
+  color: var(--color-text-primary);
+}
+.cs-pop > * { flex-shrink: 0; }
+.cs-pop-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.cs-pop-title { font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cs-pop-foot { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); flex-wrap: wrap; }
 .set-info { display: flex; gap: 10px; align-items: flex-start; }
 .wc-ico { width: 30px; height: 30px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .wc-info { min-width: 0; flex: 1; }
@@ -6483,30 +7401,34 @@ onUnmounted(() => {
 .pvcd-mascot { position: absolute; right: 4px; bottom: 2px; width: 40px; height: 50px; }
 .pvcd-mascot svg { width: 100%; height: 100%; display: block; }
 
-/* ---- 响应式：只调弹框与卡内列数；总览格子恒 9 列，尺寸由 applyGridRowHeight() 随宽自适应 ---- */
+/* ---- 响应式：只调弹框与卡内列数；总览格子恒 14 列，行高由 applyGridRowHeight() 随宽换算 ---- */
 @media (max-width: 900px) {
   .next-grid { grid-template-columns: 1fr; }
   .cs { flex-direction: column; }
   .cs-left { width: auto; border-right: 0; border-bottom: 1px solid var(--dash-tint-6); }
   .cs-right { min-height: 320px; }
   .two-col { grid-template-columns: 1fr; }
-  .lp-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .lp-all { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
   .lp-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .w.is-w6[data-id="todo"] .body,
-  .w.is-w6[data-id="monitor"] .body,
-  .w.is-w6[data-id="hot"] .body,
-  .w.is-w6[data-id="notes"] .notes,
-  .w.is-w6[data-id="shelf"] .body,
-  .w.is-w6[data-id="scripts"] .body,
-  .w.is-w6[data-id="mail"] .body,
-  .w.is-w6[data-id="ports"] .body,
-  .w.is-w6[data-id="resident"] .body,
-  .w.is-w6[data-id="git"] .body { grid-template-columns: 1fr; }
-  .w.is-w6[data-id="review"] .rv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .w.is-w6[data-id="next"] .next-grid { grid-template-columns: 1fr; }
+  .w.is-w9[data-id="todo"] .body,
+  .w.is-w9[data-id="monitor"] .body,
+  .w.is-w9[data-id="hot"] .body,
+  .w.is-w9[data-id="notes"] .notes,
+  .w.is-w9[data-id="shelf"] .body,
+  .w.is-w9[data-id="scripts"] .body,
+  .w.is-w9[data-id="mail"] .body,
+  .w.is-w9[data-id="ports"] .body,
+  .w.is-w9[data-id="resident"] .body,
+  .w.is-w9[data-id="git"] .body,
+  .w.is-w9[data-id="schedule"] .body,
+  .w.is-w9[data-id="netact"] .body,
+  .w.is-w9[data-id="sysres"] .res-grid,
+  .w.is-w9[data-id="habit"] .hb-list,
+  .w.is-w9[data-id="anniv"] .an-list { grid-template-columns: 1fr; }
+  .w.is-w9[data-id="review"] .rv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .w.is-w9[data-id="next"] .next-grid { grid-template-columns: 1fr; }
   .cd-minis { max-width: 100%; }
   .cd-mascot { display: none; }
   .cd-bar-row { max-width: 100%; }
