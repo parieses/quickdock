@@ -224,6 +224,46 @@ func saveWinPos(key string, x, y int) {
 	_ = winPosKV.Set("winpos/"+key, map[string]any{"x": x, "y": y})
 }
 
+// saveWinSize 记录可缩放浮窗的宽高（DIP）。仅剪贴板浮窗调用：
+// 其它定尺寸浮窗（笔记/命令面板/窗口管理）布局按固定宽高设计，拖大反而会变形。
+func saveWinSize(key string, w, h int) {
+	if winPosKV == nil || w <= 0 || h <= 0 {
+		return
+	}
+	_ = winPosKV.Set("winsize/"+key, map[string]any{"w": w, "h": h})
+}
+
+// loadWinSize 读取记忆的浮窗宽高；缺失或明显越界（换屏/缩放变更）时忽略回默认。
+func loadWinSize(key string) (int, int, bool) {
+	if winPosKV == nil {
+		return 0, 0, false
+	}
+	m, ok := winPosKV.Get("winsize/" + key).(map[string]any)
+	if !ok {
+		return 0, 0, false
+	}
+	toInt := func(v any) (int, bool) {
+		switch n := v.(type) {
+		case float64:
+			return int(n), true
+		case int:
+			return n, true
+		}
+		return 0, false
+	}
+	w, okw := toInt(m["w"])
+	h, okh := toInt(m["h"])
+	if !okw || !okh {
+		return 0, 0, false
+	}
+	minW, minH := int(360*uiZoom), int(360*uiZoom)
+	maxW, maxH := int(2400*uiZoom), int(1800*uiZoom)
+	if w < minW || w > maxW || h < minH || h > maxH {
+		return 0, 0, false
+	}
+	return w, h, true
+}
+
 // loadWinPos 读取并校验浮窗位置：越出所有屏幕（拔掉外接显示器等场景）时
 // 按最近屏幕收拢，避免窗口"消失"在不可达坐标。
 func loadWinPos(app *application.App, key string, w, h int) (int, int, bool) {
@@ -325,6 +365,10 @@ func saveAllFloatingPositions() {
 		}
 		x, y := e.w.Position()
 		saveWinPos(e.key, x, y)
+		if e.key == "clipboard" {
+			w, h := e.w.Size()
+			saveWinSize(e.key, w, h)
+		}
 	}
 }
 
@@ -484,6 +528,10 @@ func initClipboardWindow(app *application.App) *application.WebviewWindow {
 		Title:            uiText("快启坞 - 剪贴板", "QuickDock - Clipboard"),
 		Width:            clipWinWidth,
 		Height:           clipWinHeight,
+		// 无边框 Wails v3 窗口保留 WS_OVERLAPPEDWINDOW，边缘可拖拽缩放（与编辑器同）。
+		// 给最小尺寸免得拖到只剩一条缝；宽高记忆见 winsize/clipboard。
+		MinWidth:         int(400 * uiZoom),
+		MinHeight:        int(400 * uiZoom),
 		Frameless:        true,
 		AlwaysOnTop:      true,
 		BackgroundColour: floatingWindowBackground(),
@@ -494,6 +542,9 @@ func initClipboardWindow(app *application.App) *application.WebviewWindow {
 		// dev 下框架强制开启默认菜单供调试，正式包由本开关关闭；详见 main.go。
 		DefaultContextMenuDisabled: true,
 	}
+	if w, h, ok := loadWinSize("clipboard"); ok {
+		opts.Width, opts.Height = w, h
+	}
 	applyWindowPlatformOptions(&opts)
 	applySavedWinPos(app, &opts, "clipboard")
 	win := app.Window.NewWithOptions(opts)
@@ -501,13 +552,24 @@ func initClipboardWindow(app *application.App) *application.WebviewWindow {
 	stripGhostCaptionButtons(win)
 	keepBackdropOnShow(win)
 	win.Hide()
+	// 拖拽边缘改大小即落盘，下次唤起沿用；ShowFloatingWindow 只按当前物理尺寸居中，
+	// 不会把用户拖大的窗口重置回默认值。
+	win.RegisterHook(events.Common.WindowDidResize, func(*application.WindowEvent) {
+		w, h := win.Size()
+		saveWinSize("clipboard", w, h)
+	})
 	// 剪贴板比其它浮窗多一步：隐藏前要通知前端落盘，否则剪贴板内容会丢。
 	hide := hideFloatingWindow(win, "clipboard", &windowFlags.Clipboard)
+	hideWithSize := func() {
+		w, h := win.Size()
+		saveWinSize("clipboard", w, h)
+		hide()
+	}
 	win.OnWindowEvent(events.Common.WindowLostFocus, func(event *application.WindowEvent) {
 		if a := getHotkeyApp(); a != nil {
 			a.Event.Emit("clipboard:before-hide")
 		}
-		hide()
+		hideWithSize()
 	})
 	// Alt+F4 / 系统关闭会触发真实销毁；若此时直接销毁，缓存的指针不会被清空，
 	// 之后对应热键仍返回已销毁的窗口、无法恢复，只能重启。因此默认取消关闭并改为隐藏，
@@ -516,7 +578,7 @@ func initClipboardWindow(app *application.App) *application.WebviewWindow {
 		if a := getHotkeyApp(); a != nil {
 			a.Event.Emit("clipboard:before-hide")
 		}
-		hide()
+		hideWithSize()
 	}))
 	return win
 }

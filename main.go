@@ -418,8 +418,10 @@ const (
 var (
 	uiZoom = platform.LoadUiZoom()
 
-	clipWinWidth     = int(480 * uiZoom)
-	clipWinHeight    = int(540 * uiZoom)
+	// 剪贴板浮窗默认 560×640：常用语页多了页签/分组搜索/连续选用条，480×540 下列表过矮。
+	// 用户拖拽边缘改过大小后由 windows.go 持久化宽高，下次唤起按记忆尺寸显示。
+	clipWinWidth     = int(560 * uiZoom)
+	clipWinHeight    = int(640 * uiZoom)
 	paletteWinWidth  = int(900 * uiZoom)
 	paletteWinHeight = int(600 * uiZoom)
 	winmgrWinWidth   = int(900 * uiZoom)
