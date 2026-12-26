@@ -41,6 +41,8 @@ var validTables = map[string]bool{
 	"schema_version":    true,
 	"clipboard_entries": true,
 	"clipboard_rules":   true,
+	// 剪贴板常用语：用户数据跟快照走，不登记会在恢复时被当成「未知表」拒掉。
+	"clipboard_phrases": true,
 	"notifications":     true,
 	"notes":             true,
 	// 笔记修订历史：要参与快照按表遍历与回收站整行恢复，不登记会以「未知表」被拒。

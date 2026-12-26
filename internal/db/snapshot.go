@@ -101,6 +101,8 @@ var syncExtraTables = []string{
 	"entity_links",
 	// 命令片段是用户自己攒的，换机器不该丢（与 ai_prompts 同理）。
 	"ssh_commands",
+	// 剪贴板常用语：用户攒的常用文本片段，与命令片段同理跟快照走。
+	"clipboard_phrases",
 	// 专注会话历史：用户攒下来的时间记录，换机器不该丢。
 	"focus_sessions",
 	// 知识库：分组 → 源 → 切片，顺序即插入顺序，父表必须排在子表之前

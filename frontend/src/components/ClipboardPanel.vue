@@ -6,9 +6,11 @@ import { ref, computed, onMounted, onUnmounted, onActivated, onDeactivated, inje
 import { useI18n } from 'vue-i18n'
 import { KEEP_ALIVE } from '../pages/keepAlive'
 defineOptions({ name: KEEP_ALIVE.clipboard })
-import { ClipboardList, X, RefreshCw, Download, Trash2, Image as ImageIcon, File as FileIcon, Star, Globe, Mail, Braces, Code, Phone, Tag, StickyNote, ChevronLeft, ChevronRight, ChevronDown, ListTodo, FilePlus, Sparkles, FolderSearch, ImageDown, ClipboardPaste, AlignLeft, ListPlus, Layers, Play, SkipForward, CheckSquare, Ban, Loader2, AlertCircle, MoreHorizontal, BookMarked, Copy, Check, Clock, Monitor } from '@lucide/vue'
+import { ClipboardList, X, RefreshCw, Download, Trash2, Image as ImageIcon, File as FileIcon, Star, Globe, Mail, Braces, Code, Phone, Tag, StickyNote, ChevronLeft, ChevronRight, ChevronDown, ListTodo, FilePlus, Sparkles, FolderSearch, ImageDown, ClipboardPaste, AlignLeft, ListPlus, Layers, Play, SkipForward, CheckSquare, Ban, Loader2, AlertCircle, MoreHorizontal, BookMarked, Copy, Check, Clock, Monitor, Quote, Plus, Pencil } from '@lucide/vue'
 import ClipboardAiPanel from './ClipboardAiPanel.vue'
 import QdSearchBox from './QdSearchBox.vue'
+import QdTabs from './QdTabs.vue'
+import QdModal from './QdModal.vue'
 import { clipboardCodeView } from '../utils/clipboardCode'
 import '../styles/hljs-theme.css'
 import {
@@ -34,6 +36,10 @@ import {
   SavePasteQueue,
   GetClipboardCaptureSettings,
   SetClipboardIgnoredApps,
+  ListClipboardPhrases,
+  SaveClipboardPhrase,
+  DeleteClipboardPhrase,
+  CopyClipboardPhrases,
 } from '../../bindings/quickdock/services/clipboard/clipboardservice'
 import { RevealInExplorer } from '../../bindings/quickdock/services/system/systemservice'
 import { Events } from '@wailsio/runtime'
@@ -42,7 +48,7 @@ import { unwrap } from '../utils/api'
 import { isAppLocked } from '../utils/appLock'
 import { useAIAvailability } from '../composables/useAIAvailability'
 import { useSaveAs } from '../composables/useSaveAs'
-import { pinyinOf } from '../utils/pinyin'
+import { pinyinOf, pinyinParts } from '../utils/pinyin'
 import { filterByTag, queryPushForTag, tagPushSignature } from '../utils/clipboardFilter'
 import type { ToastAPI } from '../types'
 
@@ -387,6 +393,7 @@ function closeTopMenus() {
   headerMenuOpen.value = false
   tagMenuOpen.value = false
   sourceMenuOpen.value = false
+  phraseGroupMenuOpen.value = false
 }
 function toggleHeaderMenu() {
   const next = !headerMenuOpen.value
@@ -422,6 +429,9 @@ function clearSearch() {
   timeFilter.value = 'today'
   selectedIndex.value = 0
   clipboardPage.value = 1
+  // 每次唤起面板都回到历史视图：常用语是「想起来才用」的副视图，别让它盖住
+  // 用户最常看的复制历史（clipboard:shown 会走这里）。
+  panelView.value = 'clip'
 }
 
 // 空态引导：库里有记录但被时间/标签/来源/搜索滤空时，一键还原为全量视图。
@@ -1180,6 +1190,12 @@ function onPanelKeydown(e: KeyboardEvent) {
   // 已被更内层处理过的按键（v-key-click 的卡片会 preventDefault 后自己 click）
   // 不再重复处理，否则一次 Enter 会复制两遍。
   if (e.defaultPrevented) return
+  // 常用语视图有自己的键盘操作：↑/↓ 移选中、Enter 复制选中项。
+  // 历史视图的 displayEntries 导航在这里分流出去了，两份列表不会同时驱动。
+  if (panelView.value === 'phrase') {
+    onPhraseKeydown(e)
+    return
+  }
   const list = displayEntries.value
   if (list.length === 0) return
 
@@ -1342,6 +1358,268 @@ async function pollRefresh() {
   }
 }
 
+// ---- 常用语 ----
+// 面板第二视图：用户攒的常用文本片段（地址 / 手机号 / 固定回复），点一下整段
+// 上剪贴板，浮窗里直接贴到上一个窗口并收起。分组筛选 + 搜索 + 连续选用合并复制，
+// 与剪贴板历史视图互不干扰（切回历史时筛选与滚动原样保留）。
+// 存储在后端 clipboard_phrases 表（换机随快照走），这里只持有展示态。
+type PanelView = 'clip' | 'phrase'
+
+interface ClipboardPhrase {
+  id: string
+  content: string
+  groupName: string
+  copyCount: number
+  createdTs: number
+  updatedTs: number
+}
+
+const panelView = ref<PanelView>('clip')
+const panelTabs = computed(() => [
+  { id: 'clip' as PanelView, label: t('cbTabClip') },
+  { id: 'phrase' as PanelView, label: t('cbPhrasesTab') },
+])
+/** 视图栏里的搜索框两个视图共用：历史视图搜剪贴板，常用语视图搜常用语，
+ *  位置固定不跳动，也让键盘 Enter 的判定只需认一个 input（searchInputEl）。 */
+const activeSearch = computed({
+  get: () => panelView.value === 'clip' ? searchQuery.value : phraseQuery.value,
+  set: (v: string) => {
+    if (panelView.value === 'clip') searchQuery.value = v
+    else phraseQuery.value = v
+  },
+})
+
+const phrases = ref<ClipboardPhrase[]>([])
+const phraseLoading = ref(false)
+const phraseLoadError = ref('')
+const phraseQuery = ref('')
+// 分组筛选：'' = 全部分组；PHRASE_DEFAULT_GROUP 代表「默认分组」（groupName 为空串
+// 的那批），其它值就是分组名本身。哨兵值用 '@default' 避免和用户的分组名撞车。
+const PHRASE_DEFAULT_GROUP = '@default'
+const phraseGroup = ref('')
+const phraseGroupMenuOpen = ref(false)
+const phraseMulti = ref(false)
+const phraseSel = ref<string[]>([])
+const phraseIndex = ref(0)
+const phraseListRef = ref<HTMLElement | null>(null)
+
+const phraseGroups = computed(() =>
+  [...new Set(phrases.value.map(p => p.groupName).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, 'zh'))
+)
+const phraseGroupLabel = computed(() =>
+  phraseGroup.value === '' ? t('cbPhGroupAll')
+    : phraseGroup.value === PHRASE_DEFAULT_GROUP ? t('cbPhGroupDefault')
+      : phraseGroup.value
+)
+
+// 搜索词命中正文（子串，大小写不敏感）之外，还按拼音全拼 / 首字母匹配——
+// 列表里展示的那列「拼音码」就是快捷入口：输 wdd 就能命中「我的电话是…」。
+const filteredPhrases = computed(() => {
+  const terms = phraseQuery.value.toLowerCase().trim().split(/\s+/).filter(Boolean)
+  return phrases.value.filter((p) => {
+    if (phraseGroup.value === PHRASE_DEFAULT_GROUP && p.groupName) return false
+    if (phraseGroup.value !== '' && phraseGroup.value !== PHRASE_DEFAULT_GROUP && p.groupName !== phraseGroup.value) return false
+    if (!terms.length) return true
+    const hay = p.content.toLowerCase()
+    const py = pinyinParts(p.content)
+    return terms.every(term => hay.includes(term) || py.full.includes(term) || py.init.includes(term))
+  })
+})
+
+/** 常用语是否处于分组 / 搜索筛选态，决定筛选行要不要报「筛出 N 条」。 */
+const filterActivePhrase = computed(() => !!phraseQuery.value.trim() || phraseGroup.value !== '')
+
+// 拼音码展示缓存：pinyin() 对几百条不算慢但也不白算，同内容只算一次。
+const phraseCodeCache = new Map<string, string>()
+const HAS_CJK = /[\u4e00-\u9fff]/
+function phraseCodeOf(p: ClipboardPhrase): string {
+  if (!HAS_CJK.test(p.content)) return ''
+  const key = p.id + ':' + p.content
+  let code = phraseCodeCache.get(key)
+  if (code === undefined) {
+    code = pinyinParts(p.content).init.slice(0, 8)
+    phraseCodeCache.set(key, code)
+  }
+  return code
+}
+
+// 筛选结果变化后把键盘选中项收回合法范围，避免 Enter 复制到越界条目。
+watch(filteredPhrases, (list) => {
+  if (phraseIndex.value >= list.length) phraseIndex.value = Math.max(0, list.length - 1)
+})
+
+watch(panelView, (v) => {
+  if (v === 'phrase') {
+    void loadPhrases()
+  } else {
+    phraseGroupMenuOpen.value = false
+  }
+})
+
+async function loadPhrases() {
+  phraseLoading.value = true
+  phraseLoadError.value = ''
+  try {
+    // 空表时 Go 的 nil slice 序列化成 null，unwrap 返回 undefined —— 这是「还没有常用语」，
+    // 不是加载失败，不能抛错；DB 层同时返回非 nil 空切片兜底。
+    phrases.value = unwrap<ClipboardPhrase[]>(await ListClipboardPhrases()) ?? []
+  } catch (e) {
+    phraseLoadError.value = getErrorMessage(e)
+    logErr('ClipboardPanel.loadPhrases', e)
+  } finally {
+    phraseLoading.value = false
+  }
+}
+
+function pickPhraseGroup(g: string) {
+  phraseGroup.value = g
+  phraseGroupMenuOpen.value = false
+  phraseIndex.value = 0
+}
+
+function togglePhraseMulti() {
+  phraseMulti.value = !phraseMulti.value
+  if (!phraseMulti.value) phraseSel.value = []
+}
+
+function togglePhraseSel(id: string) {
+  const i = phraseSel.value.indexOf(id)
+  if (i >= 0) phraseSel.value.splice(i, 1)
+  else phraseSel.value.push(id)
+}
+
+// 行点击：连续选用模式下是勾选/取消勾选，普通模式直接整段复制（浮窗即粘贴）。
+function onPhraseRowClick(p: ClipboardPhrase) {
+  if (phraseMulti.value) togglePhraseSel(p.id)
+  else copyPhrase(p)
+}
+
+async function copyPhrase(p: ClipboardPhrase) {
+  try {
+    // 主窗口点击 = 只放回剪贴板；浮窗点击 = 贴到上一个窗口并收起（后端走
+    // pasteAndHide）。主窗口不能带 paste=true：模拟 Ctrl+V 会贴进 QuickDock 自己。
+    unwrap(await CopyClipboardPhrases([p.id], props.compact))
+    if (!props.compact) {
+      toast.success(t('copied'))
+      p.copyCount++
+    }
+  } catch (e) {
+    toast.error(t('copyFailed') + ': ' + getErrorMessage(e))
+  }
+}
+
+async function copySelectedPhrases() {
+  if (!phraseSel.value.length) return
+  const ids = [...phraseSel.value]
+  try {
+    unwrap(await CopyClipboardPhrases(ids, props.compact))
+    if (!props.compact) {
+      toast.success(t('cbPhCopied', { n: ids.length }))
+      for (const p of phrases.value) if (ids.includes(p.id)) p.copyCount++
+      phraseSel.value = []
+    }
+  } catch (e) {
+    toast.error(t('copyFailed') + ': ' + getErrorMessage(e))
+  }
+}
+
+// ---- 常用语编辑 ----
+const phraseModalOpen = ref(false)
+const phraseSaving = ref(false)
+const phraseForm = ref({ id: '', content: '', group: '' })
+
+function openPhraseNew() {
+  // 新增时预填当前筛选的分组：在「回复」分组里点新增，多半就是要存进去。
+  phraseForm.value = {
+    id: '',
+    content: '',
+    group: phraseGroup.value !== '' && phraseGroup.value !== PHRASE_DEFAULT_GROUP ? phraseGroup.value : '',
+  }
+  phraseModalOpen.value = true
+}
+
+function openPhraseEdit(p: ClipboardPhrase) {
+  phraseForm.value = { id: p.id, content: p.content, group: p.groupName }
+  phraseModalOpen.value = true
+}
+
+async function savePhrase() {
+  if (phraseSaving.value) return
+  phraseSaving.value = true
+  try {
+    const saved = unwrap<ClipboardPhrase>(await SaveClipboardPhrase(
+      phraseForm.value.id, phraseForm.value.content, phraseForm.value.group,
+    ))
+    if (!saved) throw new Error('save returned nothing')
+    if (phraseForm.value.id) {
+      const i = phrases.value.findIndex(x => x.id === phraseForm.value.id)
+      if (i >= 0) phrases.value.splice(i, 1, saved)
+    } else {
+      phrases.value.unshift(saved)
+    }
+    phraseModalOpen.value = false
+    toast.success(t('cbPhSaved'))
+  } catch (e) {
+    toast.error(getErrorMessage(e))
+  } finally {
+    phraseSaving.value = false
+  }
+}
+
+async function removePhrase(p: ClipboardPhrase) {
+  try {
+    unwrap(await DeleteClipboardPhrase(p.id))
+    phrases.value = phrases.value.filter(x => x.id !== p.id)
+    phraseSel.value = phraseSel.value.filter(id => id !== p.id)
+    toast.success(t('cbPhDeleted'))
+  } catch (e) {
+    toast.error(getErrorMessage(e))
+  }
+}
+
+function scrollToPhrase() {
+  if (!phraseListRef.value) return
+  const el = phraseListRef.value.querySelectorAll('.ph-row')[phraseIndex.value] as HTMLElement | undefined
+  el?.scrollIntoView({ block: 'nearest' })
+}
+
+// 常用语视图下的键盘操作：↑/↓ 移选中、Enter 复制。与历史视图的处理器互斥
+// （onPanelKeydown 开头分流），避免一次按键同时驱动两份列表。
+function onPhraseKeydown(e: KeyboardEvent) {
+  const list = filteredPhrases.value
+  if (!list.length) return
+  // 焦点在输入框/按钮上时，Enter 与空格属于那个控件自己。
+  const target = e.target as HTMLElement | null
+  if (
+    (e.key === 'Enter' || e.key === ' ') &&
+    target &&
+    target !== searchInputEl() &&
+    target.closest('button, a[href], input, textarea, select, [contenteditable="true"]')
+  ) {
+    return
+  }
+  switch (e.key) {
+    case 'ArrowDown':
+      e.preventDefault()
+      if (phraseIndex.value < list.length - 1) phraseIndex.value++
+      else phraseIndex.value = 0
+      scrollToPhrase()
+      break
+    case 'ArrowUp':
+      e.preventDefault()
+      if (phraseIndex.value > 0) phraseIndex.value--
+      else phraseIndex.value = list.length - 1
+      scrollToPhrase()
+      break
+    case 'Enter':
+      e.preventDefault()
+      e.stopPropagation()
+      copyPhrase(list[phraseIndex.value])
+      break
+  }
+}
+
 function attachGlobal() {
   if (refreshTimer.value !== null) return
   refreshTimer.value = window.setInterval(pollRefresh, 30000)
@@ -1415,11 +1693,9 @@ onUnmounted(() => {
 
 <template>
   <div class="clipboard-panel" :class="{ compact }">
-    <!-- 头部：与其它功能页共用 qd-page-header（标题 + 副标题在左，搜索与动作在右）。
-         原来这一排是自造的 .clipboard-header（18px 图标 + 14px 标题 + 自由宽搜索 +
-         三个 30px 图标），高度、内边距、按钮尺寸都和笔记/待办/监控那套 46px 页头
-         对不上 —— 从别的页切过来时顶部会"换一套控件"。浮窗（compact）共用同一结构，
-         只是省掉副标题（浮窗本来就窄，标题行已经说明一切）。 -->
+    <!-- 顶栏：标题 + 历史总数在左，搜索框占满中间，多选 / 刷新 / 更多贴右。
+         「剪贴板 / 常用语」不放这里，并入下方筛选行第一项，与类型筛选同排——
+         既保住 46px 一行的紧凑高度，又让搜索框比原先宽出近一倍。 -->
     <PageHeader>
       <template #titles>
         <h2 class="qd-page-title">
@@ -1437,10 +1713,10 @@ onUnmounted(() => {
       <div class="qd-page-fill">
         <QdSearchBox
           ref="searchBoxRef"
-          v-model="searchQuery"
+          v-model="activeSearch"
           class="cb-search"
           :icon-size="14"
-          :placeholder="t('searchClipboard')"
+          :placeholder="panelView === 'clip' ? t('searchClipboard') : t('cbPhSearch')"
         />
       </div>
       <!-- 页头只留「选择 / 刷新 / 更多」三件：导出与清空是低频且危险的动作，
@@ -1481,9 +1757,12 @@ onUnmounted(() => {
       </div>
     </PageHeader>
 
-    <!-- 筛选栏：左边只放高频类型，右边是「筛出多少条 + 来源 + 时间」。
-         低频智能分类（邮箱 / JSON / 手机号）收进「更多」下拉，整行不再折成两排药丸。 -->
-    <div class="cb-filters">
+    <!-- 筛选栏：最左是与常用语视图共用的「剪贴板 / 常用语」切换（位置固定不跳动），
+         其后是高频类型，右边是「筛出多少条 + 来源 + 时间」。
+         低频智能分类（邮箱 / JSON / 手机号）收进「更多」下拉，整行不再折成两排药丸。
+         常用语视图有自己的筛选行，这一整排只在历史视图显示。 -->
+    <div v-show="panelView === 'clip'" class="cb-filters">
+      <QdTabs v-model="panelView" :tabs="panelTabs" variant="segmented" class="cb-view-tabs" :aria-label="t('clipboardHistoryTitle')" />
       <div class="cb-filter-types">
         <button
           v-for="tag in primaryTags"
@@ -1570,7 +1849,7 @@ onUnmounted(() => {
     </div>
 
     <!-- 批量操作条：勾了才会出现，位置紧贴筛选栏下方（视线不用回头找页头） -->
-    <div v-if="checkedIds.length" class="cb-batch">
+    <div v-if="panelView === 'clip' && checkedIds.length" class="cb-batch">
       <span class="cb-batch-count">{{ t('cbBatchSelected', { n: checkedIds.length }) }}</span>
       <button class="cb-batch-btn" :disabled="batchBusy" @click="batchPin">
         <Star :size="12" />{{ t('cbBatchPin') }}
@@ -1588,7 +1867,7 @@ onUnmounted(() => {
 
     <!-- 粘贴队列：入队后常驻，运行中显示进度与跳过/清空。放在标签栏下方是让它在
          列表之上始终可见——浮窗隐藏后用户重新唤起即可操作队列。 -->
-    <div v-if="pasteQueue.length || pasteRunning" class="cb-queue-bar">
+    <div v-if="panelView === 'clip' && (pasteQueue.length || pasteRunning)" class="cb-queue-bar">
       <Layers :size="13" class="cb-queue-icon" />
       <span class="cb-queue-title">{{ t('cbQueueTitle') }}</span>
       <span class="cb-queue-status">
@@ -1605,10 +1884,130 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <!-- 常用语视图：与历史视图同位的切换 + 分组筛选 + 列表 + 底部连续选用 -->
+    <template v-if="panelView === 'phrase'">
+      <div class="cb-filters ph-filters">
+        <QdTabs v-model="panelView" :tabs="panelTabs" variant="segmented" class="cb-view-tabs" :aria-label="t('clipboardHistoryTitle')" />
+        <div class="save-wrap">
+          <button
+            class="cb-src-btn"
+            :class="{ active: phraseGroup !== '' }"
+            :title="t('cbPhGroupFilter')"
+            :aria-expanded="phraseGroupMenuOpen"
+            @click.stop="phraseGroupMenuOpen = !phraseGroupMenuOpen"
+          >
+            <Layers :size="12" />
+            <span class="cb-src-name">{{ phraseGroupLabel }}</span>
+            <ChevronDown :size="11" />
+          </button>
+          <div v-if="phraseGroupMenuOpen" class="save-menu cb-src-menu" @click.stop>
+            <button class="save-menu-item" :class="{ 'is-active': phraseGroup === '' }" @click="pickPhraseGroup('')">
+              <span class="cb-src-menu-name">{{ t('cbPhGroupAll') }}</span>
+              <Check v-if="phraseGroup === ''" :size="12" class="cb-menu-check" />
+            </button>
+            <button
+              class="save-menu-item"
+              :class="{ 'is-active': phraseGroup === PHRASE_DEFAULT_GROUP }"
+              @click="pickPhraseGroup(PHRASE_DEFAULT_GROUP)"
+            >
+              <span class="cb-src-menu-name">{{ t('cbPhGroupDefault') }}</span>
+              <Check v-if="phraseGroup === PHRASE_DEFAULT_GROUP" :size="12" class="cb-menu-check" />
+            </button>
+            <button
+              v-for="g in phraseGroups"
+              :key="g"
+              class="save-menu-item"
+              :class="{ 'is-active': phraseGroup === g }"
+              @click="pickPhraseGroup(g)"
+            >
+              <span class="cb-src-menu-name" :title="g">{{ g }}</span>
+              <Check v-if="phraseGroup === g" :size="12" class="cb-menu-check" />
+            </button>
+          </div>
+        </div>
+        <span class="ph-filters-fill" />
+        <span v-if="filterActivePhrase" class="cb-filtered-count">{{ t('cbFilteredCount', { n: filteredPhrases.length }) }}</span>
+        <button class="qd-btn qd-btn-sm" @click="openPhraseNew()">
+          <Plus :size="12" /><span>{{ t('cbPhAdd') }}</span>
+        </button>
+      </div>
+
+      <!-- 列表：空态复用剪贴板历史那套空态骨架；加载/失败单独一块 -->
+      <div v-if="phrases.length > 0 || (!phraseLoading && !phraseLoadError)" ref="phraseListRef" class="ph-list" :class="{ 'is-empty': filteredPhrases.length === 0 }">
+        <div v-if="filteredPhrases.length === 0" class="clipboard-empty">
+          <Quote :size="20" class="empty-icon qd-empty-box" />
+          <template v-if="phrases.length === 0">
+            <p class="empty-text">{{ t('cbPhEmpty') }}</p>
+            <p class="empty-text empty-hint">{{ t('cbPhEmptyHint') }}</p>
+            <button class="qd-btn qd-btn-sm" @click="openPhraseNew()">{{ t('cbPhAdd') }}</button>
+          </template>
+          <template v-else>
+            <p class="empty-text">{{ phraseQuery ? t('cbPhNoMatch') : t('cbPhNoMatchGroup') }}</p>
+            <button class="qd-btn qd-btn-sm" @click="phraseQuery = ''; phraseGroup = ''">{{ t('clipSwitchToAll') }}</button>
+          </template>
+        </div>
+        <article
+          v-for="(p, idx) in filteredPhrases"
+          :key="p.id"
+          :class="['ph-row', {
+            selected: idx === phraseIndex,
+            checked: phraseSel.includes(p.id),
+            multi: phraseMulti,
+          }]"
+          @click="onPhraseRowClick(p)"
+        >
+          <label v-if="phraseMulti" class="cb-check" @click.stop>
+            <input type="checkbox" :checked="phraseSel.includes(p.id)" @change="togglePhraseSel(p.id)" />
+          </label>
+          <div class="ph-body">
+            <div class="ph-text" :title="p.content">{{ p.content }}</div>
+            <div class="ph-meta">
+              <span v-if="p.groupName" class="ph-group"><Layers :size="11" />{{ p.groupName }}</span>
+              <span v-if="phraseCodeOf(p)" class="ph-code" :title="t('cbPhCodeTip')">{{ phraseCodeOf(p) }}</span>
+              <span v-if="p.copyCount > 0" class="cb-meta-item cb-meta-count">{{ p.copyCount }} {{ t('count') }}</span>
+            </div>
+          </div>
+          <div class="ph-actions" @click.stop>
+            <button class="cb-act" :title="t('edit')" :aria-label="t('edit')" @click="openPhraseEdit(p)">
+              <Pencil :size="13" />
+            </button>
+            <button class="cb-act danger" :title="t('delete')" :aria-label="t('delete')" @click="removePhrase(p)">
+              <Trash2 :size="13" />
+            </button>
+          </div>
+        </article>
+      </div>
+      <div v-else class="clipboard-loading">
+        <Loader2 v-if="phraseLoading" :size="22" class="clipboard-spin" />
+        <template v-else>
+          <AlertCircle :size="24" />
+          <p>{{ t('loadFailed') }}：{{ phraseLoadError }}</p>
+          <button class="qd-btn qd-btn-sm" @click="loadPhrases"><RefreshCw :size="12" />{{ t('retry') }}</button>
+        </template>
+      </div>
+
+      <!-- 底部：连续选用开关 + 合并复制。浮窗里同样可用，勾选多条后复制即粘贴 -->
+      <div class="ph-foot">
+        <label class="ph-multi" @click.stop>
+          <input type="checkbox" :checked="phraseMulti" @change="togglePhraseMulti" />
+          <span>{{ t('cbPhMulti') }}</span>
+        </label>
+        <span class="ph-foot-fill" />
+        <span v-if="phraseMulti && phraseSel.length" class="ph-sel-count">{{ t('cbPhSelected', { n: phraseSel.length }) }}</span>
+        <button
+          class="qd-btn qd-btn-sm qd-btn-primary"
+          :disabled="!phraseMulti || !phraseSel.length"
+          @click="copySelectedPhrases"
+        >
+          <Copy :size="12" /><span>{{ t('cbPhCopy') }}</span>
+        </button>
+      </div>
+    </template>
+
     <!-- 列表 -->
     <!-- 只在「首次加载、还没有任何数据」时让位给加载占位；后台刷新期间
          loading 也为 true，但列表必须继续显示上一次的条目（SWR）。 -->
-    <div ref="listRef" class="clipboard-list" :class="{ 'is-empty': filteredEntries.length === 0 }" v-if="entries.length > 0 || (!loading && !loadError)">
+    <div ref="listRef" class="clipboard-list" :class="{ 'is-empty': filteredEntries.length === 0 }" v-if="panelView === 'clip' && (entries.length > 0 || (!loading && !loadError))">
       <div v-if="filteredEntries.length === 0" class="clipboard-empty">
         <ClipboardList :size="20" class="empty-icon qd-empty-box" />
         <!-- 区分「库里真的一条都没有」与「有记录但被当前筛选滤空」，后者给出去掉筛选的入口 -->
@@ -1822,7 +2221,7 @@ onUnmounted(() => {
 
     <!-- 剪贴板分页（弹窗模式不显示） -->
     <!-- 同列表：后台静默刷新时 loading 也会置 true，拿它做条件会让分页条闪一下。 -->
-    <div v-if="!compact && filteredEntries.length > CLIPBOARD_PAGE_SIZE" class="clipboard-pagination">
+    <div v-if="panelView === 'clip' && !compact && filteredEntries.length > CLIPBOARD_PAGE_SIZE" class="clipboard-pagination">
       <button class="page-btn" :disabled="clipboardPage <= 1" @click="clipboardPage--">
         <ChevronLeft :size="14" />
       </button>
@@ -1841,18 +2240,18 @@ onUnmounted(() => {
     </div>
 
     <!-- 收藏分页：后端每页 50 条，滚动到底点「加载更多」，不再一次拉全量 -->
-    <div v-if="!compact && activeTag === 'favorite' && pinnedHasMore" class="clipboard-more">
+    <div v-if="panelView === 'clip' && !compact && activeTag === 'favorite' && pinnedHasMore" class="clipboard-more">
       <button class="qd-btn qd-btn-sm" :disabled="pinnedLoading" @click="loadMorePinned">
         <Loader2 v-if="pinnedLoading" :size="12" class="clipboard-spin" />
         <span>{{ pinnedLoading ? t('loading') : t('cbLoadMore') }}</span>
       </button>
     </div>
 
-    <div v-if="loading && !entries.length" class="clipboard-loading">
+    <div v-if="panelView === 'clip' && loading && !entries.length" class="clipboard-loading">
       <Loader2 :size="22" class="clipboard-spin" />
       <p>{{ t('loading') }}</p>
     </div>
-    <div v-else-if="loadError && !entries.length" class="clipboard-loading clipboard-load-error">
+    <div v-else-if="panelView === 'clip' && loadError && !entries.length" class="clipboard-loading clipboard-load-error">
       <AlertCircle :size="24" />
       <p>{{ t('loadFailed') }}：{{ loadError }}</p>
       <button class="qd-btn qd-btn-sm" @click="retryLoad"><RefreshCw :size="12" />{{ t('retry') }}</button>
@@ -1868,6 +2267,40 @@ onUnmounted(() => {
       :text="aiEntry.textContent"
       @close="closeAi"
     />
+
+    <!-- 常用语新增/编辑弹框：内容 + 分组（datalist 补全历史分组，也可现起一个） -->
+    <QdModal v-model="phraseModalOpen" :title="phraseForm.id ? t('cbPhEditTitle') : t('cbPhAddTitle')" width="460px">
+      <div class="ph-form">
+        <label class="ph-field">
+          <span class="ph-field-label">{{ t('cbPhContent') }}</span>
+          <textarea
+            v-model="phraseForm.content"
+            class="ph-input ph-textarea"
+            rows="5"
+            :placeholder="t('cbPhContentPh')"
+          />
+        </label>
+        <label class="ph-field">
+          <span class="ph-field-label">{{ t('cbPhGroup') }}</span>
+          <input
+            v-model="phraseForm.group"
+            class="ph-input"
+            :placeholder="t('cbPhGroupPh')"
+            list="ph-group-options"
+          />
+          <datalist id="ph-group-options">
+            <option v-for="g in phraseGroups" :key="g" :value="g" />
+          </datalist>
+        </label>
+      </div>
+      <template #footer>
+        <button class="qd-btn" @click="phraseModalOpen = false">{{ t('cancel') }}</button>
+        <button class="qd-btn qd-btn-primary" :disabled="phraseSaving || !phraseForm.content.trim()" @click="savePhrase">
+          <Loader2 v-if="phraseSaving" :size="12" class="clipboard-spin" />
+          {{ t('save') }}
+        </button>
+      </template>
+    </QdModal>
   </div>
 </template>
 
@@ -1890,16 +2323,17 @@ onUnmounted(() => {
   background: var(--color-bg-tertiary); padding: 1px 7px; border-radius: var(--radius-xs);
 }
 
-/* 搜索框：页头里不铺满整行，封顶 260px —— 窗口拉宽时搜索框不该吃掉整条页头，
-   右侧三个图标按钮也要保持贴着右缘。皮肤由 QdSearchBox 统一提供。 */
-.cb-search { flex: 0 1 260px; min-width: 140px; }
+/* 搜索框在 .qd-page-fill 里吃掉标题与动作之间的全部剩余宽度 */
+.cb-search { flex: 1 1 auto; min-width: 140px; }
+/* 视图切换并入筛选行，与类型筛选同排；560px 浮窗下收紧内边距让两类筛选不折行 */
+.cb-view-tabs { flex: none; }
+.clipboard-panel.compact .cb-view-tabs :deep(.qd-tab) { padding: 0 var(--space-3); }
 
-/* 浮窗（compact）只有 480px 宽（clipWinWidth），会命中 app.css 里
-   max-width:900px 的页头换行规则 —— 浮窗没有第二行的高度，必须复原成单行：
-   搜索框让出剩余宽度（页头里只有它是可压缩的），标题降一档字号给动作区腾位置。 */
+/* 浮窗（compact）560px 宽会命中 app.css 里 max-width:900px 的页头换行规则，
+   页头复原成单行，标题降一档字号给搜索框和动作区腾位置。 */
 .clipboard-panel.compact .qd-page-header { flex-wrap: nowrap; padding: 0 var(--space-5); gap: var(--space-4); }
 .clipboard-panel.compact .qd-page-title { font-size: var(--text-md); }
-.clipboard-panel.compact .cb-search { flex: 1 1 auto; min-width: 110px; }
+.clipboard-panel.compact .cb-search { min-width: 110px; }
 
 .icon-btn {
   /* 26px 是自造档，收到按钮四档的 sm(24)：命中区仍达 WCAG 最小 24px。 */
@@ -2474,7 +2908,7 @@ onUnmounted(() => {
 .cb-check input { margin: 0; cursor: pointer; }
 
 /* ---- 浮窗（compact）适配 ----
-   480px 宽放不下多列网格，也不该把一张截图撑成满屏高：
+   560px 宽放不下多列网格，也不该把一张截图撑成满屏高：
    单列 + 固定高度的图片条，仍然比原来的自由高度整齐。 */
 .clipboard-panel.compact .cb-filters { padding: var(--space-3) var(--space-5); gap: var(--space-3); }
 .clipboard-panel.compact .cb-filter-types { gap: var(--space-2); }
@@ -2485,5 +2919,65 @@ onUnmounted(() => {
 .clipboard-panel.compact .cb-text { -webkit-line-clamp: 2; }
 .clipboard-panel.compact .cb-code { max-height: 72px; }
 .clipboard-panel.compact .cb-batch { padding: 4px var(--space-5); }
+
+/* ---- 常用语视图 ---- */
+/* 搜索框在页头与历史视图共用，这一排是切换 + 分组筛选 + 新增。 */
+.ph-filters { align-items: center; }
+.ph-filters-fill { flex: 1; min-width: var(--space-3); }
+.ph-list {
+  flex: 1; min-height: 0; overflow-y: auto; position: relative;
+  display: flex; flex-direction: column; gap: 6px;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+.ph-list.is-empty { display: flex; align-items: center; justify-content: center; }
+/* 空态复用 .clipboard-empty 的骨架（图标 + 文案 + 按钮），这里只补全宽居中。 */
+.ph-list .clipboard-empty { position: static; }
+.ph-row {
+  position: relative;
+  display: flex; align-items: center; gap: var(--space-2);
+  padding: 9px 12px;
+  background: var(--color-card-bg);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+.ph-row:hover { background: var(--color-bg-hover); }
+/* 键盘选中与多选勾选同一档底色：都是「当前正要操作的那条」。 */
+.ph-row.selected, .ph-row.checked { background: var(--color-select-bg); }
+.ph-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ph-text {
+  font-size: var(--text-sm); color: var(--color-text-primary); line-height: 1.45;
+  white-space: pre-wrap; word-break: break-word;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.ph-meta { display: flex; align-items: center; gap: var(--space-3); font-size: var(--text-2xs); color: var(--color-text-muted); }
+.ph-group { display: inline-flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 拼音首字母码：参考剪贴板工具的快捷码列——只是展示，搜索时同样按它命中。 */
+.ph-code { font-family: var(--font-mono); opacity: .8; white-space: nowrap; }
+/* 行内操作默认藏起，悬停整行才出现：与知识库列表的 opacity 切换同一套打法，
+   display:none 会让 hover 时行宽跳变。 */
+.ph-actions { display: flex; gap: 2px; opacity: 0; transition: opacity var(--transition-fast); flex: none; }
+.ph-row:hover .ph-actions, .ph-row.selected .ph-actions { opacity: 1; }
+.ph-foot {
+  display: flex; align-items: center; gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--color-hairline);
+  flex: none;
+}
+.ph-multi { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-xs); color: var(--color-text-secondary); cursor: pointer; user-select: none; }
+.ph-multi input { margin: 0; cursor: pointer; }
+.ph-foot-fill { flex: 1; }
+.ph-sel-count { font-size: var(--text-xs); color: var(--color-text-muted); }
+.ph-form { display: flex; flex-direction: column; gap: var(--space-4); }
+.ph-field { display: flex; flex-direction: column; gap: 6px; }
+.ph-field-label { font-size: var(--text-xs); color: var(--color-text-secondary); }
+.ph-input {
+  width: 100%; padding: 7px 10px;
+  background: var(--color-bg-tertiary); color: var(--color-text-primary);
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  font-size: var(--text-sm); font-family: inherit;
+}
+.ph-input:focus { outline: none; border-color: var(--color-accent-border); }
+.ph-textarea { resize: vertical; min-height: 96px; line-height: 1.5; }
 </style>
 

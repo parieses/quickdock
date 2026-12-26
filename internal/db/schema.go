@@ -178,6 +178,17 @@ var baseTables = []string{
 		updated_ts INTEGER NOT NULL
 	)`,
 
+	// 剪贴板常用语：用户攒的常用文本片段（地址/手机号/固定回复），一键复制或粘贴。
+	// 表名不能叫 snippets —— 上面的迁移会把 snippets 合并/重命名为 notes。
+	`CREATE TABLE IF NOT EXISTS clipboard_phrases (
+		id TEXT PRIMARY KEY,
+		content TEXT NOT NULL,
+		group_name TEXT NOT NULL DEFAULT '',
+		copy_count INTEGER NOT NULL DEFAULT 0,
+		created_ts INTEGER NOT NULL,
+		updated_ts INTEGER NOT NULL
+	)`,
+
 	// notifications 应用内通知（收口通知中心）。
 	// 与系统托盘通知是两条路：托盘那条会消失、不保留历史，这里留档给「回头看」。
 	`CREATE TABLE IF NOT EXISTS notifications (
@@ -1142,6 +1153,10 @@ func (d *Database) migrate() error {
 	// 放在建表之后、列补齐之前：它只依赖 ai_prompts 自身的列，与其它表的 ALTER 无关。
 	if err := d.seedAIPrompts(); err != nil {
 		return fmt.Errorf("写入内置提示词失败: %w", err)
+	}
+	// 常用语首次安装预设：只在新库且表为空时写一次，标记落 app_state（详见注释）。
+	if err := d.seedClipboardPhrases(); err != nil {
+		return fmt.Errorf("写入常用语预设失败: %w", err)
 	}
 
 	for _, sql := range ftsTables {
