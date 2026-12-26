@@ -36,7 +36,7 @@ export type WidgetIcon =
   | 'SquareCheckBig' | 'Terminal' | 'Mail' | 'Plug' | 'Server' | 'FolderGit2' | 'Sparkles'
   | 'TrendingUp' | 'NotebookPen' | 'CalendarDays' | 'Flag' | 'Utensils' | 'Calculator'
   | 'Heart' | 'Target' | 'CircleDot' | 'Quote' | 'Feather' | 'Flame' | 'Sun' | 'Gauge'
-  | 'AlarmClock' | 'Network' | 'Cpu'
+  | 'AlarmClock' | 'Network' | 'Cpu' | 'Bookmark' | 'Zap'
 
 /** 卡片可选尺寸（宽, 高），单位是 14 列网格的格子数 */
 export type WidgetSize = readonly [number, number]
@@ -102,7 +102,7 @@ export const WIDGET_META: readonly WidgetMeta[] = [
     category: 'efficiency', w: 4, h: 3, sizes: [[4, 3], [5, 3], [6, 3], [3, 2]], defaultHidden: true,
   },
   {
-    id: 'launchpad', titleKey: 'dashLaunchpadTitle', descKey: 'dashLaunchpadDesc', icon: 'Globe',
+    id: 'launchpad', titleKey: 'dashLaunchpadTitle', descKey: 'dashLaunchpadDesc', icon: 'Bookmark',
     category: 'info', w: 14, h: 2, sizes: [[14, 2], [14, 3]], defaultHidden: true,
   },
   {
@@ -181,6 +181,12 @@ export const WIDGET_META: readonly WidgetMeta[] = [
     id: 'sysres', titleKey: 'dashResTitle', descKey: 'widgetDescSysRes', icon: 'Cpu',
     category: 'dev', w: 5, h: 3, sizes: [[5, 3], [5, 2], [9, 3], [9, 2], [3, 2]], defaultHidden: true,
   },
+  // 自定义快捷方式：组件中心每点一次「添加」生成一个 1×1 实例（shortcut:<id>），
+  // 可反复添加，绑定网页 / 本地软件 / 书签，配置见 useDashPrefs.ShortcutConfig。
+  {
+    id: 'shortcut', titleKey: 'dashShortcutTitle', descKey: 'dashShortcutDesc', icon: 'Zap',
+    category: 'efficiency', w: 1, h: 1, sizes: [[1, 1]], defaultHidden: true,
+  },
 ]
 
 /** 总览卡片 id 联合类型（新增组件追加在这里） */
@@ -190,7 +196,7 @@ export type DashCardId =
   | 'shelf' | 'scripts' | 'mail' | 'ports' | 'resident' | 'git' | 'ai' | 'review'
   | 'notes' | 'calendar' | 'holiday' | 'eats' | 'conv' | 'anniv' | 'habit'
   | 'muyu' | 'quote' | 'poem' | 'hot'
-  | 'schedule' | 'netact' | 'sysres'
+  | 'schedule' | 'netact' | 'sysres' | 'shortcut'
 
 export const WIDGET_META_BY_ID: Record<string, WidgetMeta> = Object.fromEntries(
   WIDGET_META.map((m) => [m.id, m]),

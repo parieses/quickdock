@@ -9,9 +9,8 @@ import { computed, ref, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Activity, AlarmClock, Calculator, CalendarDays, CircleDot, Clock, CloudSun, Cpu, Feather, Flag,
-  Flame, FolderGit2, Gauge, Globe, Heart, History, Layers, ListTodo, Mail, Network, NotebookPen,
-  Plug, Quote, Server, Sparkles, SquareCheckBig, Sun, Target, Terminal, TrendingUp,
-  Utensils,
+  Bookmark, Flame, FolderGit2, Gauge, Globe, Heart, History, Layers, ListTodo, Mail, Network, NotebookPen,
+  Plug, Quote, Server, Sparkles, SquareCheckBig, Sun, Target, Terminal, TrendingUp, Utensils, Zap,
 } from '@lucide/vue'
 import QdModal from '../QdModal.vue'
 import QdSearchBox from '../QdSearchBox.vue'
@@ -30,7 +29,7 @@ const ICONS: Record<WidgetIcon, Component> = {
   SquareCheckBig, Terminal, Mail, Plug, Server, FolderGit2, Sparkles,
   TrendingUp, NotebookPen, CalendarDays, Flag, Utensils, Calculator,
   Heart, Target, CircleDot, Quote, Feather, Flame, Sun, Gauge,
-  AlarmClock, Network, Cpu,
+  AlarmClock, Network, Cpu, Bookmark, Zap,
 }
 
 type CatKey = 'all' | WidgetCategory
@@ -66,6 +65,8 @@ const filtered = computed<WidgetMeta[]>(() => {
 })
 
 function isAdded(id: string): boolean {
+  // 自定义快捷方式是「模板」而非单张卡：永远显示「添加」，每点一次生成一个新实例
+  if (id === 'shortcut') return false
   return dashPrefs.visibleCards.value.includes(id as DashCardId)
 }
 
@@ -93,6 +94,14 @@ function startAdd(m: WidgetMeta) {
 
 function confirmAdd(m: WidgetMeta, sz: WidgetSize | null) {
   const id = m.id as DashCardId
+  if (m.id === 'shortcut') {
+    const sid = dashPrefs.addShortcut()
+    if (!sid) { toast.error(t('widgetShortcutLimit')); return }
+    expandingId.value = null
+    toast.success(t('widgetAddedToast', { name: t(m.titleKey) }))
+    emit('added', 'shortcut:' + sid)
+    return
+  }
   if (isAdded(id)) return
   dashPrefs.showCard(id)
   if (sz && (sz[0] !== m.w || sz[1] !== m.h)) dashPrefs.setWidgetSize(id, sz[0], sz[1])

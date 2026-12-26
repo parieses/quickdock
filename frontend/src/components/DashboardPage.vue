@@ -34,11 +34,12 @@ import { logErr } from '../utils/logger'
 import { reportError } from '../utils/reportError'
 import { openExternal } from '../utils/externalLinks'
 import { navigate, navigateTo, pendingTarget, pendingOpenTodoId, pendingCreateTodo, pendingCreateNote, pendingNewAiTask, pendingCreateScript, pendingOpenScriptId, pendingOpenNoteId } from '../composables/bridge'
-import { dashPrefs, loadDashCards, DASH_CARD_TITLE_KEYS, widgetSizeOptions, type DashCardId } from '../composables/useDashPrefs'
-import { widgetMeta, type WidgetSize } from '../pages/dashboard/widgetMeta'
+import { dashPrefs, loadDashCards, DASH_CARD_TITLE_KEYS, widgetSizeOptions, SHORTCUT_PREFIX, type DashCardId, type ShortcutConfig } from '../composables/useDashPrefs'
+import { widgetMeta, type WidgetMeta, type WidgetSize } from '../pages/dashboard/widgetMeta'
 import { useDashWidgets, cdView, CD_SKINS, CD_SKIN_KEYS, HOT_SOURCES, type CountdownState } from '../composables/useDashWidgets'
-import { LP_GROUPS, LP_FILTERS, CONV_CATS } from '../pages/dashboard/demoData'
+import { LP_GROUPS, LP_ITEMS, CONV_CATS } from '../pages/dashboard/demoData'
 import { RecentNotes, CreateNoteDoc } from '../../bindings/quickdock/services/note/noteservice'
+import { ListBookmarks } from '../../bindings/quickdock/services/bookmark/bookmarkservice'
 import QdModal from './QdModal.vue'
 const DashboardWidgetCenter = defineAsyncComponent(() => import('./dashboard/DashboardWidgetCenter.vue'))
 import { useDragSort } from '../composables/useDragSort'
@@ -60,7 +61,7 @@ import { DSHStatus } from '../../bindings/quickdock/services/dsh/dshservice'
 // 状态轮询与时间档切换，不再参与 refreshAll。
 import { DashboardSnapshot, ReviewWeek } from '../../bindings/quickdock/services/dashboard/dashboardservice'
 import { FeedCounts } from '../../bindings/quickdock/services/feed/feedservice'
-import { GetValue, SetValue, ListScheduledTasks } from '../../bindings/quickdock/services/appservice'
+import { GetValue, SetValue, ListScheduledTasks, LaunchInstalledApp, ScanInstalledApps } from '../../bindings/quickdock/services/appservice'
 import { Snapshot as NetActivitySnapshot } from '../../bindings/quickdock/services/netactivity/netactivityservice'
 import { GetResourceStats } from '../../bindings/quickdock/services/system/systemservice'
 import { formatBytes } from '../utils/bytes'
@@ -84,7 +85,7 @@ import {
   ExternalLink, Link,
   NotebookPen, Sparkles, FileCode2, Pencil, TrendingUp, Bookmark, Blocks,
   Clock, Globe, History, SquareCheckBig, Terminal, Flag, Utensils, Calculator, Heart,
-  Target, CircleDot, Quote, Feather, Flame, Palette, Gauge, AlarmClock, Network, Cpu,
+  Target, CircleDot, Quote, Feather, Flame, Palette, Gauge, AlarmClock, Network, Cpu, AppWindow,
 } from '@lucide/vue'
 import TypeIcon from './TypeIcon.vue'
 import MailDetailDialog from './MailDetailDialog.vue'
@@ -2025,6 +2026,9 @@ function goOverdue() {
 const showWidgetCenter = ref(false)
 function openWidgetCenter() { showWidgetCenter.value = true }
 function onWidgetAdded(id: string) {
+  // 自定义快捷方式常要连着加好几个，组件中心保持打开；其它卡按原习惯关闭并定位到新卡
+  if (id.startsWith(SHORTCUT_PREFIX)) return
+  if (id === 'launchpad') void loadBookmarkTiles()
   showWidgetCenter.value = false
   void nextTick(() => {
     const el = gridEl.value?.querySelector<HTMLElement>(`[data-id="${id}"]`)
@@ -2032,12 +2036,15 @@ function onWidgetAdded(id: string) {
     flashCards(id, id)
   })
 }
-function cardVisible(id: DashCardId) { return dashPrefs.visibleCards.value.includes(id) }
-function cardOrder(id: DashCardId): number {
+function cardVisible(id: string) { return dashPrefs.visibleCards.value.includes(id) }
+function cardOrder(id: string): number {
   // 排序走 CSS order（grid item 支持），避免重排 DOM 打断各卡内部状态（展开的菜单等）。
   return dashPrefs.orderedCards.value.indexOf(id)
 }
-function cardTitle(id: DashCardId): string { return t(DASH_CARD_TITLE_KEYS[id]) }
+function cardTitle(id: string): string {
+  if (id.startsWith(SHORTCUT_PREFIX)) return shortcutDisplay(id).label || t('dashShortcutTitle')
+  return t(DASH_CARD_TITLE_KEYS[id])
+}
 
 const CARD_COLOR: Record<string, string> = {
   daybar: 'b', overview: 'c',
@@ -2050,7 +2057,7 @@ const CARD_COLOR: Record<string, string> = {
 const CARD_ICONS: Record<string, Component> = {
   daybar: Sun, overview: Gauge,
   weather: CloudSun, todo: SquareCheckBig, monitor: Activity, countdown: Clock,
-  launchpad: Globe, recent: History, next: ListTodo, shelf: Layers, scripts: Terminal,
+  launchpad: Bookmark, recent: History, next: ListTodo, shelf: Layers, scripts: Terminal,
   mail: Mail, ports: Plug, resident: Server, git: FolderGit2, ai: Sparkles,
   review: TrendingUp, notes: NotebookPen, calendar: CalendarDays, holiday: Flag,
   eats: Utensils, conv: Calculator, anniv: Heart, habit: Target, muyu: CircleDot,
@@ -2059,16 +2066,16 @@ const CARD_ICONS: Record<string, Component> = {
 }
 function cardColor(id: string): string { return CARD_COLOR[id] || 'b' }
 function cardIcon(id: string): Component { return CARD_ICONS[id] || CloudSun }
-function cardSizeClass(id: DashCardId): string {
-  // 尺寸档类：宽度档 is-w{4|5|6|9|14} 决定列数/内部重排，高度档 is-h{1..4} 决定露出行数与密度
+function cardSizeClass(id: string): string {
+  // 尺寸档类：宽度档 is-w{1|4|5|6|9|14} 决定列数/内部重排，高度档 is-h{1..4} 决定露出行数与密度
   const [w, h] = dashPrefs.widgetSize(id)
   return `is-w${w} is-h${h}`
 }
-function cardStyle(id: DashCardId): Record<string, string> {
+function cardStyle(id: string): Record<string, string> {
   const [w, h] = dashPrefs.widgetSize(id)
   return { order: String(cardOrder(id)), '--w': String(w), '--h': String(h) }
 }
-function sizeBadge(id: DashCardId): string {
+function sizeBadge(id: string): string {
   const [w, h] = dashPrefs.widgetSize(id)
   return t('dashwSizeBadge', { w, h })
 }
@@ -2077,7 +2084,7 @@ function sizeBadge(id: DashCardId): string {
 const dw = useDashWidgets()
 const {
   state: wState, now: wNow, today: wToday, cd: wCd, holidayInfo: wHoliday, holidayDemo: wHolidayDemo,
-  lpVisible: wLpVisible, convUnits: wConvUnits,
+  convUnits: wConvUnits,
   convResult: wConvResult, weekDays: wWeekDays, habitDoneToday: wHabitDoneToday,
   quoteItem: wQuote, poemItem: wPoem,
   hotList: wHotList, hotDemo: wHotDemo, hotLoading: wHotLoading, hotRefresh: wHotRefresh,
@@ -2438,12 +2445,18 @@ function onDragEnd() {
 }
 
 // ---- 卡片设置 / 专属设置弹框 ----
-const cardSettingsId = ref<DashCardId | null>(null)
+const cardSettingsId = ref<string | null>(null)
 const cardSettingsOpen = computed<boolean>({
   get: () => !!cardSettingsId.value,
   set: (v) => { if (!v) cardSettingsId.value = null },
 })
-const cardSettingsMeta = computed(() => (cardSettingsId.value ? widgetMeta(cardSettingsId.value) : undefined))
+const cardSettingsMeta = computed(() => {
+  if (!cardSettingsId.value) return undefined
+  if (isShortcutCard(cardSettingsId.value)) {
+    return { id: 'shortcut', titleKey: 'dashShortcutTitle', descKey: 'dashShortcutDesc' } as WidgetMeta
+  }
+  return widgetMeta(cardSettingsId.value)
+})
 const cardSettingsSizes = computed<readonly WidgetSize[]>(() =>
   (cardSettingsId.value ? widgetSizeOptions(cardSettingsId.value) : [[5, 3]]))
 const cardSettingsCur = computed<WidgetSize>(() =>
@@ -2482,7 +2495,7 @@ function sizeTag(id: string, sz: WidgetSize): string {
   if (dw < 0 && dh > 0) return t('dashwSizeHalfTall')
   return t('dashwSizeCompact')
 }
-function openCardSettings(id: DashCardId) {
+function openCardSettings(id: string) {
   if (cardSettingsId.value === id) { closeCardSettings(); return }
   cardSettingsAnchor = gridEl.value?.querySelector<HTMLElement>(`.w[data-id="${id}"]`)
     ?? document.querySelector<HTMLElement>(`.w[data-id="${id}"]`)
@@ -2513,7 +2526,7 @@ function hideCardFromSettings() {
   if (editing.value) void nextTick(buildGuide)
 }
 /** 编辑态点卡片右上角红 X：从总览移除（落进隐藏，可在组件中心重新添加） */
-function removeCard(id: DashCardId) {
+function removeCard(id: string) {
   if (!cardVisible(id)) return
   if (!dashPrefs.hideCard(id)) {
     toast.error(t('dashCardKeepOne'))
@@ -2533,7 +2546,8 @@ const cardSettingsResizable = computed(() => cardSettingsSizes.value.length > 1)
 function openCardOwnSettings() {
   const id = cardSettingsId.value
   cardSettingsId.value = null
-  if (id === 'countdown') openCdSettings()
+  if (id && isShortcutCard(id)) openShortcutEdit(id)
+  else if (id === 'countdown') openCdSettings()
   else if (id === 'launchpad') openLpSettings()
   else if (id === 'weather' || id === 'daybar') showDaySettings.value = true
   else if (id === 'mail') openMailSettings()
@@ -2636,14 +2650,67 @@ const wxDaily = computed(() => {
   }))
 })
 
-// ---- 网址导航 ----
+// ---- 书签卡（原网址导航：数据源改为书签页同一张 items 表） ----
+type BookmarkTile = {
+  id: string
+  name: string
+  url: string
+  icon: string
+  letter: string
+  cls: string
+  scene: string
+  collection: string
+}
 const lpSettingsOpen = ref(false)
 const lpAllOpen = ref(false)
-const lpEditGroup = ref('common')
-const lpNewName = ref('')
-const lpNewUrl = ref('')
+const lpEditGroup = ref('all')
+const bmTiles = ref<BookmarkTile[]>([])
 // 导航图标每行个数：14 列整行卡（约 1000px）下 10 列更贴 iTab 的密度，与 .lp-grid 列数保持一致
 const LP_COLS = 10
+function bmColor(name: string) {
+  let h = 0
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0
+  return 'g' + ((h % 8) + 1)
+}
+function toTile(r: any): BookmarkTile {
+  const name = String(r?.name || r?.value || '').trim() || '书签'
+  return {
+    id: String(r?.id || ''),
+    name,
+    url: String(r?.value || ''),
+    icon: typeof r?.icon === 'string' && r.icon.startsWith('data:image/') ? r.icon : '',
+    letter: name.charAt(0).toUpperCase(),
+    cls: bmColor(name),
+    scene: String(r?.scene_name || '默认场景'),
+    collection: String(r?.collection_name || r?.group_name || '未分组'),
+  }
+}
+async function loadBookmarkTiles() {
+  if (PREVIEW) {
+    bmTiles.value = LP_ITEMS.map((x) => ({
+      id: x.id, name: x.name, url: x.url, icon: '', letter: x.letter, cls: x.cls,
+      scene: t(LP_GROUPS.find((g) => g[0] === x.group)?.[1] || 'dashwLpCommon'),
+      collection: x.group || 'common',
+    }))
+    return
+  }
+  try {
+    const rows = unwrap<any[]>(await ListBookmarks('')) ?? []
+    bmTiles.value = rows.filter((x) => x && typeof x.value === 'string' && /^https?:\/\//i.test(x.value))
+      .map(toTile).filter((x) => x.url)
+  } catch (e) {
+    logErr('dashboard.bookmarks.load', e)
+  }
+}
+/** 分组维度：场景 / 集合，可在书签卡设置里切换 */
+const lpGroupKey = computed(() => wState.lp.groupBy === 'collection' ? 'collection' : 'scene')
+const lpGroups = computed(() => {
+  const k = lpGroupKey.value
+  return [...new Set(bmTiles.value.map((b) => b[k]))].map((g) => [g, g] as [string, string])
+})
+const lpFilterTabs = computed<[string, string][]>(() => [['all', 'dashwLpAll'], ...lpGroups.value])
+const lpGroupItems = (g: string) => g === 'all' ? bmTiles.value : bmTiles.value.filter((b) => b[lpGroupKey.value] === g)
+const wLpVisible = computed(() => lpGroupItems(wState.lp.group || 'all'))
 const lpShown = computed(() => {
   const items = wLpVisible.value
   const max = wState.lp.rows * LP_COLS
@@ -2654,13 +2721,8 @@ const lpShown = computed(() => {
     hidden: more ? items.length - max + 1 : 0,
   }
 })
-function lpItemsOf(g: string) {
-  return wState.lp.items.filter((x) => (x.group || 'common') === g)
-}
 function openLpSettings() {
-  lpEditGroup.value = wState.lp.group === 'all' ? 'common' : wState.lp.group
-  lpNewName.value = ''
-  lpNewUrl.value = ''
+  lpEditGroup.value = wState.lp.group || 'all'
   lpSettingsOpen.value = true
 }
 async function openLpUrl(url: string) {
@@ -2669,18 +2731,119 @@ async function openLpUrl(url: string) {
   const target = /^https?:\/\//i.test(raw) ? raw : 'https://' + raw
   try { await openExternal(target) } catch (e) { logErr('dashboard.launchpad.open', e); toast.error(t('dashwLpOpenFailed')) }
 }
-function addLpFromSettings() {
-  const name = lpNewName.value.trim()
-  const url = lpNewUrl.value.trim()
-  if (!name || !url) { toast.error(t('dashwLpNeedBoth')); return }
-  if (!dw.addLpItem(name, url, lpEditGroup.value)) return
-  lpNewName.value = ''
-  lpNewUrl.value = ''
+const lpEditGroupLabel = computed(() => lpEditGroup.value === 'all' ? t('dashwLpAll') : lpEditGroup.value)
+function setLpGroupBy(v: 'scene' | 'collection') {
+  wState.lp.groupBy = v
+  // 维度变了，旧分组名大概率不存在，回到「全部」
+  wState.lp.group = 'all'
+  lpEditGroup.value = 'all'
 }
-const lpEditGroupLabel = computed(() => {
-  const f = LP_GROUPS.find((g) => g[0] === lpEditGroup.value)
-  return f ? t(f[1]) : ''
-})
+
+// ---- 自定义 1×1 快捷方式卡（网页 / 本地软件 / 书签，可重复添加） ----
+interface InstalledAppItem { name: string; path: string; iconBase64: string }
+const shortcutIds = computed(() => dashPrefs.shortcutOrderIds.value)
+const shortcutApps = ref<InstalledAppItem[]>([])
+const shortcutEditOpen = ref(false)
+const shortcutEditId = ref('')
+const shortcutForm = reactive<ShortcutConfig>({ kind: 'web', label: '', url: '', path: '', bookmarkId: '' })
+const isShortcutCard = (id: string | null) => !!id && id.startsWith(SHORTCUT_PREFIX)
+
+function normWebUrl(raw: string): string {
+  const u = (raw || '').trim()
+  if (!u) return ''
+  return /^https?:\/\//i.test(u) ? u : 'https://' + u
+}
+function hostOfUrl(raw: string): string {
+  try { return new URL(normWebUrl(raw)).hostname.replace(/^www\./, '') } catch { return '' }
+}
+function baseOfPath(raw: string): string {
+  const s = (raw || '').trim().replace(/[\\/]+$/, '')
+  const p = s.split(/[\\/]/).pop() || ''
+  return p.replace(/\.(lnk|exe|bat|cmd|msc|app)$/i, '')
+}
+/** 卡片展示用解析结果：书签来源按 id 实时解析，书签改名/删除自动跟随 */
+function shortcutDisplay(id: string) {
+  const cfg = dashPrefs.shortcutConfig(id)
+  if (!cfg) return { label: t('dashShortcutTitle'), icon: '', kind: 'web' as ShortcutConfig['kind'], url: '', path: '', configured: false, missing: false }
+  let url = '', icon = '', autoLabel = '', missing = false
+  if (cfg.kind === 'web') {
+    url = normWebUrl(cfg.url)
+    autoLabel = hostOfUrl(cfg.url)
+  } else if (cfg.kind === 'app') {
+    const app = shortcutApps.value.find((a) => a.path.toLowerCase() === cfg.path.toLowerCase())
+    icon = app?.iconBase64 || ''
+    autoLabel = app?.name || baseOfPath(cfg.path)
+  } else {
+    const bm = bmTiles.value.find((b) => b.id === cfg.bookmarkId)
+    url = bm?.url || ''
+    icon = bm?.icon || ''
+    autoLabel = bm?.name || ''
+    missing = !!cfg.bookmarkId && !bm
+  }
+  return {
+    label: cfg.label.trim() || autoLabel || t('dashShortcutTitle'),
+    icon, kind: cfg.kind, url, path: cfg.path,
+    configured: cfg.kind === 'app' ? !!cfg.path.trim() : cfg.kind === 'bookmark' ? !!url : !!url,
+    missing,
+  }
+}
+async function ensureShortcutSources() {
+  if (!PREVIEW && !shortcutApps.value.length) {
+    try { shortcutApps.value = unwrap<InstalledAppItem[]>(await ScanInstalledApps()) ?? [] }
+    catch (e) { logErr('dashboard.shortcut.apps', e) }
+  }
+  if (!bmTiles.value.length) await loadBookmarkTiles()
+}
+function openShortcutEdit(id: string) {
+  shortcutEditId.value = id.slice(SHORTCUT_PREFIX.length)
+  const cfg = dashPrefs.shortcutConfig(id)
+  shortcutForm.kind = cfg?.kind || 'web'
+  shortcutForm.label = cfg?.label || ''
+  shortcutForm.url = cfg?.url || ''
+  shortcutForm.path = cfg?.path || ''
+  shortcutForm.bookmarkId = cfg?.bookmarkId || ''
+  void ensureShortcutSources()
+  shortcutEditOpen.value = true
+}
+function saveShortcutEdit() {
+  const kind = shortcutForm.kind
+  if (kind === 'web' && !normWebUrl(shortcutForm.url)) { toast.error(t('dashShortcutNeedUrl')); return }
+  if (kind === 'app' && !shortcutForm.path.trim()) { toast.error(t('dashShortcutNeedPath')); return }
+  if (kind === 'bookmark' && !shortcutForm.bookmarkId) { toast.error(t('dashShortcutNeedBookmark')); return }
+  dashPrefs.updateShortcut(shortcutEditId.value, {
+    kind, label: shortcutForm.label.trim().slice(0, 40),
+    url: normWebUrl(shortcutForm.url), path: shortcutForm.path.trim(),
+    bookmarkId: shortcutForm.bookmarkId,
+  })
+  shortcutEditOpen.value = false
+  toast.success(t('dashShortcutSaved'))
+}
+async function pickShortcutApp() {
+  try {
+    const res = await Dialogs.OpenFile({ Title: t('dashShortcutPickApp'), AllowsMultipleSelection: false })
+    const p = Array.isArray(res) ? res[0] : res
+    if (typeof p === 'string' && p) {
+      shortcutForm.path = p
+      if (!shortcutForm.label.trim()) shortcutForm.label = baseOfPath(p).slice(0, 40)
+    }
+  } catch (e) { logErr('dashboard.shortcut.pickApp', e) }
+}
+async function launchShortcut(id: string) {
+  const d = shortcutDisplay(id)
+  if (!d.configured) { openShortcutEdit(id); return }
+  if (d.missing) { toast.error(t('dashShortcutBmMissing')); openShortcutEdit(id); return }
+  if (d.kind === 'app') {
+    try { unwrap(await LaunchInstalledApp(d.path)) }
+    catch (e) { logErr('dashboard.shortcut.launch', e); toast.error(t('dashShortcutLaunchFailed')) }
+    return
+  }
+  await openLpUrl(d.url)
+}
+function deleteShortcutCard(id: string) {
+  dashPrefs.removeShortcut(id.slice(SHORTCUT_PREFIX.length))
+  closeCardSettings()
+  toast.success(t('dashShortcutDeleted'))
+}
 
 // ---- 换算器 ----
 const convCatKeys = computed(() => Object.keys(CONV_CATS))
@@ -3207,6 +3370,7 @@ onMounted(async () => {
     applyGridRowHeight()
     observeGrid()
     loadWidgetFeeds()
+    if (cardVisible('launchpad')) void loadBookmarkTiles()
     if (!PREVIEW) {
       if (cardVisible('netact')) void loadNetAct()
       if (cardVisible('sysres')) void loadSysRes()
@@ -4368,7 +4532,7 @@ onUnmounted(() => {
               </div>
             </section>
 
-            <!-- 网址导航 -->
+            <!-- 书签卡（读书签页数据，按场景/集合分组） -->
             <section
               v-if="cardVisible('launchpad')" class="w"
               :class="[cardSizeClass('launchpad'), { picked: picked === 'launchpad', flash: flashIds.includes('launchpad') }]"
@@ -4377,8 +4541,8 @@ onUnmounted(() => {
                 <span class="chip-ic c"><component :is="cardIcon('launchpad')" :size="12" /></span>
                 <span class="title">{{ cardTitle('launchpad') }}</span>
                 <span class="lp-gtabs" role="tablist">
-                  <button v-for="f in LP_FILTERS" :key="f[0]" class="lp-gtab" type="button"
-                          :class="{ on: (wState.lp.group || 'all') === f[0] }" @click="wState.lp.group = f[0]">{{ t(f[1]) }}</button>
+                  <button v-for="f in lpFilterTabs" :key="f[0]" class="lp-gtab" type="button"
+                          :class="{ on: (wState.lp.group || 'all') === f[0] }" @click="wState.lp.group = f[0]">{{ f[0] === 'all' ? t(f[1]) : f[1] }}</button>
                 </span>
                 <button class="link" type="button" @click="openLpSettings()">{{ t('dashwLpSettings') }}</button>
                 <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
@@ -4389,7 +4553,10 @@ onUnmounted(() => {
                   <div class="lp-grid" :class="{ 'no-name': !wState.lp.showName }">
                     <button v-for="b in lpShown.items" :key="b.id" class="lp-tile" type="button"
                             :title="b.name + ' · ' + b.url" @click="openLpUrl(b.url)">
-                      <span class="lp-ico" :class="b.cls">{{ b.letter }}</span>
+                      <span class="lp-ico" :class="b.cls">
+                        <img v-if="b.icon" :src="b.icon" class="lp-fav" :alt="b.name" />
+                        <template v-else>{{ b.letter }}</template>
+                      </span>
                       <span v-if="wState.lp.showName" class="lp-name">{{ b.name }}</span>
                     </button>
                     <button v-if="lpShown.more" class="lp-tile" type="button" :title="t('dashwLpAllTitle')"
@@ -4399,7 +4566,7 @@ onUnmounted(() => {
                     </button>
                   </div>
                 </template>
-                <div v-else class="empty">{{ wState.lp.group === 'all' ? t('dashwLpEmpty') : t('dashwLpEmptyGroup', { name: lpEditGroupLabel }) }}</div>
+                <div v-else class="empty">{{ (wState.lp.group || 'all') === 'all' ? t('dashwLpEmpty') : t('dashwLpEmptyGroup', { name: wState.lp.group }) }}</div>
               </div>
             </section>
 
@@ -4739,6 +4906,29 @@ onUnmounted(() => {
               </div>
             </section>
 
+            <!-- 自定义 1×1 快捷方式卡：组件中心每点一次添加生成一个实例 -->
+            <template v-for="sid in shortcutIds" :key="'sc-' + sid">
+              <section
+                v-if="cardVisible(SHORTCUT_PREFIX + sid)" class="w is-w1 is-h1 sc-card"
+                :class="{ picked: picked === SHORTCUT_PREFIX + sid, flash: flashIds.includes(SHORTCUT_PREFIX + sid) }"
+                :data-id="SHORTCUT_PREFIX + sid" :data-size="sizeBadge(SHORTCUT_PREFIX + sid)"
+                :style="cardStyle(SHORTCUT_PREFIX + sid)">
+                <button class="sc-btn" type="button" :title="shortcutDisplay(SHORTCUT_PREFIX + sid).label"
+                        @click.stop="!editing && launchShortcut(SHORTCUT_PREFIX + sid)">
+                  <span v-if="shortcutDisplay(SHORTCUT_PREFIX + sid).icon" class="sc-ic">
+                    <img :src="shortcutDisplay(SHORTCUT_PREFIX + sid).icon" :alt="shortcutDisplay(SHORTCUT_PREFIX + sid).label" />
+                  </span>
+                  <Plus v-else-if="!shortcutDisplay(SHORTCUT_PREFIX + sid).configured" :size="16" />
+                  <AppWindow v-else-if="shortcutDisplay(SHORTCUT_PREFIX + sid).kind === 'app'" :size="16" />
+                  <Bookmark v-else-if="shortcutDisplay(SHORTCUT_PREFIX + sid).kind === 'bookmark'" :size="16" />
+                  <Globe v-else :size="16" />
+                  <span class="sc-label">{{ shortcutDisplay(SHORTCUT_PREFIX + sid).label }}</span>
+                </button>
+                <button class="gear sc-gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings(SHORTCUT_PREFIX + sid)"><Settings2 :size="11" /></button>
+              </section>
+            </template>
+
           </div>
           <!-- 编辑态下的坐标格：由 buildGuide() 读实际列数/行高生成，只做背景参考线 -->
           <div class="guide" :style="guideStyle" aria-hidden="true">
@@ -4798,14 +4988,20 @@ onUnmounted(() => {
             {{ t(cardSettingsResizable ? 'dashwHideNote' : 'dashwHideNoteFixed') }}
           </div>
           <div class="cs-pop-foot">
-            <button v-if="cardSettingsId === 'countdown' || cardSettingsId === 'launchpad' || cardSettingsId === 'weather' || cardSettingsId === 'mail' || cardSettingsId === 'daybar'"
-                    class="qd-btn" type="button" @click="openCardOwnSettings()">
-              {{ cardSettingsId === 'countdown' ? t('dashwCdSettingsTitle')
-                : cardSettingsId === 'launchpad' ? t('dashwLpSettings')
-                  : cardSettingsId === 'weather' ? t('dashwWeatherSettingsBtn')
-                    : cardSettingsId === 'daybar' ? t('daybarSettingsTitle') : t('mailSettings') }}
-            </button>
-            <button class="qd-btn qd-btn-danger" type="button" @click="hideCardFromSettings()">{{ t('dashwHideCard') }}</button>
+            <template v-if="isShortcutCard(cardSettingsId)">
+              <button class="qd-btn" type="button" @click="openCardOwnSettings()">{{ t('dashShortcutEdit') }}</button>
+              <button class="qd-btn qd-btn-danger" type="button" @click="deleteShortcutCard(cardSettingsId!)">{{ t('dashShortcutDelete') }}</button>
+            </template>
+            <template v-else>
+              <button v-if="cardSettingsId === 'countdown' || cardSettingsId === 'launchpad' || cardSettingsId === 'weather' || cardSettingsId === 'mail' || cardSettingsId === 'daybar'"
+                      class="qd-btn" type="button" @click="openCardOwnSettings()">
+                {{ cardSettingsId === 'countdown' ? t('dashwCdSettingsTitle')
+                  : cardSettingsId === 'launchpad' ? t('dashwLpSettings')
+                    : cardSettingsId === 'weather' ? t('dashwWeatherSettingsBtn')
+                      : cardSettingsId === 'daybar' ? t('daybarSettingsTitle') : t('mailSettings') }}
+              </button>
+              <button class="qd-btn qd-btn-danger" type="button" @click="hideCardFromSettings()">{{ t('dashwHideCard') }}</button>
+            </template>
           </div>
           </div>
         </Teleport>
@@ -5039,7 +5235,7 @@ onUnmounted(() => {
           </template>
         </QdModal>
 
-        <!-- 网址导航设置：行数 / 显示名称 / 按分组管理网址 -->
+        <!-- 书签卡设置：行数 / 显示名称 / 分组维度（场景·集合），数据只读来自书签页 -->
         <QdModal v-if="lpSettingsOpen" v-model="lpSettingsOpen" :title="t('dashwLpManageTitle')" width="min(720px, 94vw)">
           <div class="set-rows">
             <div class="frow-lite">
@@ -5055,47 +5251,57 @@ onUnmounted(() => {
               <QdSwitch :model-value="wState.lp.showName" :label="t('dashwLpShowName')"
                         @update:model-value="wState.lp.showName = $event" />
             </div>
+            <div class="frow-lite">
+              <span class="fl">{{ t('dashwLpGroupBy') }}</span>
+              <span class="seg">
+                <button class="seg-btn" type="button" :class="{ on: wState.lp.groupBy === 'scene' }"
+                        @click="setLpGroupBy('scene')">{{ t('dashwLpByScene') }}</button>
+                <button class="seg-btn" type="button" :class="{ on: wState.lp.groupBy === 'collection' }"
+                        @click="setLpGroupBy('collection')">{{ t('dashwLpByCollection') }}</button>
+              </span>
+            </div>
           </div>
           <div class="lp-edit-hd">
             <span class="fl">{{ t('dashwLpEditing') }}</span>
             <span class="lp-gtabs lp-edit-tabs">
-              <button v-for="g in LP_GROUPS" :key="g[0]" class="lp-gtab" type="button"
-                      :class="{ on: lpEditGroup === g[0] }" @click="lpEditGroup = g[0]">{{ t(g[1]) }}</button>
+              <button v-for="f in lpFilterTabs" :key="f[0]" class="lp-gtab" type="button"
+                      :class="{ on: lpEditGroup === f[0] }" @click="lpEditGroup = f[0]; wState.lp.group = f[0]">{{ f[0] === 'all' ? t(f[1]) : f[1] }}</button>
             </span>
           </div>
           <div class="bm-list">
-            <template v-if="lpItemsOf(lpEditGroup).length">
-              <div v-for="b in lpItemsOf(lpEditGroup)" :key="b.id" class="bm-row">
-                <span class="bm-ico sm" :class="b.cls">{{ b.letter }}</span>
+            <template v-if="lpGroupItems(lpEditGroup).length">
+              <div v-for="b in lpGroupItems(lpEditGroup)" :key="b.id" class="bm-row">
+                <span class="bm-ico sm" :class="b.cls">
+                  <img v-if="b.icon" :src="b.icon" class="lp-fav" :alt="b.name" />
+                  <template v-else>{{ b.letter }}</template>
+                </span>
                 <span class="bm-row-tx"><b>{{ b.name }}</b><span>{{ b.url }}</span></span>
-                <button class="icon-x" type="button" :title="t('dashwLpRemove')" :aria-label="t('dashwLpRemove')"
-                        @click="dw.removeLpItem(b.id)"><Trash2 :size="12" /></button>
               </div>
             </template>
             <div v-else class="empty">{{ t('dashwLpListEmpty', { name: lpEditGroupLabel }) }}</div>
           </div>
-          <div class="add-row">
-            <input v-model="lpNewName" class="input" maxlength="16" :placeholder="t('dashwLpAddNamePh')"
-                   @keydown.enter.prevent="addLpFromSettings" />
-            <input v-model="lpNewUrl" class="input" :placeholder="t('dashwLpAddUrlPh')"
-                   @keydown.enter.prevent="addLpFromSettings" />
-            <button class="qd-btn qd-btn-primary" type="button" @click="addLpFromSettings()">{{ t('dashwLpAddBtn') }}</button>
+          <div class="lp-bm-note">
+            <span>{{ t('dashwLpFromBookmarks', { n: bmTiles.length }) }}</span>
+            <button class="link" type="button" @click="lpSettingsOpen = false; navigate('bookmarks')">{{ t('dashwLpGoBookmarks') }}</button>
           </div>
           <template #footer>
             <button class="qd-btn qd-btn-primary" type="button" @click="lpSettingsOpen = false">{{ t('dashwDone') }}</button>
           </template>
         </QdModal>
 
-        <!-- 全部网址：按分组平铺 -->
+        <!-- 全部书签：按当前分组维度平铺 -->
         <QdModal v-if="lpAllOpen" v-model="lpAllOpen" :title="t('dashwLpAllTitle')" width="min(620px, 94vw)">
-          <template v-if="wState.lp.items.length">
-            <div v-for="g in LP_GROUPS" :key="g[0]" class="lp-all-group">
-              <template v-if="wState.lp.items.filter((x) => (x.group || 'common') === g[0]).length">
-                <div class="lp-all-hd">{{ t(g[1]) }}<span>{{ wState.lp.items.filter((x) => (x.group || 'common') === g[0]).length }}</span></div>
+          <template v-if="bmTiles.length">
+            <div v-for="g in lpGroups" :key="g[0]" class="lp-all-group">
+              <template v-if="lpGroupItems(g[0]).length">
+                <div class="lp-all-hd">{{ g[1] }}<span>{{ lpGroupItems(g[0]).length }}</span></div>
                 <div class="lp-all">
-                  <button v-for="b in wState.lp.items.filter((x) => (x.group || 'common') === g[0])" :key="b.id"
+                  <button v-for="b in lpGroupItems(g[0])" :key="b.id"
                           class="lp-all-item" type="button" @click="openLpUrl(b.url)">
-                    <span class="bm-ico sm" :class="b.cls">{{ b.letter }}</span>
+                    <span class="bm-ico sm" :class="b.cls">
+                      <img v-if="b.icon" :src="b.icon" class="lp-fav" :alt="b.name" />
+                      <template v-else>{{ b.letter }}</template>
+                    </span>
                     <span class="tx"><b>{{ b.name }}</b><span>{{ b.url }}</span></span>
                   </button>
                 </div>
@@ -5105,6 +5311,55 @@ onUnmounted(() => {
           <div v-else class="empty">{{ t('dashwLpAllEmpty') }}</div>
           <template #footer>
             <button class="qd-btn qd-btn-primary" type="button" @click="lpAllOpen = false">{{ t('dashwDone') }}</button>
+          </template>
+        </QdModal>
+
+        <!-- 自定义 1×1 快捷方式设置：网页 / 本地软件 / 书签 -->
+        <QdModal v-if="shortcutEditOpen" v-model="shortcutEditOpen" :title="t('dashShortcutEditTitle')" width="min(540px, 94vw)">
+          <div class="sc-form">
+            <div class="frow-lite">
+              <span class="fl">{{ t('dashShortcutKind') }}</span>
+              <span class="seg">
+                <button class="seg-btn" type="button" :class="{ on: shortcutForm.kind === 'web' }"
+                        @click="shortcutForm.kind = 'web'">{{ t('dashShortcutWeb') }}</button>
+                <button class="seg-btn" type="button" :class="{ on: shortcutForm.kind === 'app' }"
+                        @click="shortcutForm.kind = 'app'">{{ t('dashShortcutApp') }}</button>
+                <button class="seg-btn" type="button" :class="{ on: shortcutForm.kind === 'bookmark' }"
+                        @click="shortcutForm.kind = 'bookmark'">{{ t('dashShortcutBookmark') }}</button>
+              </span>
+            </div>
+            <label v-if="shortcutForm.kind === 'web'" class="sc-field">
+              <span>{{ t('dashShortcutUrl') }}</span>
+              <input v-model="shortcutForm.url" class="input" maxlength="2000" placeholder="https://example.com"
+                     @keydown.enter.prevent="saveShortcutEdit" />
+            </label>
+            <div v-else-if="shortcutForm.kind === 'app'" class="sc-field">
+              <span>{{ t('dashShortcutAppPath') }}</span>
+              <div class="sc-path-row">
+                <input v-model="shortcutForm.path" class="input" maxlength="2000" placeholder="C:\...\app.exe 或 .lnk" />
+                <button class="qd-btn" type="button" @click="pickShortcutApp">{{ t('dashShortcutBrowse') }}</button>
+              </div>
+              <select v-if="shortcutApps.length" v-model="shortcutForm.path" class="input sc-app-sel">
+                <option value="">{{ t('dashShortcutPickInstalled') }}</option>
+                <option v-for="a in shortcutApps" :key="a.path" :value="a.path">{{ a.name }}</option>
+              </select>
+            </div>
+            <label v-else class="sc-field">
+              <span>{{ t('dashShortcutPickBookmark') }}</span>
+              <select v-model="shortcutForm.bookmarkId" class="input">
+                <option value="">{{ t('dashShortcutPickBookmarkPh') }}</option>
+                <option v-for="b in bmTiles" :key="b.id" :value="b.id">{{ b.name }} · {{ b.url }}</option>
+              </select>
+            </label>
+            <label class="sc-field">
+              <span>{{ t('dashShortcutLabel') }}</span>
+              <input v-model="shortcutForm.label" class="input" maxlength="40" :placeholder="t('dashShortcutLabelPh')"
+                     @keydown.enter.prevent="saveShortcutEdit" />
+            </label>
+          </div>
+          <template #footer>
+            <button class="qd-btn" type="button" @click="shortcutEditOpen = false">{{ t('dashwCancel') }}</button>
+            <button class="qd-btn qd-btn-primary" type="button" @click="saveShortcutEdit">{{ t('save') }}</button>
           </template>
         </QdModal>
 
@@ -6446,8 +6701,31 @@ onUnmounted(() => {
   .wx-day { gap: 3px; }
 }
 
-/* ---- 网址导航 ---- */
-.lp-gtabs { display: flex; align-items: center; gap: 1px; min-width: 0; overflow: hidden; margin-left: 2px; }
+/* ---- 书签卡 ---- */
+.lp-gtabs { display: flex; align-items: center; gap: 1px; min-width: 0; max-width: 46%; overflow-x: auto; scrollbar-width: none; margin-left: 2px; }
+.lp-gtabs::-webkit-scrollbar { display: none; }
+.lp-fav { width: 100%; height: 100%; object-fit: contain; border-radius: inherit; }
+.lp-bm-note { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--color-hairline); font-size: var(--text-xs); color: var(--color-text-muted); }
+
+/* ---- 自定义 1×1 快捷方式卡 ---- */
+.w.sc-card { padding: 0; }
+.sc-btn {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 3px; padding: 4px; background: none; border: 0; color: var(--color-text-secondary); cursor: pointer;
+  border-radius: inherit; min-width: 0;
+}
+.sc-btn:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
+.sc-btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.sc-ic { width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.sc-ic img { width: 100%; height: 100%; object-fit: contain; }
+.sc-label { font-size: var(--text-2xs); line-height: 1.15; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-gear { position: absolute; top: 2px; right: 2px; opacity: 0; padding: 2px; }
+.sc-card:hover .sc-gear, .sc-card:focus-within .sc-gear { opacity: 1; }
+.sc-form { display: flex; flex-direction: column; gap: var(--space-4); }
+.sc-field { display: flex; flex-direction: column; gap: 6px; font-size: var(--text-sm); color: var(--color-text-muted); }
+.sc-path-row { display: flex; gap: var(--space-2); }
+.sc-path-row .input { flex: 1; min-width: 0; }
+.sc-app-sel { max-height: 150px; }
 .lp-gtab {
   border: 0; background: none; padding: 2px 6px; border-radius: 6px; font-size: var(--text-xs);
   color: var(--color-text-disabled); cursor: pointer; white-space: nowrap; flex-shrink: 0;
@@ -6478,7 +6756,7 @@ onUnmounted(() => {
 .lp-all { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .lp-edit-hd { display: flex; align-items: center; gap: var(--space-4); margin: 14px 0 8px; }
 .lp-edit-hd .fl { font-size: var(--text-sm); color: var(--color-text-muted); flex-shrink: 0; }
-.lp-edit-tabs { margin-left: 0; overflow: visible; gap: 2px; background: var(--dash-tint-3); padding: 2px; border-radius: 8px; }
+.lp-edit-tabs { margin-left: 0; overflow: visible; max-width: none; flex-wrap: wrap; gap: 2px; background: var(--dash-tint-3); padding: 2px; border-radius: 8px; }
 .lp-tag { font-style: normal; font-size: var(--text-2xs); font-weight: 500; color: var(--color-text-disabled); background: var(--dash-tint-8); padding: 0 5px; border-radius: var(--radius-full); margin-left: 4px; }
 .lp-all-item {
   display: flex; align-items: center; gap: var(--space-4); padding: 6px 8px; border: 1px solid var(--color-border);

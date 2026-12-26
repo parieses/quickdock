@@ -106,7 +106,8 @@ function defaultState() {
       items: { payday: true, rest: true, holiday: true, earned: true },
       mascot: 'cat', bg: 'color', mask: 25, fontColor: 'auto',
     } as CountdownState,
-    lp: { group: 'all', rows: 2, showName: true, items: [] as LpItem[] },
+    // groupBy：书签卡分组维度（场景 scene / 集合 collection）；group 为选中的分组名或 all
+    lp: { group: 'all', groupBy: 'scene' as 'scene' | 'collection', rows: 2, showName: true, items: [] as LpItem[] },
     conv: { cat: 'length', from: 'm', to: 'km', val: '1' },
     muyu: { merit: 0 },
     eats: { cur: '', items: [] as string[] },
@@ -174,7 +175,9 @@ function loadLocal(): LocalState {
           group: typeof x.group === 'string' && x.group !== 'all' ? x.group : 'common',
         }))
       if (items.length && !(legacy && isLegacyDefaultLp(items))) d.lp.items = items
-      if (typeof raw.lp.group === 'string' && LP_FILTERS.some((f) => f[0] === raw.lp.group)) d.lp.group = raw.lp.group
+      if (typeof raw.lp.group === 'string' && raw.lp.group.length <= 80) d.lp.group = raw.lp.group
+      if (raw.lp.groupBy === 'scene' || raw.lp.groupBy === 'collection') d.lp.groupBy = raw.lp.groupBy
+      if (typeof raw.lp.rows === 'number' && (raw.lp.rows === 2 || raw.lp.rows === 3)) d.lp.rows = raw.lp.rows
       if (typeof raw.lp.showName === 'boolean') d.lp.showName = raw.lp.showName
     }
     if (raw.conv && typeof raw.conv === 'object') {

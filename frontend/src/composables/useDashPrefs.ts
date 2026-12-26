@@ -30,15 +30,30 @@ export const DASH_CARD_TITLE_KEYS: Record<string, string> = Object.fromEntries(
 /** app_state KV 键：顺序、显隐与尺寸合在一份 JSON 里，避免两次 IPC 之间读到半成品 */
 export const DASH_CARDS_KEY = 'dashboard_cards'
 
+/** 自定义 1×1 快捷方式卡：三种来源，可重复添加多个实例 */
+export interface ShortcutConfig {
+  kind: 'web' | 'app' | 'bookmark'
+  label: string
+  url: string
+  path: string
+  bookmarkId: string
+}
+
+export const SHORTCUT_PREFIX = 'shortcut:'
+
 interface DashCardPrefs {
   order: string[]
   hidden: string[]
   sizes: Record<string, WidgetSize>
+  shortcuts: Record<string, ShortcutConfig>
+  shortcutOrder: string[]
 }
 
 const hiddenIds = ref<string[]>([])
 const orderIds = ref<string[]>([])
 const sizeMap = ref<Record<string, WidgetSize>>({})
+const shortcutMap = ref<Record<string, ShortcutConfig>>({})
+const shortcutOrderIds = ref<string[]>([])
 let loadPromise: Promise<void> | null = null
 let writeSeq = 0
 let writeChain: Promise<void> = Promise.resolve()
@@ -81,7 +96,25 @@ function migrateLegacySize(id: string, oldW: number, oldH: number): WidgetSize |
 }
 
 function defaultPrefs(): DashCardPrefs {
-  return { order: [], hidden: defaultHiddenIds(), sizes: {} }
+  return { order: [], hidden: defaultHiddenIds(), sizes: {}, shortcuts: {}, shortcutOrder: [] }
+}
+
+function parseShortcuts(raw: unknown): Record<string, ShortcutConfig> {
+  if (!raw || typeof raw !== 'object') return {}
+  const out: Record<string, ShortcutConfig> = {}
+  for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^sc_[a-z0-9]+$/i.test(id) || !v || typeof v !== 'object') continue
+    const o = v as Record<string, unknown>
+    const kind = o.kind === 'app' || o.kind === 'bookmark' ? o.kind : 'web'
+    out[id] = {
+      kind,
+      label: typeof o.label === 'string' ? o.label.slice(0, 40) : '',
+      url: typeof o.url === 'string' ? o.url.slice(0, 2000) : '',
+      path: typeof o.path === 'string' ? o.path.slice(0, 2000) : '',
+      bookmarkId: typeof o.bookmarkId === 'string' ? o.bookmarkId.slice(0, 80) : '',
+    }
+  }
+  return out
 }
 
 function parsePrefs(raw: string): DashCardPrefs {
@@ -121,7 +154,7 @@ function parsePrefs(raw: string): DashCardPrefs {
       if (order.length === V2_DEFAULT_ORDER.length &&
         order.every((id, i) => id === V2_DEFAULT_ORDER[i])) order = []
     }
-    return { order, hidden, sizes }
+    return { order, hidden, sizes, shortcuts: parseShortcuts(v.shortcuts), shortcutOrder: stringsOf(v.shortcutOrder) }
   } catch {
     return defaultPrefs()
   }
@@ -131,7 +164,12 @@ function applyPrefs(prefs: DashCardPrefs) {
   const known = new Set<string>(DASH_CARDS)
   const storedOrder = prefs.order.filter((id, i) => known.has(id) && prefs.order.indexOf(id) === i)
   orderIds.value = storedOrder
-  const hidden = new Set(prefs.hidden.filter((id) => known.has(id)))
+  shortcutMap.value = prefs.shortcuts
+  shortcutOrderIds.value = prefs.shortcutOrder.filter((id, i) =>
+    !!shortcutMap.value[id] && prefs.shortcutOrder.indexOf(id) === i)
+  const scCardIds = new Set(shortcutOrderIds.value.map((id) => SHORTCUT_PREFIX + id))
+  const validHidden = new Set<string>([...known, ...scCardIds])
+  const hidden = new Set(prefs.hidden.filter((id) => validHidden.has(id)))
   // 首次纳入 / 新上架的卡：在清单里标了 defaultHidden 的默认收进隐藏
   const seen = new Set(storedOrder)
   for (const m of WIDGET_META) {
@@ -170,7 +208,10 @@ function persist() {
     const meta = WIDGET_META_BY_ID[id]
     if (meta && (val[0] !== meta.w || val[1] !== meta.h)) sizes[id] = val
   }
-  const payload = JSON.stringify({ v: CARDS_VERSION, order: orderedCards.value, hidden: hiddenIds.value, sizes })
+  const payload = JSON.stringify({
+    v: CARDS_VERSION, order: orderIds.value, hidden: hiddenIds.value, sizes,
+    shortcuts: shortcutMap.value, shortcutOrder: shortcutOrderIds.value,
+  })
   writeChain = writeChain
     .then(async () => { await SetValue(DASH_CARDS_KEY, payload) })
     .catch((e) => {
@@ -211,17 +252,21 @@ function mergeOrder(stored: string[]): DashCardId[] {
   return out
 }
 
-/** 与 WIDGET_META 求交集后的完整顺序 */
-const orderedCards = computed<DashCardId[]>(() => mergeOrder(orderIds.value))
+/** 与 WIDGET_META 求交集后的完整顺序；自定义快捷方式实例缀在末尾，同样参与拖拽排序 */
+const orderedCards = computed<string[]>(() => [
+  ...mergeOrder(orderIds.value),
+  ...shortcutOrderIds.value.map((id) => SHORTCUT_PREFIX + id),
+])
 
-const visibleCards = computed<DashCardId[]>(() =>
+const visibleCards = computed<string[]>(() =>
   orderedCards.value.filter((id) => !hiddenIds.value.includes(id)))
 
-const hiddenCards = computed<DashCardId[]>(() =>
+const hiddenCards = computed<string[]>(() =>
   orderedCards.value.filter((id) => hiddenIds.value.includes(id)))
 
 /** 某张卡当前生效的尺寸：用户改过且在可选档里就用用户的，否则用元数据默认值 */
-function widgetSize(id: DashCardId): WidgetSize {
+function widgetSize(id: string): WidgetSize {
+  if (id.startsWith(SHORTCUT_PREFIX)) return [1, 1]
   const meta = WIDGET_META_BY_ID[id]
   const fallback: WidgetSize = meta ? [meta.w, meta.h] : [5, 3]
   if (!meta) return fallback
@@ -231,11 +276,12 @@ function widgetSize(id: DashCardId): WidgetSize {
 }
 
 /** 宽度档（14 列网格下为 4 / 5 / 6 / 9 / 14）：给 CSS 的 is-w{列数} 判断用 */
-function widgetWidth(id: DashCardId): number {
+function widgetWidth(id: string): number {
   return widgetSize(id)[0]
 }
 
-function setWidgetSize(id: DashCardId, w: number, h: number): boolean {
+function setWidgetSize(id: string, w: number, h: number): boolean {
+  if (id.startsWith(SHORTCUT_PREFIX)) return false // 自定义快捷方式固定 1×1
   const meta = WIDGET_META_BY_ID[id]
   if (!meta) return false
   if (!meta.sizes.some((s) => s[0] === w && s[1] === h)) return false
@@ -249,7 +295,7 @@ function setWidgetSize(id: DashCardId, w: number, h: number): boolean {
   return true
 }
 
-function hideCard(id: DashCardId): boolean {
+function hideCard(id: string): boolean {
   if (hiddenIds.value.includes(id)) return true
   // 至少留一张可见卡，否则卡片区空掉看起来像加载失败
   if (visibleCards.value.length <= 1) return false
@@ -258,10 +304,21 @@ function hideCard(id: DashCardId): boolean {
   return true
 }
 
-function showCard(id: DashCardId) {
+function showCard(id: string) {
   if (!hiddenIds.value.includes(id)) return
   hiddenIds.value = hiddenIds.value.filter((x) => x !== id)
   persist()
+}
+
+/** 把完整顺序拆回固定卡顺序 + 自定义快捷方式顺序 */
+function splitOrder(ids: string[]) {
+  const fixed: string[] = []
+  const scs: string[] = []
+  for (const id of ids) {
+    if (id.startsWith(SHORTCUT_PREFIX)) scs.push(id.slice(SHORTCUT_PREFIX.length))
+    else fixed.push(id)
+  }
+  return { fixed, scs }
 }
 
 /** 拖拽重排：走完整顺序（含隐藏卡），隐藏项保留位置 */
@@ -271,7 +328,9 @@ function reorderCards(ids: string[]): boolean {
   const known = new Set<string>(current)
   if (ids.some((id) => !known.has(id))) return false
   if (ids.every((id, i) => id === current[i])) return false
-  orderIds.value = [...ids]
+  const { fixed, scs } = splitOrder(ids)
+  orderIds.value = fixed
+  shortcutOrderIds.value = scs
   persist()
   return true
 }
@@ -284,31 +343,76 @@ function swapCards(a: string, b: string): boolean {
   const j = ids.indexOf(b)
   if (i < 0 || j < 0) return false
   ;[ids[i], ids[j]] = [ids[j], ids[i]]
-  orderIds.value = ids
+  const { fixed, scs } = splitOrder(ids)
+  orderIds.value = fixed
+  shortcutOrderIds.value = scs
   persist()
   return true
+}
+
+/** 组件中心每点一次「添加」生成一个新实例，最多 40 个免得铺满屏幕 */
+function addShortcut(cfg?: Partial<ShortcutConfig>): string | null {
+  if (shortcutOrderIds.value.length >= 40) return null
+  const id = 'sc_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+  shortcutMap.value = {
+    ...shortcutMap.value,
+    [id]: {
+      kind: cfg?.kind || 'web', label: cfg?.label || '', url: cfg?.url || '',
+      path: cfg?.path || '', bookmarkId: cfg?.bookmarkId || '',
+    },
+  }
+  shortcutOrderIds.value = [...shortcutOrderIds.value, id]
+  hiddenIds.value = hiddenIds.value.filter((x) => x !== SHORTCUT_PREFIX + id)
+  persist()
+  return id
+}
+
+/** 从总览与存档中彻底删除一个快捷方式实例 */
+function removeShortcut(id: string) {
+  if (!shortcutMap.value[id]) return
+  const next = { ...shortcutMap.value }
+  delete next[id]
+  shortcutMap.value = next
+  shortcutOrderIds.value = shortcutOrderIds.value.filter((x) => x !== id)
+  hiddenIds.value = hiddenIds.value.filter((x) => x !== SHORTCUT_PREFIX + id)
+  persist()
+}
+
+function updateShortcut(id: string, cfg: ShortcutConfig) {
+  if (!shortcutMap.value[id]) return
+  shortcutMap.value = { ...shortcutMap.value, [id]: cfg }
+  persist()
+}
+
+function shortcutConfig(id: string): ShortcutConfig | undefined {
+  return shortcutMap.value[id.slice(SHORTCUT_PREFIX.length)]
 }
 
 function resetCards() {
   const defaultHidden = WIDGET_META.filter((m) => m.defaultHidden).map((m) => m.id)
   const sameHidden = defaultHidden.length === hiddenIds.value.length &&
     defaultHidden.every((id) => hiddenIds.value.includes(id))
-  if (sameHidden && !orderIds.value.length && !Object.keys(sizeMap.value).length) return false
+  if (sameHidden && !orderIds.value.length && !Object.keys(sizeMap.value).length &&
+    !shortcutOrderIds.value.length) return false
   hiddenIds.value = defaultHidden
   orderIds.value = []
   sizeMap.value = {}
+  shortcutMap.value = {}
+  shortcutOrderIds.value = []
   persist()
   return true
 }
 
 export const dashPrefs = {
-  orderedCards, visibleCards, hiddenCards,
+  orderedCards, visibleCards, hiddenCards, shortcutOrderIds, shortcutConfig,
   hideCard, showCard, reorderCards, swapCards, resetCards,
+  addShortcut, removeShortcut, updateShortcut,
   widgetSize, widgetWidth, setWidgetSize,
 }
 
 /** 尺寸档列表（组件中心 / 卡片设置弹框读） */
 export function widgetSizeOptions(id: string): readonly WidgetSize[] {
+  if (id.startsWith(SHORTCUT_PREFIX)) return [[1, 1]]
   const meta = WIDGET_META_BY_ID[id]
   return meta ? meta.sizes : [[5, 3]]
 }
