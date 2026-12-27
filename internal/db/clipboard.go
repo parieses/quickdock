@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"quickdock/internal/logger"
 )
 
 // ClipboardTextTypeOCR 标记图片条目的 text_content 是后台识别出来的文字，
@@ -120,7 +122,10 @@ func (d *Database) InsertClipboardEntry(text string, sourceApp string) (*Clipboa
 		"INSERT INTO clipboard_entries (id, content_type, text_content, source_app, copy_count, created_at, text_type) VALUES (?, ?, ?, ?, ?, ?, ?)",
 		entry.ID, entry.ContentType, entry.TextContent, entry.SourceApp, entry.CopyCount, entry.CreatedAt, entry.TextType,
 	)
-	return entry, err
+	if err != nil {
+		return nil, err
+	}
+	return entry, d.syncClipboardIndexRow(entry.ID)
 }
 
 // InsertClipboardImageEntry 插入或更新图片剪贴板条目（按 image_hash 去重）
@@ -144,7 +149,10 @@ func (d *Database) InsertClipboardImageEntry(id, imagePath, imageHash, textConte
 		"INSERT INTO clipboard_entries (id, content_type, text_content, image_path, image_hash, source_app, copy_count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
 		entry.ID, entry.ContentType, entry.TextContent, entry.ImagePath, entry.ImageHash, entry.SourceApp, entry.CopyCount, entry.CreatedAt,
 	)
-	return entry, err
+	if err != nil {
+		return nil, err
+	}
+	return entry, d.syncClipboardIndexRow(entry.ID)
 }
 
 // InsertClipboardFileEntry 插入文件路径剪贴板条目
@@ -168,7 +176,10 @@ func (d *Database) InsertClipboardFileEntry(filePaths, sourceApp string) (*Clipb
 		"INSERT INTO clipboard_entries (id, content_type, text_content, source_app, copy_count, created_at) VALUES (?, ?, ?, ?, ?, ?)",
 		entry.ID, entry.ContentType, entry.TextContent, entry.SourceApp, entry.CopyCount, entry.CreatedAt,
 	)
-	return entry, err
+	if err != nil {
+		return nil, err
+	}
+	return entry, d.syncClipboardIndexRow(entry.ID)
 }
 
 // MAX_CLIPBOARD_ROWS 是「不指定上限」时的硬兜底：避免 limit<=0 把整张表读进内存
@@ -179,6 +190,9 @@ const MAX_CLIPBOARD_ROWS = 5000
 // clipboardSelectCols 所有列表/读取查询共用的列集合（顺序固定）。
 // 末尾的 text_type 必须与 scanClipboardEntries 的 Scan 顺序一一对应。
 const clipboardSelectCols = "id, content_type, text_content, image_path, image_hash, source_app, is_pinned, copy_count, note, created_at, text_type"
+
+// clipboardSelectColsQualified 与 clipboardSelectCols 同列、同顺序，仅带表限定名，供 FTS JOIN 查询复用。
+var clipboardSelectColsQualified = "clipboard_entries." + strings.ReplaceAll(clipboardSelectCols, ", ", ", clipboard_entries.")
 
 // scanClipboardEntries 把多行结果扫描为剪贴板条目切片（含 text_type）。
 // 三个列表查询与单条读取共用，避免列集合/Scan 顺序在三处各自维护、改一处漏两处。
@@ -309,21 +323,24 @@ func (d *Database) ListClipboardEntriesBySmartType(limit int, smartType string) 
 	return scanClipboardEntries(rows)
 }
 
-// SearchClipboardEntries 按关键词全文搜索剪贴板历史（文本命中下推到 SQL）。
+// SearchClipboardEntries 按关键词全文搜索剪贴板历史（关键词 + 可选类型一起下推 SQL）。
 //
 // 为什么必须下推：前端原来只在「已载入的最近 1000 条」里做 includes，
-// 排在这 1000 名之外的旧记录永远搜不到。LIKE 在库内跑完再带 LIMIT 返回，
+// 排在这 1000 名之外的旧记录永远搜不到。库内跑完再带 LIMIT 返回，
 // 才能既覆盖全量历史、又不把整张表读进内存。
 //
-// contentType / smartType 是可选的附加下推（与 ListClipboardEntriesByType /
-// BySmartType 同一套口径）：让「搜索 + 标签」组合也在库内生效，而不是各查各的，
-// 否则先按标签载入一小类、再在前端搜，仍会漏掉该标签下的旧记录。
+// 查询分两条路：
+//  1. 关键词 ≥3 字：先用 clipboard_fts（trigram 普通内容表）按 3-gram 候选
+//     缩小范围，再用原始 LIKE 精确复核（保证「整串子串」语义与旧行为一致，
+//     且 LIKE 只跑在 FTS 命中的少量候选行上，不再全表扫）；
+//  2. 关键词 1–2 字、或 FTS 偶发不可用：回退原来的 LIKE 全表查，
+//     否则中文逐字输入时 trigram 会恒定 0 结果。
 //
-// 索引：ORDER BY is_pinned DESC, created_at DESC 依赖
-// idx_clipboard_order(is_pinned DESC, created_at DESC)（由 schema.go 的
-// postMigrations 创建，见交付说明）。LIKE 的前置 '%' 用不上 B-tree 索引——
-// 这是 SQLite 的固有限制，真要给内容建索引得另上 FTS5 trigram 虚表，
-// 属于后续优化，不在本次改动范围内。
+// contentType / smartType 是可选的附加下推（与 ListClipboardEntriesByType /
+// BySmartType 同一套口径），让「搜索 + 标签」组合也在库内生效。
+//
+// 排序依赖 idx_clipboard_order(is_pinned DESC, created_at DESC)（schema.go 的
+// postMigrations 创建）；FTS 索引的增量维护见 clipboard_fts.go。
 func (d *Database) SearchClipboardEntries(limit int, query, contentType, smartType string) ([]ClipboardEntry, error) {
 	if limit <= 0 || limit > MAX_CLIPBOARD_ROWS {
 		limit = MAX_CLIPBOARD_ROWS
@@ -333,17 +350,54 @@ func (d *Database) SearchClipboardEntries(limit int, query, contentType, smartTy
 
 	where := make([]string, 0, 4)
 	args := make([]interface{}, 0, 5)
-	if q := strings.TrimSpace(query); q != "" {
-		where = append(where, "text_content LIKE ? ESCAPE '!'")
-		args = append(args, "%"+escapeClipboardLike(q)+"%")
+	q := strings.TrimSpace(query)
+	likeExpr := ""
+	if q != "" {
+		likeExpr = "%" + escapeClipboardLike(q) + "%"
 	}
 	if contentType != "" {
-		where = append(where, "content_type = ?")
+		where = append(where, "clipboard_entries.content_type = ?")
 		args = append(args, contentType)
 	}
 	if smartType != "" {
-		where = append(where, "content_type = 'text'", "text_type = ?")
+		where = append(where, "clipboard_entries.content_type = 'text'", "clipboard_entries.text_type = ?")
 		args = append(args, smartType)
+	}
+
+	// FTS 候选 + 精确复核：JOIN 约束让 FTS 虚拟表先出候选，类型过滤再收窄。
+	if q != "" {
+		if match := clipboardFTSMatch(q); match != "" {
+			ftsWhere := append([]string{
+				"clipboard_fts MATCH ?",
+				"clipboard_entries.text_content LIKE ? ESCAPE '!'",
+			}, where...)
+			ftsArgs := make([]interface{}, 0, len(args)+3)
+			ftsArgs = append(ftsArgs, match, likeExpr)
+			ftsArgs = append(ftsArgs, args...)
+			ftsArgs = append(ftsArgs, limit)
+			rows, err := d.conn.Query(
+				"SELECT "+clipboardSelectColsQualified+" FROM clipboard_fts "+
+					"JOIN clipboard_entries ON clipboard_entries.rowid = clipboard_fts.rowid "+
+					"WHERE "+strings.Join(ftsWhere, " AND ")+
+					" ORDER BY clipboard_entries.is_pinned DESC, clipboard_entries.created_at DESC LIMIT ?", ftsArgs...)
+			if err != nil {
+				// 索引偶发不可用不该让搜索整体失败，下面还有 LIKE 兜底。
+				logger.W("[clipboard] 全文检索失败，回退 LIKE: %v", err)
+			} else {
+				out, serr := scanClipboardEntries(rows)
+				rows.Close()
+				// FTS 是候选集，零命中即无精确命中，不必再全表扫一遍。
+				if serr == nil {
+					return out, nil
+				}
+				logger.W("[clipboard] 全文检索读结果失败，回退 LIKE: %v", serr)
+			}
+		}
+	}
+
+	if likeExpr != "" {
+		where = append(where, "text_content LIKE ? ESCAPE '!'")
+		args = append(args, likeExpr)
 	}
 	clause := "1=1"
 	if len(where) > 0 {
@@ -528,7 +582,10 @@ func (d *Database) DeleteClipboardEntry(id string) (string, error) {
 	// 查不到行不是错误：下面 DELETE 同样影响 0 行，调用方拿到的语义一致。
 	_ = d.conn.QueryRow("SELECT image_path FROM clipboard_entries WHERE id = ?", id).Scan(&img)
 	_, err := d.conn.Exec("DELETE FROM clipboard_entries WHERE id = ?", id)
-	return img.String, err
+	if err != nil {
+		return img.String, err
+	}
+	return img.String, d.purgeClipboardIndexOrphans()
 }
 
 // collectClipboardImagePaths 取出即将被删的条目的图片路径（调用方已持锁）。
@@ -562,6 +619,9 @@ func (d *Database) ClearClipboardHistory() (int64, []string, error) {
 		return 0, nil, err
 	}
 	n, _ := res.RowsAffected()
+	if err := d.purgeClipboardIndexOrphans(); err != nil {
+		return 0, nil, err
+	}
 	return n, imgs, nil
 }
 
@@ -584,7 +644,7 @@ func (d *Database) UpdateClipboardNote(id, note string) error {
 }
 
 // UpdateClipboardImageText 写回图片条目的 OCR 文本（让「搜截图里的字」和搜文本
-// 走同一条 SQL —— SearchClipboardEntries 只 LIKE text_content）。
+// 走同一条 SQL —— SearchClipboardEntries 用 FTS trigram 候选 + LIKE 精确复核 text_content）。
 //
 // 只在 text_content 仍为空时更新：复制图片**文件**时那一列存的是文件路径列表，
 // 那是用户复制的东西本身，不能被识别结果顶掉。写入时同时把 text_type 标成
@@ -608,6 +668,11 @@ func (d *Database) UpdateClipboardImageText(id, text string) (bool, error) {
 	if aerr != nil {
 		return false, aerr
 	}
+	if n > 0 {
+		if err := d.syncClipboardIndexRow(id); err != nil {
+			return true, err
+		}
+	}
 	return n > 0, nil
 }
 
@@ -628,6 +693,9 @@ func (d *Database) DeleteExpiredClipboardEntries(days int) (int64, []string, err
 		return 0, nil, err
 	}
 	count, _ := res.RowsAffected()
+	if err := d.purgeClipboardIndexOrphans(); err != nil {
+		return 0, nil, err
+	}
 	return count, imgs, nil
 }
 

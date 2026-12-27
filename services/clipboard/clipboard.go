@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"quickdock/internal/db"
+	"quickdock/internal/logger"
 	"quickdock/internal/platform"
 	"quickdock/services"
 )
@@ -442,7 +443,7 @@ func (a *ClipboardService) ClearClipboardHistory() *services.ApiResult {
 func (a *ClipboardService) pasteAndHide(afterPaste func()) {
 	a.HideClipboardWindow()
 	go func() {
-		defer recoverPanic("clipboard paste")
+		defer logger.RecoverPanic("clipboard paste")
 		time.Sleep(80 * time.Millisecond)
 		platform.SimulatePaste()
 		if afterPaste != nil {

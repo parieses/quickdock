@@ -142,7 +142,31 @@ func (d *Database) UpdateFeedFetch(id, fetchedAt, etag, lastModified, lastErr st
 	})
 }
 
+// maxFeedEntriesPerSource 每个订阅源保留的最近条目数。订阅条目只增不减会让库
+// 随订阅年限无限膨胀（单条 summary 可达数 KB），按抓取时间保留最近一批即可；
+// 用户加星标（starred=1）的条目视为收藏，永不自动清理。
+const maxFeedEntriesPerSource = 500
+
+// pruneFeedEntriesLocked 裁剪单个源的旧条目。调用方需持 d.mu.Lock。
+func (d *Database) pruneFeedEntriesLocked(sourceID string) error {
+	var total int
+	if err := d.conn.QueryRow(`SELECT COUNT(*) FROM feed_entries WHERE source_id = ?`, sourceID).Scan(&total); err != nil {
+		return err
+	}
+	// 未超限时跳过 DELETE，避免每抓一条新文章都对该源做一次 NOT IN 扫描。
+	if total <= maxFeedEntriesPerSource {
+		return nil
+	}
+	_, err := d.conn.Exec(`DELETE FROM feed_entries
+		WHERE source_id = ? AND starred = 0 AND id NOT IN (
+			SELECT id FROM feed_entries WHERE source_id = ?
+			ORDER BY fetched_at DESC, id DESC LIMIT ?
+		)`, sourceID, sourceID, maxFeedEntriesPerSource)
+	return err
+}
+
 // InsertFeedEntry 插入一条新条目；重复 guid 返回 false，不算错误。
+// 实际写入新行后按源裁剪旧条目，保证数据不会只增不减。
 func (d *Database) InsertFeedEntry(e *FeedEntry) (bool, error) {
 	if e.GUID == "" {
 		return false, fmt.Errorf("条目缺少 guid")
@@ -158,7 +182,15 @@ func (d *Database) InsertFeedEntry(e *FeedEntry) (bool, error) {
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	return n > 0, err
+	if err != nil {
+		return false, err
+	}
+	if n > 0 {
+		if err := d.pruneFeedEntriesLocked(e.SourceID); err != nil {
+			return true, err
+		}
+	}
+	return n > 0, nil
 }
 
 func (d *Database) ListFeedEntries(sourceID string, unreadOnly bool, limit int) ([]FeedEntry, error) {

@@ -358,13 +358,6 @@ func setClipboardText(text string, suppressCapture bool) bool {
 
 // ===== Clipboard helpers =====
 
-// recoverPanic 恢复 goroutine panic 防止整个应用崩溃
-func recoverPanic(context string) {
-	if r := recover(); r != nil {
-		logger.E("QuickDock: [PANIC] %s: %v", context, r)
-	}
-}
-
 // emitClipboardEvent 广播一次剪贴板捕获并记下「捕获了什么、什么时候」。
 //
 // kind 必须由调用方如实给出（text / files / image）：命令面板靠它区分「刚复制了

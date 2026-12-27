@@ -17,6 +17,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/w32"
 
 	"quickdock/internal/logger"
+	"quickdock/internal/textutil"
 )
 
 // procGlobalSize w32 未导出 GlobalSize，保留手写声明（仅此处使用）。
@@ -294,7 +295,7 @@ func ClipboardHolderInfo() string {
 		detail += "，窗口类 " + cls
 	}
 	if title := w32.GetWindowText(w32.HWND(hwnd)); title != "" {
-		detail += fmt.Sprintf("，窗口标题「%s」", clipRunes(title, 60))
+		detail += fmt.Sprintf("，窗口标题「%s」", textutil.TruncateRunes(title, 60))
 	}
 	return detail
 }
@@ -333,14 +334,6 @@ func windowClassName(hwnd uintptr) string {
 		return ""
 	}
 	return string(utf16.Decode(buf[:n]))
-}
-
-// clipRunes 按 rune 截断，避免超长窗口标题把日志撑爆。
-func clipRunes(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n]) + "…"
-	}
-	return s
 }
 
 // allocGlobal 分配 GMEM_MOVEABLE|GMEM_ZEROINIT 全局内存并写入 data。

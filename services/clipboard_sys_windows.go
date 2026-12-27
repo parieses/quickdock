@@ -254,7 +254,7 @@ func (a *AppService) saveClipboardFiles(snap clipboardSnapshot, joined string) {
 
 	if len(snap.imageData) > 0 {
 		go func() {
-			defer recoverPanic("clipboard processImage (file)")
+			defer logger.RecoverPanic("clipboard processImage (file)")
 			if a.DB == nil {
 				logClipboardSkip("图片+文件")
 				return
@@ -266,7 +266,7 @@ func (a *AppService) saveClipboardFiles(snap clipboardSnapshot, joined string) {
 
 	// 异步入库：DB 繁忙（如快照恢复）时避免阻塞剪贴板工作协程
 	go func() {
-		defer recoverPanic("clipboard saveFile")
+		defer logger.RecoverPanic("clipboard saveFile")
 		if a.DB == nil {
 			logClipboardSkip("文件")
 			return
@@ -310,7 +310,7 @@ func (a *AppService) saveClipboardText(text string) bool {
 
 	// 异步入库：避免 DB 繁忙时阻塞剪贴板工作协程（同图片路径）
 	go func() {
-		defer recoverPanic("clipboard saveText")
+		defer logger.RecoverPanic("clipboard saveText")
 		if a.DB == nil {
 			logClipboardSkip("文本")
 			return
@@ -351,7 +351,7 @@ func (a *AppService) saveClipboardImageOnly(snap clipboardSnapshot) {
 	}
 	sourceApp := platform.GetActiveWindowTitle()
 	go func() {
-		defer recoverPanic("clipboard processImage (image-only)")
+		defer logger.RecoverPanic("clipboard processImage (image-only)")
 		if a.DB == nil {
 			logClipboardSkip("图片")
 			return

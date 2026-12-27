@@ -17,7 +17,8 @@ import (
 //     原地写失去「rename 原子替换」，但比「永远保存不了」强，且只在 rename
 //     已经失败之后才走；写入中途失败会尽量还原旧内容，不把原文件弄坏。
 //
-// data 传进来就是为了原地兜底时直接写目标，不必再从临时文件读一遍。
+// data 是原地兜底要写的内容（WriteFileAtomic 已持有全文，避免再读一遍临时
+// 文件）；为 nil 时（CopyFile 流式复制，不把整个文件读进内存）从 tmp 读取。
 func replaceFile(tmp, path string, data []byte, perm os.FileMode) error {
 	oldPerm := perm
 	hasOld := false
@@ -49,6 +50,17 @@ func replaceFile(tmp, path string, data []byte, perm os.FileMode) error {
 	var backup []byte
 	if hasOld {
 		backup, _ = os.ReadFile(path)
+	}
+	if data == nil {
+		if b, rerr := os.ReadFile(tmp); rerr == nil {
+			data = b
+		} else {
+			// 连兜底要写的内容都拿不到：还原只读属性后返回 rename 的原始错误。
+			if hasOld && oldPerm&0o200 == 0 {
+				_ = os.Chmod(path, oldPerm)
+			}
+			return err
+		}
 	}
 	f, oerr := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
 	if oerr == nil {

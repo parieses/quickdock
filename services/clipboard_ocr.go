@@ -78,7 +78,7 @@ func enqueueClipboardImageOCR(database *db.Database, id, path string, emit func(
 func clipOCRWorker(ch <-chan clipOCRJob) {
 	for job := range ch {
 		func() {
-			defer recoverPanic("clipboard image ocr")
+			defer logger.RecoverPanic("clipboard image ocr")
 			runClipboardImageOCR(job)
 		}()
 		// 队列排空说明这一批识别做完了：让引擎 30 秒后归还内存，别常驻白占。

@@ -2,12 +2,13 @@ package platform
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"quickdock/internal/fsutil"
 )
 
 // 数据目录迁移：把旧数据目录整体搬到新目录。
@@ -234,7 +235,11 @@ func MigrateDataDir(src, dst string, progress func(MigrateProgress)) error {
 		}
 		s := filepath.Join(src, filepath.FromSlash(f.rel))
 		d := filepath.Join(dst, filepath.FromSlash(f.rel))
-		n, err := copyFileWithMode(s, d)
+		// 旧实现每次复制前都补建父目录；文件可能先于目录项被遍历到，不能省。
+		if err := os.MkdirAll(filepath.Dir(d), 0700); err != nil {
+			return fmt.Errorf("复制失败 %s: %w", f.rel, err)
+		}
+		n, err := fsutil.CopyFile(s, d)
 		if err != nil {
 			return fmt.Errorf("复制失败 %s: %w", f.rel, err)
 		}
@@ -380,28 +385,6 @@ func CleanupOldDataDir(dir string, dropRebuildable bool) error {
 		_ = os.Remove(filepath.Join(dir, name))
 	}
 	return firstErr
-}
-
-// copyFileWithMode 复制单个文件并保留权限位，返回复制的字节数。
-func copyFileWithMode(src, dst string) (int64, error) {
-	if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
-		return 0, err
-	}
-	in, err := os.Open(src)
-	if err != nil {
-		return 0, err
-	}
-	defer in.Close()
-	info, err := in.Stat()
-	if err != nil {
-		return 0, err
-	}
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
-	if err != nil {
-		return 0, err
-	}
-	defer out.Close()
-	return io.Copy(out, in)
 }
 
 // MigrateEnvVarsResult 描述迁移后需要改写的环境变量。

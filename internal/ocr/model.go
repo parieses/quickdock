@@ -13,10 +13,33 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
+
+	"quickdock/internal/fsutil"
 )
 
 const modelRepoBase = "https://www.modelscope.cn/models/getcharzp/go-ocr/resolve/master/"
+
+var (
+	downloadTransportMu sync.RWMutex
+	downloadTransport   http.RoundTripper
+)
+
+// SetDownloadTransport 注入宿主的系统代理感知 RoundTripper。
+// 未注入时 client 用 Go 默认 transport（只读环境变量代理），在 Windows 上
+// 会漏掉 Clash/v2rayN「系统代理」模式写入的 WinINET 注册表，导致下载不跟随系统。
+func SetDownloadTransport(rt http.RoundTripper) {
+	downloadTransportMu.Lock()
+	downloadTransport = rt
+	downloadTransportMu.Unlock()
+}
+
+func currentDownloadTransport() http.RoundTripper {
+	downloadTransportMu.RLock()
+	defer downloadTransportMu.RUnlock()
+	return downloadTransport
+}
 
 type assetFile struct {
 	repoRel string
@@ -116,28 +139,11 @@ func copyTree(src, dst string) error {
 			}
 			continue
 		}
-		if err := copyFile(s, d); err != nil {
+		if _, err := fsutil.CopyFile(s, d); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
-	}
-	return out.Close()
 }
 
 // downloadAsset 先下到 .part，完成后原子 rename；30 分钟总墙钟 + 2 分钟静默 stall。
@@ -165,7 +171,7 @@ func downloadAsset(dir string, a assetFile, onProgress func(AssetProgress)) (Ass
 		return p, err
 	}
 
-	client := &http.Client{Timeout: 30 * time.Minute}
+	client := &http.Client{Timeout: 30 * time.Minute, Transport: currentDownloadTransport()}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		f.Close()
