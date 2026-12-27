@@ -153,6 +153,8 @@ export default {
   sshCloseTab: 'Close tab',
   sshCloseTabConfirm: 'Closing the tab for "{name}" will disconnect its session. Continue?',
   sshNewTab: 'Hide the terminal and go back to the host list',
+  sshLocalTerminal: 'Local',
+  sshLocalNewTab: 'Open a local terminal (double-click a Local tab to open another)',
   sshDuplicateTab: 'Duplicate session to a new tab',
   sshFolder: 'Group',
 

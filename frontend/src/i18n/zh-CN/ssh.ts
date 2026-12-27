@@ -153,6 +153,8 @@ export default {
   sshCloseTab: '关闭标签',
   sshCloseTabConfirm: '关闭「{name}」的标签会断开它的会话，继续？',
   sshNewTab: '收起终端，回到主机列表',
+  sshLocalTerminal: '本机',
+  sshLocalNewTab: '打开本机终端（双击本机标签可再开一个）',
   sshDuplicateTab: '复制会话到新标签',
   sshFolder: '分组',
 

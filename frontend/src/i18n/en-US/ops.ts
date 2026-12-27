@@ -219,6 +219,7 @@ export default {
   syncSelectBackend: 'Select sync backend',
   syncNoBackend: 'Please select and configure a sync backend first',
   syncCreateBackup: 'Create Backup',
+  syncEncryptedHint: 'Backups are encrypted before upload using your WebDAV account and password. If you change your WebDAV password later, older backups can no longer be restored.',
   syncRestoring: 'Restoring…',
   actOpen: 'Open',
   actLaunch: 'Launch App',

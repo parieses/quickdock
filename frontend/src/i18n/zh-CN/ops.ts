@@ -220,6 +220,7 @@ export default {
   syncSelectBackend: '选择同步后端',
   syncNoBackend: '请先选择并配置同步后端',
   syncCreateBackup: '创建备份',
+  syncEncryptedHint: '备份会先加密再上传，密钥取自你的 WebDAV 账号和密码。以后如果改了 WebDAV 密码，旧备份就恢复不了了。',
   syncRestoring: '恢复中…',
   actOpen: '打开',
   actLaunch: '启动应用',
