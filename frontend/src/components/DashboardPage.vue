@@ -2269,7 +2269,7 @@ interface DragState {
   ghost: HTMLElement | null
   target: HTMLElement | null
   /** 落点在空白网格上时的插入位置（before=null 表示插到最后）；压到卡片上时为 null */
-  empty: { before: DashCardId | null } | null
+  empty: { before: string | null } | null
   offX: number
   offY: number
 }
@@ -2362,13 +2362,13 @@ function activateDrag(d: DragState) {
 // 空白格落点 → 插入位置：网格流式布局按 visibleCards 顺序摆放，找第一张起点落在落点之后
 // （更靠下，或同一行的更靠右）的卡，把拖拽卡插到它前面；落点在最末行之下则插到最后。
 // 压到空白处但顺序不会有变化时（== 原位置）返回 null，避免显示无效高亮。
-function insertBeforeAt(x: number, y: number, dragId: DashCardId): { before: DashCardId | null } | null {
+function insertBeforeAt(x: number, y: number, dragId: DashCardId): { before: string | null } | null {
   const grid = gridEl.value
   if (!grid) return null
   const gr = grid.getBoundingClientRect()
   if (x < gr.left || x > gr.right || y < gr.top || y > gr.bottom) return null
   const vis = dashPrefs.visibleCards.value
-  let before: DashCardId | null = null
+  let before: string | null = null
   for (const id of vis) {
     if (id === dragId) continue
     const el = grid.querySelector<HTMLElement>(`.w[data-id="${id}"]`)
@@ -2384,7 +2384,7 @@ function insertBeforeAt(x: number, y: number, dragId: DashCardId): { before: Das
 }
 
 // 把卡片插到 before 之前（before=null 插到最后）：只动完整顺序里的位置，隐藏卡原地不动
-function moveCardBefore(id: DashCardId, before: DashCardId | null) {
+function moveCardBefore(id: DashCardId, before: string | null) {
   const vis = dashPrefs.visibleCards.value
   const vi = vis.indexOf(id)
   if (vi < 0) return
