@@ -13,7 +13,9 @@
     "check:i18n": "node src/i18n/messages.check.mjs",
     "gzip:dist": "node scripts/gzip-dist.mjs",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "lint": "eslint src",
+    "lint:strict": "eslint src --max-warnings 0"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",
@@ -40,7 +42,6 @@
     "@floating-ui/vue": "^2.0.1",
     "@lezer/highlight": "^1.2.5",
     "@lucide/vue": "^1.23.0",
-    "@types/dompurify": "^3.0.5",
     "@wailsio/runtime": "3.0.0-alpha.96",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-search": "^0.16.0",
@@ -64,7 +65,10 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.0",
+    "eslint": "^9.39.4",
+    "eslint-plugin-vue": "^10.14.0",
     "typescript": "~5.9.3",
+    "typescript-eslint": "^8.77.0",
     "vite": "^8.0.5",
     "vitest": "^5.0.0",
     "vue-tsc": "~2.2.12"

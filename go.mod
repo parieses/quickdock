@@ -6,6 +6,7 @@ require (
 	github.com/F31/go-pptx v1.0.7
 	github.com/coder/websocket v1.8.14
 	github.com/dop251/goja v0.0.0-20261029153331-f81816846776
+	github.com/dsnet/compress v0.0.1
 	github.com/emersion/go-imap/v2 v2.0.0-beta.7
 	github.com/getcharzp/go-ocr v0.0.0-20260820015638-3abab59da814
 	github.com/gomutex/godocx v0.1.5
