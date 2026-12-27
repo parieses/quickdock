@@ -88,6 +88,10 @@ const (
 	// 不是外部程序、不走 PATH：单版本语义，模型落 <dataDir>/runtime/ocr/models，详情页全是 EnvOCR* 操作。
 	RuntimeOCR Runtime = "ocr"
 
+	// RuntimeASR：内建离线语音转文字能力（sherpa-onnx + SenseVoice-Small-int8）。
+	// 与 OCR 同构：单版本语义，运行时与模型落 <dataDir>/runtime/asr，详情页全是 EnvASR* 操作。
+	RuntimeASR Runtime = "asr"
+
 	// RuntimeOpenList：网盘聚合网关（AList 社区分支），把百度/夸克等网盘统一转成标准
 	// WebDAV + 网页后台。「网盘」页内嵌它的管理后台，浏览与下载都由它自己完成，
 	// QuickDock 侧不实现任何网盘的私有协议。
@@ -301,6 +305,8 @@ var (
 		RuntimeEverything: {display: "Everything", group: GroupTool, singleVersion: true},
 		// OCR：内建双引擎识别，无下载源、单版本；模型准备与引擎切换在专属面板里完成。
 		RuntimeOCR: {display: "OCR 文字识别", group: GroupTool, singleVersion: true},
+		// ASR：内建离线语音转文字，无通用下载源、单版本；运行时与模型准备在专属面板里完成。
+		RuntimeASR: {display: "语音转文字", group: GroupTool, singleVersion: true},
 		// aria2：下载器引擎，单版本。官方 Windows 便携 zip 仅 2.4 MB，
 		// 国内直连 GitHub 不稳，故 gh-proxy 镜像排在官方直连之前（与 git/ollama 同一约定）。
 		RuntimeAria2: {display: "aria2", group: GroupTool, singleVersion: true, versions: []string{"1.37.0"}, sources: []Source{

@@ -6,10 +6,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
 
+	"quickdock/internal/asr"
 	envengine "quickdock/internal/env"
 	"quickdock/internal/logger"
 	"quickdock/internal/ocr"
@@ -43,6 +45,8 @@ type EnvironmentService struct {
 func NewEnvironmentService(app *services.AppService) *EnvironmentService {
 	s := &EnvironmentService{App: app}
 	// OCR 模型下载进度复用环境管理现成的事件通道，前端不必为新能力另接一条流。
+	// OCR 与 ASR 的模型下载统一跟随系统代理（环境变量优先，回退 WinINET 注册表）。
+	ocr.SetDownloadTransport(envengine.ProxyTransport())
 	ocr.Default.SetProgressCallback(func(p ocr.DownloadProgress) {
 		if app.App() == nil {
 			return
@@ -66,6 +70,21 @@ func NewEnvironmentService(app *services.AppService) *EnvironmentService {
 			Runtime: "ocr", Stage: stage, Message: msg, Written: written, Total: total,
 		})
 	})
+	// 离线语音转文字准备进度复用同一事件通道，runtime 字段为 "asr"。
+	asr.Default.SetTransport(envengine.ProxyTransport())
+	asr.Default.SetProgressCallback(func(p asr.Progress) {
+		if app.App() == nil {
+			return
+		}
+		stage, msg := p.Stage, p.Message
+		if p.ErrMsg != "" {
+			stage, msg = "error", p.ErrMsg
+		}
+		app.App().Event.Emit("quickdock:env:progress", envProgress{
+			Runtime: "asr", Stage: stage, Message: msg, Written: p.Written, Total: p.Total,
+		})
+	})
+	initASRBatch(app)
 	return s
 }
 
@@ -1184,4 +1203,77 @@ func (s *EnvironmentService) EnvOCROpenModelDir() *services.ApiResult {
 		return services.Fail(err)
 	}
 	return services.Ok(nil)
+}
+
+// ===== 离线语音转文字（sherpa-onnx + SenseVoice-Small-int8，全程本机） =====
+
+// EnvASRStatus 返回运行时/模型就绪状态、资产路径与最近一次准备进度。
+func (s *EnvironmentService) EnvASRStatus() *services.ApiResult {
+	return services.Ok(asr.Default.Status())
+}
+
+// EnvASRPrepare 后台补齐 sherpa-onnx 便携运行时与 SenseVoice int8 模型；
+// 进度经 quickdock:env:progress（runtime="asr"）推送。
+func (s *EnvironmentService) EnvASRPrepare() *services.ApiResult {
+	if !asr.Default.Prepare() {
+		return services.FailMsg("正在准备离线语音转文字，请稍候")
+	}
+	return services.Ok(nil)
+}
+
+// EnvASRPrepareStream 后台补齐逐字流式中文模型（约 122MB）；
+// 进度经 quickdock:env:progress（runtime="asr"）推送。
+func (s *EnvironmentService) EnvASRPrepareStream() *services.ApiResult {
+	if !asr.Default.PrepareStream() {
+		return services.FailMsg("正在准备流式语音模型，请稍候")
+	}
+	return services.Ok(nil)
+}
+
+// EnvASRDeleteStreamModel 只删除流式模型目录，保留 SenseVoice 与运行时。
+func (s *EnvironmentService) EnvASRDeleteStreamModel() *services.ApiResult {
+	asr.Default.StopResident()
+	if err := asr.Default.DeleteStreamModel(); err != nil {
+		return services.Fail(err)
+	}
+	return services.Ok(asr.Default.Status())
+}
+
+// EnvASRDeleteRuntime 删除 sherpa-onnx 运行时目录，保留模型。
+func (s *EnvironmentService) EnvASRDeleteRuntime() *services.ApiResult {
+	asr.Default.StopResident()
+	if err := asr.Default.DeleteRuntime(); err != nil {
+		return services.Fail(err)
+	}
+	return services.Ok(asr.Default.Status())
+}
+
+// EnvASRDeleteModels 删除 SenseVoice 模型目录（约 229MB），保留运行时。
+func (s *EnvironmentService) EnvASRDeleteModels() *services.ApiResult {
+	asr.Default.StopResident()
+	if err := asr.Default.DeleteModels(); err != nil {
+		return services.Fail(err)
+	}
+	return services.Ok(asr.Default.Status())
+}
+
+// EnvASROpenDir 在文件管理器中打开资产目录。
+func (s *EnvironmentService) EnvASROpenDir() *services.ApiResult {
+	dir := asr.Default.BaseDir()
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return services.Fail(err)
+	}
+	if err := platform.ShellOpen(dir, ""); err != nil {
+		return services.Fail(err)
+	}
+	return services.Ok(nil)
+}
+
+// EnvASRTranscribeFile 用本机 sherpa-onnx-offline 识别一个 WAV 文件，供环境管理页「测试识别」。
+func (s *EnvironmentService) EnvASRTranscribeFile(path string) *services.ApiResult {
+	text, err := asr.Default.TranscribeFile(context.Background(), path)
+	if err != nil {
+		return services.Fail(err)
+	}
+	return services.Ok(text)
 }

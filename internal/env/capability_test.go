@@ -60,6 +60,8 @@ var capabilityWant = map[Runtime][]string{
 	RuntimeOpenList: {"ServiceController", "LogProvider", "WebConsoleProvider", "DataDirProvider", "ConfigProvider"},
 	// OCR：内建能力，无进程/配置，识别通过 ocr.Default 直接调用。
 	RuntimeOCR: nil,
+	// ASR：内建离线语音转文字，按需子进程调用，无进程/配置。
+	RuntimeASR: nil,
 }
 
 // capOf 用类型断言实测某适配器实现了哪些可选能力接口。

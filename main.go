@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"quickdock/internal/asr"
 	"quickdock/internal/cli"
 	"quickdock/internal/db"
 	"quickdock/internal/deeplink"
@@ -33,6 +34,7 @@ import (
 	collectionsvc "quickdock/services/collection"
 	credentialssvc "quickdock/services/credentials"
 	dashboardsvc "quickdock/services/dashboard"
+	dashfeedsvc "quickdock/services/dashfeed"
 	diagsvc "quickdock/services/diag"
 	downloadsvc "quickdock/services/download"
 	dshsvc "quickdock/services/dsh"
@@ -64,7 +66,6 @@ import (
 	todosvc "quickdock/services/todo"
 	updatesvc "quickdock/services/update"
 	weathersvc "quickdock/services/weather"
-	dashfeedsvc "quickdock/services/dashfeed"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -1353,6 +1354,7 @@ func main() {
 	// 两条退出路径（托盘退出 vs v3 生命周期）各自兜底；ShutdownAll/CloseAll 内部
 	// 以 guard 保证幂等，重复调用安全无副作用，故此处与 ServiceShutdown 重复是有意设计。
 	aiSvc.StopAIStreamServer()
+	asr.Default.StopResident()
 	pluginMgr.ShutdownAll()
 	// 关闭 SSH 终端会话：会话常驻在 Go 侧（关窗口不断连），
 	// 进程退出时必须主动收掉，否则远端会残留一串没断的 shell 进程。
