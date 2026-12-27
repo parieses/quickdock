@@ -23,6 +23,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
+	"quickdock/internal/fsutil"
 	"quickdock/internal/logger"
 	"quickdock/internal/platform"
 	"quickdock/internal/sysutil"
@@ -1254,12 +1255,12 @@ func (m *DSHProcessManager) RollbackPlugins() (err error) {
 	}
 	_ = os.Remove(filepath.Join(profileDir, "package.json"))
 	_ = os.Remove(filepath.Join(profileDir, "pnpm-lock.yaml"))
-	if err := copyFile(filepath.Join(backupDir, "package.json"), filepath.Join(profileDir, "package.json")); err != nil {
+	if _, err := fsutil.CopyFile(filepath.Join(backupDir, "package.json"), filepath.Join(profileDir, "package.json")); err != nil {
 		logf("error", fmt.Sprintf("恢复 package.json 失败: %v", err))
 		return err
 	}
 	if _, err := os.Stat(filepath.Join(backupDir, "pnpm-lock.yaml")); err == nil {
-		_ = copyFile(filepath.Join(backupDir, "pnpm-lock.yaml"), filepath.Join(profileDir, "pnpm-lock.yaml"))
+		_, _ = fsutil.CopyFile(filepath.Join(backupDir, "pnpm-lock.yaml"), filepath.Join(profileDir, "pnpm-lock.yaml"))
 	}
 
 	node := m.nodeEnv.NodePath()
@@ -1542,11 +1543,11 @@ func (m *DSHProcessManager) backupProfileDeps(profileDir string, logf func(strin
 	if err := os.MkdirAll(backupDir, 0755); err != nil {
 		return "", err
 	}
-	if err := copyFile(pkg, filepath.Join(backupDir, "package.json")); err != nil {
+	if _, err := fsutil.CopyFile(pkg, filepath.Join(backupDir, "package.json")); err != nil {
 		return "", err
 	}
 	if lock := filepath.Join(profileDir, "pnpm-lock.yaml"); statOk(lock) {
-		if err := copyFile(lock, filepath.Join(backupDir, "pnpm-lock.yaml")); err != nil {
+		if _, err := fsutil.CopyFile(lock, filepath.Join(backupDir, "pnpm-lock.yaml")); err != nil {
 			return "", err
 		}
 	}
@@ -1577,22 +1578,6 @@ func (m *DSHProcessManager) latestBackupDir() string {
 	}
 	sort.Strings(dirs) // 名称含时间戳，字典序即时间序
 	return dirs[len(dirs)-1]
-}
-
-// copyFile 文件逐字节复制（备份/回滚用，简单可靠）。
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-	_, err = io.Copy(out, in)
-	return err
 }
 
 // statOk 文件/目录存在返回 true（封装 os.Stat 的 err 判断，避免重复啰嗦）。

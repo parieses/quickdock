@@ -28,6 +28,7 @@ import (
 	"unicode/utf8"
 
 	"quickdock/internal/logger"
+	"quickdock/internal/textutil"
 	aitools "quickdock/services/ai/tools"
 )
 
@@ -253,7 +254,7 @@ func parseDistillChunk(chunk string) (distillBlock, bool) {
 		}
 		moves = append(moves, distillMove{
 			Ref:  ref,
-			Text: clipRunes(text, memoryEntryMaxRune),
+			Text: textutil.TruncateRunes(text, memoryEntryMaxRune),
 		})
 	}
 	if len(moves) < memoryDistillMinTopicEntries {
@@ -315,7 +316,7 @@ func applyDistill(root, section string, blocks []distillBlock) error {
 		for _, idx := range idxs {
 			sec.lines = append(sec.lines[:idx], sec.lines[idx+1:]...)
 		}
-		sec.lines = append(sec.lines, "- "+clipRunes(collapseSpaces(bl.Leave), memoryEntryMaxRune))
+		sec.lines = append(sec.lines, "- "+textutil.TruncateRunes(collapseSpaces(bl.Leave), memoryEntryMaxRune))
 		changed++
 	}
 	if changed == 0 {
@@ -354,7 +355,7 @@ func distillSectionNote(section string) string {
 func appendDistillTopic(root, topic, section string, moves []distillMove) error {
 	var bullets []string
 	for _, m := range moves {
-		bullets = append(bullets, "- "+clipRunes(collapseSpaces(m.Text), memoryEntryMaxRune))
+		bullets = append(bullets, "- "+textutil.TruncateRunes(collapseSpaces(m.Text), memoryEntryMaxRune))
 	}
 	if len(bullets) == 0 {
 		return nil

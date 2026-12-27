@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"quickdock/internal/fsutil"
+
 	_ "modernc.org/sqlite"
 )
 
@@ -45,7 +47,7 @@ func ParseFirefoxPlaces(path string) ([]Entry, error) {
 		if _, err := os.Stat(src); err != nil {
 			continue
 		}
-		if err := copyFileTo(src, filepath.Join(tmpDir, "places.sqlite"+suffix)); err != nil {
+		if _, err := fsutil.CopyFile(src, filepath.Join(tmpDir, "places.sqlite"+suffix)); err != nil {
 			if suffix == "" {
 				return nil, fmt.Errorf("读取 places.sqlite 失败：%w", err)
 			}

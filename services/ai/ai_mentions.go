@@ -10,6 +10,7 @@ import (
 
 	"quickdock/internal/fsguard"
 	"quickdock/internal/logger"
+	"quickdock/internal/textutil"
 	"quickdock/services"
 )
 
@@ -348,7 +349,7 @@ func (a *AIService) mentionConvText(convID string) (string, bool) {
 	b.WriteString(`<conversation title="` + escapeAttr(title) + `">` + "\n")
 	b.WriteString("（该对话还没有摘要，以下是最近 " + strconv.Itoa(len(msgs)) + " 条消息的节选）\n")
 	for _, m := range msgs {
-		b.WriteString(convSpeaker(m.Role) + "：" + clipRunes(strings.TrimSpace(m.Content), aiMentionConvClipRune) + "\n")
+		b.WriteString(convSpeaker(m.Role) + "：" + textutil.TruncateRunes(strings.TrimSpace(m.Content), aiMentionConvClipRune) + "\n")
 	}
 	b.WriteString("</conversation>")
 	return b.String(), true
@@ -407,7 +408,7 @@ func lineCount(s string) int {
 	return strings.Count(s, "\n") + 1
 }
 
-// 按字符截断直接用 agent_scope.go 的 clipRunes：同一个语义（中文按字节切会出乱码）
+// 按字符截断直接用 textutil.TruncateRunes：中文按字节切会出乱码
 // 不该在这个包里再有一份实现，两份迟早会在「省略号加不加」上分叉。
 
 // escapeAttr 处理会被塞进 XML 属性里的路径与标题。

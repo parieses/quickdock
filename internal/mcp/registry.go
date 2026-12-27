@@ -298,7 +298,7 @@ func ToolByName(name string) (Tool, bool) {
 //
 // 这份名单与「危险等级」是两回事：等级门决定「工具是否暴露」，名单决定
 // 「无论 requireToken 开关怎么配，都必须带令牌才能调」。后者存在的原因很具体——
-// requireToken 默认 false 是为了不打断已配好的老客户端，但那些客户端的配置片段
+// 历史配置缺 requireToken 字段时按 false 兼容老客户端，但那些客户端的配置片段
 // 同样没有请求头，一旦把 delete/exec 也放行，等于任何人只要连上 127.0.0.1:9230
 // 就能删数据。所以只读工具保持免令牌，动数据的必须自证身份。
 var destructiveTools = map[string]bool{

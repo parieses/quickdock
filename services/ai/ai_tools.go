@@ -827,7 +827,7 @@ func (a *AIService) runToolCalls(ctx context.Context, calls []aiToolCall, round 
 				defer wg.Done()
 				// 并发路径里 panic 必须自己兜：主 goroutine 的 recover 管不到它，
 				// 一旦漏出去整个进程就没了。
-				defer recoverPanic("ai tool " + calls[i].Name)
+				defer logger.RecoverPanic("ai tool " + calls[i].Name)
 				sem <- struct{}{}
 				defer func() { <-sem }()
 				exec(i)
@@ -1319,7 +1319,7 @@ func callToolWithTimeout(ctx context.Context, sf mcpsrv.Surface, name string, ar
 
 	ch := make(chan outcome, 1) // 缓冲 1：超时后 goroutine 仍能退出，不泄漏
 	go func() {
-		defer recoverPanic("ai tool " + name)
+		defer logger.RecoverPanic("ai tool " + name)
 		v, e := mcpsrv.Invoke(tctx, sf, name, args, ap)
 		ch <- outcome{v, e}
 	}()

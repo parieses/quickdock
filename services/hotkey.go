@@ -31,98 +31,125 @@ var hotkeySettings = []hotkeySetting{
 }
 
 // ===== 热键配置 =====
+//
+// 九个主热键的键名与默认组合只写在 hotkeySettings 表里；下面 18 个导出方法
+// 仅作 Wails 绑定兼容薄包装（前端仍按原方法名调用），默认值不再各抄一遍。
 
-// GetHotkeyConfig 获取热键配置（向后兼容，实际调用 getHotkeyConfigByKey）
-func (a *AppService) GetHotkeyConfig() *ApiResult {
-	return a.getHotkeyConfigByKey("hotkey", 2, 32, "Ctrl+Space")
+func hotkeySettingByKey(key string) (hotkeySetting, bool) {
+	for _, s := range hotkeySettings {
+		if s.key == key {
+			return s, true
+		}
+	}
+	return hotkeySetting{}, false
 }
 
-// SetHotkeyConfig 设置热键配置（向后兼容，实际调用 setHotkeyConfigByKey）
+func (a *AppService) getHotkeyBySetting(key string) *ApiResult {
+	s, ok := hotkeySettingByKey(key)
+	if !ok {
+		return FailMsg("未知热键: " + key)
+	}
+	return a.getHotkeyConfigByKey(s.key, s.defaultMod, s.defaultVK, s.defaultLabel)
+}
+
+func (a *AppService) setHotkeyBySetting(key string, modifiers, vk int) *ApiResult {
+	if _, ok := hotkeySettingByKey(key); !ok {
+		return FailMsg("未知热键: " + key)
+	}
+	return a.setHotkeyConfigByKey(key, modifiers, vk)
+}
+
+// GetHotkeyConfig 获取主热键配置
+func (a *AppService) GetHotkeyConfig() *ApiResult {
+	return a.getHotkeyBySetting("hotkey")
+}
+
+// SetHotkeyConfig 设置主热键配置
 func (a *AppService) SetHotkeyConfig(modifiers, vk int) *ApiResult {
-	return a.setHotkeyConfigByKey("hotkey", modifiers, vk)
+	return a.setHotkeyBySetting("hotkey", modifiers, vk)
 }
 
 // GetClipboardHotkeyConfig 获取剪贴板热键配置
 func (a *AppService) GetClipboardHotkeyConfig() *ApiResult {
-	return a.getHotkeyConfigByKey("clipboard_hotkey", 2, 0xC0, "Ctrl+`")
+	return a.getHotkeyBySetting("clipboard_hotkey")
 }
 
 // SetClipboardHotkeyConfig 设置剪贴板热键配置
 func (a *AppService) SetClipboardHotkeyConfig(modifiers, vk int) *ApiResult {
-	return a.setHotkeyConfigByKey("clipboard_hotkey", modifiers, vk)
+	return a.setHotkeyBySetting("clipboard_hotkey", modifiers, vk)
 }
 
 // GetPaletteHotkeyConfig 获取命令面板热键配置
 func (a *AppService) GetPaletteHotkeyConfig() *ApiResult {
-	return a.getHotkeyConfigByKey("palette_hotkey", 2, 0x4B, "Ctrl+K")
+	return a.getHotkeyBySetting("palette_hotkey")
 }
 
 // SetPaletteHotkeyConfig 设置命令面板热键配置
 func (a *AppService) SetPaletteHotkeyConfig(modifiers, vk int) *ApiResult {
-	return a.setHotkeyConfigByKey("palette_hotkey", modifiers, vk)
+	return a.setHotkeyBySetting("palette_hotkey", modifiers, vk)
 }
 
 // GetSshHotkeyConfig 获取 SSH 终端窗口热键配置
 func (a *AppService) GetSshHotkeyConfig() *ApiResult {
-	return a.getHotkeyConfigByKey("ssh_hotkey", 3, 0x53, "Ctrl+Alt+S")
+	return a.getHotkeyBySetting("ssh_hotkey")
 }
 
 // SetSshHotkeyConfig 设置 SSH 终端窗口热键配置
 func (a *AppService) SetSshHotkeyConfig(modifiers, vk int) *ApiResult {
-	return a.setHotkeyConfigByKey("ssh_hotkey", modifiers, vk)
+	return a.setHotkeyBySetting("ssh_hotkey", modifiers, vk)
 }
 
 // GetEditorHotkeyConfig 获取编辑器窗口热键配置
 func (a *AppService) GetEditorHotkeyConfig() *ApiResult {
-	return a.getHotkeyConfigByKey("editor_hotkey", 3, 0x45, "Ctrl+Alt+E")
+	return a.getHotkeyBySetting("editor_hotkey")
 }
 
 // SetEditorHotkeyConfig 设置编辑器窗口热键配置
 func (a *AppService) SetEditorHotkeyConfig(modifiers, vk int) *ApiResult {
-	return a.setHotkeyConfigByKey("editor_hotkey", modifiers, vk)
+	return a.setHotkeyBySetting("editor_hotkey", modifiers, vk)
 }
 
 // GetScreenshotHotkeyConfig 获取截图热键配置（默认 F1，无修饰键）
 func (a *AppService) GetScreenshotHotkeyConfig() *ApiResult {
-	return a.getHotkeyConfigByKey("screenshot_hotkey", 0, 0x70, "F1")
+	return a.getHotkeyBySetting("screenshot_hotkey")
 }
 
 // SetScreenshotHotkeyConfig 设置截图热键配置
 func (a *AppService) SetScreenshotHotkeyConfig(modifiers, vk int) *ApiResult {
-	return a.setHotkeyConfigByKey("screenshot_hotkey", modifiers, vk)
+	return a.setHotkeyBySetting("screenshot_hotkey", modifiers, vk)
 }
 
 // GetLockHotkeyConfig 获取启动锁热键配置（默认 Ctrl+Alt+L）
 func (a *AppService) GetLockHotkeyConfig() *ApiResult {
-	return a.getHotkeyConfigByKey("lock_hotkey", 3, 0x4C, "Ctrl+Alt+L")
+	return a.getHotkeyBySetting("lock_hotkey")
 }
 
 // SetLockHotkeyConfig 设置启动锁热键配置
 func (a *AppService) SetLockHotkeyConfig(modifiers, vk int) *ApiResult {
-	return a.setHotkeyConfigByKey("lock_hotkey", modifiers, vk)
+	return a.setHotkeyBySetting("lock_hotkey", modifiers, vk)
 }
 
 // GetRecordGifHotkeyConfig 获取 GIF 录屏热键配置（默认 Ctrl+Alt+Shift+R）
 func (a *AppService) GetRecordGifHotkeyConfig() *ApiResult {
-	return a.getHotkeyConfigByKey("record_gif_hotkey", 7, 0x52, "Ctrl+Alt+Shift+R")
+	return a.getHotkeyBySetting("record_gif_hotkey")
 }
 
 // SetRecordGifHotkeyConfig 设置 GIF 录屏热键配置
 func (a *AppService) SetRecordGifHotkeyConfig(modifiers, vk int) *ApiResult {
-	return a.setHotkeyConfigByKey("record_gif_hotkey", modifiers, vk)
+	return a.setHotkeyBySetting("record_gif_hotkey", modifiers, vk)
 }
 
 // GetRecordMp4HotkeyConfig 获取 MP4 录屏热键配置（默认 Ctrl+Alt+Shift+M）
 func (a *AppService) GetRecordMp4HotkeyConfig() *ApiResult {
-	return a.getHotkeyConfigByKey("record_mp4_hotkey", 7, 0x4D, "Ctrl+Alt+Shift+M")
+	return a.getHotkeyBySetting("record_mp4_hotkey")
 }
 
 // SetRecordMp4HotkeyConfig 设置 MP4 录屏热键配置
 func (a *AppService) SetRecordMp4HotkeyConfig(modifiers, vk int) *ApiResult {
-	return a.setHotkeyConfigByKey("record_mp4_hotkey", modifiers, vk)
+	return a.setHotkeyBySetting("record_mp4_hotkey", modifiers, vk)
 }
 
-// getHotkeyConfigByKey 通用热键配置获取（工厂函数）
+// getHotkeyConfigByKey 通用热键配置获取（按显式默认值读取，供窗口管理等入口复用）
 func (a *AppService) getHotkeyConfigByKey(key string, defaultMod, defaultVK int, defaultLabel string) *ApiResult {
 	if r := a.dbOK(); r != nil {
 		return r

@@ -62,7 +62,7 @@ func (a *AIService) askStreamFn(kind string) AskStreamFn {
 //
 // 没有 delta 只有 done 也是合法的（模型一次吐完），前端不要把它当异常。
 func (s *aiStreamServer) handleAskStream(w http.ResponseWriter, r *http.Request) {
-	defer recoverPanic("ai ask stream handler")
+	defer logger.RecoverPanic("ai ask stream handler")
 
 	if !s.prepareStream(w, r) {
 		return

@@ -52,13 +52,21 @@ type MCPConfig struct {
 	// Token 访问令牌。空值由 EnsureToken 首次访问时生成并落盘：默认配置里不能
 	// 写死一个所有安装都一样的常量，也不能每次读配置都随机出一个新值。
 	Token string `json:"token,omitempty"`
-	// RequireToken 是否强制校验。默认 false——老版本客户端的配置片段不带请求头，
-	// 升级后默认开启会让所有已配好的 Claude Code / Cursor 立刻连不上。
-	RequireToken bool `json:"requireToken,omitempty"`
+	// RequireToken 是否强制校验。用指针区分「从未配置过」与「明确关闭」：
+	// 新装库落 defaultMCPConfig 时为 true（安全默认）；历史配置里没有这个字段
+	// 时按 false 放行，避免升级后已配好的 Claude Code / Cursor 立刻连不上。
+	// 用户在面板点过开关后 JSON 里会落明确的 true/false，之后不再被默认值改写。
+	RequireToken *bool `json:"requireToken,omitempty"`
 }
 
 func defaultMCPConfig() MCPConfig {
-	return MCPConfig{Port: mcp.DefaultPort, MaxLevel: mcp.LevelWrite}
+	require := true
+	return MCPConfig{Port: mcp.DefaultPort, MaxLevel: mcp.LevelWrite, RequireToken: &require}
+}
+
+// mcpRequireToken 读取开关；仅「历史配置缺字段」的 nil 视为 false。
+func mcpRequireToken(cfg MCPConfig) bool {
+	return cfg.RequireToken != nil && *cfg.RequireToken
 }
 
 // MCPRuntime 内置 MCP 服务运行时：无安装/无版本，只有启停与配置。
@@ -115,14 +123,22 @@ func (m *MCPRuntime) ConfigPath(string) string {
 	return m.configPath()
 }
 
-// loadConfig 读取配置，缺失/损坏时回退默认值（不因配置写坏就起不来服务）。
+// loadConfig 读取配置，缺失/损坏时回退安全默认（校验开启，不因配置写坏就放行）。
 func (m *MCPRuntime) loadConfig() MCPConfig {
 	cfg := defaultMCPConfig()
+	// 先清掉默认 true，才能靠 Unmarshal 后的 nil 识别出「历史配置没有这个字段」。
+	cfg.RequireToken = nil
 	data, err := os.ReadFile(m.configPath())
 	if err != nil {
-		return cfg
+		return defaultMCPConfig()
 	}
-	_ = json.Unmarshal(data, &cfg)
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return defaultMCPConfig()
+	}
+	if cfg.RequireToken == nil {
+		legacy := false // 老客户端配置不带请求头，升级后保持兼容
+		cfg.RequireToken = &legacy
+	}
 	if cfg.Port < 0 || cfg.Port > 65535 {
 		cfg.Port = defaultMCPConfig().Port
 	}
@@ -224,7 +240,7 @@ func (m *MCPRuntime) EnsureToken() string {
 // TokenState 供环境管理页读取当前令牌与校验开关。
 func (m *MCPRuntime) TokenState() MCPTokenState {
 	token := m.EnsureToken()
-	return MCPTokenState{Token: token, RequireToken: m.loadConfig().RequireToken}
+	return MCPTokenState{Token: token, RequireToken: mcpRequireToken(m.loadConfig())}
 }
 
 // SetRequireToken 开启/关闭强制校验，落盘并立即对运行中的服务生效（无需重启）。
@@ -235,12 +251,12 @@ func (m *MCPRuntime) SetRequireToken(require bool) MCPTokenState {
 	if cfg.Token == "" {
 		cfg.Token = mcp.NewToken()
 	}
-	cfg.RequireToken = require
+	cfg.RequireToken = &require
 	if err := m.saveConfig(cfg); err != nil {
 		logger.W("[env] MCP 令牌校验开关落盘失败: %v", err)
 	}
-	mcp.Default.SetAuth(cfg.Token, cfg.RequireToken)
-	return MCPTokenState{Token: cfg.Token, RequireToken: cfg.RequireToken}
+	mcp.Default.SetAuth(cfg.Token, mcpRequireToken(cfg))
+	return MCPTokenState{Token: cfg.Token, RequireToken: mcpRequireToken(cfg)}
 }
 
 // RotateToken 换一枚新令牌：旧令牌立即失效，已配置的客户端必须更新接入片段。
@@ -252,8 +268,8 @@ func (m *MCPRuntime) RotateToken() MCPTokenState {
 	if err := m.saveConfig(cfg); err != nil {
 		logger.W("[env] MCP 令牌轮换落盘失败: %v", err)
 	}
-	mcp.Default.SetAuth(cfg.Token, cfg.RequireToken)
-	return MCPTokenState{Token: cfg.Token, RequireToken: cfg.RequireToken}
+	mcp.Default.SetAuth(cfg.Token, mcpRequireToken(cfg))
+	return MCPTokenState{Token: cfg.Token, RequireToken: mcpRequireToken(cfg)}
 }
 
 func (m *MCPRuntime) DefaultPort() int { return m.loadConfig().Port }
@@ -273,7 +289,7 @@ func (m *MCPRuntime) Start(ctx context.Context, version string, onLog func(strin
 	cfg := m.loadConfig()
 	// 每次启动都把令牌与开关灌回传输层：面板改过开关、或用户手改过 config.json，
 	// 重启后不能悄悄退回「不校验」。
-	mcp.Default.SetAuth(m.EnsureToken(), cfg.RequireToken)
+	mcp.Default.SetAuth(m.EnsureToken(), mcpRequireToken(cfg))
 	mcp.SetMaxLevel(cfg.MaxLevel)
 	// 单工具开关同样每次启动从配置读回：面板关掉的工具不能因为重启服务又冒出来。
 	mcp.SetDisabled(cfg.DisabledTools)

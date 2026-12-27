@@ -28,9 +28,9 @@ type Server struct {
 	addr   string
 	ver    string
 	sessID string
-	// 访问令牌。requireToken=false 时完全放行——老版本客户端的配置片段不带请求头，
-	// 升级后默认强制校验会让所有已配好的 Claude Code / Cursor 立刻连不上。
-	// 由 MCPRuntime 在 Start 与面板改动时通过 SetAuth 注入，本包不自己读配置文件。
+	// 访问令牌。requireToken=false 时完全放行——仅用于兼容历史配置（缺该字段时按
+	// false 放行，避免升级后已配好的 Claude Code / Cursor 立刻连不上）；新装库默认
+	// 开启校验。由 MCPRuntime 在 Start 与面板改动时通过 SetAuth 注入，本包不自己读配置文件。
 	token        string
 	requireToken bool
 }

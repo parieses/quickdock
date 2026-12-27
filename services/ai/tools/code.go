@@ -345,7 +345,7 @@ func fileEdit(ctx context.Context, d Deps, args map[string]any) (any, error) {
 	if err := snapshotBeforeWrite(ctx, "file_edit", path); err != nil {
 		return nil, err
 	}
-	if err := writeFileAtomic(path, []byte(updated), info.Mode()); err != nil {
+	if err := fsutil.WriteFileAtomic(path, []byte(updated), info.Mode()); err != nil {
 		return nil, fmt.Errorf("写入失败：%v", err)
 	}
 	removed := strings.Count(oldStr, "\n") + 1
@@ -553,7 +553,7 @@ func filePatch(ctx context.Context, d Deps, args map[string]any) (any, error) {
 		if err := snapshotBeforeWrite(ctx, "file_patch", abs); err != nil {
 			return nil, err
 		}
-		if err := writeFileAtomic(abs, []byte(pf.content), pf.mode); err != nil {
+		if err := fsutil.WriteFileAtomic(abs, []byte(pf.content), pf.mode); err != nil {
 			if len(written) > 0 {
 				return nil, fmt.Errorf("写入 %s 失败：%v。已写入的文件（有快照可恢复）：%s",
 					abs, err, strings.Join(written, "、"))
@@ -610,12 +610,6 @@ func guardWritableFile(path string) error {
 		return errors.New("不允许直接修改 .git 目录内的文件；需要改仓库状态请用 git 命令")
 	}
 	return nil
-}
-
-// writeFileAtomic 先写临时文件再改名，避免写到一半失败留下半截文件。
-// 写盘实现在 internal/fsutil.WriteFileAtomic（含 Windows rename 失败的重试与兜底）。
-func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
-	return fsutil.WriteFileAtomic(path, data, mode.Perm())
 }
 
 // locateOccurrences 列出 old_string 出现的位置，给「多处匹配」的报错用。
@@ -764,7 +758,7 @@ func fileWrite(ctx context.Context, d Deps, args map[string]any) (any, error) {
 	if err := snapshotBeforeWrite(ctx, "file_write", path); err != nil {
 		return nil, err
 	}
-	if err := writeFileAtomic(path, []byte(content), mode); err != nil {
+	if err := fsutil.WriteFileAtomic(path, []byte(content), mode); err != nil {
 		return nil, fmt.Errorf("写入失败：%v", err)
 	}
 

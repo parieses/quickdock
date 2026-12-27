@@ -2,13 +2,12 @@ package script
 
 import (
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 
 	"quickdock/internal/db"
-	"quickdock/internal/logger"
+	"quickdock/internal/fsutil"
 	"quickdock/services"
 )
 
@@ -111,31 +110,9 @@ func copyScriptTree(src, dst string) error {
 		if d.IsDir() {
 			return os.MkdirAll(target, 0o755)
 		}
-		return copyFilePerm(p, target)
+		if _, err := fsutil.CopyFile(p, target); err != nil {
+			return err
+		}
+		return nil
 	})
-}
-
-// copyFilePerm 复制文件并保留权限位（shell 脚本的可执行位）。
-func copyFilePerm(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	info, err := in.Stat()
-	if err != nil {
-		return err
-	}
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, info.Mode().Perm())
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
-	}
-	if err := out.Close(); err != nil {
-		logger.W("[script] 关闭复制目标失败 %s: %v", dst, err)
-	}
-	return nil
 }

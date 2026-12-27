@@ -1,6 +1,7 @@
 package webdav
 
 import (
+	"bytes"
 	"crypto/tls"
 	"encoding/xml"
 	"fmt"
@@ -222,19 +223,31 @@ func ListBackups(cfg *Config) ([]BackupFile, error) {
 	return files, nil
 }
 
-// UploadBackup 上传备份到 WebDAV，返回文件名
+// UploadBackup 上传明文 JSON 备份到 WebDAV，返回文件名（兼容旧调用与测试）。
 func UploadBackup(cfg *Config, jsonData string) (string, error) {
+	filename := fmt.Sprintf("quickdock-backup-%s.json", time.Now().Format("20060102-150405"))
+	return UploadBackupAs(cfg, filename, []byte(jsonData))
+}
+
+// UploadBackupAs 按指定文件名上传备份数据；加密备份使用 .qdbak 后缀。
+func UploadBackupAs(cfg *Config, filename string, data []byte) (string, error) {
 	if cfg.URL == "" {
 		return "", fmt.Errorf("服务器地址不能为空")
 	}
+	if err := sanitizeFilename(filename); err != nil {
+		return "", err
+	}
 	client := newUploadClient()
 
-	filename := fmt.Sprintf("quickdock-backup-%s.json", time.Now().Format("20060102-150405"))
-	req, err := newRequest(cfg, "PUT", "/"+filename, strings.NewReader(jsonData))
+	req, err := newRequest(cfg, "PUT", "/"+filename, bytes.NewReader(data))
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	if strings.HasSuffix(filename, ".qdbak") {
+		req.Header.Set("Content-Type", "application/octet-stream")
+	} else {
+		req.Header.Set("Content-Type", "application/json")
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {

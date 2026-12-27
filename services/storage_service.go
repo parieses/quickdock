@@ -2,7 +2,6 @@ package services
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +10,7 @@ import (
 
 	"quickdock/internal/credentials"
 	"quickdock/internal/db"
+	"quickdock/internal/fsutil"
 	"quickdock/internal/logger"
 	"quickdock/internal/migration"
 	"quickdock/internal/platform"
@@ -704,7 +704,7 @@ func mergeCopyTree(srcDir, dstDir string, progress func(done, total int, rel str
 		if merr := os.MkdirAll(filepath.Dir(dst), 0700); merr != nil {
 			return copied, skipped, merr
 		}
-		if cerr := copyFile(src, dst); cerr != nil {
+		if _, cerr := fsutil.CopyFile(src, dst); cerr != nil {
 			return copied, skipped, fmt.Errorf("%s: %w", f.rel, cerr)
 		}
 		copied++
@@ -713,34 +713,6 @@ func mergeCopyTree(srcDir, dstDir string, progress func(done, total int, rel str
 		}
 	}
 	return copied, skipped, nil
-}
-
-// copyFile 单文件复制（同目录下先写 .tmp 再改名，避免半截文件出现在真实路径上）。
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	tmp := dst + ".qdmerge.tmp"
-	out, err := os.Create(tmp)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := out.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
 }
 
 // emit 推送迁移进度事件。

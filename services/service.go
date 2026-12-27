@@ -27,39 +27,14 @@ type envVersionsEvent struct {
 	Versions []string `json:"versions"`
 }
 
-// AppService 应用服务 — 所有 Wails 前端绑定方法集中在此
-type AppService struct {
-	app *application.App
-	DB  *db.Database
-
-	// 主窗口引用（由 main.go 在创建窗口后设置）
-	MainWindow *application.WebviewWindow
-
-	// ApplyFloatingThemeFn 把主题同步到 main 包持有的独立浮窗（剪贴板/笔记/窗口管理/SSH/命令面板）。
-	// 由 main.go 注入：浮窗在 windows.go 懒创建、AppService 在 services 包，不能反向 import。
-	// ApplyTheme 会在每次主题切换时调它，新建浮窗则读 currentThemeDark 直接用对应底色。
-	ApplyFloatingThemeFn func(isDark bool)
-
-	// 次要窗口延迟创建（由 main.go 注入工厂函数，避免启动时创建所有 WebView2 实例）
-	GetClipboardWindow func() *application.WebviewWindow
-	GetPaletteWindow   func() *application.WebviewWindow
-	GetNoteWindow      func() *application.WebviewWindow
-	GetWinmgrWindow    func() *application.WebviewWindow
-	GetSshWindow       func() *application.WebviewWindow
-	GetEditorWindow    func() *application.WebviewWindow
-
-	// Flags 主窗口与各浮窗的可见/模式标志（见 WindowFlags）。
-	// 由 NewAppService 创建，main 包持有同一实例——不再是 4 个跨包注入的裸指针，
-	// 故使用点无需判 nil。
-	Flags *WindowFlags
-
-	// main 包注入的回调（避免循环依赖）
-	StartHotkeyListenerFn func(app *application.App, svc *AppService)
-	SuspendHotkeysFn      func()
-	ResumeHotkeysFn       func()
-	// RegisterPluginHostFn 注入插件 Host API 注册（实现在 services/plugin 包，避免循环依赖）
-	RegisterPluginHostFn func()
-
+// AIHooks 集中收纳由 services/ai 注入宿主的 AI 能力回调。
+//
+// services/ai 反向 import services（门面需要 ApiResult 与 App 回指），宿主不能
+// 直接持具体类型，只能由 main.go / services/ai 在装配阶段注入函数。把这些字段
+// 收进一个结构并匿名嵌入 AppService，既让 AppService 的字段表保持可读，又靠
+// Go 的字段提升让现有 app.AskAIFn / app.PurgeAIJobsFn 等 90+ 处调用点与装配
+// 代码零改动，Wails 绑定签名也不受影响。
+type AIHooks struct {
 	// AskAIFn 注入「一次性 AI 问答」能力（实现在 services/ai 包，避免循环依赖）。
 	//
 	// 为什么是函数而不是 *ai.AIService 指针：services/ai 反过来 import services
@@ -168,6 +143,43 @@ type AppService struct {
 	// 而用户下次启动只看到「端口被占用」，完全联想不到是 AI 起的。
 	// 这也正是「关闭 QuickDock 会终止后台任务」这句话的兑现方式。
 	StopAIJobsFn func()
+}
+
+// AppService 应用服务 — 所有 Wails 前端绑定方法集中在此
+type AppService struct {
+	app *application.App
+	DB  *db.Database
+
+	// 主窗口引用（由 main.go 在创建窗口后设置）
+	MainWindow *application.WebviewWindow
+
+	// ApplyFloatingThemeFn 把主题同步到 main 包持有的独立浮窗（剪贴板/笔记/窗口管理/SSH/命令面板）。
+	// 由 main.go 注入：浮窗在 windows.go 懒创建、AppService 在 services 包，不能反向 import。
+	// ApplyTheme 会在每次主题切换时调它，新建浮窗则读 currentThemeDark 直接用对应底色。
+	ApplyFloatingThemeFn func(isDark bool)
+
+	// 次要窗口延迟创建（由 main.go 注入工厂函数，避免启动时创建所有 WebView2 实例）
+	GetClipboardWindow func() *application.WebviewWindow
+	GetPaletteWindow   func() *application.WebviewWindow
+	GetNoteWindow      func() *application.WebviewWindow
+	GetWinmgrWindow    func() *application.WebviewWindow
+	GetSshWindow       func() *application.WebviewWindow
+	GetEditorWindow    func() *application.WebviewWindow
+
+	// Flags 主窗口与各浮窗的可见/模式标志（见 WindowFlags）。
+	// 由 NewAppService 创建，main 包持有同一实例——不再是 4 个跨包注入的裸指针，
+	// 故使用点无需判 nil。
+	Flags *WindowFlags
+
+	// main 包注入的回调（避免循环依赖）
+	StartHotkeyListenerFn func(app *application.App, svc *AppService)
+	SuspendHotkeysFn      func()
+	ResumeHotkeysFn       func()
+	// RegisterPluginHostFn 注入插件 Host API 注册（实现在 services/plugin 包，避免循环依赖）
+	RegisterPluginHostFn func()
+
+	// AIHooks 匿名嵌入：字段提升后调用点仍写 app.AskAIFn 等原名。
+	AIHooks
 
 	// StopUpdateCheckerFn 令自动更新定时循环退出，退出时调一次。
 	// 与 StopAIJobsFn 同理：常驻 goroutine 不随宿主退出自然结束，要给退出信号。

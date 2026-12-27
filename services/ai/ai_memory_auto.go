@@ -33,6 +33,7 @@ import (
 
 	"quickdock/internal/db"
 	"quickdock/internal/logger"
+	"quickdock/internal/textutil"
 	"quickdock/services"
 )
 
@@ -180,7 +181,7 @@ func summarizeToolActivity(records []aiToolRecord, max int) []string {
 			line += " " + t
 		}
 		if rec.Error != "" {
-			line += "（失败：" + clipRunes(collapseSpaces(rec.Error), 60) + "）"
+			line += "（失败：" + textutil.TruncateRunes(collapseSpaces(rec.Error), 60) + "）"
 		}
 		if seen[line] {
 			continue
@@ -210,7 +211,7 @@ func toolMemoryTarget(rec aiToolRecord) string {
 		if i := strings.Index(args, key); i >= 0 {
 			rest := args[i+len(key):]
 			if j := strings.Index(rest, `"`); j > 0 {
-				return clipRunes(collapseSpaces(rest[:j]), 80)
+				return textutil.TruncateRunes(collapseSpaces(rest[:j]), 80)
 			}
 		}
 	}
@@ -522,9 +523,9 @@ func globalConstraint(sc memoryScope) string {
 func taskMemoryUserPrompt(in taskMemoryInput, existing, globalExisting string) string {
 	var b strings.Builder
 	b.WriteString("【任务】")
-	b.WriteString(clipRunes(collapseSpaces(in.Title), 80))
+	b.WriteString(textutil.TruncateRunes(collapseSpaces(in.Title), 80))
 	b.WriteString("\n【用户】")
-	b.WriteString(clipRunes(strings.TrimSpace(in.User), memoryNoteUserRune))
+	b.WriteString(textutil.TruncateRunes(strings.TrimSpace(in.User), memoryNoteUserRune))
 	b.WriteString("\n")
 	if len(in.ToolLines) > 0 {
 		b.WriteString("\n【工具活动】\n")
@@ -542,18 +543,18 @@ func taskMemoryUserPrompt(in taskMemoryInput, existing, globalExisting string) s
 		fmt.Fprintf(&b, "\n【投入】%d 轮 / %d 次调用\n", in.Rounds, in.Tools)
 	}
 	b.WriteString("\n【最终回答】\n")
-	b.WriteString(clipRunes(strings.TrimSpace(in.Reply), memoryNoteReplyRune))
+	b.WriteString(textutil.TruncateRunes(strings.TrimSpace(in.Reply), memoryNoteReplyRune))
 	b.WriteString("\n")
 	b.WriteString("\n【已有长期记忆】\n")
 	if existing == "" {
 		b.WriteString("（空）\n")
 	} else {
-		b.WriteString(clipRunes(existing, memoryNoteExistingRune))
+		b.WriteString(textutil.TruncateRunes(existing, memoryNoteExistingRune))
 		b.WriteString("\n")
 	}
 	if globalExisting != "" {
 		b.WriteString("\n【已有全局记忆（跨项目）】\n")
-		b.WriteString(clipRunes(globalExisting, memoryNoteExistingRune))
+		b.WriteString(textutil.TruncateRunes(globalExisting, memoryNoteExistingRune))
 		b.WriteString("\n")
 	}
 	return b.String()
@@ -645,7 +646,7 @@ func parseNoteLines(block string) []string {
 			if len(out) > 0 && isNoteContinuation(raw, line) {
 				cur := out[len(out)-1]
 				if !strings.Contains(cur, line) {
-					out[len(out)-1] = clipRunes(cur+"\n  "+collapseSpaces(line), memoryNoteEntryRune)
+					out[len(out)-1] = textutil.TruncateRunes(cur+"\n  "+collapseSpaces(line), memoryNoteEntryRune)
 				}
 			}
 			continue
@@ -655,7 +656,7 @@ func parseNoteLines(block string) []string {
 			continue
 		}
 		seen[body] = true
-		out = append(out, clipRunes(collapseSpaces(body), memoryNoteEntryRune))
+		out = append(out, textutil.TruncateRunes(collapseSpaces(body), memoryNoteEntryRune))
 		if len(out) >= memoryNoteLineMax {
 			break
 		}
@@ -718,7 +719,7 @@ func parseMemoryEntryLines(block string) []memoryEntry {
 		}
 		seen[key] = true
 		if e.Text != "" {
-			e.Text = clipRunes(e.Text, memoryEntryMaxRune)
+			e.Text = textutil.TruncateRunes(e.Text, memoryEntryMaxRune)
 		}
 		out = append(out, e)
 		if len(out) >= memoryEntryMax {

@@ -48,6 +48,7 @@ import (
 
 	"quickdock/internal/logger"
 	"quickdock/internal/platform"
+	"quickdock/internal/textutil"
 )
 
 const (
@@ -147,7 +148,7 @@ func readMemoryAt(root string, overallCap, dailyCap int) string {
 	if data, err := os.ReadFile(overallMemoryPath(root)); err == nil {
 		if s := strings.TrimSpace(string(data)); s != "" && !isPlaceholderProfile(s) {
 			b.WriteString("【整体记忆】\n")
-			b.WriteString(clipRunes(s, overallCap))
+			b.WriteString(textutil.TruncateRunes(s, overallCap))
 			b.WriteString("\n\n")
 		}
 	}
@@ -180,7 +181,7 @@ func readProjectMemory(cwd string) string {
 
 // readDailyMemory 读一天的活动日志并压进 cap：**工作重点块始终保留**，活动记录只留最近的。
 //
-// 不能整份 clipRunesTail：重点块在文件顶部，按尾巴截正是最先被裁掉的那部分，
+// 不能整份 TruncateRunesTail：重点块在文件顶部，按尾巴截正是最先被裁掉的那部分，
 // 于是「今天在做什么」反而看不到，只剩一串「用户：继续」——那恰恰是这次要修的毛病。
 func readDailyMemory(path string, cap int) string {
 	data, err := os.ReadFile(path)
@@ -194,20 +195,20 @@ func readDailyMemory(path string, cap int) string {
 	head, body := splitDailySections(s)
 	if head == "" {
 		// 旧格式（只有活动记录）：只能按尾巴截，最近的记录才有用。
-		return clipRunesTail(s, cap)
+		return textutil.TruncateRunesTail(s, cap, clipTailEllipsis)
 	}
-	out := clipRunes(head, cap*2/5)
+	out := textutil.TruncateRunes(head, cap*2/5)
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return out
 	}
-	// 换行 + clipRunesTail 那句省略号提示都要算进预算，否则拼完会超出去十几个字。
+	// 换行 + TruncateRunesTail 那句省略号提示都要算进预算，否则拼完会超出去十几个字。
 	rest := cap - utf8.RuneCountInString(out) - 1 - utf8.RuneCountInString(clipTailEllipsis)
 	if rest <= 200 {
 		// 剩下的位置太小，塞进去只会读到半句话，不如只给重点。
 		return out
 	}
-	return out + "\n" + clipRunesTail(body, rest)
+	return out + "\n" + textutil.TruncateRunesTail(body, rest, clipTailEllipsis)
 }
 
 // memoryBlock 组装注入系统提示的整块记忆（含指引），不需要注入时返回空串。
@@ -399,7 +400,7 @@ func appendDailyMemory(convID, cwd, title, userMsg string, files []string, round
 	act.WriteString(now.Format("15:04"))
 	if q := strings.TrimSpace(userMsg); q != "" && !isContinuationText(q) {
 		act.WriteString(" · ")
-		act.WriteString(clipRunes(collapseSpaces(q), dailyActivityUserRune))
+		act.WriteString(textutil.TruncateRunes(collapseSpaces(q), dailyActivityUserRune))
 	}
 	// 纯问答不写「0 轮 / 0 次调用」——那正是用户说的「垃圾记忆」。
 	// 只记时间与诉求，信息量足够回答「那天我问过什么」。
@@ -572,7 +573,7 @@ func dailyLabel(title, userMsg string) string {
 	if label == "" {
 		label = strings.TrimSpace(userMsg)
 	}
-	return clipRunes(collapseSpaces(label), dailyFocusLabelRune)
+	return textutil.TruncateRunes(collapseSpaces(label), dailyFocusLabelRune)
 }
 
 // dailySectionTitle 每日记忆里一个小节的标题：任务名 + 短会话 id。
@@ -1282,7 +1283,7 @@ func trimMemoryToCap(content string, cap int) string {
 	idx := strings.Index(content, "\n## ")
 	if idx < 0 {
 		// 没有分节：只能截尾，保住开头的重点块。
-		return clipRunes(content, cap)
+		return textutil.TruncateRunes(content, cap)
 	}
 	head := content[:idx]   // 标题 + 重点块
 	rest := content[idx+1:] // 以 "## " 开头
@@ -1317,7 +1318,7 @@ func clipSectionTail(section string, budget int) string {
 	}
 	lines := strings.Split(section, "\n")
 	if len(lines) == 0 || !strings.HasPrefix(lines[0], "## ") {
-		return clipRunes(section, budget)
+		return textutil.TruncateRunes(section, budget)
 	}
 	header := lines[0]
 	body := lines[1:]
@@ -1344,23 +1345,10 @@ func clipSectionTail(section string, budget int) string {
 
 // ---- 小工具 ----
 
-// clipTailEllipsis clipRunesTail 截断时补的提示。单列出来是因为它也算进注入预算。
+// clipTailEllipsis 每日记忆尾部截断时补的提示。单列出来是因为它也算进注入预算。
+// 截断本身在 textutil.TruncateRunesTail：每日记忆只追加，超长时保留「刚做完的事」，
+// 而不是「今天最早那条」；整体记忆相反，开头是标题与技术栈，用 TruncateRunes 截尾。
 const clipTailEllipsis = "…（更早的记录已省略）\n"
-
-// clipRunesTail 超长时保留**末尾** max 个字符（前面加省略号）。
-//
-// 每日记忆是只追加的，超长说明这一天记了很多条；这时候要的是「刚做完的事」，
-// 而不是「今天最早那条」。整体记忆反过来——开头是标题与技术栈，用 clipRunes 截尾。
-func clipRunesTail(s string, max int) string {
-	if max <= 0 {
-		return s
-	}
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	return clipTailEllipsis + string(r[len(r)-max:])
-}
 
 func dirExists(p string) bool {
 	info, err := os.Stat(p)

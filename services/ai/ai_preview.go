@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"quickdock/internal/fsguard"
+	"quickdock/internal/fsutil"
 	"quickdock/internal/logger"
 	"quickdock/services"
 )
@@ -212,26 +213,10 @@ func (a *AIService) AISavePreviewFile(path, content string) *services.ApiResult 
 		}
 		mode = fi.Mode()
 	}
-	// 先写临时文件再改名：写到一半失败不留半截文件（与工具侧 writeFileAtomic 同款）。
-	tmp, err := os.CreateTemp(filepath.Dir(abs), ".qd-preview-*")
-	if err != nil {
+	// 先写临时文件再原子替换：写到一半失败不留半截文件（Windows 只读/占用由 fsutil 处理）。
+	if err := fsutil.WriteFileAtomic(abs, []byte(content), mode); err != nil {
 		return services.Fail(fmt.Errorf("保存失败：%v", err))
 	}
-	tmpName := tmp.Name()
-	if _, err := tmp.WriteString(content); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return services.Fail(fmt.Errorf("保存失败：%v", err))
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return services.Fail(fmt.Errorf("保存失败：%v", err))
-	}
-	if err := os.Rename(tmpName, abs); err != nil {
-		_ = os.Remove(tmpName)
-		return services.Fail(fmt.Errorf("保存失败：%v", err))
-	}
-	_ = os.Chmod(abs, mode)
 	info, err := os.Stat(abs)
 	if err != nil {
 		// 文件已经写成功了，只是回读失败——照常报成功，给个估算值。

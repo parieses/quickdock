@@ -33,6 +33,7 @@ import (
 	"unicode/utf8"
 
 	"quickdock/internal/logger"
+	"quickdock/internal/textutil"
 )
 
 // memoryAutoFileMu 串行化 MEMORY.md 的「读 → 改 → 裁 → 写」。
@@ -68,7 +69,7 @@ const (
 
 	// memoryAutoFileCap MEMORY.md 的体积上限，超出从最不常青的分区丢起。
 	//
-	// 必须 ≤ memoryCapOverall（注入时 clipRunes 从头截的上限）：文件比注入上限
+	// 必须 ≤ memoryCapOverall（注入时 TruncateRunes 从头截的上限）：文件比注入上限
 	// 还长的话，被截掉的正好是文件末尾，也就是**最新**的那几段——与这里
 	// 「宁可删旧的」的意图完全相反，症状是「刚记住的事下一轮就不见了」。
 	// 全局层另有 memoryAutoFileCapFor 收紧到 globalMemoryCapOverall。
@@ -263,7 +264,7 @@ func (d *memoryDoc) addEntries(entries []memoryEntry) int {
 		case e.Drop != "":
 			changed += d.dropEntriesMatching(e.Drop)
 		case e.Replace != "":
-			text := clipRunes(collapseSpaces(e.Text), memoryEntryMaxRune)
+			text := textutil.TruncateRunes(collapseSpaces(e.Text), memoryEntryMaxRune)
 			if text == "" {
 				continue
 			}
@@ -290,7 +291,7 @@ func (d *memoryDoc) addEntries(entries []memoryEntry) int {
 
 // appendEntry 追加一条（去重 + 限长 + 限量）。
 func (d *memoryDoc) appendEntry(e memoryEntry) bool {
-	text := clipRunes(collapseSpaces(e.Text), memoryEntryMaxRune)
+	text := textutil.TruncateRunes(collapseSpaces(e.Text), memoryEntryMaxRune)
 	if text == "" {
 		return false
 	}

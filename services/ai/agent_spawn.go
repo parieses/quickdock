@@ -22,6 +22,7 @@ import (
 	"quickdock/internal/db"
 	"quickdock/internal/logger"
 	mcpsrv "quickdock/internal/mcp"
+	"quickdock/internal/textutil"
 	aitools "quickdock/services/ai/tools"
 )
 
@@ -528,7 +529,7 @@ func (a *AIService) handleSpawnAgent(ctx context.Context, args map[string]any) (
 	partial := func(note string) any {
 		return spawnAgentResult{
 			RunID: node.RunID, NodeID: node.ID, Role: role, Tokens: tokens,
-			Partial: true, Note: clipRunes(note, 200), Result: text,
+			Partial: true, Note: textutil.TruncateRunes(note, 200), Result: text,
 		}
 	}
 	if res.Stopped {
@@ -580,7 +581,7 @@ func emptyAgentNote(res AgentRunResult, tokens int) string {
 		fmt.Fprintf(&b, "；最后一次调用 %s 是成功的，之后就没再说话（多半是只思考、没落笔）", res.LastTool)
 	case res.LastTool != "":
 		fmt.Fprintf(&b, "；最后一次调用 %s 报了错：%s（可能是反复撞同一个错，最后没写结论）",
-			res.LastTool, clipRunes(res.LastToolErr, 80))
+			res.LastTool, textutil.TruncateRunes(res.LastToolErr, 80))
 	case res.ToolCount == 0:
 		b.WriteString("；一次工具都没调——模型只思考、或上游返回了空内容")
 	}

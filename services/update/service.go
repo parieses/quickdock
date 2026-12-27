@@ -44,11 +44,6 @@ func NewUpdateService(app *services.AppService, changelog, changelogEn string) *
 
 // ===== 内部辅助 =====
 
-// recoverPanic 兜底 recover 打日志
-func recoverPanic(context string) {
-	logger.RecoverPanic(context)
-}
-
 // ===== UpdateStatus =====
 
 // UpdateStatus 返回给前端的更新状态
@@ -281,7 +276,7 @@ func (a *UpdateService) StartAutoUpdateChecker() {
 	}
 	stop := a.autoStop
 	go func() {
-		defer recoverPanic("auto update checker")
+		defer logger.RecoverPanic("auto update checker")
 
 		// sleep 全部走 timer + select：stop 关闭时立刻退出，不等 sleep 醒。
 		wait := func(d time.Duration) bool {

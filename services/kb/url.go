@@ -12,6 +12,7 @@ import (
 	xhtml "golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
 
+	"quickdock/internal/textutil"
 	"quickdock/services"
 )
 
@@ -289,10 +290,11 @@ func firstLineTitle(s string) string {
 }
 
 // clipRunes 按字符截断，不按字节：中文按字节切会切出半个字。
+// 截断原语共用 textutil；这里只接业务提示语并去掉截断处的尾随空白。
 func clipRunes(s string, max int) string {
-	rs := []rune(s)
-	if len(rs) <= max {
+	cut := textutil.TruncateRunesWithSuffix(s, max, "")
+	if cut == s {
 		return s
 	}
-	return strings.TrimSpace(string(rs[:max])) + "\n\n…（正文过长，已截断）"
+	return strings.TrimSpace(cut) + "\n\n…（正文过长，已截断）"
 }

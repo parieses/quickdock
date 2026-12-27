@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"quickdock/internal/fsutil"
 	"quickdock/internal/logger"
 	"quickdock/internal/platform"
 	"quickdock/internal/sysutil"
@@ -404,7 +404,7 @@ func (e *EverythingRuntime) InstallEs(ctx context.Context, cb InstallCallback) e
 	if e.detectEsExe() == "" {
 		if p := findExeRecursive(destDir, []string{esExeName}); p != "" {
 			// 兜底：把找到的 es.exe 直接拷到 destDir 根，确保探测稳定命中。
-			_ = copyFile(p, filepath.Join(destDir, esExeName))
+			_, _ = fsutil.CopyFile(p, filepath.Join(destDir, esExeName))
 		}
 	}
 	if e.detectEsExe() == "" {
@@ -499,24 +499,6 @@ func findExeRecursive(root string, names []string) string {
 		return nil
 	})
 	return found
-}
-
-// copyFile 把 src 复制到 dst（用于把归档内找到的 es.exe 提到目录根，保证探测稳定命中）。
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-	if _, err := io.Copy(out, in); err != nil {
-		return err
-	}
-	return nil
 }
 
 // RefreshRunningSnap 通过进程快照缓存判定 Everything 是否在跑。

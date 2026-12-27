@@ -76,7 +76,7 @@ func (a *AIService) StartAIStreamServer() {
 	s.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	a.aiStream = s
 	go func() {
-		defer recoverPanic("ai stream server")
+		defer logger.RecoverPanic("ai stream server")
 		if err := s.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.W("QuickDock: AI 流式服务异常退出: %v", err)
 			// 异常退出后清掉单例引用：否则下次 StartAIStreamServer 会因
@@ -117,7 +117,7 @@ func (s *aiStreamServer) handle(w http.ResponseWriter, r *http.Request) {
 	// 这条 handler 里任何 panic 都只该断掉这一条流：宿主进程必须活着，
 	// 否则「问了一句引起异常的话」就等于把整个 QuickDock 搞崩。
 	// net/http 自己会为连接 recover 一次，但那样日志里什么都不留、前端也收不到提示。
-	defer recoverPanic("ai stream handler")
+	defer logger.RecoverPanic("ai stream handler")
 
 	// CORS：只允许本机页面与 Wails 内部 origin，不反射任意 Origin（含 null / file://）。
 	// 本地服务虽只绑 127.0.0.1，但回显任意来源等于让任意本地网页都能读响应；
@@ -400,7 +400,7 @@ func (s *aiStreamServer) prepareStream(w http.ResponseWriter, r *http.Request) b
 // 没在跑时回 409 而不是 500：这不是失败，是「这一轮刚好结束了」。前端据此改走
 // 正常的发送路径，用户看到的是一条新消息，而不是一句「插入失败」。
 func (s *aiStreamServer) handleInject(w http.ResponseWriter, r *http.Request) {
-	defer recoverPanic("ai inject handler")
+	defer logger.RecoverPanic("ai inject handler")
 
 	if !s.prepareStream(w, r) {
 		return
@@ -466,7 +466,7 @@ func (s *aiStreamServer) handleInject(w http.ResponseWriter, r *http.Request) {
 // 只入队一个取消原因，不等待执行收尾：请求立刻返回，前端拿到 ok 就 abort，
 // 停止按钮的手感不变。
 func (s *aiStreamServer) handleStop(w http.ResponseWriter, r *http.Request) {
-	defer recoverPanic("ai stop handler")
+	defer logger.RecoverPanic("ai stop handler")
 
 	if !s.prepareStream(w, r) {
 		return

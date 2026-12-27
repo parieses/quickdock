@@ -17,6 +17,7 @@ import (
 
 	"quickdock/internal/db"
 	"quickdock/internal/logger"
+	"quickdock/internal/textutil"
 	aitools "quickdock/services/ai/tools"
 )
 
@@ -39,7 +40,7 @@ func aiGoalOf(message string) string {
 		return ""
 	}
 	s = strings.Join(strings.Fields(s), " ")
-	return clipRunes(s, aiResumeGoalRunes)
+	return textutil.TruncateRunes(s, aiResumeGoalRunes)
 }
 
 // planStatusOf 由清单内容推出状态：还有未完成项就是 running。
@@ -211,7 +212,7 @@ func resumeHintFor(conv *db.AIConversation, message string) string {
 		if text == "" || strings.TrimSpace(it.Status) == "done" {
 			continue
 		}
-		pending = append(pending, clipRunes(text, aiResumeItemRunes))
+		pending = append(pending, textutil.TruncateRunes(text, aiResumeItemRunes))
 		if len(pending) >= aiResumeMaxItems {
 			break
 		}
@@ -224,7 +225,7 @@ func resumeHintFor(conv *db.AIConversation, message string) string {
 	if isResumeCommand(message) {
 		b.WriteString("\n\n【续跑】用户这句话是在让你接着上一次做，不是新任务。\n")
 		// 硬性约束必须前置：整段提示有 aiResumeSegmentRune 的硬上限，清单条目
-		// 多时尾部会被 clipRunes 截掉。原先「不要另起新清单」写在末尾，恰好是
+		// 多时尾部会被 TruncateRunes 截掉。原先「不要另起新清单」写在末尾，恰好是
 		// 超长时最先丢的那句——模型看不到就照旧重建，这正是续跑后清单变新的
 		// 一个成因。前置后即使后半被截，约束仍一定留在模型能看到的地方。
 		b.WriteString("硬性要求：用 plan_update 更新下面这份清单——" +
@@ -236,7 +237,7 @@ func resumeHintFor(conv *db.AIConversation, message string) string {
 	}
 	if goal := strings.TrimSpace(conv.Goal); goal != "" {
 		b.WriteString("上次的目标：")
-		b.WriteString(clipRunes(goal, aiResumeGoalRunes))
+		b.WriteString(textutil.TruncateRunes(goal, aiResumeGoalRunes))
 		b.WriteString("\n")
 	}
 	b.WriteString("未完成项：\n")
@@ -249,11 +250,11 @@ func resumeHintFor(conv *db.AIConversation, message string) string {
 	}
 	if note := strings.TrimSpace(p.Note); note != "" {
 		b.WriteString("上次的进展备注：")
-		b.WriteString(clipRunes(note, aiResumeItemRunes))
+		b.WriteString(textutil.TruncateRunes(note, aiResumeItemRunes))
 		b.WriteString("\n")
 	}
 	if !isResumeCommand(message) {
 		b.WriteString("若用户这次仍是同一件事，请更新这份清单而不是重建；若明显是另一件事，可以重建。")
 	}
-	return clipRunes(b.String(), aiResumeSegmentRune)
+	return textutil.TruncateRunes(b.String(), aiResumeSegmentRune)
 }

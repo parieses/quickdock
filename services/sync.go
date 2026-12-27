@@ -115,13 +115,19 @@ func (a *AppService) SyncListBackends() *ApiResult {
 	return Ok(sync.AvailableBackends())
 }
 
-// buildBackend 根据当前配置构造后端实现。
+// buildBackend 根据当前配置构造后端实现，并套一层加密封装：
+// 上传到 WebDAV 的是 gzip+AES-GCM 密文（.qdbak），不再是明文 JSON；
+// 下载时自动识别新旧格式，历史明文备份仍可恢复。
 func (a *AppService) buildSyncBackend() (sync.Backend, error) {
 	cfg, err := a.getSyncConfig()
 	if err != nil {
 		return nil, fmt.Errorf("获取同步配置失败: %w", err)
 	}
-	return sync.NewBackend(*cfg)
+	base, err := sync.NewBackend(*cfg)
+	if err != nil {
+		return nil, err
+	}
+	return sync.NewProtectedBackend(base, cfg.WebDAV.Username+"\x00"+cfg.WebDAV.Password), nil
 }
 
 // SyncTestConnection 测试当前同步后端连接。

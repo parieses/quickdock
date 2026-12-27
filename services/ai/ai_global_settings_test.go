@@ -45,7 +45,7 @@ func TestGlobalInstructionBlockCap(t *testing.T) {
 	}
 	got := svc.globalInstructionBlock()
 	runes := []rune(got)
-	// 段落 = 标签 + 换行 + 裁到 1000 字的正文（clipRunes 补一个省略号），两段以 \n\n 相接。
+	// 段落 = 标签 + 换行 + 裁到 1000 字的正文（TruncateRunes 补一个省略号），两段以 \n\n 相接。
 	want := len([]rune("【常驻要求】\n")) + globalSectionCaps[1] + 1 /*省略号*/ +
 		len([]rune("\n\n")) + len([]rune("【回复风格】\n简明扼要"))
 	if len(runes) != want {

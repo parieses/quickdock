@@ -2,6 +2,8 @@ package sync
 
 import (
 	"context"
+	"fmt"
+	"time"
 
 	"quickdock/internal/webdav"
 )
@@ -36,7 +38,12 @@ func (b *WebDAVBackend) List(_ context.Context) ([]FileInfo, error) {
 }
 
 func (b *WebDAVBackend) Upload(_ context.Context, data []byte) (string, error) {
-	return webdav.UploadBackup(b.cfg, string(data))
+	ext := ".json"
+	if IsEncryptedBackup(data) {
+		ext = ".qdbak"
+	}
+	filename := fmt.Sprintf("quickdock-backup-%s%s", time.Now().Format("20060102-150405"), ext)
+	return webdav.UploadBackupAs(b.cfg, filename, data)
 }
 
 func (b *WebDAVBackend) Download(_ context.Context, name string) ([]byte, error) {

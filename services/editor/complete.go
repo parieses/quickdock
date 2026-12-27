@@ -2,8 +2,8 @@ package editor
 
 import (
 	"strings"
-	"unicode/utf8"
 
+	"quickdock/internal/textutil"
 	"quickdock/services"
 )
 
@@ -14,22 +14,6 @@ const aiCompleteContextRunes = 4000
 // aiCompleteSuffixRunes 光标后面的内容只用来让模型「别把已有的接出来」，
 // 一屏足够，没必要给半屏。
 const aiCompleteSuffixRunes = 1200
-
-// clipRunes 按 rune 数截断（diff 里的中文注释/字符串很常见，按 byte 截会把
-// 多字节字符拦腰斩断，模型看到乱码反而学着输出乱码）。
-func clipRunes(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	c := 0
-	for i := range s {
-		if c == n {
-			return s[:i]
-		}
-		c++
-	}
-	return s
-}
 
 const aiCompleteSystemPrompt = `你是代码编辑器里的行内补全引擎。用户的输入停在光标处，你会拿到光标前后的代码。
 只输出从光标处开始「接续」的内容：最多一个语义完整的块（几行到几十行），不解释、不重复光标前已有的代码、不要 Markdown 代码围栏、不要复述后文。若光标处没有合理的接续（比如行刚结束且下一行已有内容），输出空。`
@@ -64,10 +48,10 @@ func (s *EditorService) EditorAiComplete(path, prefix, suffix, lang string) *ser
 	if lang != "" {
 		user.WriteString("语言/文件类型：" + lang + "\n")
 	}
-	user.WriteString("【光标前】\n" + clipRunes(prefix, aiCompleteContextRunes) + "\n")
+	user.WriteString("【光标前】\n" + textutil.TruncateRunesWithSuffix(prefix, aiCompleteContextRunes, "") + "\n")
 	user.WriteString("【光标】↑ 光标在这里，从这里开始续写\n")
 	if strings.TrimSpace(suffix) != "" {
-		user.WriteString("【光标后】（不要重复这些内容）\n" + clipRunes(suffix, aiCompleteSuffixRunes) + "\n")
+		user.WriteString("【光标后】（不要重复这些内容）\n" + textutil.TruncateRunesWithSuffix(suffix, aiCompleteSuffixRunes, "") + "\n")
 	}
 
 	// 30s：补全要的是「跟着手感」，比提交信息（60s）更要紧，宁可超时报错让用户重试

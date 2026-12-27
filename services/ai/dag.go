@@ -22,6 +22,7 @@ import (
 
 	"quickdock/internal/logger"
 	mcpsrv "quickdock/internal/mcp"
+	"quickdock/internal/textutil"
 )
 
 // dagNodeSpec DAG 里的一个节点声明。ID 只在本次 DAG 内有效，用来引用依赖。
@@ -256,7 +257,7 @@ func (a *AIService) handleDAGRun(ctx context.Context, args map[string]any) (any,
 					} else if out != nil && out.Result.Err != nil {
 						msg = out.Result.Err.Error()
 					}
-					res.Failed[n.ID] = clipRunes(msg, 200)
+					res.Failed[n.ID] = textutil.TruncateRunes(msg, 200)
 					return
 				}
 				text := ""
@@ -264,7 +265,7 @@ func (a *AIService) handleDAGRun(ctx context.Context, args map[string]any) (any,
 					text = strings.TrimSpace(out.Result.Text)
 				}
 				res.Completed[n.ID] = "done"
-				res.Results[n.ID] = clipRunes(text, agentResultMaxRune)
+				res.Results[n.ID] = textutil.TruncateRunes(text, agentResultMaxRune)
 			}(n)
 		}
 		wg.Wait()

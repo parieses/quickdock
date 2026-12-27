@@ -31,6 +31,7 @@ import (
 	"github.com/google/uuid"
 
 	"quickdock/internal/db"
+	"quickdock/internal/fsutil"
 	"quickdock/internal/logger"
 	"quickdock/internal/platform"
 	"quickdock/services"
@@ -517,13 +518,8 @@ func restoreOneFile(dir string, f db.AICheckpointFile) error {
 	if err := os.MkdirAll(filepath.Dir(f.Path), 0o755); err != nil {
 		return fmt.Errorf("创建目录失败：%v", err)
 	}
-	// 先写临时文件再改名：回滚写到一半失败会留下半截文件，那比不回滚更糟。
-	tmp := f.Path + ".qd-restore"
-	if err := os.WriteFile(tmp, data, mode); err != nil {
-		return fmt.Errorf("写入失败：%v", err)
-	}
-	if err := os.Rename(tmp, f.Path); err != nil {
-		_ = os.Remove(tmp)
+	// 先写临时文件再原子替换：回滚写到一半失败会留下半截文件，那比不回滚更糟。
+	if err := fsutil.WriteFileAtomic(f.Path, data, mode); err != nil {
 		return fmt.Errorf("替换文件失败：%v", err)
 	}
 	return nil

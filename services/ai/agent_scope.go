@@ -127,7 +127,7 @@ func newAgentScope(svc *AIService, convID, goal, cwd string, cfg AIProfile) *age
 	return &agentScope{
 		svc:       svc,
 		convID:    convID,
-		goal:      clipRunes(strings.TrimSpace(goal), 300),
+		goal:      textutil.TruncateRunes(strings.TrimSpace(goal), 300),
 		cwd:       cwd,
 		scope:     cwd,
 		profileID: cfg.ID,
@@ -378,5 +378,3 @@ func (sc *agentScope) cwdGate(cwd string) chan struct{} {
 // errAgentNodeLimit 节点数超限。单独定义是为了让 spawn 侧能给出一句
 // 「该怎么继续」的话，而不是把 err.Error() 直接丢给模型。
 var errAgentNodeLimit = errors.New("本次编排的子任务数量已达上限")
-
-func clipRunes(s string, max int) string { return textutil.TruncateRunes(s, max) }

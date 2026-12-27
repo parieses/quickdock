@@ -21,6 +21,7 @@ import (
 	"quickdock/internal/db"
 	"quickdock/internal/logger"
 	mcpsrv "quickdock/internal/mcp"
+	"quickdock/internal/textutil"
 	"quickdock/services"
 )
 
@@ -121,7 +122,7 @@ func aiToolsPayload(sf mcpsrv.Surface) ([]map[string]any, bool, int) {
 		desc := t.Description
 		if t.Domain == mcpsrv.CategoryExternal {
 			// 外部工具的描述截到 extToolDescMaxRune（理由见那个常量）。
-			desc = clipRunes(desc, extToolDescMaxRune)
+			desc = textutil.TruncateRunes(desc, extToolDescMaxRune)
 		}
 		entry := map[string]any{
 			"type": "function",

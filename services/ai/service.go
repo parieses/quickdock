@@ -11,7 +11,7 @@ import (
 
 	"quickdock/internal/db"
 	envengine "quickdock/internal/env"
-	"quickdock/internal/logger"
+	"quickdock/internal/speech"
 	"quickdock/services"
 	aitools "quickdock/services/ai/tools"
 )
@@ -115,6 +115,17 @@ func NewAIService(app *services.AppService) *AIService {
 	// 改文件、跑命令）不属于 QuickDock 对外提供的 MCP 能力，只有内置 AI 用得上。
 	// 注册到 mcpsrv.Agent 后，环境页的工具面板仍能看到它们并单独开关。
 	if app != nil {
+		// 系统朗读结束时同步前端按钮状态；失败时让前端弹出明确提示，不静默无声。
+		speech.Default.SetEndCallback(func(err error) {
+			if app.App() == nil {
+				return
+			}
+			msg := ""
+			if err != nil {
+				msg = "系统朗读失败：" + err.Error()
+			}
+			app.App().Event.Emit("quickdock:ai:voice:done", map[string]any{"ok": err == nil, "error": msg})
+		})
 		// 后台任务注册表同时装一个通知出口：任务结束时说话的是它自己（没有前端在等），
 		// 而 PushNotification 是宿主唯一的通知入口（同时负责扇出 Webhook / 机器人）。
 		aitools.Register(aitools.Deps{
@@ -202,11 +213,6 @@ func (a *AIService) ShutdownExtServers() {
 // dbOK 检查宿主 DB 是否就绪（原 AppService.dbOK 的包内副本，跨包不可访问宿主私有方法）
 func (a *AIService) dbOK() *services.ApiResult {
 	return services.CheckDB(a.App.DB)
-}
-
-// recoverPanic 兜底 recover 打日志（委托给 logger.RecoverPanic）
-func recoverPanic(context string) {
-	logger.RecoverPanic(context)
 }
 
 // aiUserAgentFor 返回发给模型服务商的 User-Agent：固定全小写 quickdock，不带版本。

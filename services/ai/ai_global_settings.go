@@ -1,6 +1,10 @@
 package ai
 
-import "strings"
+import (
+	"strings"
+
+	"quickdock/internal/textutil"
+)
 
 // 全局设定的 DB 键：qd_ 前缀已在 internal/db/settings.go 的白名单里，
 // 前端可直接 GetValue/SetValue，无需新增绑定接口。
@@ -47,7 +51,7 @@ func (a *AIService) globalInstructionBlock() string {
 		if v != "" {
 			// 逐段裁剪（每段独立预算，见 globalSectionCaps）：超长只截自己，
 			// 不挤掉后面的段。裁完的段落带省略号，用户能看出被截过。
-			parts = append(parts, item.label+"\n"+clipRunes(v, globalSectionCaps[min(i, len(globalSectionCaps)-1)]))
+			parts = append(parts, item.label+"\n"+textutil.TruncateRunes(v, globalSectionCaps[min(i, len(globalSectionCaps)-1)]))
 		}
 	}
 	if len(parts) == 0 {

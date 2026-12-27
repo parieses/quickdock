@@ -9,7 +9,7 @@ import (
 
 // TestDestructiveToolsRequireToken 破坏性工具必须带令牌，即使 requireToken=false。
 //
-// requireToken 默认关着是为了不打断已配好的老客户端，但那些客户端的配置里同样
+// 历史配置缺 requireToken 字段时按 false 兼容老客户端，但那些客户端的配置里同样
 // 没有请求头——如果删除/执行类工具也跟着免验，任何能连上 127.0.0.1:9230 的
 // 本地进程都能删数据。这条用例把那个边界钉住。
 func TestDestructiveToolsRequireToken(t *testing.T) {
