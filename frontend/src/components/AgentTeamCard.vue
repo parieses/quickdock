@@ -212,7 +212,7 @@ function stepTarget(st: RunStep): string {
       <!-- 叠加头像：最多 4 位，超出用 +N -->
       <span class="qd-run-avatars">
         <span
-          v-for="(m, i) in members.slice(0, 4)" :key="m.tc.id"
+          v-for="m in members.slice(0, 4)" :key="m.tc.id"
           class="qd-run-avatar qd-run-avatar--stack" :class="'tone-' + m.tone"
         >{{ m.letter }}</span>
         <span v-if="members.length > 4" class="qd-run-avatar qd-run-avatar--more">+{{ members.length - 4 }}</span>

@@ -182,6 +182,7 @@ watch(() => props.visible, (v) => {
         <button class="btn btn-secondary" @click="testConnection" :disabled="loading">{{ t('webdavTest') }}</button>
         <button class="btn btn-secondary" @click="createBackup" :disabled="loading">{{ t('syncCreateBackup') }}</button>
       </div>
+      <p class="section-desc">{{ t('syncEncryptedHint') }}</p>
     </div>
 
     <p v-if="msg" class="result-hint">{{ msg }}</p>

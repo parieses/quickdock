@@ -14,7 +14,7 @@ import { useI18n } from 'vue-i18n'
 import { useToast } from './useToast'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
-import { logErr } from '../utils/logger'
+import { logErr, logWarn } from '../utils/logger'
 import { binDirOf } from '../utils/envPaths'
 import {
   EnvConfigGet,
@@ -62,7 +62,7 @@ interface Deps {
   /** 打开弹窗时收起操作菜单 */
   closeMenu: () => void
   /** 复用菜单里的「写/注销用户 PATH」逻辑（参数按页面自己的 RuntimeInfo/Install 传，故不窄化类型） */
-  toggleEnvVar: (r: any, ins: any) => Promise<void>
+  toggleEnvVar: (r: never, ins: never) => Promise<void>
   /** 配置保存成功后刷新编辑器「已修改」基线 */
   onConfigSaved?: () => void
 }
@@ -100,22 +100,22 @@ export function useEnvRuntimeModals(deps: Deps) {
 
   async function openPHPConfig(r: RuntimeLike, ins: InstallLike, tab: string) {
     try {
-      const cfg = unwrap<any>(await EnvPHPConfigGet(r.id, ins.version))
+      const cfg = unwrap<{ raw?: string; disableFunctions?: string; errorLog?: string; errorLogContent?: string; extensions?: Array<{ name?: string; file?: string; enabled?: boolean }> }>(await EnvPHPConfigGet(r.id, ins.version))
       phpModal.runtime = r.id
       phpModal.version = ins.version
       phpModal.tab = tab
-      phpModal.raw = cfg.raw || ''
-      phpModal.disableFunctions = cfg.disableFunctions || ''
-      phpModal.errorLog = cfg.errorLog || ''
-      phpModal.errorLogContent = cfg.errorLogContent || ''
-      phpModal.extensions = (cfg.extensions || []).map((e: any) => ({
-        name: e.name,
-        file: e.file,
+      phpModal.raw = cfg?.raw || ''
+      phpModal.disableFunctions = cfg?.disableFunctions || ''
+      phpModal.errorLog = cfg?.errorLog || ''
+      phpModal.errorLogContent = cfg?.errorLogContent || ''
+      phpModal.extensions = (cfg?.extensions || []).map((e: { name?: string; file?: string; enabled?: boolean }) => ({
+        name: e.name || '',
+        file: e.file || '',
         enabled: !!e.enabled,
       }))
       phpModal.open = true
       deps.closeMenu()
-    } catch (e: any) {
+    } catch (e) {
       reportError(e, 'useEnvRuntimeModals.openPHPConfig')
     }
   }
@@ -126,7 +126,7 @@ export function useEnvRuntimeModals(deps: Deps) {
 
   async function savePHPConfig() {
     try {
-      const patch: any = {}
+      const patch: Record<string, unknown> = {}
       if (phpModal.tab === 'ini') {
         patch.raw = phpModal.raw
       } else {
@@ -134,10 +134,10 @@ export function useEnvRuntimeModals(deps: Deps) {
         patch.errorLog = phpModal.errorLog
         patch.extensions = phpModal.extensions.filter((e) => e.enabled).map((e) => e.name)
       }
-      unwrap(await EnvPHPConfigSet(phpModal.runtime, phpModal.version, patch))
+      unwrap(await EnvPHPConfigSet(phpModal.runtime, phpModal.version, patch as unknown as Parameters<typeof EnvPHPConfigSet>[2]))
       toast.success(t('saved'))
       phpModal.open = false
-    } catch (e: any) {
+    } catch (e) {
       reportError(e, 'useEnvRuntimeModals.savePHPConfig')
     }
   }
@@ -187,7 +187,7 @@ export function useEnvRuntimeModals(deps: Deps) {
       const ver = goEnvModal.scope === 'global' ? '' : goEnvModal.version
       const vs = unwrap<Record<string, string>>(await EnvGoEnvGet(goEnvModal.runtime, ver))
       goEnvModal.values = vs || {}
-    } catch (e: any) {
+    } catch (e) {
       goEnvModal.error = getErrorMessage(e)
     } finally {
       goEnvModal.loading = false
@@ -215,7 +215,7 @@ export function useEnvRuntimeModals(deps: Deps) {
     try {
       const ks = unwrap<GoEnvKey[]>(await EnvGoEnvKeys(r.id))
       goEnvModal.keys = ks || []
-    } catch (e: any) {
+    } catch (e) {
       goEnvModal.error = getErrorMessage(e)
       goEnvModal.loading = false
       return
@@ -233,13 +233,13 @@ export function useEnvRuntimeModals(deps: Deps) {
       const r = deps.runtimes.value.find((x) => x.id === goEnvModal.runtime)
       const ins = r?.installed?.find((i) => i.version === goEnvModal.version)
       if (!r || !ins) return
-      await deps.toggleEnvVar(r, ins)
+      await (deps.toggleEnvVar as (r: RuntimeLike, ins: InstallLike) => Promise<void>)(r, ins)
       const r2 = deps.runtimes.value.find((x) => x.id === goEnvModal.runtime)
       const ins2 = r2?.installed?.find((i) => i.version === goEnvModal.version)
       goEnvModal.inPath = !!ins2?.inSystemPath
       goEnvModal.binDir = ins2 ? binDirOf(ins2) : goEnvModal.binDir
       toast.success(goEnvModal.inPath ? t('goPathAdded') : t('goPathRemoved'))
-    } catch (e: any) {
+    } catch (e) {
       goEnvModal.error = getErrorMessage(e)
       logErr('env/goenv', e)
     } finally {
@@ -255,7 +255,7 @@ export function useEnvRuntimeModals(deps: Deps) {
       unwrap(await EnvGoEnvSet(goEnvModal.runtime, ver, { ...goEnvModal.values }))
       toast.success(t('saved'))
       goEnvModal.open = false
-    } catch (e: any) {
+    } catch (e) {
       goEnvModal.error = getErrorMessage(e)
     } finally {
       goEnvModal.saving = false
@@ -308,7 +308,7 @@ export function useEnvRuntimeModals(deps: Deps) {
       // 无变化不写响应式：EnvLogGet 返回整份日志全文，每次轮询无条件替换
       // 会把 RuntimeLogView 的 split/逐行高亮/截断全部重算一遍。
       if (next !== redisModal.log) redisModal.log = next
-    } catch (e: any) {
+    } catch (e) {
       reportError(e, 'useEnvRuntimeModals.fetchRedisLog')
     } finally {
       redisLogFetching = false
@@ -331,12 +331,12 @@ export function useEnvRuntimeModals(deps: Deps) {
 
   async function openRedisConfig(r: RuntimeLike, ins: InstallLike, tab: string) {
     try {
-      const cfg = unwrap<any>(await EnvConfigGet(r.id, ins.version))
+      const cfg = unwrap<{ path?: string; raw?: string }>(await EnvConfigGet(r.id, ins.version))
       redisModal.runtime = r.id
       redisModal.version = ins.version
       redisModal.tab = tab
-      redisModal.path = cfg.path || ''
-      redisModal.raw = cfg.raw || ''
+      redisModal.path = cfg?.path || ''
+      redisModal.raw = cfg?.raw || ''
       if (tab === 'log') {
         try {
           redisModal.log = unwrap<string>(await EnvLogGet(r.id, ins.version)) || ''
@@ -347,7 +347,7 @@ export function useEnvRuntimeModals(deps: Deps) {
       redisModal.open = true
       deps.closeMenu()
       startLogAuto()
-    } catch (e: any) {
+    } catch (e) {
       reportError(e, 'useEnvRuntimeModals.openRedisConfig')
     }
   }
@@ -359,7 +359,7 @@ export function useEnvRuntimeModals(deps: Deps) {
       unwrap(await EnvConfigSet(redisModal.runtime, redisModal.version, redisModal.raw))
       toast.success(t('saved'))
       closeRedisModal()
-    } catch (e: any) {
+    } catch (e) {
       reportError(e, 'useEnvRuntimeModals.saveRedisConfig')
     }
   }
@@ -397,21 +397,21 @@ export function useEnvRuntimeModals(deps: Deps) {
     try {
       configSupported.value = !!unwrap<boolean>(await EnvConfigSupport(id)) && !SPECIAL_CONFIG_UI.includes(id)
     } catch (e) {
-      console.warn('[env] 查询配置编辑支持状态失败', e)
+      logWarn('[env] 查询配置编辑支持状态失败', e)
       configSupported.value = false
     }
   }
 
   async function openConfig(r: RuntimeLike, ins: InstallLike) {
     try {
-      const cfg = unwrap<any>(await EnvConfigGet(r.id, ins.version))
+      const cfg = unwrap<{ path?: string; raw?: string }>(await EnvConfigGet(r.id, ins.version))
       configModal.runtime = r.id
       configModal.version = ins.version
-      configModal.path = cfg.path || ''
-      configModal.raw = cfg.raw || ''
+      configModal.path = cfg?.path || ''
+      configModal.raw = cfg?.raw || ''
       configModal.open = true
       deps.closeMenu()
-    } catch (e: any) {
+    } catch (e) {
       reportError(e, 'useEnvRuntimeModals.openConfig')
     }
   }
@@ -422,7 +422,7 @@ export function useEnvRuntimeModals(deps: Deps) {
       deps.onConfigSaved?.() // 保存成功后刷新「已修改」基线
       toast.success(t('saved'))
       configModal.open = false
-    } catch (e: any) {
+    } catch (e) {
       reportError(e, 'useEnvRuntimeModals.saveConfig')
     }
   }
@@ -487,17 +487,17 @@ export function useEnvRuntimeModals(deps: Deps) {
 
   async function openFTPConfig(r: RuntimeLike, ins: InstallLike) {
     try {
-      const cfg = unwrap<any>(await EnvConfigGet(r.id, ins.version))
-      const parsed = parseFtpArgs(cfg.raw || '')
+      const cfg = unwrap<{ path?: string; raw?: string }>(await EnvConfigGet(r.id, ins.version))
+      const parsed = parseFtpArgs(cfg?.raw || '')
       ftpModal.runtime = r.id
       ftpModal.version = ins.version
-      ftpModal.path = cfg.path || ''
+      ftpModal.path = cfg?.path || ''
       ftpModal.port = parsed.port
       ftpModal.rootDir = parsed.rootDir
       ftpModal.readOnly = parsed.readOnly
       ftpModal.open = true
       deps.closeMenu()
-    } catch (e: any) {
+    } catch (e) {
       reportError(e, 'useEnvRuntimeModals.openFTPConfig')
     }
   }
@@ -512,7 +512,7 @@ export function useEnvRuntimeModals(deps: Deps) {
       unwrap(await EnvConfigSet(ftpModal.runtime, ftpModal.version, raw))
       toast.success(t('saved'))
       ftpModal.open = false
-    } catch (e: any) {
+    } catch (e) {
       reportError(e, 'useEnvRuntimeModals.saveFTPConfig')
     }
   }
@@ -543,7 +543,7 @@ export function useEnvRuntimeModals(deps: Deps) {
       logModal.logAuto = false
       logModal.open = true
       deps.closeMenu()
-    } catch (e: any) {
+    } catch (e) {
       reportError(e, 'useEnvRuntimeModals.openLog')
     }
   }
@@ -555,7 +555,7 @@ export function useEnvRuntimeModals(deps: Deps) {
     try {
       const next = unwrap<string>(await EnvLogGet(logModal.runtime, logModal.version)) || ''
       if (next !== logModal.log) logModal.log = next
-    } catch (e: any) {
+    } catch (e) {
       reportError(e, 'useEnvRuntimeModals.refreshLogModal')
     } finally {
       logModalFetching = false

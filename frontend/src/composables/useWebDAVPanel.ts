@@ -16,7 +16,7 @@ export function useWebDAVPanel(selectedId: Ref<string>) {
 
   async function loadWebDAV() {
     try {
-      const cfg = unwrap<any>(await EnvConfigGet('webdav', 'builtin'))
+      const cfg = unwrap<{ path?: string; raw?: string }>(await EnvConfigGet('webdav', 'builtin'))
       if (!cfg?.raw) return
       const c = JSON.parse(cfg.raw)
       Object.assign(webdavInfo, {

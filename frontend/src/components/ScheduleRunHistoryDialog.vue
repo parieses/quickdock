@@ -117,7 +117,7 @@ watch(
 // 只在本弹窗对应任务有更新时重载，别的任务跑完不打扰。
 let offRunUpdated: (() => void) | null = null
 onMounted(() => {
-  offRunUpdated = Events.On('schedule:run-updated', (ev: any) => {
+  offRunUpdated = Events.On('schedule:run-updated', (ev) => {
     const p = (ev?.data ?? ev) as { taskId?: string }
     if (!props.visible || !props.task || p?.taskId !== props.task.id) return
     void load()

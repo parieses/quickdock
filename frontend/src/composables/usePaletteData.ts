@@ -22,7 +22,7 @@ import { ListCollections } from '../../bindings/quickdock/services/collection/co
 import { GitListRepos } from '../../bindings/quickdock/services/git/gitservice'
 import { ListHosts } from '../../bindings/quickdock/services/sshx/sshservice'
 import type { PluginInfo } from '../types'
-import type { CollectionItem, ToastAPI } from '../types'
+import type { Collection, CollectionItem, Scene, ToastAPI } from '../types'
 import type { PluginCmdIndex } from './usePluginIndex'
 import type { CmdNote, CmdRepo, CmdScene, CmdCollection, CmdSshHost, InstalledApp, RecentEntry } from './useCommandSearch'
 
@@ -198,11 +198,11 @@ export function usePaletteData(deps: PaletteDataDeps) {
         if (gen === itemsLoadGen) { scenes.value = []; collections.value = [] }
         return
       }
-      const sceneRows = (unwrap<any[]>(await ListScenes()) || [])
-        .filter((s: any) => showHidden || !s.noSearch)
+      const sceneRows = (unwrap<Scene[]>(await ListScenes()) || [])
+        .filter((s) => showHidden || !s.noSearch)
       const collectionRows = (await Promise.all(
         sceneRows.map(async s => { try { return await ListCollections(s.id) } catch { return null } }),
-      )).flatMap(r => (unwrap<any[]>(r) || [])).filter((c: any) => showHidden || !c.noSearch)
+      )).flatMap(r => (unwrap<Collection[]>(r) || [])).filter((c) => showHidden || !c.noSearch)
       if (gen !== itemsLoadGen) return
       scenes.value = sceneRows.map(s => ({
         id: s.id, name: s.name, description: s.description || '', workspaceId: s.workspaceId,
@@ -260,7 +260,7 @@ export function usePaletteData(deps: PaletteDataDeps) {
     await loadRepos(gen)
     await loadSshHosts(gen)
     try {
-      const result = (!showHidden && exclusions.items) ? [] : (unwrap<CollectionItem[]>(await ListAllItems()) || []).filter(it => showHidden || !(it as any).noSearch)
+      const result = (!showHidden && exclusions.items) ? [] : (unwrap<CollectionItem[]>(await ListAllItems()) || []).filter(it => showHidden || !it.noSearch)
       if (gen !== itemsLoadGen) return
       items.value = result
     } catch (e) { logErr('CommandPalette:ListAllItems', e) }

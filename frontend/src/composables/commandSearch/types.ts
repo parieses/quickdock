@@ -4,6 +4,7 @@
 // 放在 useCommandSearch 里会形成「matcher 反向 import 编排层」的环。
 // useCommandSearch.ts 仍然 re-export 这些类型，外部调用方无需改 import 路径。
 
+import type { Component } from 'vue'
 import type { CollectionItem } from '../../types'
 
 export type ResultType =
@@ -28,10 +29,10 @@ export interface SearchResult {
   type: ResultType
   label: string
   desc?: string
-  icon?: any
+  icon?: Component | string | null
   iconBase64?: string
   item?: CollectionItem
-  cmd?: any
+  cmd?: SystemCmd
   calcResult?: string
   note?: CmdNote
   todo?: CmdTodo
@@ -174,7 +175,7 @@ export interface SystemCmd {
   label: string
   desc: string
   keywords: string[]
-  icon: any
+  icon: Component | string | null
   action: () => Promise<void>
 }
 
@@ -198,7 +199,7 @@ export interface ResultGroup {
 export interface NavSearchItem {
   id: string
   labelKey: string
-  icon: any
+  icon: Component | string | null
 }
 
 export interface RecentEntry {
@@ -281,7 +282,7 @@ export const ENV_RUNTIME_ALIASES: Record<string, string[]> = {
 // 待办结果的副标题：一行里挑最有用的那条信息——先期限（含逾期），再标签。
 // 期限比标签更容易决定「现在该处理哪条」，所以排在前面；两者都没有就留空，
 // 让标题独占一行（硬凑一个占位词反而把标题挤窄）。
-export function todoSubtitle(td: CmdTodo, t: (k: string, n?: any) => string): string {
+export function todoSubtitle(td: CmdTodo, t: (k: string, n?: Record<string, unknown> | number | string) => string): string {
   if (td.dueDate) {
     // 必须用本地日期而不是 toISOString()：后者是 UTC，UTC+8 的早上八点前
     // 会把"今天到期"判成"已逾期"。

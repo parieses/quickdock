@@ -5,6 +5,7 @@
 //
 // 页面耦合只有一处：清单「应用激活版本」之后要重建运行时列表，
 // 用 onEnvChanged 回调注入，不把 load() 硬塞进来。
+import { eventData } from '../utils/eventData'
 import { reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useToast } from './useToast'
@@ -119,7 +120,7 @@ export function useEnvMaintenance(deps: Deps = {}) {
     try {
       const st = unwrap<MirrorStateItem>(await EnvMirrorState(rt))
       if (st) runtimeMirror[rt] = st
-    } catch (e: any) {
+    } catch (e) {
       // 状态读不到不影响菜单可用性，点击时后端还会再校验一次
       logErr('env/mirror', e)
     }
@@ -134,7 +135,7 @@ export function useEnvMaintenance(deps: Deps = {}) {
       const next = unwrap<MirrorStateItem>(await EnvMirrorToggle(r.id, enable))
       if (next) runtimeMirror[r.id] = next
       toast.success(enable ? t('mirrorEnabledToast') : t('mirrorDisabledToast'))
-    } catch (e: any) {
+    } catch (e) {
       reportError(e, 'env/mirror')
     } finally {
       mirrorBusy.value = ''
@@ -162,7 +163,7 @@ export function useEnvMaintenance(deps: Deps = {}) {
     try {
       const d = unwrap<{ enabled: boolean }>(await EnvGitHubAccelState())
       githubAccel.enabled = !!d?.enabled
-    } catch (e: any) {
+    } catch (e) {
       logErr('env/maint', e)
     } finally {
       githubAccel.loading = false
@@ -176,7 +177,7 @@ export function useEnvMaintenance(deps: Deps = {}) {
       unwrap(await EnvGitHubAccelSet(next))
       githubAccel.enabled = next
       toast.success(next ? t('ghAccelOn') : t('ghAccelOff'))
-    } catch (e: any) {
+    } catch (e) {
       reportError(e, 'env/maint')
     } finally {
       githubAccel.busy = false
@@ -189,7 +190,10 @@ export function useEnvMaintenance(deps: Deps = {}) {
     busy: false,
     error: '',
     text: '',
-    report: null as any,
+    report: null as {
+      matchedTotal?: number; missingTotal?: number
+      runtimes: Array<{ runtime: string; name: string; missing: string[]; extra: string[]; activeChanged?: boolean; activeWanted?: string }>
+    } | null,
     applied: [] as string[],
   })
 
@@ -222,11 +226,11 @@ export function useEnvMaintenance(deps: Deps = {}) {
     userEnv.loading = true
     userEnv.error = ''
     try {
-      const rep: any = unwrap(await EnvUserEnv())
+      const rep = unwrap<{ path?: { entries?: string[] }; vars?: UserEnvVarItem[] }>(await EnvUserEnv())
       userEnv.pathEntries = rep?.path?.entries || []
       userEnv.vars = rep?.vars || []
       userEnv.loaded = true
-    } catch (e: any) {
+    } catch (e) {
       userEnv.error = getErrorMessage(e)
       logErr('env/envvar', e)
     } finally {
@@ -240,7 +244,7 @@ export function useEnvMaintenance(deps: Deps = {}) {
     try {
       unwrap(await EnvUserEnvSetPath(next))
       await loadUserEnv()
-    } catch (e: any) {
+    } catch (e) {
       userEnv.error = getErrorMessage(e)
       logErr('env/envvar', e)
     } finally {
@@ -284,7 +288,7 @@ export function useEnvMaintenance(deps: Deps = {}) {
       userEnv.newValue = ''
       toast.success(t('saved'))
       await loadUserEnv()
-    } catch (e: any) {
+    } catch (e) {
       userEnv.error = getErrorMessage(e)
       logErr('env/envvar', e)
     } finally {
@@ -322,7 +326,7 @@ export function useEnvMaintenance(deps: Deps = {}) {
       userEnv.editingValue = ''
       toast.success(t('saved'))
       await loadUserEnv()
-    } catch (e: any) {
+    } catch (e) {
       userEnv.error = getErrorMessage(e)
       logErr('env/envvar', e)
     } finally {
@@ -338,7 +342,7 @@ export function useEnvMaintenance(deps: Deps = {}) {
     try {
       unwrap(await EnvUserEnvDeleteVar(name))
       await loadUserEnv()
-    } catch (e: any) {
+    } catch (e) {
       userEnv.error = getErrorMessage(e)
       logErr('env/envvar', e)
     } finally {
@@ -365,7 +369,7 @@ export function useEnvMaintenance(deps: Deps = {}) {
     sourceCheck.report = null
     try {
       unwrap(await EnvSourceCheck())
-    } catch (e: any) {
+    } catch (e) {
       sourceCheck.running = false
       sourceCheck.error = getErrorMessage(e)
       logErr('env/maint', e)
@@ -375,8 +379,9 @@ export function useEnvMaintenance(deps: Deps = {}) {
   // onSourceCheckEvent 逐条接收体检结果。重复点体检时同一目标只替换不叠加。
   // 注意：Wails 事件的回调参数是 {name, data} 包装体，必须取 data
   // （EnvironmentPage 的 onProgress / onOllamaPull 都是 `e?.data ?? e` 这个口径）。
-  function onSourceCheckEvent(payload: any) {
-    const ev = payload?.data ?? payload
+  function onSourceCheckEvent(payload: unknown) {
+    const ev = eventData<{ kind?: string; source?: unknown; version?: unknown }>(payload)
+    if (!ev) return
     if (!ev) return
     if (ev.kind === 'source' && ev.source) {
       const item = ev.source as SourceCheckItem
@@ -407,8 +412,8 @@ export function useEnvMaintenance(deps: Deps = {}) {
     return { ok, mirror, failed }
   }
 
-  function onSourceCheckDone(payload: any) {
-    const rep = payload?.data ?? payload
+  function onSourceCheckDone(payload: unknown) {
+    const rep = eventData<{ error?: unknown; sources?: SourceCheckItem[]; versions?: VersionCheckItem[]; ok?: unknown; mirror?: unknown; failed?: unknown; durationMs?: number; mirrorOnly?: number }>(payload)
     sourceCheck.running = false
     sourceCheck.done = true
     if (rep && rep.error) {
@@ -419,7 +424,7 @@ export function useEnvMaintenance(deps: Deps = {}) {
     if (Array.isArray(rep?.sources) && rep.sources.length) sourceCheck.sources = rep.sources
     if (Array.isArray(rep?.versions) && rep.versions.length) sourceCheck.versions = rep.versions
     const local = localSourceStats()
-    const num = (v: any, fallback: number) => {
+    const num = (v: unknown, fallback: number) => {
       // 后端合法上报的 0（0 个可镜像/0 个失败）不能当缺失，只有 null/undefined
       // 才回退到本地统计；用 ?? 把这两种情况分开。
       const n = Number(v ?? fallback)
@@ -440,7 +445,7 @@ export function useEnvMaintenance(deps: Deps = {}) {
       diskUsage.totalBytes = data?.totalBytes || 0
       diskUsage.items = data?.runtimes || []
       diskUsage.loaded = true
-    } catch (e: any) {
+    } catch (e) {
       toast.error(t('maintDiskFail') + ': ' + getErrorMessage(e))
       logErr('env/maint', e)
     } finally {
@@ -465,7 +470,7 @@ export function useEnvMaintenance(deps: Deps = {}) {
       document.body.removeChild(a)
       URL.revokeObjectURL(url)
       toast.success(t('maintManifestExported'))
-    } catch (e: any) {
+    } catch (e) {
       manifestPanel.error = getErrorMessage(e)
       logErr('env/maint', e)
     } finally {
@@ -490,10 +495,10 @@ export function useEnvMaintenance(deps: Deps = {}) {
     manifestPanel.applied = []
     try {
       const text = await file.text()
-      const res = unwrap<any>(await EnvManifestImport(text, false))
+      const res = unwrap<{ report?: typeof manifestPanel.report }>(await EnvManifestImport(text, false))
       manifestPanel.text = text
       manifestPanel.report = res?.report || null
-    } catch (err: any) {
+    } catch (err) {
       manifestPanel.error = getErrorMessage(err)
       logErr('env/maint', err)
     } finally {
@@ -506,7 +511,7 @@ export function useEnvMaintenance(deps: Deps = {}) {
     if (!manifestPanel.text || manifestPanel.busy) return
     manifestPanel.busy = true
     try {
-      const res = unwrap<any>(await EnvManifestImport(manifestPanel.text, true))
+      const res = unwrap<{ report?: typeof manifestPanel.report; appliedActive?: string[]; warning?: string }>(await EnvManifestImport(manifestPanel.text, true))
       manifestPanel.report = res?.report || manifestPanel.report
       manifestPanel.applied = res?.appliedActive || []
       // 后端把「激活/写 PATH 失败」放在 warning 里（仍返回成功以保留比对报告），
@@ -517,7 +522,7 @@ export function useEnvMaintenance(deps: Deps = {}) {
       } else if (manifestPanel.applied.length)
         toast.success(t('maintManifestApplied', { n: manifestPanel.applied.length }))
       await deps.onEnvChanged?.()
-    } catch (e: any) {
+    } catch (e) {
       reportError(e, 'env/maint')
     } finally {
       manifestPanel.busy = false

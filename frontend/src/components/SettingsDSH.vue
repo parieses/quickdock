@@ -1,11 +1,12 @@
 <script lang="ts">
 // 模块级缓存：组件卸载/重挂载时预填上次的检测结果，避免「空 → 加载」的闪烁。
 // 仅缓存只读检测结果，瞬态标志（installing/settingUp/updating）由组件实例自身复位。
-let cachedDshStatus: any = null
-let cachedDshSvc: any = null
+let cachedDshStatus: Record<string, unknown> | null = null
+let cachedDshSvc: Record<string, unknown> | null = null
 </script>
 
 <script setup lang="ts">
+import { eventData } from '../utils/eventData'
 import { downloadBlob } from '../utils/download'
 import { ref, computed, watch, inject, onMounted, onUnmounted, nextTick } from 'vue'
 import { usePollScheduler } from '../composables/usePollScheduler'
@@ -89,11 +90,11 @@ interface DSHPluginInfo {
   isLocal: boolean
 }
 
-const status = ref<NodeEnvStatus | null>(cachedDshStatus)
+const status = ref<NodeEnvStatus | null>(cachedDshStatus as NodeEnvStatus | null)
 const settingUp = ref(false)
 const updating = ref(false)
 const checkingUpdate = ref(false)
-const dshSvc = ref<DSHStatusInfo | null>(cachedDshSvc ? { ...cachedDshSvc } : null)
+const dshSvc = ref<DSHStatusInfo | null>(cachedDshSvc ? { ...(cachedDshSvc as object) } as DSHStatusInfo : null)
 const svcBusy = ref(false) // 启动/停止操作进行中
 const uninstalling = ref(false) // 卸载进行中
 const showUninstallConfirm = ref(false) // 卸载二次确认弹窗
@@ -151,7 +152,7 @@ async function reveal(path: string) {
   if (!path) return
   try {
     unwrap(await RevealInExplorer(path))
-  } catch (e: any) {
+  } catch (e) {
     showMsg(getErrorMessage(e), true)
   }
 }
@@ -160,7 +161,7 @@ async function refresh() {
   try {
     const res = unwrap<NodeEnvStatus>(await DetectNodeEnv())
     status.value = res
-    cachedDshStatus = res
+    cachedDshStatus = res as unknown as Record<string, unknown>
   } catch (e) {
     showMsg(getErrorMessage(e), true)
   }
@@ -233,7 +234,7 @@ async function openDSH() {
     }
     const res = unwrap<{ url: string }>(await OpenDSHWindow())
     if (!res) return
-  } catch (e: any) {
+  } catch (e) {
     showMsg(getErrorMessage(e), true)
   }
 }
@@ -245,7 +246,7 @@ async function loadDSHStatus() {
     const res = unwrap<DSHStatusInfo | null>(await DSHStatus())
     // 缓存与组件实例各持一份拷贝：避免 UI 直接改写 dshSvc.value.running 等字段时污染模块级
     // 缓存，导致离开页面再回来复用被污染的陈旧状态（见 toggleService 对 running 的即时置位）。
-    if (res) { const c = { ...res }; dshSvc.value = c; cachedDshSvc = c }
+    if (res) { const c = { ...res }; dshSvc.value = c; cachedDshSvc = c as unknown as Record<string, unknown> }
   } catch (e) {
     // 查询失败静默（如后端未就绪），不影响其余 UI
   }
@@ -307,8 +308,9 @@ async function confirmUninstall() {
   }
 }
 
-function onUninstallEvent(payload: any) {
-  const p = (payload?.data ?? payload) as { stage: string; message?: string }
+function onUninstallEvent(payload: unknown) {
+  const p = eventData<{ stage: string; message?: string }>(payload)
+  if (!p) return
   if (p.stage === 'done') {
     uninstalling.value = false
     showMsg(t('dshUninstalled'))
@@ -339,7 +341,7 @@ async function installPlugin() {
   logs.value = []
   try {
     unwrap(await DSHInstallPlugin(name))
-  } catch (e: any) {
+  } catch (e) {
     installingPlugin.value = false
     showMsg(getErrorMessage(e), true)
   }
@@ -395,7 +397,7 @@ async function checkPluginUpdates() {
     } else {
       showMsg(t('dshNoPluginUpdates'))
     }
-  } catch (e: any) {
+  } catch (e) {
     showMsg(getErrorMessage(e), true)
   } finally {
     checkingPluginUpdates.value = false
@@ -410,7 +412,7 @@ async function updateAllPlugins() {
   logs.value = []
   try {
     unwrap(await DSHUpdateAllPlugins())
-  } catch (e: any) {
+  } catch (e) {
     updatingPlugins.value = false
     showMsg(getErrorMessage(e), true)
   }
@@ -423,7 +425,7 @@ async function rollbackPlugins() {
   logs.value = []
   try {
     unwrap(await DSHRollbackPlugins())
-  } catch (e: any) {
+  } catch (e) {
     updatingPlugins.value = false
     showMsg(getErrorMessage(e), true)
   }
@@ -489,7 +491,7 @@ function stopStatusPolling() {
   statusPoller.stop()
 }
 onMounted(() => {
-  offProgress = Events.On('quickdock:dsh:progress', (payload: any) => {
+  offProgress = Events.On('quickdock:dsh:progress', (payload) => {
     const p = (payload?.data ?? payload) as DshProgress
     progress.value = p
     if (p.stage === 'done') {
@@ -506,7 +508,7 @@ onMounted(() => {
       showMsg(p.message || t('dshError'), true)
     }
   })
-  offLog = Events.On('quickdock:dsh:log', (payload: any) => {
+  offLog = Events.On('quickdock:dsh:log', (payload) => {
     const l = (payload?.data ?? payload) as DshLog
     logs.value.push(l)
     // 防止长时间运行的日志面板内存/DOM 无限增长：只保留最近 500 行
@@ -515,7 +517,7 @@ onMounted(() => {
       if (logBox.value) logBox.value.scrollTop = logBox.value.scrollHeight
     })
   })
-  offPlugin = Events.On('quickdock:dsh:plugin', (payload: any) => {
+  offPlugin = Events.On('quickdock:dsh:plugin', (payload) => {
     const p = (payload?.data ?? payload) as { ok: boolean; backup?: string; kind?: string }
     if (p?.kind === 'update') {
       // 一键更新全部插件完成
@@ -535,7 +537,7 @@ onMounted(() => {
       else void loadPlugins()
     }
   })
-  offRollback = Events.On('quickdock:dsh:plugin-rollback', (payload: any) => {
+  offRollback = Events.On('quickdock:dsh:plugin-rollback', (payload) => {
     const p = (payload?.data ?? payload) as { ok: boolean }
     updatingPlugins.value = false
     if (p?.ok) {
@@ -548,7 +550,7 @@ onMounted(() => {
   })
   // 进程意外退出：后端 reaper 已经清过内存状态，这一查必定读到 false，
   // 所以不必等下一个轮询周期，用户当场就能看到状态翻成"已停止"。
-  offExited = Events.On('quickdock:dsh:exited', (payload: any) => {
+  offExited = Events.On('quickdock:dsh:exited', (payload) => {
     const p = (payload?.data ?? payload) as { message?: string } | undefined
     void loadDSHStatus()
     showMsg(p?.message || t('dshServiceCrashed'), true)
@@ -557,7 +559,7 @@ onMounted(() => {
   offUninstall = Events.On('quickdock:dsh:uninstall', onUninstallEvent)
   // 启动结果（后端 DSHStart 异步执行完毕）：复位 svcBusy 并刷新运行状态。
   // 成功/失败都已在后端写入日志面板，这里只做按钮与状态的收尾。
-  offStarted = Events.On('quickdock:dsh:started', (payload: any) => {
+  offStarted = Events.On('quickdock:dsh:started', (payload) => {
     const p = (payload?.data ?? payload) as { ok: boolean; url?: string; message?: string }
     clearStartFallbackTimer()
     svcBusy.value = false

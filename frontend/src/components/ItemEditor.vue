@@ -286,7 +286,7 @@ function handleSave() {
     return
   }
   nameError.value = false
-  const payload: Partial<CollectionItem> & Record<string, any> = {
+  const payload: Partial<CollectionItem> & Record<string, unknown> = {
     name: trimmed,
     type: type.value,
     value: value.value,

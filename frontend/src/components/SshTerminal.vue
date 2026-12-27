@@ -35,7 +35,7 @@ import { createWriteQueue } from '../utils/termWriteQueue'
 import { unwrap } from '../utils/api'
 import { isAppLocked } from '../utils/appLock'
 import { getErrorMessage } from '../utils/error'
-import { logErr } from '../utils/logger'
+import { logErr, logWarn } from '../utils/logger'
 import { useThemeName } from '../composables/useThemeName'
 import { sshFontSize, setSshFontSize, SSH_FONT_MIN, SSH_FONT_MAX, SSH_FONT_DEFAULT } from '../composables/useSshFont'
 import { useToast } from '../composables/useToast'
@@ -919,7 +919,7 @@ onMounted(async () => {
     term.loadAddon(new Unicode11Addon())
     term.unicode.activeVersion = '11'
   } catch (e) {
-    console.warn('[SshTerminal] Unicode11 addon 不可用，中文宽字符可能错位:', e)
+    logWarn('[SshTerminal] Unicode11 addon 不可用，中文宽字符可能错位:', e)
   }
 
   // 搜索插件：只在终端内找、不碰远端（Ctrl+F 在 readline 里是「前移一个字符」，
@@ -1063,7 +1063,7 @@ onMounted(async () => {
 
   // 订阅必须在 Connect 之前完成，否则第一批输出（banner / 提示符）会丢。
   // 注意：Wails 的回调参数是事件信封 { name, data }，事件负载在 .data 里。
-  offData = Events.On(EVENT_DATA, (ev: any) => {
+  offData = Events.On(EVENT_DATA, (ev) => {
     const frame = ev?.data as SshDataEvent | undefined
     if (!frame?.sessionId || !frame.data) return
 
@@ -1094,7 +1094,7 @@ onMounted(async () => {
 
   // 状态事件全部转发，由父组件按 sessionId 过滤：
   // 会话有可能在 Connect 返回前就断开，这里若也按 props 过滤，那条通知会被丢掉。
-  offState = Events.On(EVENT_STATE, (ev: any) => {
+  offState = Events.On(EVENT_STATE, (ev) => {
     const state = ev?.data as SshStateEvent | undefined
     if (state?.sessionId) emit('state', state)
   })

@@ -29,14 +29,14 @@ const level = ref<'scene' | 'collection' | 'item'>('scene')
 const loading = ref(false)
 const err = ref('')
 
-function normalize(rows: any[] | null): any[] {
-  return (rows ?? []).map((r) => toCamelCase(r))
+function normalize<T>(rows: T[] | null): T[] {
+  return (rows ?? []).map((r) => toCamelCase(r as Record<string, unknown>) as T)
 }
 
 async function loadScenes() {
   loading.value = true; err.value = ''
   try {
-    scenes.value = normalize(unwrap<any[]>(await ListScenes())) as Scene[]
+    scenes.value = normalize(unwrap<unknown[]>(await ListScenes())) as Scene[]
   } catch (e) { err.value = getErrorMessage(e) }
   finally { loading.value = false }
 }
@@ -62,7 +62,7 @@ async function pickScene(s: Scene) {
   const seq = ++pickSeq
   loading.value = true; err.value = ''
   try {
-    const list = normalize(unwrap<any[]>(await ListCollections(s.id))) as Collection[]
+    const list = normalize(unwrap<unknown[]>(await ListCollections(s.id))) as Collection[]
     if (seq !== pickSeq || activeScene.value?.id !== s.id) return
     collections.value = list
   } catch (e) {
@@ -78,7 +78,7 @@ async function pickCollection(c: Collection) {
   const seq = ++pickSeq
   loading.value = true; err.value = ''
   try {
-    const list = normalize(unwrap<any[]>(await ListItems(c.id))) as CollectionItem[]
+    const list = normalize(unwrap<unknown[]>(await ListItems(c.id))) as CollectionItem[]
     if (seq !== pickSeq || activeCollection.value?.id !== c.id) return
     items.value = list
   } catch (e) {

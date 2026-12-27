@@ -129,7 +129,7 @@ interface MonitorStat {
 interface CheckPoint { checkedTs: number; status: string }
 
 /** DashboardSnapshot 的单路结果：error 非空时该路 data 为 null */
-interface DashPart { data: any; error?: string }
+interface DashPart { data: unknown; error?: string }
 interface DashSnapshotData {
   todos: DashPart; scripts: DashPart; monitors: DashPart; env: DashPart
   ports: DashPart; items: DashPart; git: DashPart; ai: DashPart; activity: DashPart
@@ -1332,7 +1332,7 @@ async function loadSnapshot() {
   }
   if (!snap || seq !== snapshotSeq || disposed) return
 
-  const part = (p: DashPart | undefined, key: string): any => {
+  const part = (p: DashPart | undefined, key: string): unknown => {
     if (!p) {
       failed.value[key] = true
       logErr(`dashboard.${key}`, 'no data')
@@ -1355,12 +1355,12 @@ async function loadSnapshot() {
     return p.data
   }
 
-  const todoData = part(snap.todos, 'todo') as Todo[] | null
+  const todoData = part(snap.todos, 'todo') as unknown as Todo[] | null
   if (todoData) todos.value = todoData
-  const scriptData = part(snap.scripts, 'scripts') as DashScript[] | null
+  const scriptData = part(snap.scripts, 'scripts') as unknown as DashScript[] | null
   if (scriptData) scripts.value = scriptData
 
-  const mon = part(snap.monitors, 'monitor') as {
+  const mon = part(snap.monitors, 'monitor') as unknown as {
     monitors?: Monitor[]; stats?: MonitorStat[]; logs?: Record<string, CheckPoint[]>
   } | null
   if (mon) {
@@ -1372,7 +1372,7 @@ async function loadSnapshot() {
     if (monitorRange.value === DAY_SEC) monLogs.value = mon.logs || {}
   }
 
-  const env = part(snap.env, 'env') as {
+  const env = part(snap.env, 'env') as unknown as {
     runtimes?: RuntimeInfo[]; everything?: ResidentStatus | null; dsh?: ResidentStatus | null
   } | null
   if (env) {
@@ -1382,12 +1382,12 @@ async function loadSnapshot() {
     dsh.value = env.dsh ? { running: !!env.dsh.running, port: env.dsh.port || 0 } : null
   }
 
-  const portData = part(snap.ports, 'port') as PortInfo[] | null
+  const portData = part(snap.ports, 'port') as unknown as PortInfo[] | null
   if (portData) ports.value = portData
-  const itemData = part(snap.items, 'item') as CollectionItem[] | null
+  const itemData = part(snap.items, 'item') as unknown as CollectionItem[] | null
   if (itemData) items.value = itemData
 
-  const git = part(snap.git, 'git') as {
+  const git = part(snap.git, 'git') as unknown as {
     repos?: GitRepoRef[]; statuses?: Record<string, GitStatusLite>
   } | null
   if (git) {
@@ -1401,7 +1401,7 @@ async function loadSnapshot() {
     })
   }
 
-  const ai = part(snap.ai, 'ai') as { configured?: boolean; usage?: AIUsageStatsResult } | null
+  const ai = part(snap.ai, 'ai') as unknown as { configured?: boolean; usage?: AIUsageStatsResult } | null
   if (ai) {
     aiConfigured.value = !!ai.configured
     aiUsage.value = ai.usage ?? null
@@ -1411,7 +1411,7 @@ async function loadSnapshot() {
     aiUsageFailed.value = true
   }
 
-  const activity = part(snap.activity, 'activity') as {
+  const activity = part(snap.activity, 'activity') as unknown as {
     tasks?: ScheduledTask[]; runs?: DashScheduleRun[]
   } | null
   if (activity) {
@@ -2672,7 +2672,11 @@ function bmColor(name: string) {
   for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0
   return 'g' + ((h % 8) + 1)
 }
-function toTile(r: any): BookmarkTile {
+interface BookmarkRow {
+  id?: string; name?: string; value?: string; icon?: string
+  scene_name?: string; collection_name?: string; group_name?: string
+}
+function toTile(r: BookmarkRow): BookmarkTile {
   const name = String(r?.name || r?.value || '').trim() || '书签'
   return {
     id: String(r?.id || ''),
@@ -2695,7 +2699,7 @@ async function loadBookmarkTiles() {
     return
   }
   try {
-    const rows = unwrap<any[]>(await ListBookmarks('')) ?? []
+    const rows = unwrap<BookmarkRow[]>(await ListBookmarks('')) ?? []
     bmTiles.value = rows.filter((x) => x && typeof x.value === 'string' && /^https?:\/\//i.test(x.value))
       .map(toTile).filter((x) => x.url)
   } catch (e) {
@@ -3287,7 +3291,7 @@ function attachGlobal() {
   document.addEventListener('keydown', onDayKeydown)
   document.addEventListener('keydown', onEditKeydown)
   // 后端换快照 / 拖入文件后主动推事件，前端不必轮询外网。
-  offItemIcon = Events.On('quickdock:item:icon', (ev: any) => {
+  offItemIcon = Events.On('quickdock:item:icon', (ev) => {
     const p = ev?.data ?? ev
     const it = items.value.find((i) => i.id === p?.id)
     if (it && p?.icon) it.icon = p.icon

@@ -1,3 +1,4 @@
+import { getErrorMessage } from '../utils/error'
 import { logErr } from '../utils/logger'
 import { inject, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -62,7 +63,7 @@ export function usePluginHost(opts: PluginHostOptions) {
     return { theme: currentThemeName(), locale: locale.value, backdrop: currentBackdrop() }
   }
 
-  function iframePostMessage(data: any) {
+  function iframePostMessage(data: Record<string, unknown>) {
     if (!iframeWindow) return
     iframeWindow.postMessage({ ...data, nonce: pluginNonce }, '*')
   }
@@ -182,9 +183,9 @@ export function usePluginHost(opts: PluginHostOptions) {
       try {
         await printHtmlDocument(String(html || ''), { page: page ? String(page) : undefined })
         event.source?.postMessage({ type: 'plugin:print-result', id, ok: true }, '*')
-      } catch (e: any) {
+      } catch (e) {
         event.source?.postMessage(
-          { type: 'plugin:print-result', id, ok: false, error: e?.message || String(e) },
+          { type: 'plugin:print-result', id, ok: false, error: getErrorMessage(e) },
           '*'
         )
       }
@@ -200,8 +201,8 @@ export function usePluginHost(opts: PluginHostOptions) {
       try {
         const raw = await CallPluginHostMethod(pluginId, String(method || ''), JSON.stringify(params ?? {}))
         event.source?.postMessage({ type: 'plugin:host-result', id, data: unwrap(raw) }, '*')
-      } catch (e: any) {
-        event.source?.postMessage({ type: 'plugin:host-result', id, error: e?.message || String(e) }, '*')
+      } catch (e) {
+        event.source?.postMessage({ type: 'plugin:host-result', id, error: getErrorMessage(e) }, '*')
       }
       return
     }
@@ -214,7 +215,7 @@ export function usePluginHost(opts: PluginHostOptions) {
         try {
           const p = input || {}
           const multiple = !!p.multiple
-          const filters = (p.filters || []).map((f: any) => ({
+          const filters = (p.filters || []).map((f: { name?: string; pattern?: string }) => ({
             DisplayName: f.name || f.pattern,
             Pattern: f.pattern || '*.*'
           }))
@@ -239,7 +240,7 @@ export function usePluginHost(opts: PluginHostOptions) {
             })
           }
           return
-        } catch (e: any) {
+        } catch (e) {
           iframePostMessage({
             type: 'plugin:result',
             id,
@@ -252,7 +253,7 @@ export function usePluginHost(opts: PluginHostOptions) {
       if (command === 'host.dialog.save') {
         try {
           const p = input || {}
-          const filters = (p.filters || []).map((f: any) => ({
+          const filters = (p.filters || []).map((f: { name?: string; pattern?: string }) => ({
             DisplayName: f.name || f.pattern,
             Pattern: f.pattern || '*.*'
           }))
@@ -267,7 +268,7 @@ export function usePluginHost(opts: PluginHostOptions) {
             data: result ? { canceled: false, path: result } : { canceled: true, path: '' }
           })
           return
-        } catch (e: any) {
+        } catch (e) {
           iframePostMessage({
             type: 'plugin:result',
             id,
@@ -281,13 +282,13 @@ export function usePluginHost(opts: PluginHostOptions) {
         const raw = await ExecutePluginCommand(pluginId, command, input || null)
         const result = unwrap(raw)
         const src = event.source
-        if (src && typeof (src as any).postMessage === 'function') {
+        if (src && typeof (src as { postMessage?: unknown }).postMessage === 'function') {
           iframePostMessage({ type: 'plugin:result', id, data: result })
         }
-      } catch (e: any) {
+      } catch (e) {
         const src = event.source
-        if (src && typeof (src as any).postMessage === 'function') {
-          iframePostMessage({ type: 'plugin:result', id, error: e?.message || String(e) })
+        if (src && typeof (src as { postMessage?: unknown }).postMessage === 'function') {
+          iframePostMessage({ type: 'plugin:result', id, error: getErrorMessage(e) })
         }
       }
     }
@@ -299,7 +300,7 @@ export function usePluginHost(opts: PluginHostOptions) {
   // 为什么必须按 pluginId 过滤：事件是全局广播的，不过滤的话任何打开的插件窗口
   // 都能收到别的插件正在生成的模型输出——跨插件数据泄露。
   let offAIDelta: (() => void) | null = null
-  offAIDelta = Events.On('plugin:ai-delta', (ev: any) => {
+  offAIDelta = Events.On('plugin:ai-delta', (ev) => {
     const d = ev?.data ?? ev
     if (!d || !d.streamId) return
     if (d.pluginId !== opts.pluginId()) return

@@ -72,16 +72,17 @@ function parseArgs(tc: AIToolCall): ClarifyData | null {
     const questions: ClarifyQ[] = []
     for (const q of list) {
       if (!q || typeof q !== 'object') continue
-      const question = String((q as any).question || '').trim()
+      const qd = q as { question?: unknown; options?: unknown; multi?: unknown }
+      const question = String(qd.question || '').trim()
       if (!question) continue
-      const rawOpts = Array.isArray((q as any).options) ? (q as any).options : []
+      const rawOpts = Array.isArray(qd.options) ? qd.options : []
       const options = rawOpts
         .map((o: unknown) => parseOption(o))
         .filter((o: ClarifyOpt | null): o is ClarifyOpt => o !== null)
         .slice(0, 4)
       questions.push({
         question,
-        multi: (q as any).multi === true || (q as any).multi === 'true',
+        multi: qd.multi === true || qd.multi === 'true',
         // 只剩一个选项没有选择的意义，等同于自由回答
         options: options.length >= 2 ? options : [],
       })

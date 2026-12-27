@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { eventData } from '../utils/eventData'
 import { logErr } from '../utils/logger'
 import { ref, computed, onMounted, onUnmounted, watch, inject, nextTick, defineAsyncComponent } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -506,7 +507,7 @@ onMounted(async () => {
   // 订阅后台自动检查结果：与手动"检测更新"复用同一套渲染，保证流程一致。
   // 被跳过的版本走自动推送时不再提示；用户主动点「检查更新」仍要能看到（含下载入口），
   // 所以过滤只放在事件回调里，checkForUpdates 直接调 applyUpdateStatus 不受影响。
-  offUpdateStatus = Events.On('quickdock:update:status', (payload: any) => {
+  offUpdateStatus = Events.On('quickdock:update:status', (payload) => {
     const st = (payload?.data ?? payload) as UpdateStatus
     if (st?.state === 'available' && isVersionSkipped(st.availableVersion)) {
       updateResult.value = t('updateSkipped', { version: st.availableVersion })
@@ -515,7 +516,7 @@ onMounted(async () => {
     applyUpdateStatus(st)
   })
   // 订阅更新包下载进度（Wails updater 内部事件，后端并发/镜像下载的进度会汇入其中）
-  offDlProgress = Events.On('wails:updater:download-progress', (payload: any) => {
+  offDlProgress = Events.On('wails:updater:download-progress', (payload) => {
     const d = (payload?.data ?? payload) as { written?: number; total?: number } | undefined
     if (!d || !d.total || typeof d.written !== 'number') return
     updateDlActive.value = true
@@ -554,7 +555,7 @@ async function checkForUpdates() {
   try {
     const result = unwrap<UpdateStatus>(await CheckForUpdates())
     applyUpdateStatus(result)
-  } catch (e: any) {
+  } catch (e) {
     updateResult.value = getErrorMessage(e)
   } finally {
     updateChecking.value = false
@@ -605,7 +606,7 @@ async function clearSkippedUpdates() {
 }
 
 function openUrl(url: string) {
-  Browser.OpenURL(url).catch((e: any) => {
+  Browser.OpenURL(url).catch((e) => {
     logErr('Settings', e)
   })
 }
@@ -626,7 +627,7 @@ async function downloadUpdate() {
     } else if (result.state === 'error') {
       updateResult.value = result.error || t('updateError')
     }
-  } catch (e: any) {
+  } catch (e) {
     updateDlActive.value = false
     updateResult.value = getErrorMessage(e)
   }
@@ -656,7 +657,7 @@ async function doRestart() {
   try {
     unwrap(await RestartApp())
     // 成功时进程会在助手接管后异步退出，这里不会再有后续 UI 更新
-  } catch (e: any) {
+  } catch (e) {
     // 以前这里是 catch (e) { logErr('SettingsModal', e) }，任何失败都被静默吞掉，用户只能看到"点了没反应"
     updateResult.value = getErrorMessage(e)
   }
@@ -692,7 +693,7 @@ async function submitFeedback() {
     const title = '[反馈] ' + desc.split('\n')[0].trim().slice(0, 40)
     const body = `${desc}\n\n---\n- ${t('feedbackRowVersion')}: ${appVersion.value || '0.0.0'}\n- ${t('feedbackRowOS')}: ${navigator.platform || 'unknown'}${diag}`
     const url = `${FEEDBACK_ISSUE_URL}?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`
-    Browser.OpenURL(url).catch((e: any) => logErr('SettingsModal:feedbackOpen', e))
+    Browser.OpenURL(url).catch((e) => logErr('SettingsModal:feedbackOpen', e))
     toast.success(t('feedbackOpened'))
     feedbackText.value = ''
   } finally {
@@ -791,10 +792,11 @@ const migratePhaseText = computed(() => {
 let offMigrate: (() => void) | null = null
 function watchMigrateProgress() {
   if (offMigrate) return
-  offMigrate = Events.On('quickdock:storage:migrate', (payload: any) => {
+  offMigrate = Events.On('quickdock:storage:migrate', (payload) => {
     // Wails v3 发结构体时载荷可能被包一层 data，必须兼容两种形态——
     // 否则 payload.phase 是 undefined，进度条永远停在 0/0（真踩过）。
-    const p = (payload?.data ?? payload) as any
+    const p = eventData<{ phase?: string; totalFiles?: number; doneFiles?: number; totalBytes?: number; doneBytes?: number; current?: string; skipped?: string[]; message?: string; err?: string }>(payload)
+    if (!p) return
     if (!p || typeof p !== 'object') return
     migratePhase.value = p.phase || ''
     migrateTotalFiles.value = p.totalFiles || 0
@@ -832,7 +834,7 @@ async function loadStorage() {
       storageInput.value = r.current
       await updateStorageTargetHint()
     }
-  } catch (e: any) {
+  } catch (e) {
     logErr('Settings.storage', e)
   }
 }
@@ -854,7 +856,7 @@ async function updateStorageTargetHint() {
     const r = unwrap<string>(await NormalizeDataDir(p))
     // 与当前目录相同时不提示（后端会直接拒绝迁移）。
     storageTargetHint.value = r && r !== storageCur.value ? r : ''
-  } catch (e: any) {
+  } catch (e) {
     storageTargetHint.value = ''
     logErr('Settings.storage', e)
   }
@@ -867,7 +869,7 @@ async function pickStorageDir() {
       storageInput.value = dir
       await updateStorageTargetHint()
     }
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'SettingsModal.pickStorageDir')
   }
 }
@@ -906,7 +908,7 @@ async function applyStorage() {
     } else {
       storageMsg.value = res?.msg || t('updateError')
     }
-  } catch (e: any) {
+  } catch (e) {
     migrateRunning.value = false
     storageMsg.value = getErrorMessage(e)
   } finally {
@@ -925,7 +927,7 @@ async function resetStorage() {
     } else {
       storageMsg.value = res?.msg || t('updateError')
     }
-  } catch (e: any) {
+  } catch (e) {
     storageMsg.value = getErrorMessage(e)
   } finally {
     storageLoading.value = false
@@ -971,7 +973,7 @@ async function exportData() {
     if (!dest) return
     exportZipPath.value = dest
     exportScopeOpen.value = true
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'Settings.exportData')
   }
 }
@@ -999,7 +1001,7 @@ async function confirmExportScope() {
       unwrap(await DataExportSelected(exportZipPath.value, pass, selectedNavs.value))
     }
     toast.success(t('dataExportStarted'))
-  } catch (e: any) {
+  } catch (e) {
     dataTransferBusy.value = false
     reportError(e, 'Settings.exportData')
   }
@@ -1024,12 +1026,12 @@ async function pickImportZip() {
     const src = (unwrap<string>(await SelectLocalFile(t('dataImportPickTitle')))) ?? ''
     const path = typeof src === 'string' ? src.trim() : ''
     if (!path) return
-    const info = unwrap<any>(await DataImportInspect(path))
+    const info = unwrap<{ sourceDir?: string; createdAt?: string; dbBytes?: number; hasVault?: boolean; scope?: string; navIds?: string[] }>(await DataImportInspect(path))
     if (info) {
       dataImportInfo.value = {
-        sourceDir: info.sourceDir,
-        createdAt: info.createdAt,
-        dbBytes: info.dbBytes,
+        sourceDir: info.sourceDir || '',
+        createdAt: info.createdAt || '',
+        dbBytes: info.dbBytes || 0,
         hasVault: !!info.hasVault,
         scope: info.scope || 'full',
         navIds: info.navIds || [],
@@ -1037,7 +1039,7 @@ async function pickImportZip() {
       importZipPath.value = path
       storageMsg.value = t('dataImportReady', { dir: info.sourceDir })
     }
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'Settings.pickImportZip')
   }
 }
@@ -1057,7 +1059,7 @@ async function importData() {
     resetMigrateUi()
     unwrap(await DataImport(importZipPath.value, dataVaultPassword.value.trim()))
     toast.success(t('dataImportStarted'))
-  } catch (e: any) {
+  } catch (e) {
     dataTransferBusy.value = false
     reportError(e, 'Settings.importData')
   }
@@ -1098,7 +1100,7 @@ async function restartAppForStorage() {
     } else {
       storageMsg.value = res?.msg || t('updateError')
     }
-  } catch (e: any) {
+  } catch (e) {
     storageMsg.value = getErrorMessage(e)
   } finally {
     storageLoading.value = false
@@ -1139,7 +1141,7 @@ async function selectUiZoom(v: number) {
     } else {
       uiZoomMsg.value = res?.msg || t('updateError')
     }
-  } catch (e: any) {
+  } catch (e) {
     uiZoomMsg.value = getErrorMessage(e)
   } finally {
     uiZoomBusy.value = false
@@ -1160,7 +1162,7 @@ async function restartForUiZoom() {
     } else {
       uiZoomMsg.value = res?.msg || t('updateError')
     }
-  } catch (e: any) {
+  } catch (e) {
     uiZoomMsg.value = getErrorMessage(e)
   } finally {
     uiZoomBusy.value = false
@@ -1223,7 +1225,7 @@ async function selectWindowBackdrop(v: string) {
     } else {
       backdropMsg.value = res?.msg || t('updateError')
     }
-  } catch (e: any) {
+  } catch (e) {
     backdropMsg.value = getErrorMessage(e)
   } finally {
     backdropBusy.value = false
@@ -1242,7 +1244,7 @@ async function restartForWindowBackdrop() {
     } else {
       backdropMsg.value = res?.msg || t('updateError')
     }
-  } catch (e: any) {
+  } catch (e) {
     backdropMsg.value = getErrorMessage(e)
   } finally {
     backdropBusy.value = false

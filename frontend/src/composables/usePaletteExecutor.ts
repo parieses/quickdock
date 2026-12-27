@@ -433,17 +433,18 @@ export function usePaletteExecutor(deps: PaletteExecutorDeps) {
           // 无前端插件（goja/native 无 UI）：后端执行并返回结果
           const raw = await ExecutePluginCommand(
             result.pluginId, result.pluginCommandId,
-            inputText ? { text: inputText } : null as any,
+            inputText ? { text: inputText } : null,
           )
-          const pluginResult = unwrap<string | any>(raw)
-          if (pluginResult && pluginResult.error) {
-            toast?.error?.(pluginResult.error)
+          const pluginResult = unwrap<string | { error?: string; translated?: string; text?: string; display?: string; copy?: string }>(raw)
+          const obj = pluginResult && typeof pluginResult === 'object' ? pluginResult : null
+          if (obj?.error) {
+            toast?.error?.(obj.error)
           } else if (pluginResult) {
-            const displayText = typeof pluginResult === 'object'
-              ? (pluginResult.translated || pluginResult.text || pluginResult.display || JSON.stringify(pluginResult))
+            const displayText = obj
+              ? (obj.translated || obj.text || obj.display || JSON.stringify(obj))
               : String(pluginResult)
-            const copyText = typeof pluginResult === 'object'
-              ? (pluginResult.translated || pluginResult.text || pluginResult.copy || displayText)
+            const copyText = obj
+              ? (obj.translated || obj.text || obj.copy || displayText)
               : displayText
             await deps.writeClipboard(copyText)
             // 持久化「每命令最近一次结果」：重开面板/重启后 preview 仍可展示、

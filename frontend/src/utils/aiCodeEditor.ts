@@ -1263,7 +1263,7 @@ export async function createCodeEditor(host: HTMLElement, opts: CodeEditorOpts):
     try {
       refreshFindLabels()
     } catch (e) {
-      console.error('[aiCodeEditor] find bar labels', e)
+      log.error('[aiCodeEditor] find bar labels', e)
     }
     // 每次打开都回到「最新一条」的位置：历史游标是栏内状态，跨次打开没有意义
     historyIdx = -1

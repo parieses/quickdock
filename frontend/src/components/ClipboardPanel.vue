@@ -549,7 +549,7 @@ async function loadEntries() {
     const searchP = q ? SearchClipboardEntries(limit, q, ct, st) : Promise.resolve(null)
     const [baseR, searchR] = await Promise.all([baseP, searchP])
     if (gen !== entriesLoadGen) return // 已有更新的刷新，丢弃过期响应
-    const base = (unwrap(baseR as any) || []) as ClipboardEntry[]
+    const base = unwrap<ClipboardEntry[]>(baseR) || []
     baseEntries.value = base
     if (push.push === 'favorite') {
       // 只有收藏态维护分页游标；搜索态命中的条目另行合并，不参与游标。
@@ -559,7 +559,7 @@ async function loadEntries() {
     if (!q) {
       entries.value = base
     } else {
-      const hits = (searchR ? (unwrap(searchR as any) || []) : []) as ClipboardEntry[]
+      const hits = searchR ? (unwrap<ClipboardEntry[]>(searchR) || []) : []
       const seen = new Set<string>()
       const merged: ClipboardEntry[] = []
       for (const e of [...hits, ...base]) {
@@ -1057,7 +1057,7 @@ async function handleDelete(entry: ClipboardEntry) {
 // ---- 导出 / 清空 ----
 async function exportClipboard() {
   try {
-    const data = unwrap<any[]>(await ExportClipboard())
+    const data = unwrap<unknown[]>(await ExportClipboard())
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
     downloadBlob(`quickdock-clipboard-${new Date().toISOString().slice(0, 10)}.json`, blob)
     if (toast?.success) toast.success(t('clipboardExported'))
@@ -1639,7 +1639,7 @@ function attachGlobal() {
       void loadPasteQueue()
     }),
     Events.On('clipboard:before-hide', resetScrollOnHide),
-    Events.On('clipboard:queue', (ev: any) => applyRemoteQueue(ev?.data ?? ev)),
+    Events.On('clipboard:queue', (ev) => applyRemoteQueue(ev?.data ?? ev)),
   )
   document.addEventListener('keydown', onPanelKeydown)
   document.addEventListener('click', closeMenus)
@@ -2048,7 +2048,7 @@ onUnmounted(() => {
           <div
             class="cb-img"
             :data-image-id="entry.id"
-            :ref="(el: any) => observeImage(el as HTMLElement, entry.id)"
+            :ref="(el) => observeImage(el as HTMLElement, entry.id)"
           >
             <img
               v-if="imageCache[entry.id]"

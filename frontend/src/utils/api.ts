@@ -9,9 +9,9 @@ import type { ApiResult } from '../../bindings/quickdock/services/models'
  */
 export class ApiError extends Error {
   readonly code: number
-  readonly data: Record<string, any>
+  readonly data: Record<string, unknown>
 
-  constructor(message: string, code: number, data: Record<string, any> = {}) {
+  constructor(message: string, code: number, data: Record<string, unknown> = {}) {
     super(message)
     this.name = 'ApiError'
     this.code = code
@@ -29,12 +29,12 @@ export class ApiError extends Error {
  * 所有 Go 接口返回 { code: 0=成功/1=失败, data: any, msg: string }
  * 成功 → 返回 data，失败 → 抛出 ApiError（带 code 与结构化 data）
  */
-export function unwrap<T = any>(result: ApiResult | null): T | null {
+export function unwrap<T = unknown>(result: ApiResult | null): T | null {
   if (!result) {
     return null
   }
   if (result.code !== 0) {
-    const data = (result.data && typeof result.data === 'object' ? result.data : {}) as Record<string, any>
+    const data = (result.data && typeof result.data === 'object' ? result.data : {}) as Record<string, unknown>
     throw new ApiError(result.msg || 'Request failed', result.code, data)
   }
   return result.data as T
@@ -46,6 +46,6 @@ export function apiErrorCode(e: unknown): string {
 }
 
 /** 取失败结果附带的业务数据；不是 ApiError 时返回 null。 */
-export function apiErrorData<T = Record<string, any>>(e: unknown): T | null {
+export function apiErrorData<T = Record<string, unknown>>(e: unknown): T | null {
   return e instanceof ApiError ? (e.data as T) : null
 }

@@ -12,6 +12,7 @@
 // 先被哪个 matcher 认领，就只出现在那个分组里。MATCHERS 的数组顺序即执行顺序，
 // 与原先的内联顺序逐条对齐，不要随意重排。
 
+import type { Component } from 'vue'
 import { Puzzle, Play, Power, Gauge, ListChecks, FolderKanban, FolderOpen, FileText, GitBranch, SquareTerminal, Sparkles, ClipboardList, BookOpen, NotebookPen } from '@lucide/vue'
 import { commandTitle, pluginName } from '../../utils/localize'
 import { evaluate, format, convertExpression } from '../../utils/calc'
@@ -26,7 +27,7 @@ export interface MatchCtx {
   qLC: string
   /** 跨 matcher 共享的去重集：同一实体只归属第一个认领它的分组 */
   seen: Set<string>
-  t: (key: string, n?: any) => string
+  t: (key: string, n?: Record<string, unknown> | number | string) => string
   locale: string
   /** 预计算的小写化索引（与 query 无关，见 types.ts） */
   lc: LcIndex
@@ -47,8 +48,8 @@ export interface MatchCtx {
   pluginIcons: Record<string, string>
   frecencyScore: (key: string) => number
   pinyinMatch: (text: string, queryLC: string, cacheKey?: string) => boolean
-  itemIcon: (item: CollectionItem) => any
-  appIcon: (name: string) => any
+  itemIcon: (item: CollectionItem) => Component
+  appIcon: (name: string) => Component
   calcPluginScore: (idx: PluginCmdIndex, q: string, qLC: string) => PluginScore
 }
 

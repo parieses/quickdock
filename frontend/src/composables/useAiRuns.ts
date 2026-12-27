@@ -30,6 +30,9 @@ import type { MentionSnapshot } from './useAiMention'
 import type { AttachedFile } from './useAiAttachedFiles'
 import type { LiveBlock } from './useAiMarkdownBlocks'
 import type { AIConversation, AIMentionItem, AIMessage, AIMsgImage, AIStreamStat } from '../types/ai'
+
+// 流式期固化的消息：AIMessage 之外还可能临时挂 rules（不落库，仅本会话展示）。
+type StreamAIMessage = AIMessage & { rules?: unknown[] }
 import type { PendingImage, ToastAPI } from '../types'
 
 /** 任务清单卡片（plan_update 工具，见 services/ai/tools/plan.go） */
@@ -552,7 +555,7 @@ export function useAiRuns(deps: AiRunsDeps) {
     const content = run.text
     if (!content && !run.reasoning && !run.tools.length) return
     const id = `ast-${Date.now()}-s${++segmentSeq}`
-    const msg: Record<string, any> = {
+    const msg: StreamAIMessage = {
       id, conv_id: run.convId, role: 'assistant', content,
       created_at: new Date().toISOString(),
     }
@@ -568,7 +571,7 @@ export function useAiRuns(deps: AiRunsDeps) {
       msg.tool_calls = serializeTools(run.tools)
       msg.tool_rounds = countToolRounds(run.tools)
     }
-    messages.value.push(msg as AIMessage)
+    messages.value.push(msg)
     // 复用流式期已经渲染好的块，避免定格那一刻整段重新解析
     primeMessageBlocks(id, content, run.blocks.map((b) => b.html))
     // 缓冲清空：后面的内容属于下一段，落在新的气泡里
@@ -811,14 +814,14 @@ export function useAiRuns(deps: AiRunsDeps) {
             // 而错位的勾选没人看得出来。
             const raw = Array.isArray(data.items) ? data.items : []
             const items = raw
-              .map((it: any) => ({
+              .map((it: { text?: unknown; status?: unknown; id?: unknown; stage?: unknown; dependsOn?: unknown }) => ({
                 text: String(it?.text || ''),
                 status: String(it?.status || 'todo'),
                 // 这三项此前被丢掉，导致「改一项 / 跳过这项」拿不到目标 id，
                 // 阶段/依赖也只是画着好看。按 id 定位才能做单项决策。
                 id: it?.id ? String(it.id) : undefined,
                 stage: Number(it?.stage) || 0,
-                dependsOn: Array.isArray(it?.dependsOn) ? it.dependsOn.map((x: any) => String(x)) : undefined,
+                dependsOn: Array.isArray(it?.dependsOn) ? it.dependsOn.map((x: unknown) => String(x)) : undefined,
               }))
               .filter((it: { text: string }) => it.text)
             if (!items.length) break
@@ -915,7 +918,7 @@ export function useAiRuns(deps: AiRunsDeps) {
               // 逐 hunk 摘要（file_patch，≥2 处编辑才有）：审批卡按它渲染勾选区
               const hunks = Array.isArray(data.hunks) ? data.hunks : []
               if (hunks.length) {
-                at.hunks = hunks.map((h: any) => ({
+                at.hunks = hunks.map((h: { index?: unknown; path?: unknown; brief?: unknown }) => ({
                   index: Number(h?.index) || 0,
                   path: String(h?.path || ''),
                   brief: String(h?.brief || ''),
@@ -923,10 +926,10 @@ export function useAiRuns(deps: AiRunsDeps) {
               }
               // 任务级计划清单（plan_submit）：审批卡按它们渲染整份计划
               at.planFiles = Array.isArray(data.planFiles)
-                ? data.planFiles.map((f: any) => String(f || '')).filter(Boolean)
+                ? data.planFiles.map((f: unknown) => String(f || '')).filter(Boolean)
                 : []
               at.planCommands = Array.isArray(data.planCommands)
-                ? data.planCommands.map((c: any) => String(c || '')).filter(Boolean)
+                ? data.planCommands.map((c: unknown) => String(c || '')).filter(Boolean)
                 : []
               // 会话由后端下发：用户可能在这张卡等着的时候切走再切回，
               // 那时 activeId 已经不是发起审批的那个会话了。
@@ -1084,7 +1087,7 @@ export function useAiRuns(deps: AiRunsDeps) {
             // 本轮生效的项目规则文件（AGENTS.md / .quickdock/rules*）。
             // 只存内存、不落库：规则是「这次提问读了哪些文件」的执行时事实，不是对话内容。
             run.rules = Array.isArray(data.files)
-              ? (data.files as any[]).map((f) => ({ name: String(f?.name || ''), bytes: Number(f?.bytes) || 0, truncated: !!f?.truncated }))
+              ? (data.files as Array<{ name?: string; bytes?: number; truncated?: boolean }>).map((f) => ({ name: String(f?.name || ''), bytes: Number(f?.bytes) || 0, truncated: !!f?.truncated }))
               : []
             break
           case 'compact': {
@@ -1214,7 +1217,7 @@ export function useAiRuns(deps: AiRunsDeps) {
                 // 有工具记录也必须固化消息：模型可能「调了 3 个工具但没写答案」，
                 // 这时 content 是空的，但用户需要看到它做了什么、钱花在哪。
                 if (content || reasoning || run.tools.length) {
-                  const msg: Record<string, any> = { id: `ast-${Date.now()}`, conv_id: data.convId, role: 'assistant', content: content || '', created_at: new Date().toISOString() }
+                  const msg: StreamAIMessage = { id: `ast-${Date.now()}`, conv_id: data.convId, role: 'assistant', content: content || '', created_at: new Date().toISOString() }
                   // 模型名由后端回传（它就是落库的那份），拿不到才退回发送时的档案
                   const usedModel = String(data.model || run.model || '').trim()
                   if (usedModel) msg.model = usedModel
@@ -1238,9 +1241,9 @@ export function useAiRuns(deps: AiRunsDeps) {
                   // 清单跟着「生成它的这条回复」走。plan 事件与正文同属这一轮，
                   // 挂在这条消息上，下一轮回答就不会平白顶着上一轮的清单。
                   if (run.plan) msg.plan = run.plan
-                  messages.value.push(msg as AIMessage)
+                  messages.value.push(msg)
                   // 复用流式期已渲染好的块 HTML，避免落地瞬间整条重新解析
-                  primeMessageBlocks(msg.id as string, content, run.blocks.map((b) => b.html))
+                  primeMessageBlocks(msg.id, content, run.blocks.map((b) => b.html))
                   // 记录本条回复的耗时/token，用于在消息下方展示
                   const stat: AIStreamStat = {
                     elapsedMs: Math.round(performance.now() - run.startedAt),
@@ -1298,9 +1301,9 @@ export function useAiRuns(deps: AiRunsDeps) {
           }
         }
       })
-    } catch (e: any) {
+    } catch (e) {
       // 中断（AbortError）不算失败：那是用户自己点的停止。
-      if (e && e.name !== 'AbortError') {
+      if (e && typeof e === 'object' && 'name' in e && e.name !== 'AbortError') {
         const unavailable = isStreamUnavailable(e)
         const msg = unavailable ? t('aiStreamUnavailableHint') : getErrorMessage(e)
         run.error = msg
@@ -1347,7 +1350,7 @@ export function useAiRuns(deps: AiRunsDeps) {
         // （带 stopped 标记），但绝不能塞进另一个会话的消息列表。
         if (here && runID) {
           const aid = `ast-${Date.now()}-stop`
-          const msg: Record<string, any> = { id: aid, conv_id: runID, role: 'assistant', content: run.text || '', created_at: new Date().toISOString(), stopped: true }
+          const msg: StreamAIMessage = { id: aid, conv_id: runID, role: 'assistant', content: run.text || '', created_at: new Date().toISOString(), stopped: true }
           // 断流也留半截内容，但标记要分开：卡片上写「已中断」还是「连接中断」，
           // 决定用户回来时是「哦我当时停了」还是「哦当时断了，得重发」。
           if (broken) msg.interrupted = true
@@ -1365,7 +1368,7 @@ export function useAiRuns(deps: AiRunsDeps) {
           }
           // 与正常完成同口径：清单挂到这条中断的回复上。
           if (run.plan) msg.plan = run.plan
-          messages.value.push(msg as AIMessage)
+          messages.value.push(msg)
           // 同样复用流式期已渲染的块
           primeMessageBlocks(aid, run.text || '', run.blocks.map((b) => b.html))
           const stat: AIStreamStat = {

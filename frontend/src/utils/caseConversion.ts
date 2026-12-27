@@ -77,8 +77,8 @@ export function snakeToCamel(str: string): string {
 /**
  * toSnakeCase 对象所有 key 转蛇形
  */
-export function toSnakeCase(obj: Record<string, any>): Record<string, any> {
-  const out: Record<string, any> = {}
+export function toSnakeCase(obj: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(obj)) {
     out[camelToSnake(k)] = v
   }
@@ -88,8 +88,8 @@ export function toSnakeCase(obj: Record<string, any>): Record<string, any> {
 /**
  * toCamelCase 对象所有 key 转驼峰
  */
-export function toCamelCase(obj: Record<string, any>): Record<string, any> {
-  const out: Record<string, any> = {}
+export function toCamelCase(obj: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(obj)) {
     out[snakeToCamel(k)] = v
   }

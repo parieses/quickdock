@@ -46,7 +46,7 @@ function toolVerb(name: string): string {
 }
 
 /** 参数对象：解析失败给空对象——审批卡不能因为模型写了坏 JSON 就整块渲染崩掉 */
-const args = computed<Record<string, any>>(() => {
+const args = computed<Record<string, unknown>>(() => {
   try {
     const v = JSON.parse(props.call.args || '{}')
     return v && typeof v === 'object' ? v : {}

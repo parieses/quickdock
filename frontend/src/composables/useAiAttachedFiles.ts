@@ -10,6 +10,7 @@
 import { ref, type Ref } from 'vue'
 import { SelectLocalFiles } from '../../bindings/quickdock/services/appservice'
 import { unwrap } from '../utils/api'
+import { logWarn } from '../utils/logger'
 import { readFileAsDataURL } from '../utils/fileReader'
 import type { ToastAPI } from '../types'
 
@@ -110,7 +111,7 @@ export function useAiAttachedFiles(deps: {
       } catch (err) {
         // FileReader.onerror 会 reject；这里不希望它冒泡成未处理的 Promise rejection
         // （调用处是 void addDroppedFiles）。跳过这份文件，其余照常加入。
-        console.warn('[ai] 读取拖入文件失败:', f.name, err)
+        logWarn('[ai] 读取拖入文件失败:', f.name, err)
         failed += 1
         continue
       }

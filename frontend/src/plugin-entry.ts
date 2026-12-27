@@ -21,12 +21,13 @@ function reportFrontendError(kind: string, message: string, stack: string) {
   }
 }
 window.addEventListener('error', (e: ErrorEvent) => {
-  const err = e.error as any
+  const err = e.error as { stack?: string } | null | undefined
   reportFrontendError('error', e.message || String(err || 'unknown'), err?.stack || '')
 })
 window.addEventListener('unhandledrejection', (e: PromiseRejectionEvent) => {
-  const r: any = e.reason
-  reportFrontendError('unhandledrejection', r?.message || String(r), r?.stack || '')
+  const r = errOf(e.reason)
+  const rawReason = e.reason
+  reportFrontendError('unhandledrejection', r?.message || String(rawReason), r?.stack || '')
 })
 
 // 插件 id 经窗口 URL 的 query 传入：/plugin.html?id=<id>
@@ -104,16 +105,22 @@ const app = createApp(PluginPage, { pluginId })
 app.use(i18n)
 // 把出错组件名并入 label（同 main.ts 的考量：Vue 打包堆栈不含组件名，
 // 不带上组件名就分不清是哪个插件页的组件炸了）。
-function vueComponentName(vm: any): string {
-  const t = vm?.$?.type
-  const name = (t && (t.__name || t.name)) || vm?.$options?.name || ''
+function errOf(v: unknown): { message?: string; stack?: string } | null {
+  if (!v || typeof v !== 'object') return null
+  return v as { message?: string; stack?: string }
+}
+function vueComponentName(vm: unknown): string {
+  const v = vm as { $?: { type?: { __name?: string; name?: string } }; $options?: { name?: string } } | null
+  const t = v?.$?.type
+  const name = (t && (t.__name || t.name)) || v?.$options?.name || ''
   return typeof name === 'string' && name ? name : ''
 }
 
-app.config.errorHandler = (err: any, vm: any, info: string) => {
+app.config.errorHandler = (err: unknown, vm, info: string) => {
   const name = vueComponentName(vm)
   const label = name ? `vue:${info} (${name})` : 'vue:' + info
-  reportFrontendError(label, err?.message || String(err), err?.stack || '')
+  const e = errOf(err)
+  reportFrontendError(label, e?.message || String(err), e?.stack || '')
 }
 
 // 渲染进程看门狗（与主窗口一致）：宿主每 5s 经 qd:heartbeat 广播，连续 ~30s 收不到

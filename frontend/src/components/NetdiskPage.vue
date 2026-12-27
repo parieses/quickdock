@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { eventData } from '../utils/eventData'
 import PageHeader from './PageHeader.vue'
 /**
  * 网盘页：入口是「本机 OpenList 网关」的 WebDAV。
@@ -860,14 +861,18 @@ async function disconnectExternal() {
   }
 }
 
-function onDownloadProgress(payload: any) {
-  const p = payload?.data ?? payload
+interface TransferProgressBody {
+  path?: string; name?: string; index?: number; count?: number; phase?: string; err?: string
+  done?: number; total?: number; percent?: number
+}
+function onDownloadProgress(payload: unknown) {
+  const p = eventData<TransferProgressBody>(payload)
   if (!p?.path) return
   upsertJob('down', p, 0, 0)
 }
 
-function onUploadProgress(payload: any) {
-  const p = payload?.data ?? payload
+function onUploadProgress(payload: unknown) {
+  const p = eventData<TransferProgressBody>(payload)
   if (!p?.path) return
   upsertJob('up', p, p.index || 0, p.count || 0)
   if ((p.phase === 'done' || p.phase === 'error') && uploadPending.value > 0) {
@@ -882,7 +887,7 @@ function onUploadProgress(payload: any) {
  * 主键用「方向 + 远端路径」而不是文件名：不同目录下的同名文件、或者
  * 正在上传/下载同一个名字时，按名字匹配会把进度写到别人的行上。
  */
-function upsertJob(dir: 'up' | 'down', p: any, index: number, count: number) {
+function upsertJob(dir: 'up' | 'down', p: TransferProgressBody, index: number, count: number) {
   const key = dir + ':' + p.path
   const phase = p.phase || 'downloading'
   // 主动取消会让每条在途任务各推一个 error（Err = context canceled）。
@@ -891,21 +896,21 @@ function upsertJob(dir: 'up' | 'down', p: any, index: number, count: number) {
   const errText = canceled ? t('netdiskCanceled') : (p.err || '')
   const row = jobs.value.find((j) => j.key === key)
   if (row) {
-    row.done = p.done
-    row.total = p.total
-    row.percent = p.percent
+    row.done = p.done ?? 0
+    row.total = p.total ?? -1
+    row.percent = p.percent ?? 0
     row.phase = canceled ? 'canceled' : phase
     row.err = errText
   } else {
     jobs.value.unshift({
       key,
-      name: p.name,
+      name: p.name || '',
       dir,
       index,
       count,
-      done: p.done,
-      total: p.total,
-      percent: p.percent,
+      done: p.done ?? 0,
+      total: p.total ?? -1,
+      percent: p.percent ?? 0,
       phase: canceled ? 'canceled' : phase,
       err: errText,
     })
@@ -952,10 +957,10 @@ async function refreshAfterChange() {
   else await loadDir(dir.value)
 }
 
-function onEnvProgress(payload: any) {
-  const p = payload?.data ?? payload
+function onEnvProgress(payload: unknown) {
+  const p = eventData<{ runtime?: string; stage?: string; total?: number; written?: number; message?: string }>(payload)
   if (!p || p.runtime !== 'openlist') return
-  if (p.stage === 'download' && p.total > 0) {
+  if (p.stage === 'download' && typeof p.total === 'number' && typeof p.written === 'number' && p.total > 0) {
     installPct.value = Math.floor((p.written * 100) / p.total)
     installText.value = t('netdiskInstalling') + ' ' + installPct.value + '%'
     return

@@ -1068,7 +1068,7 @@ function chunkParts(c: KBChunk) {
 const unsubscribers: Array<() => void> = []
 
 function bindEvents() {
-  unsubscribers.push(Events.On('kb:index-progress', (ev: any) => {
+  unsubscribers.push(Events.On('kb:index-progress', (ev) => {
     const d = ev?.data ?? ev
     if (d && status.value) {
       status.value.running = isRunningStage(d.stage)

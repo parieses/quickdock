@@ -78,7 +78,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   // 网页条目的图标是后端后台抓的（保存时不再同步等网络）。抓回来时后端发
   // quickdock:item:icon，这里就地补到已渲染的条目上——不重拉列表，也不会
   // 因为图标晚到就把用户正在看的列表刷成加载态。
-  Events.On('quickdock:item:icon', (ev: any) => {
+  Events.On('quickdock:item:icon', (ev) => {
     const payload = ev?.data ?? ev
     const id = payload?.id
     const icon = payload?.icon
@@ -283,7 +283,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   async function fetchTools() {
     try {
-      const result = unwrap(await ListTools())
+      const result = unwrap<unknown[]>(await ListTools())
       tools.value = normalizeRows(result) as OpenTool[]
     } catch (e) {
       error.value = getErrorMessage(e)
@@ -295,7 +295,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     scenesLoading.value = true
     error.value = ''
     try {
-      const result = unwrap(await ListScenes())
+      const result = unwrap<unknown[]>(await ListScenes())
       if (gen !== undefined && gen !== sceneGen) return
       scenes.value = normalizeRows(result) as Scene[]
     } catch (e) {
@@ -388,22 +388,22 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   // ---- 辅助函数 ----
 
   // 在数组中按 id 查找并合并更新（自动设置 updatedAt）
-  function updateInArray(arr: any[], id: string, updates: Record<string, any>) {
-    const idx = arr.findIndex((item: any) => item.id === id)
+  function updateInArray<T extends { id: string }>(arr: T[], id: string, updates: Partial<T>) {
+    const idx = arr.findIndex((item) => item.id === id)
     if (idx >= 0) Object.assign(arr[idx], updates, { updatedAt: new Date().toISOString() })
   }
 
   // sort 按 10 间隔写入，留出后续在两项之间插入的余量。
-  function sortByOrder(arr: any[], orderedIDs: string[]): any[] {
+  function sortByOrder<T extends { id: string; sort?: number }>(arr: T[], orderedIDs: string[]): T[] {
     orderedIDs.forEach((id, idx) => {
-      const item = arr.find((x: any) => x.id === id)
+      const item = arr.find((x) => x.id === id)
       if (item) item.sort = idx * 10
     })
     return [...arr].sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0))
   }
 
-  function normalizeRows(rows: any[] | null): any[] {
-    return (rows ?? []).map(row => toCamelCase(row))
+  function normalizeRows<T>(rows: T[] | null): T[] {
+    return (rows ?? []).map(row => toCamelCase(row as Record<string, unknown>) as T)
   }
 
   // 使用统一转换函数，确保前后端字段名映射一致
@@ -441,7 +441,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     collectionsLoading.value = true
     error.value = ''
     try {
-      const result = unwrap(await ListCollections(sceneId))
+      const result = unwrap<unknown[]>(await ListCollections(sceneId))
       if (gen !== undefined && gen !== sceneGen) return
       collections.value = normalizeRows(result) as Collection[]
     } catch (e) {
@@ -464,7 +464,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   async function fetchItems(collectionId: string, gen?: number) {
     error.value = ''
     try {
-      const result = unwrap(await ListItems(collectionId))
+      const result = unwrap<unknown[]>(await ListItems(collectionId))
       if (gen !== undefined && gen !== collectionGen) return
       items.value = normalizeRows(result) as CollectionItem[]
     } catch (e) {
@@ -522,17 +522,17 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   // ---- 更新 ----
 
-  async function updateSceneAction(id: string, updates: Record<string, any>) {
+  async function updateSceneAction(id: string, updates: Record<string, unknown>) {
     unwrap(await UpdateScene(id, toSnake(updates)))
     updateInArray(scenes.value, id, updates)
   }
 
-  async function updateCollectionAction(id: string, updates: Record<string, any>) {
+  async function updateCollectionAction(id: string, updates: Record<string, unknown>) {
     unwrap(await UpdateCollection(id, toSnake(updates)))
     updateInArray(collections.value, id, updates)
   }
 
-  async function updateItemAction(id: string, updates: Record<string, any>) {
+  async function updateItemAction(id: string, updates: Record<string, unknown>) {
     unwrap(await UpdateItem(id, toSnake(updates)))
     updateInArray(items.value, id, updates)
     // 后端可能已自动重新提取图标（应用 exe/lnk 路径变化），
@@ -604,8 +604,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       return -1 // -1 = 全部，调用方据此显示不同文案
     }
     // 不动 items.value：那是「当前选中集合」的列表，这里只是取数据
-    const rows = (unwrap<any[]>(await ListItems(collection.id)) ?? [])
-      .map((r) => toCamelCase(r) as unknown as CollectionItem)
+    const rows = (unwrap<CollectionItem[]>(await ListItems(collection.id)) ?? [])
+      .map((r) => toCamelCase(r as unknown as Record<string, unknown>) as unknown as CollectionItem)
     let picks: CollectionItem[]
     if (strategy === 'batch') {
       picks = rows.slice(0, OPEN_BATCH_LIMIT)

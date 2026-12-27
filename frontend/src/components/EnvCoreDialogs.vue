@@ -13,6 +13,8 @@
 import { useI18n } from 'vue-i18n'
 import RuntimeLogView from './RuntimeLogView.vue'
 import QdModal from './QdModal.vue'
+// 共享弹窗上下文由父页 reactive({...}) 注入，含数十个状态与方法；精确类型待 P1-1 组件拆分时从父页提取。
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const props = defineProps<{ ctx: any }>()
 const { t, te } = useI18n()
 
@@ -30,12 +32,13 @@ function taskConfirmText(id: string): string {
 }
 
 // 只有一个已装版本且它就是当前激活时，下拉里没有任何可选项，别摆一个空控件占位。
-const canSwitchActive = (row: any) =>
+type ProjectRow = { installed: string[]; active: string; require: string }
+const canSwitchActive = (row: ProjectRow) =>
   row.installed.length > 1 || (row.installed.length === 1 && row.installed[0] !== row.active)
 
 // 下拉只是「切换」入口，不是当前值的展示位：选完必须手动复位成占位项，
 // 否则 DOM 会把它选中的版本一直显示着，跟左边的当前激活版本重复成两遍。
-function onSwitchActive(row: any, ev: Event) {
+function onSwitchActive(row: ProjectRow, ev: Event) {
   const el = ev.target as HTMLSelectElement
   const v = el.value
   el.value = ''
@@ -44,7 +47,7 @@ function onSwitchActive(row: any, ev: Event) {
 
 // 「未安装」更准确的意思是「没有满足声明的已装版本」——本机可能装了别的大版本。
 // 悬停说清这一点，免得看着「已装 v26 / 要求 22」判未安装以为是 bug。
-function noMatchHint(row: any): string {
+function noMatchHint(row: ProjectRow): string {
   if (!row.installed.length) return t('projectCheckNoMatchEmptyHint')
   return t('projectCheckNoMatchHint', { spec: row.require, installed: row.installed.join(' / ') })
 }

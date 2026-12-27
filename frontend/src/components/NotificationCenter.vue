@@ -352,7 +352,7 @@ async function removeOne(n: NotifyItem) {
 // 不等下一次轮询——否则「刚发生的事」要等十几秒才出现在铃铛上。
 let offNew: (() => void) | null = null
 onMounted(() => {
-  offNew = Events.On('notify:new', (ev: any) => {
+  offNew = Events.On('notify:new', (ev) => {
     const n = (ev?.data ?? ev) as NotifyItem
     if (!n || !n.id) return
     if (items.value.some((x) => x.id === n.id)) return

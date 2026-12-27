@@ -13,6 +13,8 @@
 import { useI18n } from 'vue-i18n'
 import { Loader2, Trash2, KeyRound, History } from '@lucide/vue'
 import QdModal from './QdModal.vue'
+// 共享弹窗上下文由父页 reactive({...}) 注入，含数十个状态与方法；精确类型待 P1-1 组件拆分时从父页提取。
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 defineProps<{ ctx: any }>()
 const { t } = useI18n()
 </script>
@@ -204,7 +206,7 @@ const { t } = useI18n()
 >
   <div class="modal-body">
     <label class="modal-label">{{ ctx.promptState.label }}</label>
-    <input :ref="(el: any) => (ctx.promptInput = el)" v-model="ctx.promptState.text" class="modal-input" spellcheck="false"
+    <input :ref="(el) => (ctx.promptInput = el)" v-model="ctx.promptState.text" class="modal-input" spellcheck="false"
            @keydown.enter.prevent="ctx.onPromptOk" />
   </div>
   <template #footer>

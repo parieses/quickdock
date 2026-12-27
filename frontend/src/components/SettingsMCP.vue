@@ -387,7 +387,7 @@ async function toggleExt(s: AIExtServerState) {
 
 interface ParsedExt {
   name: string
-  cfg: Record<string, any>
+  cfg: Record<string, unknown>
 }
 
 /** 名字落到后端的 validServerName 上：非法字符换成 -，去掉开头非字母数字，截 32 */
@@ -436,7 +436,7 @@ function splitCommandLine(s: string): string[] {
  * 宽松解析：文档站给的片段常带 `//` 注释和尾逗号（jsonc），严格 JSON.parse 会直接失败。
  * 按字符扫一遍去掉注释和尾逗号，字符串里的内容原样保留。
  */
-function parseLooseJson(text: string): any {
+function parseLooseJson(text: string): ReturnType<typeof JSON.parse> {
   try {
     return JSON.parse(text)
   } catch {
@@ -473,7 +473,7 @@ function parseLooseJson(text: string): any {
 
 /** 一条外部配置 → 提交项（不含名字）。headers 原样保留：远程 server 的
  *  Authorization / X-API-Key 都在这里，丢了就等于配好的令牌没生效。*/
-function cfgToInput(cfg: Record<string, any>): {
+function cfgToInput(cfg: Record<string, unknown>): {
   command: string
   args: string[]
   env: Record<string, string>
@@ -515,41 +515,44 @@ function cfgToInput(cfg: Record<string, any>): {
 }
 
 /** 从任意粘贴内容里认出一批「名字 + 配置」；认不出返回说明性的错误 key */
-function extractExtCandidates(doc: any): ParsedExt[] | 'unrecognized' {
+function extractExtCandidates(doc: unknown): ParsedExt[] | 'unrecognized' {
   if (Array.isArray(doc)) {
     return doc
       .filter((x) => x && typeof x === 'object' && !Array.isArray(x))
-      .map((x: any, i: number) => ({
-        name: sanitizeExtName(String(x.name ?? x.id ?? x.server ?? x.serverName ?? ''), `mcp${i + 1}`),
-        cfg: x,
-      }))
+      .map((x, i: number) => {
+        const o = x as Record<string, unknown>
+        return {
+          name: sanitizeExtName(String(o.name ?? o.id ?? o.server ?? o.serverName ?? ''), `mcp${i + 1}`),
+          cfg: o,
+        }
+      })
   }
   if (!doc || typeof doc !== 'object') return 'unrecognized'
-
+  const d = doc as Record<string, unknown>
   const wrapKey = ['mcpServers', 'mcp_servers', 'servers', 'server'].find(
-    (k) => doc[k] && typeof doc[k] === 'object' && !Array.isArray(doc[k]),
+    (k) => d[k] && typeof d[k] === 'object' && !Array.isArray(d[k]),
   )
   if (wrapKey) {
-    return Object.entries(doc[wrapKey] as Record<string, any>)
+    return Object.entries(d[wrapKey] as Record<string, unknown>)
       .filter(([, v]) => v && typeof v === 'object' && !Array.isArray(v))
-      .map(([k, v]) => ({ name: sanitizeExtName(k, 'mcp'), cfg: v as Record<string, any> }))
+      .map(([k, v]) => ({ name: sanitizeExtName(k, 'mcp'), cfg: v as Record<string, unknown> }))
   }
   // 单条配置：自己就是一份命令或地址
-  if (doc.command || doc.cmd || doc.url || doc.serverUrl || doc.endpoint) {
-    const cmdLine = [String(doc.command ?? doc.cmd ?? ''), ...(Array.isArray(doc.args) ? doc.args.map(String) : [])].join(' ')
-    const guess = String(doc.name ?? '') || nameFromCommand(cmdLine)
-    return [{ name: sanitizeExtName(guess, 'mcp'), cfg: doc }]
+  if (d.command || d.cmd || d.url || d.serverUrl || d.endpoint) {
+    const cmdLine = [String(d.command ?? d.cmd ?? ''), ...(Array.isArray(d.args) ? d.args.map(String) : [])].join(' ')
+    const guess = String(d.name ?? '') || nameFromCommand(cmdLine)
+    return [{ name: sanitizeExtName(guess, 'mcp'), cfg: d }]
   }
   // 剩下的只有当「名字 → 配置」的裸映射才认
-  const entries = Object.entries(doc as Record<string, any>).filter(
+  const entries = Object.entries(d).filter(
     ([, v]) => v && typeof v === 'object' && !Array.isArray(v),
   )
   if (!entries.length) return 'unrecognized'
-  return entries.map(([k, v]) => ({ name: sanitizeExtName(k, 'mcp'), cfg: v as Record<string, any> }))
+  return entries.map(([k, v]) => ({ name: sanitizeExtName(k, 'mcp'), cfg: v as Record<string, unknown> }))
 }
 
 async function importExtJson() {
-  let doc: any
+  let doc: unknown
   try {
     doc = parseLooseJson(extImportDraft.value)
   } catch {
@@ -623,10 +626,10 @@ async function importExtJson() {
 /** 当前 mcp.json 的完整原文：含 headers 与令牌，给「编辑配置 JSON」直接用。
  *  只写非空字段，避免把一堆 null / 空数组带进用户要读的配置里。 */
 function buildManifestJson(): string {
-  const servers: Record<string, Record<string, any>> = {}
+  const servers: Record<string, Record<string, unknown>> = {}
   for (const s of extServers.value) {
     const c = s.config || {}
-    const item: Record<string, any> = {}
+    const item: Record<string, unknown> = {}
     if (c.command) item.command = c.command
     if (c.args?.length) item.args = c.args
     if (c.env && Object.keys(c.env).length) item.env = c.env
@@ -648,7 +651,7 @@ function openEditJson() {
 
 /** 与「粘贴导入」的合并语义不同：这里是整份替换，删掉一个名字就是删除它。 */
 async function saveExtManifestJson() {
-  let doc: any
+  let doc: unknown
   try {
     doc = parseLooseJson(extEditDraft.value)
   } catch {

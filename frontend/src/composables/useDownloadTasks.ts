@@ -346,7 +346,7 @@ let noticeOff: (() => void) | null = null
 
 function ensureNoticeListener() {
   if (noticeOff) return
-  const off = Events.On('quickdock:dl:notice', (ev: any) => {
+  const off = Events.On('quickdock:dl:notice', (ev) => {
     const data = ev?.data ?? ev
     const t = i18n.global.t
     // Go 侧现在推 { ok, name, error }；旧版裸字符串也兼容，免得 dev 热重载期间报错。
@@ -855,7 +855,7 @@ export function useDownloadTasks() {
     // 时出现。旧版按 Array.isArray 整表替换——增量事件永远进不来，进度条只能
     // 靠 8s 兜底轮询更新（停在旧值），删除的任务也永远残留在列表里。
     // 这里按 gid 合并：changed 逐条 upsert（替换已有项保留原位），removed 逐个剔除。
-    const off1 = Events.On('quickdock:dl:tasks', (ev: any) => {
+    const off1 = Events.On('quickdock:dl:tasks', (ev) => {
       const data = ev?.data ?? ev
       if (Array.isArray(data)) { tasks.value = (data as DlTask[]).map(hydrateOpts); return }
       if (!data || typeof data !== 'object' || !Array.isArray(data.changed)) return
@@ -867,19 +867,19 @@ export function useDownloadTasks() {
       tasks.value = [...map.values()]
     })
     offTasks = typeof off1 === 'function' ? (off1 as () => void) : null
-    const off3 = Events.On('quickdock:dl:global', (ev: any) => {
+    const off3 = Events.On('quickdock:dl:global', (ev) => {
       const data = ev?.data ?? ev
       if (data && typeof data === 'object' && typeof data.downloadSpeed === 'number') {
         global.value = data as DlGlobalStat
       }
     })
     offGlobal = typeof off3 === 'function' ? (off3 as () => void) : null
-    const off4 = Events.On('quickdock:dl:ws', (ev: any) => {
+    const off4 = Events.On('quickdock:dl:ws', (ev) => {
       const data = ev?.data ?? ev
       status.value = { ...status.value, wsConnected: data === true }
     })
     offWs = typeof off4 === 'function' ? (off4 as () => void) : null
-    const off5 = Events.On('quickdock:dl:engine', (ev: any) => {
+    const off5 = Events.On('quickdock:dl:engine', (ev) => {
       const data = ev?.data ?? ev
       const phase = data && typeof data === 'object' ? String(data.phase || '') : ''
       if (phase === 'recovering') toast.error(t('dlEngineRecovering'))

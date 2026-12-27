@@ -34,8 +34,8 @@ describe('useDashPrefs 总览卡片偏好', () => {
 
   it('默认只摊 5 张卡（今日 / 概览 / 接下来 / 端口 / 邮件），其余默认隐藏但仍排进完整顺序', async () => {
     const m = await loadPrefs()
-    expect(m.DASH_CARDS.length).toBe(31)
-    expect(m.dashPrefs.orderedCards.value.length).toBe(31)
+    expect(m.DASH_CARDS.length).toBe(32)
+    expect(m.dashPrefs.orderedCards.value.length).toBe(m.DASH_CARDS.length)
     expect(m.dashPrefs.visibleCards.value).toEqual(['daybar', 'overview', 'next', 'ports', 'mail'])
     expect(m.dashPrefs.hiddenCards.value).toContain('weather')
     expect(m.dashPrefs.hiddenCards.value).toContain('hot')

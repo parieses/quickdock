@@ -39,7 +39,7 @@ interface MarketPlugin {
   platforms: string[]
   // 后端市场索引原样透传 plugin.json 的 permissions：
   // 可能是 bool（如 clipboard:true）也可能是对象（如 filesystem:{read,write} / network:["..."]）。
-  permissions: Record<string, any>
+  permissions: Record<string, unknown>
   capabilities: string[]
   downloads: Record<string, string>
   // 后端 GetPluginMarket 填充
@@ -154,8 +154,9 @@ function permDetails(p: MarketPlugin): { label: string; values: string[] }[] {
       continue
     }
     if (k === 'filesystem' && v && typeof v === 'object') {
-      const read: string[] = Array.isArray(v.read) ? v.read : []
-      const write: string[] = Array.isArray(v.write) ? v.write : []
+      const fsPerm = v as { read?: unknown; write?: unknown }
+      const read: string[] = Array.isArray(fsPerm.read) ? fsPerm.read : []
+      const write: string[] = Array.isArray(fsPerm.write) ? fsPerm.write : []
       if (read.length) out.push({ label: t('pluginPermRead'), values: read })
       if (write.length) out.push({ label: t('pluginPermWrite'), values: write })
       if (!read.length && !write.length) out.push({ label: t('pluginPermDialog'), values: [] })
@@ -174,7 +175,7 @@ function permDetails(p: MarketPlugin): { label: string; values: string[] }[] {
     if (Array.isArray(v)) {
       out.push({ label: k, values: v })
     } else if (v && typeof v === 'object') {
-      out.push({ label: k, values: Object.values(v).flat().filter((x: any) => typeof x === 'string') })
+      out.push({ label: k, values: Object.values(v).flat().filter((x) => typeof x === 'string') })
     } else if (v) {
       out.push({ label: k, values: [] })
     }
@@ -325,7 +326,7 @@ onMounted(() => {
   loadMarket()
   // Wails v3 事件 payload 在 .data（非 e.data 直接展开的细节见 WailsEvent 包装）
   // 用返回的 off 在卸载时移除监听，避免反复进出市场页累积监听 + 旧组件实例内存泄漏。
-  const offProgress = Events.On('plugin:download-progress', (e: any) => {
+  const offProgress = Events.On('plugin:download-progress', (e) => {
     const d = e?.data as DownloadProgress | undefined
     if (d?.url) progressMap.value[d.url] = d
   })

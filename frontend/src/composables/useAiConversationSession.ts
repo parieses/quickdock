@@ -13,6 +13,7 @@ import { getErrorMessage } from '../utils/error'
 import { logErr } from '../utils/logger'
 import { reportError } from '../utils/reportError'
 import type { AIConversation, AIMessage } from '../types/ai'
+import type { LiveBlock } from './useAiMarkdownBlocks'
 import type { PlanCardState } from './useAiRuns'
 import type { AIRun } from '../utils/aiRuns'
 
@@ -25,17 +26,17 @@ export interface AiConversationSessionDeps {
   mode: Ref<string>
   permLevel: Ref<string>
   aiActive: Ref<string>
-  aiProfiles: Ref<any[]>
+  aiProfiles: Ref<Array<{ id: string }>>
   convModel: Ref<string>
   worktreeEnabled: Ref<boolean>
   worktreeBranch: Ref<string>
   worktreeBranchOpen: Ref<boolean>
   pendingSpaceId: Ref<string>
-  mentions: Ref<any[]>
-  mentionItems: Ref<any[]>
+  mentions: Ref<unknown[]>
+  mentionItems: Ref<unknown[]>
   pageError: Ref<string>
   pageErrorRetry: Ref<(() => void) | null>
-  checkpoints: Ref<any[]>
+  checkpoints: Ref<unknown[]>
   convRunState: Ref<Record<string, 'running' | 'done' | 'error'>>
   msgListRef: Ref<{ ensureRendered: (id: string) => Promise<boolean> } | null>
   getLastActiveProfile: () => string
@@ -52,7 +53,7 @@ export interface AiConversationSessionDeps {
   pruneStatMap: (list: AIMessage[]) => void
   scrollToBottom: () => void
   scheduleMermaidScan: () => void
-  renderLiveBlocks: (text: string, blocks: any) => void
+  renderLiveBlocks: (text: string, blocks: LiveBlock[]) => void
   followBottom: () => void
   loadCheckpoints: (convId: string) => void | Promise<void>
 }

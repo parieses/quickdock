@@ -17,7 +17,11 @@ import RuntimeLogView from './RuntimeLogView.vue'
 import QdTabs from './QdTabs.vue'
 import QdModal from './QdModal.vue'
 import { useToast } from '../composables/useToast'
+// 共享弹窗上下文由父页 reactive({...}) 注入，含数十个状态与方法；精确类型待 P1-1 组件拆分时从父页提取。
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const props = defineProps<{ ctx: any }>()
+const inPath = (e: { inPath?: boolean }) => !!e.inPath
+const activeChanged = (d: { activeChanged?: boolean }) => !!d.activeChanged
 const { t } = useI18n()
 const { confirm: toastConfirm } = useToast()
 
@@ -201,8 +205,8 @@ async function confirmDeleteVar(name: string) {
     </div>
   </template>
   <div class="path-summary" v-if="ctx.pathEntries.length">
-      <span class="path-summary-dot" :class="{ ok: ctx.pathEntries.some((e: any) => e.inPath) }"></span>
-      {{ ctx.pathEntries.filter((e: any) => e.inPath).length }} / {{ ctx.pathEntries.length }} {{ t('pathSummary') }}
+      <span class="path-summary-dot" :class="{ ok: ctx.pathEntries.some(inPath) }"></span>
+      {{ ctx.pathEntries.filter(inPath).length }} / {{ ctx.pathEntries.length }} {{ t('pathSummary') }}
     </div>
     <p class="modal-text path-write-hint">{{ t('pathWriteHint') }}</p>
     <div class="path-list">
@@ -319,7 +323,7 @@ async function confirmDeleteVar(name: string) {
       <svg class="cfg-path-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
       <code class="cfg-path-text">{{ ctx.configModal.path }}</code>
     </div>
-    <ConfigEditor :ref="(el: any) => (ctx.editorRef = el)" v-model="ctx.configModal.raw" :filename="ctx.configModal.path" @save="ctx.saveConfig" />
+    <ConfigEditor :ref="(el) => (ctx.editorRef = el)" v-model="ctx.configModal.raw" :filename="ctx.configModal.path" @save="ctx.saveConfig" />
     <p class="cfg-hint">{{ t('configRestartHint') }}</p>
   </div>
   <template #footer>
@@ -489,12 +493,12 @@ async function confirmDeleteVar(name: string) {
         <button class="env-install-btn" :disabled="ctx.manifestPanel.busy" @click="ctx.exportManifest">{{ t('maintManifestExport') }}</button>
         <button class="op-btn" :disabled="ctx.manifestPanel.busy" @click="ctx.pickManifestFile">{{ t('maintManifestImport') }}</button>
         <button
-          v-if="ctx.manifestPanel.report && ctx.manifestPanel.report.runtimes.some((d: any) => d.activeChanged)"
+          v-if="ctx.manifestPanel.report && ctx.manifestPanel.report.runtimes.some(activeChanged)"
           class="op-btn"
           :disabled="ctx.manifestPanel.busy"
           @click="ctx.applyManifestActive"
         >{{ t('maintManifestApplyActive') }}</button>
-        <input :ref="(el: any) => (ctx.manifestInput = el)" type="file" accept=".json,application/json" class="hidden-file" @change="ctx.onManifestFile" />
+        <input :ref="(el) => (ctx.manifestInput = el)" type="file" accept=".json,application/json" class="hidden-file" @change="ctx.onManifestFile" />
       </div>
       <div v-if="ctx.manifestPanel.error" class="env-msg error">{{ ctx.manifestPanel.error }}</div>
       <div v-if="ctx.manifestPanel.report" class="manifest-report">

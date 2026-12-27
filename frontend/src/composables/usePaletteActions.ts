@@ -7,6 +7,7 @@
 // 但执行器管的是「回车执行主操作」，这里管的是「主操作之外的旁路动作」。
 // 两者都需要面板状态，靠 deps 显式注入，避免互相持有。
 
+import type { Component } from 'vue'
 import { computed, nextTick, ref } from 'vue'
 import type { ComputedRef, Ref } from 'vue'
 import {
@@ -27,7 +28,7 @@ import type { RecentEntry, SearchResult } from './useCommandSearch'
 export interface PaletteAction {
   id: string
   label: string
-  icon: any
+  icon: Component | string | null
   danger?: boolean
   run: () => void | Promise<void>
 }

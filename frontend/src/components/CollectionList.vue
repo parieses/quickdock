@@ -240,7 +240,7 @@ function onDropCol(e: DragEvent, targetId: string) {
           </div>
           <ul v-show="!hasGroupsCollection || !collapsedGroups.has(grp.name)" class="qd-group-list">
             <li v-key-click
-              v-for="(col, i) in grp.cols"
+              v-for="col in grp.cols"
               :key="col.id"
               class="qd-row"
               :class="{ active: col.id === store.activeCollectionId, dragging: dragColId === col.id }"

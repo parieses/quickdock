@@ -75,7 +75,7 @@ const formErr = ref('')
 
 // ---- 动作类型元信息 ----
 const ACTIONS = ['app', 'dir', 'url', 'command', 'script', 'http', 'ai'] as const
-const actionIcon: Record<string, any> = {
+const actionIcon: Record<string, unknown> = {
   app: AppWindow, dir: FolderOpen, url: Globe, command: TerminalSquare, script: FileCode2, http: Zap, ai: Bot,
 }
 function actionLabel(a: string) { return t('sched_action_' + a) }
@@ -964,13 +964,13 @@ onDeactivated(stopPage)
 // 不刷新就一直停在旧快照，看起来像「没跑过」或「只跑了一次」。
 // 用 On 返回的 off 单独注销：Events.Off(事件名) 是按名字整体移除的，历史弹窗
 // 和 AI 页也监听同一事件，这里卸一次会把它们的监听一起清掉。
-const offRunUpdated = Events.On('schedule:run-updated', (payload: any) => {
+const offRunUpdated = Events.On('schedule:run-updated', (payload) => {
   const d = payload?.data ?? payload
   // 只对当前手动触发的那条任务收尾；定时触发的不动 UI 运行态。
   if (runningId.value && d?.taskId && d.taskId !== runningId.value) return
   finishRun()
 })
-const offRunProgress = Events.On('schedule:run-progress', (payload: any) => {
+const offRunProgress = Events.On('schedule:run-progress', (payload) => {
   const d = payload?.data ?? payload
   if (!runningId.value || (d?.taskId && d.taskId !== runningId.value)) return
   const tool = String(d?.tool || '').trim()

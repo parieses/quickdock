@@ -476,7 +476,7 @@ let offRun: (() => void) | null = null
 let offChanged: (() => void) | null = null
 
 function subscribe() {
-  offLog = Events.On('quickdock:script:log', (ev: any) => {
+  offLog = Events.On('quickdock:script:log', (ev) => {
     const d = ev?.data
     if (!d || d.runId !== runningRunId.value) return
     const rows = Array.isArray(d.lines) ? d.lines : []
@@ -487,7 +487,7 @@ function subscribe() {
     if (logLines.value.length > 5000) logLines.value.splice(0, logLines.value.length - 5000)
     scrollLogToEnd()
   })
-  offRun = Events.On('quickdock:script:run', (ev: any) => {
+  offRun = Events.On('quickdock:script:run', (ev) => {
     const d = ev?.data
     if (!d) return
     if (d.status === 'running') {
@@ -507,7 +507,7 @@ function subscribe() {
     }
     loadScripts()
   })
-  offChanged = Events.On('quickdock:script:changed', (ev: any) => {
+  offChanged = Events.On('quickdock:script:changed', (ev) => {
     const reason = ev?.data?.reason
     const path = String(ev?.data?.path || '')
     // 列表元数据（运行次数、置顶、定时绑定等）总是要刷。

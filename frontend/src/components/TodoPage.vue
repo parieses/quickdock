@@ -91,7 +91,7 @@ function loadFocusHistory(): FocusRecord[] {
     const a = JSON.parse(localStorage.getItem(FOCUS_HISTORY_KEY) || '[]')
     if (!Array.isArray(a)) return []
     return a
-      .filter((x: any) => x && typeof x.ts === 'number' && typeof x.minutes === 'number')
+      .filter((x) => x && typeof x.ts === 'number' && typeof x.minutes === 'number')
       .slice(0, MAX_FOCUS_HISTORY)
   } catch { return [] }
 }

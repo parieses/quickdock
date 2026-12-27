@@ -152,7 +152,7 @@ export interface NavEntry {
   /** 动态 props（如 environments 的 initial-section） */
   props?: (ctx: PageContext) => Record<string, unknown>
   /** 动态事件监听（如 ai 的 open-settings） */
-  listeners?: (ctx: PageContext) => Record<string, (...args: any[]) => void>
+  listeners?: (ctx: PageContext) => Record<string, (...args: never[]) => void>
   /** 点击时唤起独立窗口而不是切页：有它就不置 active，也不参与内容区渲染 */
   activate?: (ctx: PageContext) => void | Promise<void>
   /** 悬停提示（说明点击后果，如 ssh 会跳到独立窗口） */

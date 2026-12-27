@@ -135,7 +135,7 @@ async function pickDir() {
   try {
     const dir = unwrap<string | null>(await PickFolderPath(t('pickDirTitle')))
     if (dir) form.value.dir = dir
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'SitesPanel.pickDir')
   }
 }
@@ -155,7 +155,7 @@ async function submit() {
     }
     closeForm()
     await load()
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'SitesPanel.submit')
   } finally {
     busy.value = false
@@ -166,7 +166,7 @@ async function toggleEnabled(s: SiteItem) {
   try {
     unwrap(await SitesUpdate(s.id, s.name, s.domain, s.dir, !s.enabled, s.docRoot ?? ''))
     await load()
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'SitesPanel.toggleEnabled')
   }
 }
@@ -179,7 +179,7 @@ async function remove(s: SiteItem) {
     if (editingId.value === s.id) closeForm()
     await load()
     toast.success(t('deleted'))
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'SitesPanel.remove')
   }
 }
@@ -189,7 +189,7 @@ async function syncHosts() {
     unwrap(await SitesSyncHosts())
     await load()
     toast.success(t('siteHostsSynced'))
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'SitesPanel.syncHosts')
   }
 }
@@ -200,7 +200,7 @@ async function copyHostsBlock() {
   try {
     await CopyText(status.value.hostsBlock)
     toast.success(t('siteHostsCopied'))
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'SitesPanel.copyHostsBlock')
   }
 }
@@ -210,7 +210,7 @@ async function trustCA() {
     unwrap(await EnvCertInstallRoot())
     await loadCert()
     toast.success(t('siteCATrusted'))
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'SitesPanel.trustCA')
   }
 }
@@ -224,7 +224,7 @@ function siteURL(s: SiteItem): string {
 // 用系统默认浏览器打开站点。WebView 里 <a target="_blank"> 的行为不可控
 //（可能被拦、也可能在应用内开新窗口），而用户要的就是「在常用浏览器里看」。
 function openSite(s: SiteItem) {
-  Browser.OpenURL(siteURL(s)).catch((e: any) => {
+  Browser.OpenURL(siteURL(s)).catch((e) => {
     reportError(e, 'SitesPanel.openSite')
   })
 }
@@ -310,7 +310,7 @@ async function refreshGen(useSnippet = true) {
       gen.value.text = res?.snippet ?? ''
       gen.value.custom = false
     }
-  } catch (e: any) {
+  } catch (e) {
     gen.value.data = null
     gen.value.text = ''
     reportError(e, 'SitesPanel.refreshGen')
@@ -352,7 +352,7 @@ async function saveGen() {
     } else {
       toast.success(t('siteConfWritten', { path: res?.writtenPath ?? '' }))
     }
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'SitesPanel.saveGen')
   } finally {
     busy.value = false
@@ -467,7 +467,7 @@ async function applyTemplate(id: string) {
     try {
       const updated = unwrap<SiteItem>(await SitesUpdate(s.id, s.name, s.domain, s.dir, s.enabled, wantRoot))
       if (updated) gen.value.site = { ...s, ...updated }
-    } catch (e: any) {
+    } catch (e) {
       reportError(e, 'SitesPanel.applyTemplate')
     }
   }
@@ -489,7 +489,7 @@ async function persistMods() {
   try {
     unwrap(await SitesSetModules(s.id, genMods.value, Number(genProxyPort.value) || 0))
     await refreshGen()
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'SitesPanel.persistMods')
   }
 }

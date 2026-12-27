@@ -71,7 +71,7 @@ interface DialogState {
 const STATE = '__qdDialogState'
 
 function attachDialog(el: HTMLElement) {
-  if ((el as any)[STATE]) return
+  if ((el as StatefulEl)[STATE]) return
   if (!el.hasAttribute('role')) el.setAttribute('role', 'dialog')
   if (!el.hasAttribute('aria-modal')) el.setAttribute('aria-modal', 'true')
 
@@ -133,14 +133,14 @@ function attachDialog(el: HTMLElement) {
     }
   }
   document.addEventListener('keydown', onKey, true)
-  ;(el as any)[STATE] = { onKey, previous } as DialogState
+  ;(el as StatefulEl)[STATE] = { onKey, previous }
 }
 
 function detachDialog(el: HTMLElement) {
-  const state = (el as any)[STATE] as DialogState | undefined
+  const state = (el as StatefulEl)[STATE]
   if (!state) return
   document.removeEventListener('keydown', state.onKey, true)
-  delete (el as any)[STATE]
+  delete (el as StatefulEl)[STATE]
   const i = openDialogs.indexOf(el)
   if (i !== -1) openDialogs.splice(i, 1)
   // 关闭后把焦点还给触发它的元素，否则 Tab 会从 body 开头重新走。
@@ -181,12 +181,12 @@ export const vKeyClick: Directive<HTMLElement> = {
       el.click()
     }
     el.addEventListener('keydown', onKey)
-    ;(el as any).__qdKeyClick = onKey
+    ;(el as StatefulEl).__qdKeyClick = onKey
   },
   unmounted(el) {
-    const onKey = (el as any).__qdKeyClick as ((e: KeyboardEvent) => void) | undefined
+    const onKey = (el as StatefulEl).__qdKeyClick
     if (onKey) el.removeEventListener('keydown', onKey)
-    delete (el as any).__qdKeyClick
+    delete (el as StatefulEl).__qdKeyClick
   },
 }
 
@@ -212,6 +212,13 @@ interface MenuState {
   previous: HTMLElement | null
 }
 const MENU_STATE = '__qdMenuState'
+
+/** 指令在 DOM 节点上挂的私有状态：显式列出字段，取代原先的 any 断言。 */
+type StatefulEl = HTMLElement & {
+  [STATE]?: DialogState
+  __qdKeyClick?: (e: KeyboardEvent) => void
+  [MENU_STATE]?: MenuState & { raf: number }
+}
 // .qd-more-item 是页头「更多」菜单项（QdMoreMenu）：与右键菜单共用同一套键盘行为，
 // 但不该为了复用去挂一个语义不对的 .ctx-item。容器契约仍然只有「挂在菜单容器上」。
 const MENU_ITEM = '.ctx-item:not([disabled]), .qd-more-item:not([disabled])'
@@ -224,7 +231,7 @@ function menuItems(el: HTMLElement): HTMLElement[] {
 
 export const vMenu: Directive<HTMLElement> = {
   mounted(el) {
-    if ((el as any)[MENU_STATE]) return
+    if ((el as StatefulEl)[MENU_STATE]) return
     if (!el.hasAttribute('role')) el.setAttribute('role', 'menu')
     // 菜单项为空时兜底聚焦容器本身；有 tabindex 才能被 focus()。
     if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1')
@@ -258,14 +265,14 @@ export const vMenu: Directive<HTMLElement> = {
       }
     }
     el.addEventListener('keydown', onKey)
-    ;(el as any)[MENU_STATE] = { onKey, previous, raf } as MenuState & { raf: number }
+    ;(el as StatefulEl)[MENU_STATE] = { onKey, previous, raf }
   },
   unmounted(el) {
-    const state = (el as any)[MENU_STATE] as (MenuState & { raf: number }) | undefined
+    const state = (el as StatefulEl)[MENU_STATE]
     if (!state) return
     cancelAnimationFrame(state.raf)
     el.removeEventListener('keydown', state.onKey)
-    delete (el as any)[MENU_STATE]
+    delete (el as StatefulEl)[MENU_STATE]
     if (state.previous && document.contains(state.previous)) state.previous.focus()
   },
 }

@@ -9,7 +9,7 @@ export interface AiSseEvent {
   /** 事件名（没有 event: 行时按 SSE 规范作 message） */
   event: string
   /** 已 JSON.parse 过的负载 */
-  data: any
+  data: ReturnType<typeof JSON.parse>
 }
 
 /**
@@ -57,7 +57,7 @@ export async function readAiSse(
         }
         if (!dataStr) continue
 
-        let data: any
+        let data: AiSseEvent['data']
         try {
           data = JSON.parse(dataStr)
         } catch {

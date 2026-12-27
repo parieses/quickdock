@@ -198,7 +198,7 @@ function resolveMessageImages(msgs: AIMessage[]) {
       try {
         const raw = JSON.parse(m.images)
         if (Array.isArray(raw)) {
-          arr = raw.map((x: any) => ({ kind: x.kind, url: x.url, path: x.path, name: x.name }))
+          arr = raw.map((x) => ({ kind: x.kind, url: x.url, path: x.path, name: x.name }))
         }
       } catch { arr = [] }
       m.imgList = arr
@@ -211,8 +211,8 @@ function resolveMessageImages(msgs: AIMessage[]) {
         const rawFiles = JSON.parse(m.attached_files)
         if (Array.isArray(rawFiles)) {
           m.attachedList = rawFiles
-            .filter((x: any) => x && typeof x.name === 'string' && x.name)
-            .map((x: any) => ({ name: x.name, path: typeof x.path === 'string' ? x.path : '' }))
+            .filter((x) => x && typeof x.name === 'string' && x.name)
+            .map((x) => ({ name: x.name, path: typeof x.path === 'string' ? x.path : '' }))
         }
       } catch { m.attachedList = [] }
     }

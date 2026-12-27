@@ -771,8 +771,8 @@ async function onReplacedInFiles(paths: string[]) {
 // ---- 顶部菜单栏动作（EditorMenuBar 只画一级标题与下拉，动作全在这里）----
 
 /** 当前标签的编辑器实例。ConfigEditor 暴露的方法见它的 defineExpose */
-function currentPane(): any {
-  return current.value ? paneRefs.get(current.value.path) : null
+function currentPane() {
+  return current.value ? (paneRefs.get(current.value.path) ?? null) : null
 }
 
 function openSearchPane() {
@@ -1323,7 +1323,7 @@ async function save(tab: Tab, opts?: { silent?: boolean }) {
     // （见下方 catch 的 opts?.silent 判断）
   } catch (e) {
     if (apiErrorCode(e) === 'editor_changed') {
-      const data = (e as any)?.data ?? {}
+      const data = (e as { data?: Record<string, unknown> })?.data ?? {}
       conflict.value = {
         tab,
         digest: String(data.digest ?? ''),
@@ -1763,7 +1763,7 @@ let offAiDiff: (() => void) | null = null
 onMounted(async () => {
   window.addEventListener('blur', onWindowBlur)
   window.addEventListener('focus', onWindowFocus)
-  offOpen = Events.On('editor:open', (ev: any) => {
+  offOpen = Events.On('editor:open', (ev) => {
     const data = ev?.data ?? ev
     const paths: string[] = Array.isArray(data?.paths) ? data.paths : []
     const roots: string[] = Array.isArray(data?.roots) ? data.roots : []
@@ -1773,7 +1773,7 @@ onMounted(async () => {
       if (paths.length) await openPaths(paths)
     })().finally(() => void drainPending())
   })
-  offAiDiff = Events.On('editor:open-ai-diff', (ev: any) => {
+  offAiDiff = Events.On('editor:open-ai-diff', (ev) => {
     const data = ev?.data ?? ev
     if (data?.path && data?.diff) {
       void openAiDiff(String(data.path), String(data.diff)).finally(() => void drainPendingAiDiff())

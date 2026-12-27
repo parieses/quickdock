@@ -8,6 +8,7 @@
  * 数据只读后端 ai_jobs 表（见 services/ai/ai_jobs.go）：面板不自己记状态，
  * 否则模型 job_status 查到的和面板显示的迟早会对不上。
  */
+import { getErrorMessage } from '../utils/error'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Sparkles, X } from '@lucide/vue'
@@ -116,7 +117,7 @@ async function load(fromPoll = false) {
     // 几条挤到下面，而用户打开面板第一眼要找的恰恰是「还在跑的那个」。
     jobs.value = list.slice().sort((a, b) => Number(b.running) - Number(a.running))
     errMsg.value = ''
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'AiJobsPanel.load')
     errMsg.value = t('loadFailed')
     if (fromPoll) {
@@ -152,8 +153,8 @@ async function kill(j: AIJobView) {
     }
     emit('changed')
     await load()
-  } catch (e: any) {
-    errMsg.value = e?.message || String(e)
+  } catch (e) {
+    errMsg.value = getErrorMessage(e)
   } finally {
     killingId.value = ''
   }
@@ -173,8 +174,8 @@ async function killAll() {
     )
     emit('changed')
     await load()
-  } catch (e: any) {
-    errMsg.value = e?.message || String(e)
+  } catch (e) {
+    errMsg.value = getErrorMessage(e)
   } finally {
     killingAll.value = false
   }
@@ -196,9 +197,9 @@ async function toggleLog(j: AIJobView) {
     if (openLog.value !== want) return
     logText.value = res?.output || ''
     logTruncated.value = !!res?.truncated
-  } catch (e: any) {
+  } catch (e) {
     if (openLog.value !== want) return
-    logText.value = e?.message || String(e)
+    logText.value = getErrorMessage(e)
   } finally {
     if (openLog.value === want) logBusy.value = false
   }

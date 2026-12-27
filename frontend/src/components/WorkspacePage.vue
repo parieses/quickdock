@@ -11,23 +11,26 @@ import { Events } from '@wailsio/runtime'
 
 let lastPaletteLocate: { id: string; workspaceId: string; sceneId: string } | null = null
 
-function rememberPaletteLocate(ev: any) {
-  let p: any = ev?.data ?? ev
+function rememberPaletteLocate(ev: unknown) {
+  let p: unknown = ev
+  if (ev && typeof ev === 'object' && 'data' in ev) p = (ev as { data: unknown }).data
   if (typeof p === 'string') {
     try { p = JSON.parse(p) } catch { return }
   }
-  if (!p || p.page !== 'workspace' || !p.target) return
+  if (!p || typeof p !== 'object') return
+  const d = p as { page?: unknown; target?: unknown; id?: unknown; workspaceId?: unknown; sceneId?: unknown }
+  if (d.page !== 'workspace' || !d.target) return
   lastPaletteLocate = {
-    id: p.id || '',
-    workspaceId: p.workspaceId || '',
-    sceneId: p.sceneId || '',
+    id: String(d.id || ''),
+    workspaceId: String(d.workspaceId || ''),
+    sceneId: String(d.sceneId || ''),
   }
 }
 // HMR 重算模块会重复注册：先摘掉上一次的监听（Events.On 返回 off）。
 // 整段包 try/catch：模块顶层在应用启动最早期求值，万一运行时还没就绪，
 // 也绝不能因为一个「定位」的边角逻辑把整个界面拖成白屏。
 try {
-  const g = globalThis as any
+  const g = globalThis as typeof globalThis & { __qdPaletteLocateOff__?: () => void }
   if (typeof g.__qdPaletteLocateOff__ === 'function') g.__qdPaletteLocateOff__()
   g.__qdPaletteLocateOff__ = Events.On('palette:locate', rememberPaletteLocate)
 } catch { /* 监听没挂上：定位会降级为静默忽略，不影响切页 */ }
@@ -59,7 +62,7 @@ import { unwrap } from '../utils/api'
 import { ListAllItems } from '../../bindings/quickdock/services/appservice'
 import { ListScenes } from '../../bindings/quickdock/services/scene/sceneservice'
 import { ListCollections } from '../../bindings/quickdock/services/collection/collectionservice'
-import type { CollectionItem } from '../types'
+import type { Collection, CollectionItem, Scene } from '../types'
 import PageHeader from './PageHeader.vue'
 import SceneTags from './SceneTags.vue'
 import SceneRail from './SceneRail.vue'
@@ -214,10 +217,10 @@ async function applyItemLocate(id: string) {
   const item = all.find(x => x.id === id)
   if (!item) return
   // 该集合可能不在当前场景：逐个场景找，找到才继续。
-  const scenes = unwrap<any[]>(await ListScenes()) || []
+  const scenes = unwrap<Scene[]>(await ListScenes()) || []
   let sceneId = ''
   for (const s of scenes) {
-    const cols = unwrap<any[]>(await ListCollections(s.id)) || []
+    const cols = unwrap<Collection[]>(await ListCollections(s.id)) || []
     if (cols.some(c => c.id === item.collectionId)) { sceneId = s.id; break }
   }
   if (!sceneId) return

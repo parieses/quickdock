@@ -537,7 +537,7 @@ watch(
 // 1 秒轮询只作为事件丢失时的兜底（Wails 事件不保证跨窗口状态送达）。
 let offTraceEvent: (() => void) | null = null
 onMounted(() => {
-  offTraceEvent = Events.On('qd:ai-trace-event', (ev: any) => {
+  offTraceEvent = Events.On('qd:ai-trace-event', (ev) => {
     const data = ev?.data || ev
     if (!props.open || !data?.runId || data.runId !== props.runId) return
     void load(true)

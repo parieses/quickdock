@@ -6,7 +6,7 @@ import { copyToClipboard } from '../utils/clipboard'
 import type { ToastAPI } from '../types'
 
 const props = withDefaults(defineProps<{
-  data: any
+  data: unknown
   name?: string
   depth?: number
   isLast?: boolean
@@ -31,9 +31,9 @@ const isArray = computed(() => Array.isArray(props.data))
 const isObject = computed(() => props.data !== null && typeof props.data === 'object' && !isArray.value)
 const isContainer = computed(() => isObject.value || isArray.value)
 
-const entries = computed<[string, any][]>(() => {
-  if (isObject.value) return Object.entries(props.data)
-  if (isArray.value) return props.data.map((v: any, i: number) => [String(i), v] as [string, any])
+const entries = computed<[string, unknown][]>(() => {
+  if (isObject.value) return Object.entries(props.data as Record<string, unknown>)
+  if (isArray.value) return (props.data as unknown[]).map((v, i: number) => [String(i), v] as [string, unknown])
   return []
 })
 
@@ -43,12 +43,12 @@ const summary = computed(() => {
   return `${n} ${isArray.value ? t('httpItems') : t('httpKeys')}`
 })
 
-function valType(v: any): string {
+function valType(v: unknown): string {
   if (v === null) return 'null'
   if (Array.isArray(v)) return 'array'
   return typeof v
 }
-function valDisplay(v: any): string {
+function valDisplay(v: unknown): string {
   if (v === null) return 'null'
   if (typeof v === 'string') return '"' + v + '"'
   if (typeof v === 'object') return Array.isArray(v) ? '[ … ]' : '{ … }'

@@ -19,8 +19,9 @@ import { makeThumb } from '../utils/aiImage'
 import { useI18n } from 'vue-i18n'
 import { useAiCostPreference } from '../composables/useAiCostPreference'
 import { useSaveAs } from '../composables/useSaveAs'
+import { useAiVoice } from '../composables/useAiVoice'
 import {
-  ArrowDown, Bot, Check, ChevronDown, Copy, ExternalLink, FileText, GitFork, Globe, Loader2, Pencil, Play, Sparkles, StickyNote, Wrench, Save,
+  ArrowDown, Bot, Check, ChevronDown, Copy, ExternalLink, FileText, GitFork, Globe, Loader2, Pencil, Play, Sparkles, Square, StickyNote, Volume2, Wrench, Save,
 } from '@lucide/vue'
 import AgentRunTree from './AgentRunTree.vue'
 import AgentTeamCard from './AgentTeamCard.vue'
@@ -579,6 +580,22 @@ function copyTextOf(m: AIMessage): string {
   return body + '\n\n' + names.map((n) => `[技能: ${n}]`).join('\n')
 }
 
+// 朗读：共享全局单例状态，选中文本优先，否则读整条回复。
+const {
+  ttsReady: voiceTTSReady,
+  speakingId: voiceSpeakingId,
+  speak: voiceSpeak,
+  stopSpeaking: voiceStopSpeaking,
+} = useAiVoice()
+function speakMessage(m: AIMessage) {
+  if (voiceSpeakingId.value === m.id) {
+    void voiceStopSpeaking()
+    return
+  }
+  const sel = window.getSelection()?.toString().trim() ?? ''
+  void voiceSpeak(m.id, sel || copyTextOf(m))
+}
+
 /**
  * 选区复制（Ctrl+A / 拖选）走的是浏览器默认行为，不经过复制按钮：
  * 在 copy 事件里把选中的用户消息技能追加到剪贴板文本尾，否则「全选复制、
@@ -618,8 +635,8 @@ function attachedOf(m: AIMessage): { name: string; path?: string }[] {
     const v = JSON.parse(raw)
     if (Array.isArray(v)) {
       list = v
-        .filter((x: any) => x && typeof x.name === 'string' && !!x.name)
-        .map((x: any) => ({ name: x.name, path: typeof x.path === 'string' ? x.path : '' }))
+        .filter((x) => x && typeof x.name === 'string' && !!x.name)
+        .map((x) => ({ name: x.name, path: typeof x.path === 'string' ? x.path : '' }))
     }
   } catch { list = [] }
   attachedCache.set(m.id, { sig: raw, list })
@@ -1573,6 +1590,17 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
             </button>
             <button v-if="m.content" class="ai-copy" @click="emit('copy', copyTextOf(m))" :title="t('copy')">
               <Copy :size="12" /> {{ t('copy') }}
+            </button>
+            <button
+              v-if="voiceTTSReady && !streaming && m.role === 'assistant' && m.content"
+              class="ai-copy"
+              :class="{ 'is-speaking': voiceSpeakingId === m.id }"
+              :title="voiceSpeakingId === m.id ? t('aiVoiceStopSpeaking') : t('aiVoiceSpeak')"
+              @click="speakMessage(m)"
+            >
+              <Square v-if="voiceSpeakingId === m.id" :size="12" />
+              <Volume2 v-else :size="12" />
+              {{ voiceSpeakingId === m.id ? t('aiVoiceStopSpeaking') : t('aiVoiceSpeak') }}
             </button>
             <button v-if="m.role === 'assistant' && m.content" class="ai-copy" @click="saveAsMsg($event, m)" :title="t('saveAsTitle')">
               <Save :size="12" /> {{ t('saveAsTitle') }}

@@ -71,7 +71,7 @@ function bestMatchEligible(r: SearchResult): boolean {
   return true
 }
 
-export function injectBestMatch(groups: ResultGroup[], t: (k: string, n?: any) => string): void {
+export function injectBestMatch(groups: ResultGroup[], t: (k: string, n?: Record<string, unknown> | number | string) => string): void {
   const bestMatch: SearchResult[] = []
   for (const g of groups) {
     if (g.type === 'clipboard-action') continue

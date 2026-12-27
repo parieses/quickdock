@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { eventData } from '../utils/eventData'
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ScrollText, FolderOpen, RefreshCw, Copy, Check, AlertTriangle, Trash2, HardDrive, Radio, Plus, X, Pause, Play, Sparkles, PackagePlus, Cpu, Activity } from '@lucide/vue'
@@ -457,7 +458,7 @@ async function loadContent() {
     lastFollowContent = rawLines.value.join('\n')
     await nextTick()
     scrollToBottom()
-  } catch (e: any) {
+  } catch (e) {
     staticLines.value = ['[error] ' + getErrorMessage(e)]
   } finally {
     loading.value = false
@@ -484,7 +485,7 @@ async function loadEarlier() {
     lastFollowContent = rawLines.value.join('\n')
     await nextTick()
     if (el) el.scrollTop = prevTop + (el.scrollHeight - prevHeight)
-  } catch (e: any) {
+  } catch (e) {
     toastError(getErrorMessage(e))
   } finally {
     loading.value = false
@@ -507,7 +508,7 @@ async function clearCrash() {
     }
     // 崩溃记录也算在占用里，清完必须重算，否则卡片会一直显示已删掉的那部分
     await loadStorage()
-  } catch (e: any) {
+  } catch (e) {
     staticLines.value = ['[error] ' + getErrorMessage(e)]
   }
 }
@@ -563,7 +564,7 @@ async function runCleanup(scope: 'old' | 'all') {
     msgTimer()
     await loadFiles()
     await loadStorage()
-  } catch (e: any) {
+  } catch (e) {
     toastMsg.value = t('logCleanupFailed') + ': ' + getErrorMessage(e)
     msgTimer()
   }
@@ -670,7 +671,7 @@ async function pickTailFile() {
   let path = ''
   try {
     path = (unwrap<string>(await SelectLocalFile(t('ltPick'))) || '').trim()
-  } catch (e: any) {
+  } catch (e) {
     setTailError(t('ltOpenFailed') + ': ' + getErrorMessage(e))
     return
   }
@@ -681,15 +682,15 @@ async function pickTailFile() {
     return
   }
   try {
-    const res = unwrap<any>(await LogTailOpen(path, LOG_DEFAULT_LINES))
+    const res = unwrap<{ id?: string; path?: string; name?: string; lines?: string[] }>(await LogTailOpen(path, LOG_DEFAULT_LINES))
     if (!res || !res.id) {
       setTailError(t('ltOpenFailed'))
       return
     }
     tailTabs.value.push({
       id: res.id,
-      path: res.path,
-      name: res.name,
+      path: res.path || '',
+      name: res.name || '',
       lines: res.lines || [],
       received: (res.lines || []).length,
       paused: false,
@@ -698,7 +699,7 @@ async function pickTailFile() {
     source.value = 'tail'
     await nextTick()
     scrollToBottom()
-  } catch (e: any) {
+  } catch (e) {
     setTailError(t('ltOpenFailed') + ': ' + getErrorMessage(e))
   }
 }
@@ -753,8 +754,9 @@ function onBodyScroll() {
 
 let offTail: (() => void) | null = null
 
-function onTailLine(ev: any) {
-  const p = ev?.data ?? ev
+interface TailLineBody { id?: string; rotated?: boolean; lines?: string[] }
+function onTailLine(ev: unknown) {
+  const p = eventData<TailLineBody>(ev)
   if (!p || !p.id) return
   const tab = tailTabs.value.find((x) => x.id === p.id)
   if (!tab) return

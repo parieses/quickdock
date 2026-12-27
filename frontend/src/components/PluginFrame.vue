@@ -72,8 +72,8 @@ async function loadFrontend() {
     blobUrl = URL.createObjectURL(blob)
     iframeSrc.value = blobUrl
     loading.value = false
-  } catch (e: any) {
-    error.value = t('pluginLoadFailed') + ': ' + (e?.message || String(e))
+  } catch (e) {
+    error.value = t('pluginLoadFailed') + ': ' + (getErrorMessage(e))
     loading.value = false
   }
 }

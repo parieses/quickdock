@@ -631,7 +631,7 @@ async function downloadEntry(entry: SftpEntry) {
 
 onMounted(() => {
   // 回调参数是 Wails 的事件信封 { name, data }，负载在 .data 里。
-  offProgress = Events.On(EVENT_TRANSFER_PROGRESS, (ev: any) => {
+  offProgress = Events.On(EVENT_TRANSFER_PROGRESS, (ev) => {
     const p = ev?.data as { transferId?: string; done?: number; total?: number } | undefined
     const tr = transfer.value
     // 只认自己发起的那一个：别的标签页/面板的进度不能画到这条进度条上。

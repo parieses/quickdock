@@ -8,7 +8,7 @@
  */
 
 /** debounce / throttle 返回的可调用对象：原函数签名 + 清理方法。 */
-export type Debounced<T extends (...args: any[]) => any> = T & {
+export type Debounced<T extends (...args: never[]) => unknown> = T & {
   /** 丢弃尚未触发的尾部调用。没有待触发调用时是无操作。 */
   cancel: () => void
 }
@@ -19,9 +19,9 @@ export type Debounced<T extends (...args: any[]) => any> = T & {
  * @param delay 延迟毫秒数，默认 300ms
  * @returns 防抖后的函数（带 cancel）
  */
-export function debounce<T extends (...args: any[]) => any>(fn: T, delay = 300): Debounced<T> {
+export function debounce<T extends (...args: never[]) => unknown>(fn: T, delay = 300): Debounced<T> {
   let timer: ReturnType<typeof setTimeout> | null = null
-  const wrapped = ((...args: any[]) => {
+  const wrapped = ((...args: Parameters<T>) => {
     if (timer) clearTimeout(timer)
     timer = setTimeout(() => {
       // 置空让之后调 cancel() 能准确判断「确实没有待触发调用」，
@@ -47,10 +47,10 @@ export function debounce<T extends (...args: any[]) => any>(fn: T, delay = 300):
  * @param delay 延迟毫秒数，默认 300ms
  * @returns 节流后的函数（带 cancel）
  */
-export function throttle<T extends (...args: any[]) => any>(fn: T, delay = 300): Debounced<T> {
+export function throttle<T extends (...args: never[]) => unknown>(fn: T, delay = 300): Debounced<T> {
   let lastCall = 0
   let timer: ReturnType<typeof setTimeout> | null = null
-  const wrapped = ((...args: any[]) => {
+  const wrapped = ((...args: Parameters<T>) => {
     const now = Date.now()
     const remaining = delay - (now - lastCall)
     if (remaining <= 0) {

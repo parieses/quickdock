@@ -24,9 +24,12 @@ const { t } = useI18n()
 
 /** 原始错误消息：dev 期它就是唯一线索（504 / 编译错误都在这句里），
  *  截断到 300 字，避免整段堆栈把卡片撑爆。 */
+function errorText(err: unknown): string {
+  if (err && typeof err === 'object' && 'message' in err && typeof err.message === 'string') return err.message
+  return String(err ?? '')
+}
 const detail = computed(() => {
-  const e: any = props.error
-  const msg = e?.message || String(e ?? '')
+  const msg = errorText(props.error)
   return msg.length > 300 ? msg.slice(0, 300) + '…' : msg
 })
 
@@ -37,7 +40,7 @@ const detail = computed(() => {
  *  生产构建没有依赖优化器，这段永远不渲染。 */
 const devHint = computed(() => {
   if (!import.meta.env.DEV) return ''
-  const msg = (props.error as any)?.message || String(props.error ?? '')
+  const msg = errorText(props.error)
   return /504|Outdated Optimize Dep|Failed to fetch dynamically imported module/i.test(msg)
     ? t('pageLoadFailedDevHint')
     : ''

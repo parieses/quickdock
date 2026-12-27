@@ -47,7 +47,7 @@ async function load(silent = false) {
   try {
     const r = unwrap<PortInfo[]>(await ListListeningPorts()) || []
     ports.value = r
-  } catch (e: any) {
+  } catch (e) {
     error.value = getErrorMessage(e)
   } finally {
     if (!silent) loading.value = false
@@ -69,7 +69,7 @@ async function confirmKill() {
   try {
     await unwrap(await KillProcess(pid))
     await load()
-  } catch (e: any) {
+  } catch (e) {
     error.value = getErrorMessage(e)
   } finally {
     killing.value = false

@@ -21,6 +21,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlignLeft, Brain, Check, Copy, Loader2, Send, Sparkles, Square, Trash2, Waves, X } from '@lucide/vue'
 import { Marked } from 'marked'
+import type { Token } from 'marked'
 import DOMPurify from 'dompurify'
 import { splitAiSegments } from '../utils/aiSegments'
 import { MARKED_OPTIONS } from '../utils/markdownConfig'
@@ -189,7 +190,7 @@ md.use({
       const label = done ? t('aiTaskDone') : t('aiTaskTodo')
       return `<span class="ai-task-box${done ? ' is-done' : ''}" role="img" aria-label="${label}"></span>`
     },
-    listitem(token: { tokens?: any[]; task?: boolean; checked?: boolean }) {
+    listitem(token: { tokens?: Token[]; task?: boolean; checked?: boolean }) {
       const body = this.parser.parse(token.tokens ?? [])
       if (token.task) {
         return `<li class="ai-task-item${token.checked ? ' is-done' : ''}">${body}</li>`

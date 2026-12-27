@@ -231,7 +231,7 @@ async function load() {
       dormant.value = []
       logErr('ActivityPage.dormant', e)
     }
-  } catch (e: any) {
+  } catch (e) {
     error.value = getErrorMessage(e)
   } finally {
     loading.value = false
@@ -259,7 +259,7 @@ async function clearTimeline() {
       (!kindFilter.value || a.kind === kindFilter.value) &&
       (!since || a.createdTs >= since)
     timeline.value = timeline.value.filter(a => !matchesFilter(a))
-  } catch (e: any) {
+  } catch (e) {
     toast?.error?.(getErrorMessage(e))
   }
 }
@@ -273,7 +273,7 @@ async function resetTopUsed() {
   try {
     unwrap(await ClearUsage())
     topUsed.value = []
-  } catch (e: any) {
+  } catch (e) {
     toast?.error?.(getErrorMessage(e))
   }
 }

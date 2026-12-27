@@ -41,6 +41,7 @@ export const RUNTIME_COLORS: Record<string, string> = {
   gh: brand('gh'),
   mkcert: brand('mkcert'),
   jdk: brand('jdk'),
+  asr: brand('asr'),
 }
 
 // 环境页「内置工具组」特纳入口项的标识色（HTTP / 站点 / 端口）

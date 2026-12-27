@@ -88,7 +88,7 @@ async function load() {
     const [from, to] = range.value
     const data = unwrap<{ items: TimelineItem[] }>(await GetDayTimeline(from, to))
     items.value = data?.items ?? []
-  } catch (e: any) {
+  } catch (e) {
     error.value = getErrorMessage(e)
     items.value = []
     logErr('todayDialog:load', e)

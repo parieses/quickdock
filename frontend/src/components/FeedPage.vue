@@ -59,7 +59,7 @@ async function load() {
     if (!sources.value.some(x => x.id === selected.value)) selected.value = ''
     // 计数交给 loadEntries 一并刷（它内部会拉 FeedCounts），这里不再单独请求一遍。
     await loadEntries()
-  } catch (e: any) {
+  } catch (e) {
     error.value = getErrorMessage(e)
     logErr('feed:load', e)
   } finally {
@@ -71,7 +71,7 @@ async function loadEntries() {
   try {
     const res = await ListFeedEntries(selected.value, onlyUnread.value, 200)
     entries.value = (unwrap<{ entries: FeedEntry[] }>(res)?.entries || []) as FeedEntry[]
-  } catch (e: any) {
+  } catch (e) {
     logErr('feed:entries', e)
   }
   // 「未读 N」挂在源面板上，但它的变化来自条目的读写。把刷新放在这里而不是
@@ -119,7 +119,7 @@ async function save() {
       if (created?.id) await refreshOne(created)
       else await load()
     }
-  } catch (e: any) {
+  } catch (e) {
     toast.error(getErrorMessage(e))
     logErr('feed:save', e)
   } finally {
@@ -135,7 +135,7 @@ async function remove() {
     await unwrap(await DeleteFeedSource(s.id))
     if (selected.value === s.id) selected.value = ''
     await load()
-  } catch (e: any) {
+  } catch (e) {
     toast.error(getErrorMessage(e))
     logErr('feed:delete', e)
   }
@@ -145,7 +145,7 @@ async function toggle(s: FeedSource) {
   try {
     await unwrap(await SetFeedSourceEnabled(s.id, !s.enabled))
     await load()
-  } catch (e: any) {
+  } catch (e) {
     toast.error(getErrorMessage(e))
     logErr('feed:toggle', e)
   }
@@ -157,7 +157,7 @@ async function refreshOne(s: FeedSource) {
     const n = unwrap<number>(await RefreshFeed(s.id))
     await load()
     toast.success(t('feedRefreshed', { n: n || 0 }))
-  } catch (e: any) {
+  } catch (e) {
     toast.error(getErrorMessage(e))
     logErr('feed:refresh', e)
   }
@@ -222,7 +222,7 @@ async function setRead(x: FeedEntry, read: boolean) {
     await unwrap(await MarkFeedEntryRead(x.id, read))
     x.read = read
     await loadEntries()
-  } catch (e: any) {
+  } catch (e) {
     // 失败必须让人看见。以前这里只有一句 logErr，界面纹丝不动，
     // 用户唯一的判断就是「这个开关是坏的」。
     toast.error(getErrorMessage(e))
@@ -235,7 +235,7 @@ async function setStar(x: FeedEntry, starred: boolean) {
     await unwrap(await MarkFeedEntryStarred(x.id, starred))
     x.starred = starred
     await loadEntries()
-  } catch (e: any) {
+  } catch (e) {
     toast.error(getErrorMessage(e))
     logErr('feed:star', e)
   }

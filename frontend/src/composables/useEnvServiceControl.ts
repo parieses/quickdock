@@ -114,7 +114,7 @@ export function useEnvServiceControl() {
       // 执行后重轮询状态，让结果即时翻转为相反动作（启动→停止），不关闭面板便于连续控制
       await pollEnvStatus().catch(() => {})
       retryTimer = setTimeout(() => pollEnvStatus().catch(() => {}), ENV_POLL_RETRY_MS)
-    } catch (e: any) {
+    } catch (e) {
       const msg = r.envAction === 'mgmt' ? t('envMgmtFailed') + ': ' + getErrorMessage(e) : getErrorMessage(e)
       toast?.error?.(msg)
     }

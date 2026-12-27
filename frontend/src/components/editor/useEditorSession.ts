@@ -3,6 +3,7 @@
 // 这一组逻辑互相关联（会话恢复决定哪些标签先回来，恢复副本挂到已有标签上，退出时
 // 保存全部再回话给 Go 侧），从 EditorPage 抽成独立 composable，页面只保留文件读写
 // 与界面状态。
+import { eventData } from '../../utils/eventData'
 import { computed, ref } from 'vue'
 import type { Ref } from 'vue'
 import { Dialogs } from '@wailsio/runtime'
@@ -246,8 +247,9 @@ export function useEditorSession(deps: EditorSessionDeps) {
     void EditorSetDirtyCount(n).catch((e) => log.warn('Editor', 'sync dirty count failed', e))
   }
 
-  function onQuitRequest(ev: any) {
-    const n = Number(ev?.data?.dirty ?? ev?.dirty ?? dirtyTabs.value.length)
+  function onQuitRequest(ev: unknown) {
+    const body = eventData<{ dirty?: unknown }>(ev)
+    const n = Number(body?.dirty ?? dirtyTabs.value.length)
     if (n <= 0) {
       // Go 侧只在计数 >0 时才发这条事件；走到这里说明计数已经过期。
       void EditorQuitDecision('quit')

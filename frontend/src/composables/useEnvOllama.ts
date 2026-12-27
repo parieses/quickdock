@@ -8,6 +8,7 @@
 //   selectedId —— 切分类时才拉列表（模型列表不参与 3s 轮询）
 //   baseURL    —— 供 OpenAI 兼容客户端填的地址，端口要从「当前运行版本」推，
 //                 那段逻辑依赖页面的 runtimes 状态，留在页面侧算好再传
+import { eventData } from '../utils/eventData'
 import { computed, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -213,9 +214,9 @@ export function useEnvOllama(deps: EnvOllamaDeps) {
   }
 
   /** 拉取进度事件。Wails v3 的 payload 在 e.data。 */
-  function onOllamaPull(e: any) {
-    const p = e?.data ?? e
-    if (!p || typeof p !== 'object') return
+  function onOllamaPull(e: unknown) {
+    const p = eventData<{ stage?: string; percent?: number; completed?: number; total?: number; status?: string; model?: string; message?: string }>(e)
+    if (!p) return
     if (p.stage === 'progress') {
       ollamaProgress.value = {
         percent: p.percent || 0,

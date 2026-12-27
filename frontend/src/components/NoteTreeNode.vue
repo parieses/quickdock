@@ -4,8 +4,10 @@ import { useI18n } from 'vue-i18n'
 import { Folder, FileText, ChevronRight, ChevronDown, Plus, FolderPlus, Pencil, Trash2 } from '@lucide/vue'
 import type { Note } from '../types'
 
+export type NoteTreeNodeData = Note & { children?: NoteTreeNodeData[] }
+
 interface Props {
-  node: any
+  node: NoteTreeNodeData
   depth?: number
   expanded: Set<string>
   editingId: string
@@ -24,12 +26,12 @@ const props = withDefaults(defineProps<Props>(), {
 
 const emit = defineEmits<{
   (e: 'toggle', id: string): void
-  (e: 'select', node: any): void
-  (e: 'rename-start', node: any): void
+  (e: 'select', node: NoteTreeNodeData): void
+  (e: 'rename-start', node: NoteTreeNodeData): void
   (e: 'rename-commit', id: string): void
   (e: 'rename-input', value: string): void
   (e: 'rename-cancel'): void
-  (e: 'del', node: any): void
+  (e: 'del', node: NoteTreeNodeData): void
   (e: 'create-folder', folderId: string): void
   (e: 'create-doc', folderId: string): void
   (e: 'drop-node', dragId: string, targetId: string): void
@@ -40,10 +42,10 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const n = computed<any>(() => props.node)
+const n = computed<NoteTreeNodeData>(() => props.node)
 const isFolder = computed(() => n.value.isFolder)
 const isOpen = computed(() => props.expanded.has(n.value.id))
-const hasKids = computed(() => n.value.children?.length > 0)
+const hasKids = computed(() => (n.value.children?.length ?? 0) > 0)
 const isChecked = computed(() => props.selectedSet.has(n.value.id))
 
 // 进入编辑态时自动聚焦并全选，否则焦点未进入输入框，点走不会触发 blur → 编辑态卡死去不掉
@@ -141,7 +143,7 @@ function onDragStart(e: DragEvent) {
       <template v-else>
         <span class="tn-name">{{ node.name || node.keyword }}</span>
       </template>
-      <span v-if="isFolder && hasKids" class="tn-count">{{ node.children.length }}</span>
+      <span v-if="isFolder && hasKids" class="tn-count">{{ node.children?.length || 0 }}</span>
       <span v-key-click v-if="!selectMode" class="tn-actions" @click.stop>
         <button v-if="isFolder" class="tn-act" :title="'+ ' + t('notesNewFolder')" @click="emit('create-folder', node.id)"><FolderPlus :size="12" /></button>
         <button v-if="isFolder" class="tn-act" :title="'+ ' + t('notesNewDoc')" @click="emit('create-doc', node.id)"><Plus :size="12" /></button>
@@ -154,7 +156,7 @@ function onDragStart(e: DragEvent) {
            子节点在多选态下仍按单选渲染（点击变成打开文档、行尾按钮照常出现、
            draggable 没禁用），勾选态发不出去 —— 看起来就像选中「漂」了一层。 -->
       <NoteTreeNode
-        v-for="c in node.children" :key="c.id"
+        v-for="c in node.children || []" :key="c.id"
         :node="c" :depth="depth + 1"
         :expanded="expanded" :editing-id="editingId" :edit-name="editName"
         :selected-doc="selectedDoc" :select-mode="selectMode" :selected-set="selectedSet"

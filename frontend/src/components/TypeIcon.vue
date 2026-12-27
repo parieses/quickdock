@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { Component } from 'vue'
 import {
   Layers, Folder, FolderOpen, Globe, Terminal,
   File, Monitor, Briefcase, Building2, Wrench,
@@ -18,7 +19,7 @@ const iconSize = computed(() => props.size ?? 18)
 // 不是 items.type 规范值（ITEM_TYPES 中无对应项），按各自分类字面量查表、保持原样；
 // 只有下面的 itemIconMap 是 items.type 规范值，收敛到 itemTypes 常量。
 // 场景类型 → 图标
-const sceneIconMap: Record<string, any> = {
+const sceneIconMap: Record<string, Component> = {
   '项目': Briefcase,
   '办公': Building2,
   '工程': Wrench,
@@ -29,7 +30,7 @@ const sceneIconMap: Record<string, any> = {
 }
 
 // 集合类型 → 图标
-const collectionIconMap: Record<string, any> = {
+const collectionIconMap: Record<string, Component> = {
   '目录集合': FolderOpen,
   '网页集合': Globe,
   '命令集合': Terminal,
@@ -38,7 +39,7 @@ const collectionIconMap: Record<string, any> = {
 }
 
 // 项类型 → 图标
-const itemIconMap: Record<string, any> = {
+const itemIconMap: Record<string, Component> = {
   [ITEM_TYPE.DIR]: Folder,
   [ITEM_TYPE.URL]: Globe,
   [ITEM_TYPE.CMD]: Terminal,
@@ -47,7 +48,7 @@ const itemIconMap: Record<string, any> = {
   [ITEM_TYPE.LINK]: Link,
 }
 
-const iconComponent = computed<any>(() => {
+const iconComponent = computed<Component>(() => {
   return sceneIconMap[props.type]
     || collectionIconMap[props.type]
     || itemIconMap[props.type]

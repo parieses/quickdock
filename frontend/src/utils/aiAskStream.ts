@@ -46,7 +46,7 @@ async function streamInfo(force = false): Promise<StreamInfo> {
 }
 
 /** 解析一帧（`event: x` + `data: {...}`）。格式不认识就返回 null 跳过。 */
-function parseFrame(frame: string): { event: string; data: Record<string, any> } | null {
+function parseFrame(frame: string): { event: string; data: Record<string, unknown> } | null {
   let event = ''
   const dataLines: string[] = []
   for (const line of frame.split('\n')) {

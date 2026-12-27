@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, nextTick, inject } from 'vue'
+import type { Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Search, Hash, Command, ArrowRight, Lock, Power, Moon, Trash2, RotateCcw,
@@ -128,7 +129,7 @@ async function closePalette() {
   inlineCreateKind.value = null
   inlineCreateTitle.value = ''
   clipboardUrlSource.value = ''
-  try { await HidePaletteWindow() } catch (e) { console.error('[CmdPalette] HidePaletteWindow:', e) }
+  try { await HidePaletteWindow() } catch (e) { logErr('[CmdPalette] HidePaletteWindow:', e) }
 }
 
 // 聚焦搜索输入框；仅在搜索模式（非内联插件 / 内联快速链接）下生效
@@ -148,7 +149,7 @@ async function writeClipboard(text: string): Promise<boolean> {
 }
 
 // ---- 应用图标映射 ----
-const APP_ICON_MAP: [RegExp, any][] = [
+const APP_ICON_MAP: [RegExp, Component][] = [
   [/chrome|google/i, Globe],
   [/firefox|edge|brave|opera|safari|浏览器/i, Globe],
   [/微信|wechat|weixin/i, MessageCircle],
@@ -338,7 +339,7 @@ const systemCommands = computed<SystemCmd[]>(() => [
   { id: 'backup', label: t('cmdBackup'), desc: t('cmdBackupDesc'), keywords: ['backup', 'snapshot', '备份', '快照', '整机', 'bei fen', 'kuai zhao', '系统'], icon: Database,
     action: async () => {
       try {
-        const res = unwrap(await CreateSnapshot(t('cmdBackup'), ''))
+        const res = unwrap<{ msg?: string }>(await CreateSnapshot(t('cmdBackup'), ''))
         if (res) toast?.success?.(res.msg || t('backupCreated'))
         else toast?.error?.(t('cmdBackupFailed'))
       } catch (e) {
@@ -409,7 +410,7 @@ async function gotoMainPage(page: string) {
   closePalette()
 }
 
-function emitToMain(event: string, payload: any) {
+function emitToMain(event: string, payload: unknown) {
   try { Events.Emit(event, payload) } catch (e) { logErr('[CmdPalette] ' + event + ':', e) }
 }
 
@@ -443,11 +444,11 @@ watch([items, notes, installedApps, scenes, collections], () => { rebuildPinyinC
 watch(systemCommands, () => { rebuildPinyinCache() })
 
 // ---- 项目类型图标 ----
-const ITEM_TYPE_ICONS: Record<string, any> = {
+const ITEM_TYPE_ICONS: Record<string, Component> = {
   [ITEM_TYPE.URL]: Globe, [ITEM_TYPE.CMD]: Terminal, [ITEM_TYPE.FILE]: FileText, [ITEM_TYPE.APP]: AppWindow, [ITEM_TYPE.LINK]: Link,
 }
-function itemIcon(item: CollectionItem): any { return ITEM_TYPE_ICONS[item.type] || Folder }
-function appIcon(name: string): any {
+function itemIcon(item: CollectionItem): Component { return ITEM_TYPE_ICONS[item.type] || Folder }
+function appIcon(name: string): Component {
   for (const [re, icon] of APP_ICON_MAP) { if (re.test(name)) return icon }
   return AppWindow
 }
@@ -818,7 +819,7 @@ async function commitInlineCreate() {
     if (kind === 'note') await OpenNoteFromPalette(id)
     else await OpenTodoFromPalette(id)
   } catch (e) {
-    console.error('[CmdPalette] open created entity:', e)
+    logErr('[CmdPalette] open created entity:', e)
   }
   void closePalette()
 }
@@ -848,7 +849,7 @@ async function commitInlineQuicklink() {
   const q = inlineQuery.value || ''
   // 值里的 {query} 由后端替换（条目内容以库为准，前端不再回传整个 item）
   recordUsage('item:' + item.id, 'item', item.name, (item.value || '').replace(/\{query\}/g, q))
-  try { await OpenItemWithQuery(item.id, q) } catch (e) { console.error('[CmdPalette] OpenItem:', e) }
+  try { await OpenItemWithQuery(item.id, q) } catch (e) { logErr('[CmdPalette] OpenItem:', e) }
   inlineQuicklink.value = null; inlineQuery.value = ''; closePalette()
 }
 
@@ -948,17 +949,17 @@ onMounted(async () => {
   document.addEventListener('keydown', onGlobalKey, true)
   // 载荷取 ev?.data ?? ev：Wails 的事件回调给的是事件对象，Go 侧的 data 在 .data 里
   // （与 App.vue 各处的取法一致）。
-  Events.On('palette:shown', (ev: any) => {
+  Events.On('palette:shown', (ev) => {
     loadPluginIndex()
     loadPluginNewFlags().catch(() => {})
     // 面板唤起即拉取环境运行时列表 + 服务状态，供 Ctrl+K 直控启停（独立于内联插件页，提前拉取）
-    refreshEnv().catch(e => console.warn('[CmdPalette] refreshEnv:', e))
+    refreshEnv().catch(e => logWarn('[CmdPalette] refreshEnv:', e))
     // 核心修复：若隐藏前仍停留在内联插件页，重开时保持插件页（「临时收起」而非「主动退出」）。
     // 只有当用户点「返回」/ Esc 触发 closeInlinePlugin 清空 inlinePluginId 后，重开才回到输入框。
     if (inlinePluginId.value) {
       return
     }
-    loadPaletteData().catch(e => console.warn('[CmdPalette] loadPaletteData:', e))
+    loadPaletteData().catch(e => logWarn('[CmdPalette] loadPaletteData:', e))
     query.value = ''; selectedIndex.value = 0; inlineQuicklink.value = null; inlineQuery.value = ''
     inlineCreateKind.value = null; inlineCreateTitle.value = ''
     clipboardUrlSource.value = ''

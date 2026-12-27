@@ -87,9 +87,12 @@ async function revokeApprovalGrant() {
   const tc = pendingApproval.value
   if (!tc) return
   try {
-    const list = unwrap<any[]>(await AIListApprovalGrants()) || []
+    interface ApprovalGrant {
+  tool?: string; kind?: string; value?: string; scope?: string; workspace?: string
+}
+    const list = unwrap<ApprovalGrant[]>(await AIListApprovalGrants()) || []
     const scope = (tc.grantScope || '').trim()
-    const matched = list.filter((g: any) => {
+    const matched = list.filter((g) => {
       if (String(g.tool || '') !== tc.name) return false
       return !scope || String(g.value || '') === scope
     })

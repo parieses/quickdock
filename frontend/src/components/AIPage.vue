@@ -8,6 +8,7 @@ import {
   Languages, FileText, ScanSearch, Lightbulb,
 } from '@lucide/vue'
 import { Marked } from 'marked'
+import type { Token } from 'marked'
 import { unwrap } from '../utils/api'
 import { escapeHtml } from '../utils/html'
 import { registerAiCacheProbe } from '../utils/memoryDiag'
@@ -980,7 +981,7 @@ md.use({
       const label = done ? t('aiTaskDone') : t('aiTaskTodo')
       return `<span class="ai-task-box${done ? ' is-done' : ''}" role="img" aria-label="${label}"></span>`
     },
-    listitem(token: { tokens?: any[]; task?: boolean; checked?: boolean }) {
+    listitem(token: { tokens?: Token[]; task?: boolean; checked?: boolean }) {
       const body = this.parser.parse(token.tokens ?? [])
       if (token.task) {
         return `<li class="ai-task-item${token.checked ? ' is-done' : ''}">${body}</li>`
@@ -1395,8 +1396,8 @@ const convStatus = computed(() => {
   let completionTokens = 0
   let cached = 0
   for (const m of messages.value) {
-    rounds += Number((m as any).tool_rounds) || 0
-    const raw = (m as any).tool_calls
+    rounds += Number(m.tool_rounds) || 0
+    const raw = m.tool_calls
     if (typeof raw === 'string' && raw) {
       try {
         const list = JSON.parse(raw)
@@ -1405,12 +1406,12 @@ const convStatus = computed(() => {
         // 坏数据：不计步数，别让一行统计把整块界面弄崩
       }
     }
-    const p = Number((m as any).prompt_tokens) || 0
-    const o = Number((m as any).completion_tokens) || 0
+    const p = Number(m.prompt_tokens) || 0
+    const o = Number(m.completion_tokens) || 0
     promptTokens += p
     completionTokens += o
     tokens += p + o
-    cached += Number((m as any).cached_tokens) || 0
+    cached += Number(m.cached_tokens) || 0
   }
   if (!rounds && !steps && !tokens) return ''
   const parts: string[] = []
@@ -1444,20 +1445,20 @@ const convStatus = computed(() => {
 const statusPills = computed(() => {
   let rounds = 0, steps = 0, tokens = 0, promptTokens = 0, completionTokens = 0, cached = 0
   for (const m of messages.value) {
-    rounds += Number((m as any).tool_rounds) || 0
-    const raw = (m as any).tool_calls
+    rounds += Number(m.tool_rounds) || 0
+    const raw = m.tool_calls
     if (typeof raw === 'string' && raw) {
       try {
         const list = JSON.parse(raw)
         if (Array.isArray(list)) steps += list.length
       } catch { /* 坏数据不计步数 */ }
     }
-    const p = Number((m as any).prompt_tokens) || 0
-    const o = Number((m as any).completion_tokens) || 0
+    const p = Number(m.prompt_tokens) || 0
+    const o = Number(m.completion_tokens) || 0
     promptTokens += p
     completionTokens += o
     tokens += p + o
-    cached += Number((m as any).cached_tokens) || 0
+    cached += Number(m.cached_tokens) || 0
   }
   // 流式期间当前 run 的工具还没落库，先把它算进来——否则「轮/步」要等回答
   // 结束才跳一下，看起来像卡住。
@@ -2092,7 +2093,7 @@ async function onModelChange() {
       convModel.value = ''
     }
     lastActiveProfile = want
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'AIPage.onModelChange')
     aiActive.value = restore
   }
@@ -3196,7 +3197,7 @@ onMounted(async () => {
   // conv 事件）。以前这里还有一句 `activeId.value = data.id`，于是重命名侧栏里
   // 任意一条任务都会把当前任务切过去，而消息并没有跟着重载 —— 高亮换了一条、
   // 内容还是上一条，接着发消息就发进了另一条任务里。
-  Events.On('ai:conv', (ev: any) => {
+  Events.On('ai:conv', (ev) => {
     const data = ev?.data
     if (!data) return
     if (data.title !== undefined) {
@@ -3221,7 +3222,7 @@ onMounted(async () => {
   // 记忆整理的用量：后端已把这次调用的 token 并进那条回复的库行，这里同步加上
   // 本地那份——状态栏胶囊是按 messages 求和的（见 statusPills）。
   // 只认当前会话与那条消息：后台整理可能在任何时候跑完，切走的会话不该被改。
-  offMemoryUsage = Events.On('ai:memory-usage', (ev: any) => {
+  offMemoryUsage = Events.On('ai:memory-usage', (ev) => {
     const d = (ev?.data ?? ev) as {
       convId?: string; messageId?: string
       prompt?: number; completion?: number; cached?: number
@@ -3237,7 +3238,7 @@ onMounted(async () => {
   offJobDone = Events.On('ai:job-done', onJobDoneEvent)
   // 定时任务在 Go 侧无头跑完：它不走 SSE，ai:conv 事件收不到（执行用的是 nullSink），
   // 所以新的空间/会话必须靠这条事件主动拉一次，否则侧栏一直停在进页面时的快照。
-  offScheduleRunUpdated = Events.On('schedule:run-updated', (ev: any) => {
+  offScheduleRunUpdated = Events.On('schedule:run-updated', (ev) => {
     void loadConversations()
     void loadSpaces()
     // 定时任务是「一个任务一条会话、每次执行往后追加一轮」：用户正看着这条时，
@@ -3269,7 +3270,7 @@ onMounted(async () => {
   // 定时任务执行期的工具步骤：定时执行没有 SSE 连接，光有收尾事件的话，
   // 用户点完「运行」到出结果之间十来分钟什么都看不见——不知道它在读文件、
   // 在跑命令，还是已经卡住了。这条只更新顶部横条上的那行字。
-  offScheduleRunProgress = Events.On('schedule:run-progress', (ev: any) => {
+  offScheduleRunProgress = Events.On('schedule:run-progress', (ev) => {
     const p = (ev?.data ?? ev) as { taskId?: string; tool?: string; args?: string }
     const tid = String(p?.taskId || '').trim()
     if (!tid || tid !== activeSchedTaskId.value) return

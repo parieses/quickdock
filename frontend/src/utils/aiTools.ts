@@ -62,8 +62,8 @@ export function runIDOf(m: AIMessage): string {
 
 // rulesOf 取这条回复生效过的规则文件。只有本次会话里收到的回复有（见 runRules），
 // 刷新后重新从库里读的消息没有这个字段——规则是执行时事实，不落库。
-export function rulesOf(m: Record<string, any>): AIRuleFile[] {
-  const v = m?.rules
+export function rulesOf(m: object): AIRuleFile[] {
+  const v = (m as { rules?: unknown })?.rules
   return Array.isArray(v) ? (v as AIRuleFile[]) : []
 }
 
@@ -545,7 +545,7 @@ export function toolTarget(tc: AIToolCall): string {
     const brief = compactPastedBlocks(raw)
     return brief.length > 80 ? brief.slice(0, 80) + '…' : brief
   }
-  let obj: Record<string, any> | null = null
+  let obj: Record<string, unknown> | null = null
   try { obj = JSON.parse(raw) } catch { obj = null }
   if (!obj) {
     // 参数解析失败时至少给原文的前一段：模型写坏了 JSON 也要能看出它想动谁。

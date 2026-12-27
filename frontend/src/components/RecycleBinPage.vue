@@ -133,7 +133,7 @@ async function load() {
   error.value = ''
   try {
     entries.value = (unwrap<RecycleEntry[]>(await ListRecycle()) || []) as RecycleEntry[]
-  } catch (e: any) {
+  } catch (e) {
     error.value = getErrorMessage(e)
   } finally {
     loading.value = false
@@ -175,7 +175,7 @@ async function restore(e: RecycleEntry) {
     toast?.success?.(t('recycleRestored', { name: e.label || typeLabel(e.collection) }))
     notifyCollectionChanged(e.collection)
     await refreshWorkspace()
-  } catch (err: any) {
+  } catch (err) {
     toast?.error?.(getErrorMessage(err))
     await load()
   } finally {
@@ -200,7 +200,7 @@ async function purge(e: RecycleEntry) {
     unwrap(await PurgeRecycle(e.collection, e.id))
     entries.value = entries.value.filter(x => keyOf(x) !== k)
     notifyCollectionChanged(e.collection)
-  } catch (err: any) {
+  } catch (err) {
     toast?.error?.(getErrorMessage(err))
   } finally {
     busyKey.value = ''
@@ -220,7 +220,7 @@ async function clearAll() {
     entries.value = []
     if (hadMonitors) notifyMonitorsChanged()
     if (hadNotes) notifyNotesChanged()
-  } catch (e: any) {
+  } catch (e) {
     toast?.error?.(getErrorMessage(e))
   }
 }

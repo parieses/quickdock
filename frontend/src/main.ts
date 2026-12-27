@@ -66,14 +66,14 @@ function reloadOnStaleDep(msg: string): boolean {
 }
 if (import.meta.env.DEV) {
   // Vite 官方的预加载失败钩子：不 preventDefault 的话它还会再抛一次 unhandledrejection
-  window.addEventListener('vite:preloadError', (e: any) => {
+  window.addEventListener('vite:preloadError', (e) => {
     e?.preventDefault?.()
     reloadOnStaleDep(String(e?.payload?.message || e?.payload || 'Failed to fetch dynamically imported module'))
   })
 }
 
 window.addEventListener('error', (e: ErrorEvent) => {
-  const err = e.error as any
+  const err = e.error as { stack?: string } | null | undefined
   const msg = e.message || String(err || 'unknown')
   // 懒加载 chunk 拉不到时，浏览器也会抛一个 error 事件（上面那条 504 就是从这里来的）
   if (import.meta.env.DEV && reloadOnStaleDep(msg)) return
@@ -81,8 +81,9 @@ window.addEventListener('error', (e: ErrorEvent) => {
 })
 
 window.addEventListener('unhandledrejection', (e: PromiseRejectionEvent) => {
-  const r: any = e.reason
-  const msg = r?.message || String(r)
+  const r = errOf(e.reason)
+  const rawReason = e.reason
+  const msg = r?.message || String(rawReason)
   // 先试自愈（会触发刷新），刷新请求发出后这次上报就不必了：页面马上就没了
   if (import.meta.env.DEV && reloadOnStaleDep(msg)) return
   reportFrontendError('unhandledrejection', msg, r?.stack || '')
@@ -110,20 +111,26 @@ installA11y(app)
 // 把出错组件名并入 label：Vue 打包后的堆栈只到 vue.runtime，不含组件名，
 // 否则崩溃记录只能写「vue:render function」，没法定位是哪个组件炸的。
 // 从实例取 dev 阶段 SFC 编译器塞的 __name（生产构建可能被剥掉，退化为 options.name）。
-function vueComponentName(vm: any): string {
-  const t = vm?.$?.type
-  const name = (t && (t.__name || t.name)) || vm?.$options?.name || ''
+function errOf(v: unknown): { message?: string; stack?: string } | null {
+  if (!v || typeof v !== 'object') return null
+  return v as { message?: string; stack?: string }
+}
+function vueComponentName(vm: unknown): string {
+  const v = vm as { $?: { type?: { __name?: string; name?: string } }; $options?: { name?: string } } | null
+  const t = v?.$?.type
+  const name = (t && (t.__name || t.name)) || v?.$options?.name || ''
   return typeof name === 'string' && name ? name : ''
 }
 
-app.config.errorHandler = (err: any, vm: any, info: string) => {
-  const msg = err?.message || String(err)
+app.config.errorHandler = (err: unknown, vm, info: string) => {
+  const e = errOf(err)
+  const msg = e?.message || String(err)
   // defineAsyncComponent 的加载失败被 Vue 自己接住了（不会冒到 unhandledrejection），
   // 于是「切到某个懒加载页面时 chunk 504」只会走到这里 —— 同一个自愈入口一并处理
   if (import.meta.env.DEV && reloadOnStaleDep(msg)) return
   const name = vueComponentName(vm)
   const label = name ? `vue:${info} (${name})` : 'vue:' + info
-  reportFrontendError(label, msg, err?.stack || '')
+  reportFrontendError(label, msg, e?.stack || '')
 }
 
 // 渲染进程看门狗：宿主每 5s 经 qd:heartbeat 广播一次；若可见窗口连续 ~30s 收不到心跳，

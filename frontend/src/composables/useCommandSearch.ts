@@ -1,4 +1,5 @@
 ﻿import { ref, computed, watch, onScopeDispose } from 'vue'
+import type { Component } from 'vue'
 import type { Ref, ComputedRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { CollectionItem, EnvRuntimeInfo, EnvServiceStatus, FileSearchResult } from '../types'
@@ -64,9 +65,9 @@ export interface SearchDeps {
   frecencyTick: Ref<number>
   calcPluginScore: (idx: PluginCmdIndex, q: string, qLC: string) => PluginScore
   pinyinMatch: (text: string, queryLC: string, cacheKey?: string) => boolean
-  appIcon: (name: string) => any
+  appIcon: (name: string) => Component
   getAppAliases: (name: string) => string[]
-  itemIcon: (item: CollectionItem) => any
+  itemIcon: (item: CollectionItem) => Component
   t: (key: string) => string
   pluginIcons: Ref<Record<string, string>>
   envRuntimes: Ref<EnvRuntimeInfo[]>

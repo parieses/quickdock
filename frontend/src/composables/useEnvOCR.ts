@@ -2,6 +2,7 @@
 //
 // 与页面的唯一耦合是 selectedId 监听；下载进度自己订阅 quickdock:env:progress，
 // 不复用页面里给「运行时安装」准备的那套 ui[] 状态（两者的阶段语义不同）。
+import { eventData } from '../utils/eventData'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -181,8 +182,8 @@ export function useEnvOCR(deps: EnvOCRDeps) {
     }
   }
 
-  function onProgress(payload: any) {
-    const p = payload?.data ?? payload
+  function onProgress(payload: unknown) {
+    const p = eventData<{ runtime?: string; written?: number; total?: number; stage?: string; message?: string }>(payload)
     if (p?.runtime !== 'ocr') return
     ocrProgress.value = {
       written: typeof p.written === 'number' ? p.written : 0,

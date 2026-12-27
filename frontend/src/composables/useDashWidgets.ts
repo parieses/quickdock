@@ -165,8 +165,9 @@ function loadLocal(): LocalState {
       if (['auto', 'white', 'purple', 'blue', 'pink', 'orange', 'green'].includes(cd.fontColor)) d.cd.fontColor = cd.fontColor
     }
     if (raw.lp && Array.isArray(raw.lp.items)) {
-      const items = raw.lp.items.filter((x: any) => x && typeof x.name === 'string' && typeof x.url === 'string')
-        .map((x: any) => ({
+      type LpRawItem = { id?: unknown; name?: unknown; url?: unknown; letter?: unknown; cls?: unknown; group?: unknown }
+      const items = (raw.lp.items as LpRawItem[]).filter((x) => x && typeof x.name === 'string' && typeof x.url === 'string')
+        .map((x) => ({
           id: typeof x.id === 'string' ? x.id : uid(),
           name: String(x.name).slice(0, 40),
           url: String(x.url),
@@ -195,7 +196,7 @@ function loadLocal(): LocalState {
       if (!(legacy && n === 128)) d.muyu.merit = n
     }
     if (raw.eats && Array.isArray(raw.eats.items)) {
-      const items = raw.eats.items.filter((x: any) => typeof x === 'string' && x.trim()).map((x: string) => x.slice(0, 20))
+      const items = (raw.eats.items as unknown[]).filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.slice(0, 20))
       const legacyDemo = legacy && isLegacyDefaultEats(items)
       if (items.length && !legacyDemo) d.eats.items = items
       if (typeof raw.eats.cur === 'string' && raw.eats.cur && !legacyDemo) d.eats.cur = raw.eats.cur
@@ -203,15 +204,17 @@ function loadLocal(): LocalState {
     if (raw.quote && Number.isFinite(Number(raw.quote.idx))) d.quote.idx = Number(raw.quote.idx) % 10
     if (raw.poem && Number.isFinite(Number(raw.poem.idx))) d.poem.idx = Number(raw.poem.idx) % 8
     if (raw.anniv && Array.isArray(raw.anniv.items)) {
-      const items = raw.anniv.items
-        .filter((x: any) => x && typeof x.name === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.date || ''))
-        .map((x: any) => ({ id: typeof x.id === 'string' ? x.id : uid(), name: x.name.slice(0, 30), date: x.date }))
+      type AnnivChecked = { id?: unknown; name: string; date: string }
+      const items = (raw.anniv.items as AnnivChecked[])
+        .filter((x) => !!x && typeof x.name === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(String(x.date || '')))
+        .map((x) => ({ id: typeof x.id === 'string' ? x.id : uid(), name: x.name.slice(0, 30), date: x.date }))
       if (!(legacy && isLegacyDefaultAnniv(items))) d.anniv.items = items
     }
     if (raw.habit && Array.isArray(raw.habit.items)) {
-      const items = raw.habit.items
-        .filter((x: any) => x && typeof x.name === 'string')
-        .map((x: any) => ({ id: typeof x.id === 'string' ? x.id : uid(), name: x.name.slice(0, 30), done: x.done && typeof x.done === 'object' ? x.done : {} }))
+      type HabitChecked = { id?: unknown; name: string; done?: Record<string, boolean> }
+      const items = (raw.habit.items as HabitChecked[])
+        .filter((x) => !!x && typeof x.name === 'string')
+        .map((x) => ({ id: typeof x.id === 'string' ? x.id : uid(), name: x.name.slice(0, 30), done: x.done && typeof x.done === 'object' ? x.done : {} }))
       if (!(legacy && isLegacyDefaultHabit(items))) d.habit.items = items
     }
     if (raw.hot && typeof raw.hot === 'object') {
@@ -233,7 +236,7 @@ export interface CdHoliday {
 
 /** 下班倒计时纯计算：总览卡与设置弹窗预览共用，保证预览和落盘后的读数完全一致。
  *  holiday 由 holiday-cn 视图注入（取不到时回退内置演示表），不再硬编码固定节日日期。 */
-export function cdView(st: CountdownState, cur: Date, t: (key: string, params?: any) => string, holiday?: CdHoliday | null) {
+export function cdView(st: CountdownState, cur: Date, t: (key: string, params?: Record<string, unknown> | number | string) => string, holiday?: CdHoliday | null) {
   const [sh, sm] = String(st.start || '08:30').split(':').map((x) => Number(x) || 0)
   const [eh, em] = String(st.end || '17:30').split(':').map((x) => Number(x) || 0)
   const startAt = new Date(cur); startAt.setHours(sh, sm, 0, 0)
@@ -468,7 +471,7 @@ export function useDashWidgets() {
   let audioCtx: AudioContext | null = null
   function playMuyuSound() {
     try {
-      const Ctor = window.AudioContext || (window as any).webkitAudioContext
+      const Ctor = window.AudioContext || (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
       if (!Ctor) return
       if (!audioCtx) audioCtx = new Ctor()
       const ctx = audioCtx

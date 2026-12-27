@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { eventData } from './utils/eventData'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue';
 import { Events } from '@wailsio/runtime';
 import { useI18n } from 'vue-i18n'
@@ -36,6 +37,7 @@ import PageLoadError from './components/PageLoadError.vue';
 // 页面注册表：主窗口内容页与侧边栏导航项的单一数据源（替代 currentPage 手动 switch）
 import { findContentPage, findNavEntry, KEEP_ALIVE_PAGES, PAGE_REDIRECTS, retryChunkLoad, type PageContext } from './pages/registry'
 import { useNavPrefs } from './composables/useNavPrefs'
+import { useAiVoice } from './composables/useAiVoice'
 
 import { writeStored } from './utils/storage'
 // 异步加载的页面级组件（仅在主窗口中用，减少独立窗口的加载体积）
@@ -240,7 +242,7 @@ async function openDSH() {
         // 注册监听（done/error 后用返回的 off 自行移除，防泄漏）。
         // 注意：不要用 Events.Off('quickdock:dsh:progress') 全局移除——
         // SettingsDSH 页也注册了同事件监听，全局 Off 会一并杀掉它导致 harness 安装进度丢失。
-        const off = Events.On('quickdock:dsh:progress', async (payload: any) => {
+        const off = Events.On('quickdock:dsh:progress', async (payload) => {
           const p = (payload?.data ?? payload) as { stage: string; message?: string }
           if (p?.stage === 'done') {
             off()
@@ -248,7 +250,7 @@ async function openDSH() {
             success(t('dshLaunching'))
             try {
               unwrap(await OpenDSHWindow())
-            } catch (e: any) {
+            } catch (e) {
               error(getErrorMessage(e))
             }
           } else if (p?.stage === 'error') {
@@ -263,7 +265,7 @@ async function openDSH() {
     }
     success(t('dshLaunching'))
     unwrap(await OpenDSHWindow())
-  } catch (e: any) {
+  } catch (e) {
     dshEnvReady.value = false // 环境可能已变化（如 dsh 被卸载），下次点击重新探测
     error(getErrorMessage(e))
     // 出错时同样回退到环境管理的 harness 区块，让用户手动重试
@@ -293,7 +295,7 @@ async function openSsh() {
   sshOpening.value = true
   try {
     unwrap(await OpenSshWindow())
-  } catch (e: any) {
+  } catch (e) {
     error(getErrorMessage(e))
   } finally {
     sshOpening.value = false
@@ -360,7 +362,7 @@ onMounted(async () => {
     if (!document.hidden) syncLockOnShow()
   })
   // 锁定/解锁：Go 侧全局广播，所有窗口同步。（主题之外第二个必须全窗口处理的事件）
-  Events.On('lock:changed', (payload: any) => {
+  Events.On('lock:changed', (payload) => {
     const p = payload?.data ?? payload
     locked.value = !!p?.locked
     if (locked.value) releaseBootMask() // 极端时序：锁层已渲染，遮罩还没撤
@@ -386,6 +388,8 @@ onMounted(async () => {
   // initialize 内部的 fetch 已各自兜错，这里的保护是给「整链中止」兜底：
   // 标签恢复、场景选择一旦抛错，不能带走它后面的深链/主题/语言/引导初始化。
   try { await store.initialize() } catch (e) { logErr('App.initialize', e) }
+  // 语音开关与本机识别能力：启动一次加载，composable 内部已兜错，不连坐其它初始化。
+  void useAiVoice().initVoice()
   // 首启深链兜底：后端在窗口就绪时就把结果放进了槽里，但那时前端还没挂载，
   // 提醒事件已经丢了。挂载后主动取一次，取走即清空，不会重复跳转。
   void drainDeepLink();
@@ -415,7 +419,7 @@ onMounted(async () => {
     }
   } catch (e) { logErr('App', e) }
   // 跨 WebView 广播：主窗口切主题时，所有浮窗同步（每个窗口独立应用）
-  Events.On('quickdock:theme-changed', (payload: any) => {
+  Events.On('quickdock:theme-changed', (payload) => {
     const t = (typeof payload === 'string' ? payload : payload?.data) as Theme
     if (t === 'dark' || t === 'light' || t === 'system') {
       currentTheme.value = t
@@ -424,13 +428,13 @@ onMounted(async () => {
   })
   // 同理广播语言：设置里切成 English 后，命令面板/剪贴板等浮窗立即跟着变，
   // 不必等下次启动（它们各自跑一份 App，i18n 实例互不相通）。
-  Events.On('quickdock:locale-changed', (payload: any) => {
+  Events.On('quickdock:locale-changed', (payload) => {
     const loc = (typeof payload === 'string' ? payload : payload?.data) as string
     if (loc === 'zh-CN' || loc === 'en-US') i18n.global.locale.value = loc
   })
   // 托盘「打开设置」：显示主窗口后由 Go 侧发事件，这里打开设置模态框。
   // 载荷可带目标页签（命令面板的备忘单「去修改」会传 'hotkeys'），Go 侧不带载荷时回落到默认页。
-  Events.On('app:open-settings', (ev: any) => {
+  Events.On('app:open-settings', (ev) => {
     const raw = ev?.data ?? ev
     settingsPage.value = typeof raw === 'string' && raw ? raw : undefined
     showSettings.value = true
@@ -444,7 +448,7 @@ onMounted(async () => {
   // 后台自动检查到新版本时弹出应用内更新提示（不再依赖用户主动打开设置）
   Events.On('quickdock:update:status', onUpdateStatus)
   // 全局热键注册失败（多被其它程序占用）：Go 侧延迟投放本事件，弹 toast 引导用户改绑
-  Events.On('hotkey:register-failed', (payload: any) => {
+  Events.On('hotkey:register-failed', (payload) => {
     const list: string[] = Array.isArray(payload) ? payload : (payload?.data ?? [])
     if (!list.length) return
     error(t('hotkeyRegisterFailed', { keys: list.join('、') }))
@@ -452,7 +456,7 @@ onMounted(async () => {
   // 命令面板选中笔记：面板浮窗经后端广播笔记 id，主窗口写入 pendingOpenNoteId
   // （NoteManagerPage 加载/监听后打开对应文档）并切到笔记页。
   // 事件广播到所有窗口，独立窗口（hash 非空）必须忽略。
-  Events.On('note:open-request', (ev: any) => {
+  Events.On('note:open-request', (ev) => {
     if (window.location.hash) return
     const raw = ev?.data ?? ev
     const id = typeof raw === 'string' ? raw : ''
@@ -461,7 +465,7 @@ onMounted(async () => {
     navigate('notes')
   })
   // 命令面板选中待办：同上，写入 pendingOpenTodoId 并切到待办页
-  Events.On('todo:open-request', (ev: any) => {
+  Events.On('todo:open-request', (ev) => {
     if (window.location.hash) return
     const raw = ev?.data ?? ev
     const id = typeof raw === 'string' ? raw : ''
@@ -473,7 +477,7 @@ onMounted(async () => {
   // AIPage 的 consumePendingTarget 会取走并 focusConv 到那次跑出来的会话。
   // 不在 AIPage 里监听这条事件——用户从定时任务页点过来时，AI 页可能还没挂载，
   // 事件会丢；根组件始终在，由它负责切页最稳。
-  Events.On('ai:open-conversation', (ev: any) => {
+  Events.On('ai:open-conversation', (ev) => {
     if (window.location.hash) return
     const raw = ev?.data ?? ev
     const id = typeof raw === 'string'
@@ -485,7 +489,7 @@ onMounted(async () => {
   // 定时任务页「打开任务空间」：只带 taskId（任务可能一次都没跑过，没有会话可点）。
   // 走同一条 pendingTarget 单值通道，用 `task:` 前缀和上一条的 convId 区分——
   // 造两个 ref 反而要维护两套「取走即清空」的时序。
-  Events.On('ai:open-space', (ev: any) => {
+  Events.On('ai:open-space', (ev) => {
     if (window.location.hash) return
     const raw = ev?.data ?? ev
     const id = typeof raw === 'string'
@@ -498,7 +502,7 @@ onMounted(async () => {
   // 兜底项）时 AI 页填完文本直接发送；false 只预填等用户确认（二级动作菜单）。
   // seq 与 LogViewer/SettingsSkills 的 ++askSeq 同口径：连续注入同文本也能再触发。
   let paletteAskSeq = 0
-  Events.On('ai:ask', (ev: any) => {
+  Events.On('ai:ask', (ev) => {
     if (window.location.hash) return
     const raw = ev?.data ?? ev
     if (!raw || typeof raw !== 'object') return
@@ -510,7 +514,7 @@ onMounted(async () => {
   // 命令面板「快速导航」：面板浮窗经后端广播页面 id，主窗口直接切页。
   // 走 setPage 而不是 navigate setNavigator 那条：这里就在主窗口内，没有
   // 「导航器尚未注册」的问题，且需要保留 registry 的 activate 分发语义。
-  Events.On('nav:goto', (ev: any) => {
+  Events.On('nav:goto', (ev) => {
     if (window.location.hash) return
     const raw = ev?.data ?? ev
     const page = typeof raw === 'string' ? raw : ''
@@ -520,7 +524,7 @@ onMounted(async () => {
   // 命令面板选中场景/集合：浮窗已广播 NavigateMainWindow('workspace') 负责切页，
   // 这里只把定位目标交给 bridge；WorkspacePage 在模块顶层也监听同一事件，留存
   // workspaceId / sceneId 这类 pendingTarget 单个字符串装不下的层级信息。
-  Events.On('palette:locate', (ev: any) => {
+  Events.On('palette:locate', (ev) => {
     if (window.location.hash) return
     const p = ev?.data ?? ev
     if (!p || typeof p !== 'object') return
@@ -535,7 +539,7 @@ onMounted(async () => {
   Events.On('app:deeplink', () => { void drainDeepLink() })
   // 深链失败（未知页面 / 脚本未授权 / 参数非法）：用户是「点了个链接」，
   // 没有任何命令行输出可看，必须弹 toast，否则等于点了没反应。
-  Events.On('app:deeplink-error', (ev: any) => {
+  Events.On('app:deeplink-error', (ev) => {
     const raw = ev?.data ?? ev
     const msg = typeof raw === 'string' ? raw : ''
     if (msg) error(msg)
@@ -579,8 +583,9 @@ async function drainDeepLink() {
 // ---- 后台自动更新提示弹窗 ----
 // 后台检查（backgroundCheck）发现新版本会发 quickdock:update:status；此前只在设置弹窗（默认关闭）内
 // 默默更新文字 + 发系统通知（易错过），用户感知不到。这里改为应用内自动弹出明显提示。
-function onUpdateStatus(payload: any) {
-  const st = payload?.data ?? payload
+interface UpdateStatusBody { state?: string; availableVersion?: string; currentVersion?: string; releaseNotes?: string }
+function onUpdateStatus(payload: unknown) {
+  const st = eventData<UpdateStatusBody>(payload)
   if (!st || st.state !== 'available') return
   const v = st.availableVersion
   if (!v) return

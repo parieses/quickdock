@@ -143,7 +143,7 @@ export function useEnvEverything(deps: EnvEverythingDeps) {
       toast.success(t('envStarted'))
       await loadEverything()
       deps.onStateChanged()
-    } catch (e: any) {
+    } catch (e) {
       reportError(e, 'useEnvEverything.evStart')
     } finally { evBusy.value = false }
   }
@@ -156,7 +156,7 @@ export function useEnvEverything(deps: EnvEverythingDeps) {
       toast.success(t('envStopped'))
       await loadEverything()
       deps.onStateChanged()
-    } catch (e: any) {
+    } catch (e) {
       reportError(e, 'useEnvEverything.evStop')
     } finally { evBusy.value = false }
   }
@@ -170,7 +170,7 @@ export function useEnvEverything(deps: EnvEverythingDeps) {
       toast.success(t('evInstallDone'))
       await loadEverything()
       deps.onStateChanged()
-    } catch (e: any) {
+    } catch (e) {
       reportError(e, 'useEnvEverything.evInstall')
     } finally { evBusy.value = false }
   }
@@ -184,17 +184,17 @@ export function useEnvEverything(deps: EnvEverythingDeps) {
       toast.success(t('evInstallEsDone'))
       await loadEverything()
       deps.onStateChanged()
-    } catch (e: any) {
+    } catch (e) {
       reportError(e, 'useEnvEverything.evInstallEs')
     } finally { evBusy.value = false }
   }
 
   // 兜底：跳转官网手动下载（次要入口，主路径是上面的程序托管下载）
   async function evOpenDownload() {
-    try { unwrap(await EnvEverythingOpenDownload()) } catch (e: any) { reportError(e, 'useEnvEverything.evOpenDownload') }
+    try { unwrap(await EnvEverythingOpenDownload()) } catch (e) { reportError(e, 'useEnvEverything.evOpenDownload') }
   }
   async function evOpenCliDownload() {
-    try { unwrap(await EnvEverythingOpenCliDownload()) } catch (e: any) { reportError(e, 'useEnvEverything.evOpenCliDownload') }
+    try { unwrap(await EnvEverythingOpenCliDownload()) } catch (e) { reportError(e, 'useEnvEverything.evOpenCliDownload') }
   }
 
   async function evSaveSettings() {
@@ -208,7 +208,7 @@ export function useEnvEverything(deps: EnvEverythingDeps) {
       ))
       toast.success(t('evSaved'))
       await loadEverything()
-    } catch (e: any) {
+    } catch (e) {
       reportError(e, 'useEnvEverything.evSaveSettings')
     } finally { evBusy.value = false }
   }
