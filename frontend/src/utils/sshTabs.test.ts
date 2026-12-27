@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
+  closeLocalTab,
   closeTab,
   findResumable,
   findTab,
   makeTabId,
+  openLocalTab,
   openOrFocus,
+  openOrFocusLocal,
   openTab,
   patchTab,
   syncHost,
+  type LocalTab,
   type SshTab,
 } from './sshTabs'
 import type { SshHost, SshSessionInfo } from './ssh'
@@ -235,5 +239,49 @@ describe('findResumable', () => {
   it('多条里混着别的会话时只认本主机的', () => {
     const list = [session('other', 'b', 100), session('mine', 'a', 9999)]
     expect(findResumable(list, 'a', retained)?.id).toBe('mine')
+  })
+})
+
+describe('本机标签', () => {
+  const locals = (...ids: string[]): LocalTab[] => ids.map(id => ({ id }))
+
+  it('openOrFocusLocal 已有标签时聚焦最近一个，不重复开', () => {
+    const orig = locals('local::1', 'local::2')
+    const r = openOrFocusLocal(orig)
+    expect(r.tabs).toBe(orig)
+    expect(r.opened).toBe(false)
+    expect(r.activeId).toBe('local::2')
+  })
+
+  it('openOrFocusLocal 空数组时新建一个 id 不与 SSH 标签撞车', () => {
+    const r = openOrFocusLocal([])
+    expect(r.opened).toBe(true)
+    expect(r.tabs.length).toBe(1)
+    expect(r.activeId).toBe(r.tabs[0].id)
+    expect(r.tabs[0].id.startsWith('local::')).toBe(true)
+    expect(r.tabs[0].id).not.toBe(makeTabId('a'))
+  })
+
+  it('openLocalTab 每次都追加独立标签', () => {
+    const r1 = openLocalTab([])
+    const r2 = openLocalTab(r1.tabs)
+    expect(r2.tabs.map(t => t.id)).toEqual([r1.activeId, r2.activeId])
+    expect(r2.activeId).not.toBe(r1.activeId)
+  })
+
+  it('closeLocalTab 关当前优先聚焦右边，其次左边', () => {
+    const r = closeLocalTab(locals('local::1', 'local::2', 'local::3'), 'local::2', 'local::2')
+    expect(r.tabs.map(t => t.id)).toEqual(['local::1', 'local::3'])
+    expect(r.activeId).toBe('local::3')
+    const last = closeLocalTab(locals('local::1', 'local::2'), 'local::2', 'local::2')
+    expect(last.activeId).toBe('local::1')
+  })
+
+  it('closeLocalTab 关非当前标签不动 activeId；最后一个关掉回退到 SSH 标签', () => {
+    const keep = closeLocalTab(locals('local::1', 'local::2'), 'local::1', 'local::2')
+    expect(keep.activeId).toBe('local::2')
+    const empty = closeLocalTab(locals('local::1'), 'local::1', 'local::1', 'a::1')
+    expect(empty.tabs).toEqual([])
+    expect(empty.activeId).toBe('a::1')
   })
 })

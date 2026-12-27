@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { StickyNote, Check, Loader2, MessageCircleQuestion, ListTodo, Save } from '@lucide/vue'
+import { StickyNote, Check, Loader2, MessageCircleQuestion, ListTodo, Save, Mic, Square, X } from '@lucide/vue'
 import { GetNote, SaveNote } from '../../bindings/quickdock/services/note/noteservice'
 import { unwrap } from '../utils/api'
+import { useToast } from '../composables/useToast'
+import { useVoiceInput } from '../composables/useVoiceInput'
 import { useAIAvailability } from '../composables/useAIAvailability'
 import { useSaveAs } from '../composables/useSaveAs'
 import { createCodeEditor, type CodeEditorHandle } from '../utils/aiCodeEditor'
@@ -11,7 +13,37 @@ import { logErr } from '../utils/logger'
 import NoteAiPanel from './NoteAiPanel.vue'
 
 const { t } = useI18n()
+const toast = useToast()
 const sa = useSaveAs()
+
+// 语音输入：转写文本插入光标处；与笔记管理页、环境管理测试区共享录音状态机。
+const {
+  sttReady: voiceSTTReady,
+  recording: voiceRecording,
+  transcribing: voiceTranscribing,
+  seconds: voiceSeconds,
+  liveText: voiceLiveText,
+  initVoiceInput,
+  toggleRecord: toggleVoiceRecord,
+  cancelRecord: cancelVoiceRecord,
+} = useVoiceInput()
+let voiceStartedHere = false
+function onNoteVoiceTranscript(text: string) {
+  editor?.insertAtCursor(text)
+}
+async function toggleNoteVoice() {
+  if (!voiceSTTReady.value) {
+    toast.error(t('noteVoiceNotReady'))
+    return
+  }
+  voiceStartedHere = !voiceRecording.value
+  await toggleVoiceRecord(onNoteVoiceTranscript)
+  if (!voiceRecording.value && !voiceTranscribing.value) voiceStartedHere = false
+}
+function cancelNoteVoice() {
+  voiceStartedHere = false
+  void cancelVoiceRecord()
+}
 
 const note = ref('')
 const loaded = ref(false)
@@ -114,10 +146,12 @@ async function mountEditor() {
 }
 
 onMounted(async () => {
+  void initVoiceInput()
   await load()
   void mountEditor()
 })
 onUnmounted(() => {
+  if (voiceStartedHere && voiceRecording.value) cancelNoteVoice()
   if (timer) {
     clearTimeout(timer)
     timer = null
@@ -183,6 +217,21 @@ function selSaveAs(e: MouseEvent) {
         {{ t('noteTitle') }}
       </span>
       <div class="note-actions">
+        <button
+          class="note-ask"
+          :class="{ 'is-recording': voiceRecording }"
+          :disabled="voiceTranscribing"
+          :title="voiceRecording ? t('noteVoiceRecording') : t('noteVoiceMic')"
+          @click="toggleNoteVoice"
+        >
+          <Loader2 v-if="voiceTranscribing" :size="13" class="spin" />
+          <Square v-else-if="voiceRecording" :size="12" />
+          <Mic v-else :size="13" />
+          <span v-if="voiceRecording" class="note-voice-sec">{{ voiceSeconds }}s</span>
+        </button>
+        <button v-if="voiceRecording" class="note-ask" :title="t('cancel')" @click="cancelNoteVoice">
+          <X :size="13" />
+        </button>
         <button class="note-ask" :title="t('noteSelToTodo')" @click="selToTodo">
           <ListTodo :size="13" />
           {{ t('noteSelToTodo') }}
@@ -206,6 +255,12 @@ function selSaveAs(e: MouseEvent) {
     </div>
     <div class="note-editor-wrap">
       <div ref="editorHost" class="note-editor"></div>
+
+      <!-- 逐字预览浮在编辑区上沿：录音中不挤压正文，停止后文字插入光标处 -->
+      <div v-if="voiceRecording && voiceLiveText" class="qd-voice-live note-voice-live">
+        <span class="qd-voice-live-label">{{ t('noteVoiceLiveLabel') }}</span>
+        <span>{{ voiceLiveText }}</span>
+      </div>
 
       <!-- 读不到内容时盖住编辑区：否则用户对着空稿输入，自动保存会把后端原文覆盖掉 -->
       <div v-if="loadFailed" class="note-load-error">
@@ -240,6 +295,14 @@ function selSaveAs(e: MouseEvent) {
   background: var(--color-accent-fill); color: var(--color-accent-text); border: none;
 }
 .note-ask:disabled { background: var(--color-bg-tertiary); color: var(--color-text-disabled);  cursor: not-allowed; }
+.note-ask.is-recording, .note-ask.is-recording:disabled {
+  color: var(--color-danger-ink); background: var(--color-danger-bg);
+}
+.note-voice-sec { font-size: 11px; font-variant-numeric: tabular-nums; }
+.note-voice-live {
+  position: absolute; top: var(--space-3); left: var(--space-5); right: var(--space-5);
+  z-index: 2; margin: 0;
+}
 .note-status { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-caption); color: var(--color-text-caption); }
 .note-status.saved { color: var(--color-success-ink); }
 .note-status.error { color: var(--color-danger-ink); }

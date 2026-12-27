@@ -187,3 +187,58 @@ export function findResumable(
   }
   return best
 }
+
+// ---- SSH 窗口的「本机」标签 ----
+//
+// 与 SshTab 分开建模：本机终端走 services/terminal 本地 PTY，没有 hostId、
+// 不接 SSH 会话池、不参与广播/端口转发/文件面板，混进 SshTab 会让每条 SSH
+// 路径都得多判一次「这不是远端主机」。这里只管标签 id 数组，渲染由 SshTabBar
+// 与 LocalTerminal 各按 id 对应。
+
+export interface LocalTab {
+  /** 全局唯一，形如 `local::${序号}`，与 SshTab 的 `${hostId}::${序号}` 不同前缀 */
+  id: string
+}
+
+let localSeq = 0
+
+export function makeLocalTabId(): string {
+  localSeq++
+  return `local::${localSeq}`
+}
+
+/** 点「本机」按钮：已有本机标签则聚焦最近一个，否则新建（与 openOrFocus 同语义）。 */
+export function openOrFocusLocal(tabs: LocalTab[]): {
+  tabs: LocalTab[]
+  activeId: string
+  opened: boolean
+} {
+  const last = tabs.length ? tabs[tabs.length - 1] : null
+  if (last) return { tabs, activeId: last.id, opened: false }
+  const r = openLocalTab(tabs)
+  return { tabs: r.tabs, activeId: r.activeId, opened: true }
+}
+
+/** 新建一个独立本机终端标签（双击本机标签 / 工具栏入口）。 */
+export function openLocalTab(tabs: LocalTab[]): { tabs: LocalTab[]; activeId: string } {
+  const id = makeLocalTabId()
+  return { tabs: [...tabs, { id }], activeId: id }
+}
+
+/**
+ * 关闭本机标签，聚焦规则与 closeTab 一致：优先右边，其次左边，都没有则回退到
+ * fallbackId（通常是第一个 SSH 标签；一个都没开则为空，显示欢迎态）。
+ */
+export function closeLocalTab(
+  tabs: LocalTab[],
+  tabId: string,
+  activeId: string,
+  fallbackId = '',
+): { tabs: LocalTab[]; activeId: string } {
+  const idx = tabs.findIndex(t => t.id === tabId)
+  if (idx === -1) return { tabs, activeId }
+  const rest = tabs.filter(t => t.id !== tabId)
+  if (tabId !== activeId) return { tabs: rest, activeId }
+  const next = rest[idx] ?? rest[idx - 1] ?? null
+  return { tabs: rest, activeId: next ? next.id : fallbackId }
+}

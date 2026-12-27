@@ -44,17 +44,23 @@ import {
 } from '../utils/ssh'
 import { buildSshTree, collectSubtreeIds } from '../utils/sshTree'
 import {
+  closeLocalTab,
   closeTab,
   findResumable,
   findTab,
+  openLocalTab,
   openOrFocus,
+  openOrFocusLocal,
   openTab,
   patchTab,
   reorderSshTabs,
   syncHost,
   tabSessionId,
+  type LocalTab,
   type SshTab,
 } from '../utils/sshTabs'
+import { sshFontSize } from '../composables/useSshFont'
+import LocalTerminal from './editor/LocalTerminal.vue'
 import SshHostTree from './SshHostTree.vue'
 import QdSearchBox from './QdSearchBox.vue'
 import SshHostDialog from './SshHostDialog.vue'
@@ -77,6 +83,9 @@ const loadErr = ref('')
 const sessions = ref<SshSessionInfo[]>([])
 
 const tabs = ref<SshTab[]>([])
+/** 「本机」标签：走 services/terminal 本地 PTY，与远端标签分开建模 */
+const localTabs = ref<LocalTab[]>([])
+/** 本机标签与 SSH 标签共用当前激活 id（前缀不同，不会撞车） */
 const activeId = ref('')
 const collapsed = ref<Set<string>>(new Set())
 
@@ -233,6 +242,7 @@ const busyHostIds = computed(() => {
 const activeHostIds = computed(() => new Set(tabs.value.map(t => t.hostId)))
 
 const activeTab = computed(() => tabs.value.find(t => t.id === activeId.value) || null)
+const activeLocalTab = computed(() => localTabs.value.find(t => t.id === activeId.value) || null)
 
 /** 文件面板：给当前活动标签里的那台主机开/关 SFTP 面板。 */
 function toggleSftp(tabId: string) {
@@ -384,6 +394,32 @@ function onNewTab() {
   // 用户想找另一台机器，点左树就行。
   if (tabs.value.length === 0) return
   activeId.value = ''
+}
+
+// ---- 本机标签 ----
+// LocalTerminal 实例由 v-show 保活，切标签不杀 shell；关标签才卸载并 CloseSession。
+// 没有像 SSH 那样弹确认：本机 shell 不需要断开远端连接，退出当前进程可随时重开。
+
+function onLocalOpen() {
+  const r = openOrFocusLocal(localTabs.value)
+  localTabs.value = r.tabs
+  activeId.value = r.activeId
+}
+
+function onLocalNew() {
+  const r = openLocalTab(localTabs.value)
+  localTabs.value = r.tabs
+  activeId.value = r.activeId
+}
+
+function onLocalSelect(id: string) {
+  activeId.value = id
+}
+
+function onLocalClose(id: string) {
+  const r = closeLocalTab(localTabs.value, id, activeId.value, tabs.value[0]?.id || '')
+  localTabs.value = r.tabs
+  activeId.value = r.activeId
 }
 
 function markTabBusy(tabId: string, busy: boolean) {
@@ -798,7 +834,7 @@ onMounted(async () => {
   // 命令面板选中某台主机：后端已把窗口 Show 出来，这里只负责连上。
   // 走 selectHost 而不是另写一条连接路径——点树上的主机与从面板进来必须同一条逻辑，
   // 否则「已有标签就聚焦」这类行为只会在其中一处生效。
-  offConnect = Events.On('quickdock:ssh:connect', (ev: any) => {
+  offConnect = Events.On('quickdock:ssh:connect', (ev) => {
     const raw = ev?.data ?? ev
     const id = typeof raw === 'string' ? raw : (raw?.hostId || '')
     if (!id) return
@@ -942,13 +978,18 @@ defineExpose({
 
     <main class="ssh-main">
       <SshTabBar
-        v-if="tabs.length"
+        v-if="tabs.length || localTabs.length"
         :tabs="tabs"
+        :local-tabs="localTabs"
         :active-id="activeId"
-        :files-open="!!activeId && sftpTabs.has(activeId)"
+        :files-open="!!activeTab && sftpTabs.has(activeTab.id)"
         @select="(id: string) => (activeId = id)"
         @close="closeTabById"
         @new="onNewTab"
+        @local-open="onLocalOpen"
+        @local-select="onLocalSelect"
+        @local-close="onLocalClose"
+        @local-duplicate="onLocalNew"
         @files="toggleSftp(activeId)"
         @duplicate="duplicateTab"
         @reorder="(from: number, to: number) => (tabs = reorderSshTabs(tabs, from, to))"
@@ -959,6 +1000,7 @@ defineExpose({
         <button
           class="ssh-tool"
           :class="{ 'is-on': followCwd }"
+          :disabled="!activeTab"
           :title="t('sshFollowCwdHint')"
           @click="toggleFollowCwd"
         >
@@ -968,6 +1010,7 @@ defineExpose({
         <button
           class="ssh-tool"
           :class="{ 'is-on': shellIntegration }"
+          :disabled="!activeTab"
           :title="t('sshShellIntegHint')"
           @click="toggleShellIntegration"
         >
@@ -1023,6 +1066,16 @@ defineExpose({
           @session="(sid: string) => onTabSession(tab.id, sid)"
         />
 
+        <!-- 本机终端：与 SSH 会话同屏保活（v-show），字号沿用 SSH 页共享偏好 -->
+        <LocalTerminal
+          v-for="lt in localTabs"
+          v-show="lt.id === activeId"
+          :key="lt.id"
+          root=""
+          :active="lt.id === activeId"
+          :font-size="sshFontSize"
+        />
+
         <!--
           每个标签一份实例（而不是共用一个）。共用会让「A 开着文件面板 → 切到 B
           → 切回 A」时 A 的目录、滚动位置、选中行全丢——host prop 一变内部
@@ -1040,7 +1093,7 @@ defineExpose({
           />
         </template>
 
-        <div v-if="!activeTab" class="ssh-welcome">
+        <div v-if="!activeTab && !activeLocalTab" class="ssh-welcome">
           <Server :size="34" class="ssh-welcome-icon" />
           <p class="ssh-welcome-text">{{ t('sshPickHost') }}</p>
           <p class="ssh-welcome-sub">{{ t('sshHostsDesc') }}</p>

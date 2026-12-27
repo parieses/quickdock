@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { eventData } from '../utils/eventData'
 import PageHeader from './PageHeader.vue'
 defineOptions({ name: KEEP_ALIVE.notes })
 // name 的唯一来源：pages/keepAlive.ts（与 KeepAlive 白名单共用同一常量）
@@ -55,8 +56,9 @@ import {
   Copy as CopyIcon, PanelLeft, PanelLeftClose, ChevronDown, Sparkles, FileDown, List,
   FileSearch, Square, CheckSquare, Code2, Columns2, Eye, Link2, Network, PanelRight,
   Download, Upload, History, FilePlus2, Loader2, Check, AlertTriangle, RefreshCw, CircleHelp,
-  MoreHorizontal, ListTodo, Save, Heading2, Bold, Table, Code,
+  MoreHorizontal, ListTodo, Save, Heading2, Bold, Table, Code, Mic,
 } from '@lucide/vue'
+import { useVoiceInput } from '../composables/useVoiceInput'
 import type { ToastAPI, Note, WikiTarget, LinkTargetGroups, EntityType } from '../types'
 
 import { reportError } from '../utils/reportError'
@@ -1687,8 +1689,40 @@ async function renameCurrent() {
   }
 }
 
+// 笔记语音输入：转写文本插入当前文档光标处；Mic 状态机与快捷笔记、环境管理测试区共享。
+const {
+  sttReady: voiceSTTReady,
+  recording: voiceRecording,
+  transcribing: voiceTranscribing,
+  seconds: voiceSeconds,
+  liveText: voiceLiveText,
+  toggleRecord: toggleVoiceRecord,
+  cancelRecord: cancelVoiceRecord,
+} = useVoiceInput()
+let voiceStartedHere = false
+function onNoteVoiceTranscript(text: string) {
+  docEditor?.insertAtCursor(text)
+}
+async function toggleNoteVoice() {
+  if (!voiceSTTReady.value) {
+    toast.error(t('noteVoiceNotReady'))
+    return
+  }
+  voiceStartedHere = !voiceRecording.value
+  await toggleVoiceRecord(onNoteVoiceTranscript)
+  if (!voiceRecording.value && !voiceTranscribing.value) voiceStartedHere = false
+}
+function cancelNoteVoice() {
+  voiceStartedHere = false
+  void cancelVoiceRecord()
+}
+watch(selectedDoc, () => {
+  if (voiceStartedHere && voiceRecording.value) cancelNoteVoice()
+})
+
 let firstLoadDone = false
 onMounted(async () => {
+  void useVoiceInput().initVoiceInput()
   loadTreePrefs(); loadNoteView()
   // 窄窗断点只影响布局偏好，不落盘（离开窄窗恢复用户原来的树/大纲状态）。
   if (typeof window.matchMedia === 'function') {
@@ -1710,6 +1744,7 @@ onMounted(async () => {
   consumeCreateNote()
 })
 onBeforeUnmount(() => {
+  if (voiceStartedHere && voiceRecording.value) cancelNoteVoice()
   narrowMq?.removeEventListener('change', onNarrowMq)
   offPaletteLocate?.()
   offNoteChanged?.()
@@ -1756,9 +1791,9 @@ const pendingRecentLocate = ref(false)
 let offPaletteLocate: (() => void) | null = null
 // 回收站恢复笔记后广播 note:changed（见 RecycleBinPage）：本页常驻，静默刷新即可。
 let offNoteChanged: (() => void) | null = null
-function onPaletteLocate(ev: any) {
+function onPaletteLocate(ev: unknown) {
   if (window.location.hash) return // 事件广播到所有窗口，独立窗口忽略
-  const p: any = ev?.data ?? ev
+  const p = eventData<{ target?: string }>(ev)
   if (p?.target === 'recent-edited') pendingRecentLocate.value = true
 }
 async function locateRecentEdited() {
@@ -2105,6 +2140,11 @@ onActivated(() => {
             :src-label="selectedDoc?.name || ''"
             compact
           />
+          <!-- 语音逐字预览：录音时贴着工具条上沿出现，不遮挡正文 -->
+          <div v-if="voiceRecording && voiceLiveText" class="qd-voice-live ne-voice-live">
+            <span class="qd-voice-live-label">{{ t('noteVoiceLiveLabel') }}</span>
+            <span>{{ voiceLiveText }}</span>
+          </div>
           <!-- 编辑区工具条：格式与视图都是「这篇怎么呈现」，贴在编辑区上沿，
                而不是和标题、文档操作图标挤在同一行（宽度不够时那一行会互相顶） -->
           <div class="ne-toolbar">
@@ -2122,6 +2162,21 @@ onActivated(() => {
               <button :title="t('notesMdCode')" @click="applyMarkdown('code')"><Code :size="13" /></button>
             </div>
             <span class="ne-toolbar-spacer"></span>
+            <!-- 语音输入：转写结果插到当前光标处，markdown 与纯文本笔记都可用 -->
+            <div class="ne-md-tools">
+              <button
+                :class="{ 'is-recording': voiceRecording }"
+                :disabled="voiceTranscribing"
+                :title="voiceRecording ? t('noteVoiceRecording') : t('noteVoiceMic')"
+                @click="toggleNoteVoice"
+              >
+                <Loader2 v-if="voiceTranscribing" :size="13" class="ne-save-spin" />
+                <Square v-else-if="voiceRecording" :size="12" />
+                <Mic v-else :size="13" />
+                <span v-if="voiceRecording" class="ne-voice-sec">{{ voiceSeconds }}s</span>
+              </button>
+              <button v-if="voiceRecording" :title="t('cancel')" @click="cancelNoteVoice"><X :size="13" /></button>
+            </div>
             <!-- Markdown 视图三段切换：源码 / 分屏 / 预览（默认分屏）。纯文本格式没有预览，不显示。 -->
             <div v-if="selectedDoc.format !== 'text'" class="ne-view">
               <button :class="{ active: noteView === 'source' }" :title="t('notesViewSource')" @click="setNoteView('source')"><Code2 :size="13" /></button>
@@ -2281,6 +2336,13 @@ onActivated(() => {
   transition: color var(--transition-fast), background var(--transition-fast);
 }
 .ne-md-tools button:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
+.ne-md-tools button.is-recording,
+.ne-md-tools button.is-recording:disabled {
+  width: auto; padding: 0 var(--space-2); gap: 3px;
+  color: var(--color-danger-ink); background: var(--color-danger-bg); border-color: var(--color-danger-border);
+}
+.ne-voice-sec { font-size: 11px; font-variant-numeric: tabular-nums; }
+.ne-voice-live { margin: 0; border-radius: 0; border-width: 0 0 1px 0; }
 /* Markdown 视图三段切换（源码 / 分屏 / 预览）：仅 markdown 格式出现，与格式按钮同排 */
 .ne-view { display: flex; gap: var(--space-1); flex-shrink: 0; }
 .ne-view button { width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--color-border); background: var(--color-bg-tertiary); color: var(--color-text-muted); cursor: pointer; font-family: inherit; border-radius: var(--radius-sm); }

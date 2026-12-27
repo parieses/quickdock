@@ -21,6 +21,7 @@ import { fmtCost, fmtTokens } from '../utils/format'
 import { logErr } from '../utils/logger'
 import { localISO } from '../utils/lunar'
 import { useAiCostPreference } from '../composables/useAiCostPreference'
+import { useAiVoice } from '../composables/useAiVoice'
 
 import {
   AIApprovalStats,
@@ -412,8 +413,8 @@ async function fetchApiModels() {
     // 拉取后展开下拉（只列已勾选项，没勾过时列表自动隐藏），保持原来的交互节奏
     modelOptionsOpen.value = list.length > 0
     if (!list.length) modelOptionsError.value = t('aiNoModelsFound')
-  } catch (e: any) {
-    modelOptionsError.value = t('aiFetchModelsFailed') + ': ' + (e?.message || String(e))
+  } catch (e) {
+    modelOptionsError.value = t('aiFetchModelsFailed') + ': ' + (getErrorMessage(e))
   } finally {
     modelOptionsLoading.value = false
   }
@@ -841,8 +842,8 @@ async function testAIConnection() {
     const res = unwrap<{ success?: boolean; message?: string; code?: string; params?: { reply?: string } }>(await AITestConnection(cur.id))
     if (!res) throw new Error(t('aiNoResponse'))
     showAIMsg(aiEventText(res, (k, p) => t(k, p ?? {})) || t('aiUnknown'), res.success !== true)
-  } catch (e: any) {
-    showAIMsg(t('testFailed') + ': ' + (e?.message || String(e)), true)
+  } catch (e) {
+    showAIMsg(t('testFailed') + ': ' + (getErrorMessage(e)), true)
   } finally { aiTesting.value = false }
 }
 
@@ -1041,8 +1042,31 @@ async function saveGlobalMemory() {
 
 // 必须放在所有 ref / 函数声明之后：immediate watch 在 setup 期同步执行，
 // 提前声明会先于 memoryAuto 等 const 初始化触发暂时性死区（浮窗问 AI 未配 Key 时自动弹本页必崩）。
+const {
+  enabled: voiceEnabled,
+  capabilities: voiceCaps,
+  voiceName,
+  voiceRate,
+  ttsReady: voiceTTSReady,
+  initVoice: voiceInit,
+  loadCapabilities: voiceLoadCapabilities,
+  setVoiceEnabled: voiceSetEnabled,
+  setVoicePref: voiceSetPref,
+  speak: voiceSpeak,
+  speakingId: voiceSpeakingId,
+} = useAiVoice()
+const voiceVoices = computed(() => voiceCaps.value?.voices ?? [])
+const voiceHasChinese = computed(() => !!voiceCaps.value?.hasChineseVoice)
+function onVoiceNameChange(ev: Event) {
+  void voiceSetPref((ev.target as HTMLSelectElement).value, voiceRate.value)
+}
+function onVoiceRateChange(ev: Event) {
+  void voiceSetPref(voiceName.value, Number((ev.target as HTMLInputElement).value))
+}
+
 watch(() => props.visible, (v) => {
   if (!v) return
+  void voiceInit()
   loadAIProfiles()
   loadUsage()
   loadApprovalRules()
@@ -1786,6 +1810,39 @@ watch(() => props.visible, (v) => {
         <div class="action-row">
           <button class="btn btn-primary" :disabled="globalSaving" @click="saveGlobalSettings">{{ t('save') }}</button>
         </div>
+      </section>
+
+      <section class="section">
+        <h4 class="section-title">{{ t('aiVoiceTitle') }}</h4>
+        <p class="section-desc">{{ t('aiVoiceDesc') }}</p>
+        <div class="setting-row">
+          <span class="setting-label">{{ t('aiVoiceEnabled') }}</span>
+          <span class="setting-control">
+            <QdSwitch :model-value="voiceEnabled" :label="t('aiVoiceEnabled')"
+                      @update:model-value="(v: boolean) => voiceSetEnabled(v)" />
+          </span>
+        </div>
+        <template v-if="voiceEnabled">
+          <label class="field">
+            <span class="field-label">{{ t('aiVoiceVoice') }}</span>
+            <select class="field-input" :value="voiceName" @change="onVoiceNameChange">
+              <option value="">{{ t('aiVoiceDefault') }}</option>
+              <option v-for="v in voiceVoices" :key="v.name" :value="v.name">{{ v.name }}（{{ v.culture }}）</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">{{ t('aiVoiceRate') }}</span>
+            <input type="range" min="-10" max="10" step="1" :value="voiceRate" @input="onVoiceRateChange" />
+          </label>
+          <p class="result-hint">{{ voiceTTSReady ? t('aiVoiceTTSReady') : t('aiVoiceTTSNone') }}</p>
+          <p v-if="voiceTTSReady && !voiceHasChinese" class="result-hint">{{ t('aiVoiceNoZhVoice') }}</p>
+          <div class="action-row">
+            <button class="btn btn-secondary" :disabled="!voiceTTSReady" @click="voiceSpeak('__preview__', t('aiVoicePreviewText'))">
+              {{ voiceSpeakingId === '__preview__' ? t('aiVoiceStopSpeaking') : t('aiVoicePreview') }}
+            </button>
+            <button class="btn btn-secondary" @click="voiceLoadCapabilities">{{ t('aiVoiceRecheck') }}</button>
+          </div>
+        </template>
       </section>
 
       <section class="section">

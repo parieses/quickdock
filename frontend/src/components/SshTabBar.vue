@@ -11,15 +11,17 @@
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { HardDrive, Plus, X, ZoomIn, ZoomOut } from '@lucide/vue'
+import { HardDrive, Monitor, Plus, SquareTerminal, X, ZoomIn, ZoomOut } from '@lucide/vue'
 import { sshEnvClass, type SshHost } from '../utils/ssh'
-import type { SshTab } from '../utils/sshTabs'
+import type { LocalTab, SshTab } from '../utils/sshTabs'
 import { sshFontSize, setSshFontSize, SSH_FONT_MIN, SSH_FONT_MAX } from '../composables/useSshFont'
 
 const { t } = useI18n()
 
 const props = defineProps<{
   tabs: SshTab[]
+  /** SSH 窗口的「本机」标签：与远端标签分开建模，不参与广播/转发/文件面板 */
+  localTabs: LocalTab[]
   activeId: string
   /** 当前标签的文件面板是否已打开（用于按钮的激活态） */
   filesOpen: boolean
@@ -31,6 +33,12 @@ const emit = defineEmits<{
   select: [tabId: string]
   close: [tabId: string]
   new: []
+  /** 点「本机」按钮：已有本机标签就聚焦，否则新建 */
+  localOpen: []
+  localSelect: [tabId: string]
+  localClose: [tabId: string]
+  /** 双击本机标签：再开一个独立本机终端 */
+  localDuplicate: []
   /** 切换当前标签的文件面板 */
   files: []
   /** 复制该标签的会话到新标签（同主机第二个独立会话） */
@@ -38,6 +46,9 @@ const emit = defineEmits<{
   /** 标签拖拽重排：只交下标，由父组件 reorderSshTabs 后回传新数组 */
   reorder: [from: number, to: number]
 }>()
+
+/** 当前激活的是远端 SSH 标签（本机标签没有 SFTP/端口转发等远端能力）。 */
+const sshActive = computed(() => props.tabs.some(tab => tab.id === props.activeId))
 
 const hostOf = computed(() => {
   const map = new Map<string, SshHost>()
@@ -134,6 +145,31 @@ function clearDrag() {
 <template>
   <div class="tabs" role="tablist">
     <div class="tabs-strip">
+      <!-- 本机入口常驻：用户想开一个本机 PowerShell/cmd 不必去编辑器里找。
+           点一下聚焦已有本机标签，双击已有本机标签可再开一个独立终端。 -->
+      <button class="tab tab-local-open" :title="t('sshLocalNewTab')" @click="emit('localOpen')">
+        <Monitor :size="13" />
+        <span>{{ t('sshLocalTerminal') }}</span>
+      </button>
+      <button
+        v-for="(lt, i) in localTabs"
+        :key="lt.id"
+        class="tab tab-local"
+        :class="{ 'is-active': lt.id === activeId }"
+        role="tab"
+        :aria-selected="lt.id === activeId"
+        :title="localTabs.length > 1 ? `${t('sshLocalTerminal')} ·${i + 1}` : t('sshLocalTerminal')"
+        @click="emit('localSelect', lt.id)"
+        @dblclick="emit('localDuplicate')"
+      >
+        <SquareTerminal :size="13" />
+        <span class="tab-name">{{ t('sshLocalTerminal') }}</span>
+        <sup v-if="localTabs.length > 1" class="tab-ord">{{ i + 1 }}</sup>
+        <span class="tab-x" :title="t('sshCloseTab')" @click.stop="emit('localClose', lt.id)">
+          <X :size="13" />
+        </span>
+      </button>
+
       <button
         v-for="(tab, i) in tabs"
         :key="tab.id"
@@ -201,7 +237,7 @@ function clearDrag() {
         <button
           class="tabs-act"
           :class="{ 'is-on': filesOpen }"
-          :disabled="!activeId"
+          :disabled="!sshActive"
           :title="t('sshFiles')"
           @click="emit('files')"
         >
@@ -355,6 +391,29 @@ function clearDrag() {
 .tab-x:hover {
   background: var(--color-bg-active);
   color: var(--color-text-primary);
+}
+
+/* 本机标签：与远端标签同一条 bar，但用强调色图标区分，避免误以为连着某台服务器 */
+.tab-local-open,
+.tab-local {
+  gap: var(--space-2);
+}
+
+.tab-local-open {
+  color: var(--color-accent-ink);
+}
+
+.tab-local-open:hover {
+  color: var(--color-accent-ink);
+}
+
+.tab-local .tab-x {
+  opacity: 0;
+}
+
+.tab-local:hover .tab-x,
+.tab-local.is-active .tab-x {
+  opacity: 1;
 }
 
 .tab-new {

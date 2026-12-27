@@ -766,6 +766,19 @@
 .ai-tool-btn:disabled { color: var(--color-text-disabled); background: var(--color-bg-tertiary); border-color: var(--color-border); cursor: default; }
 .ai-tool-btn:disabled:hover { color: var(--color-text-muted); border-color: var(--color-border); background: var(--color-bg-tertiary); }
 
+.ai-copy.is-speaking { color: var(--color-accent-ink); }
+
+/* 语音输入实时转写预览（笔记 / 环境管理共用）：录音中逐段显示已识别文字。 */
+.qd-voice-live {
+  display: flex; align-items: baseline; gap: var(--space-3);
+  padding: var(--space-3) var(--space-4); margin-bottom: var(--space-3);
+  border-radius: var(--radius-sm); border: 1px solid var(--color-border);
+  background: var(--color-bg-tertiary); color: var(--color-text-primary);
+  font-size: var(--text-sm); line-height: 1.5;
+  white-space: pre-wrap; word-break: break-word;
+}
+.qd-voice-live-label { flex-shrink: 0; font-size: var(--text-xs); color: var(--color-accent-ink); }
+
 /* 增强提示词按钮的转圈态：跑一次增强是一发真实模型调用（几秒），
    用 spinner 占住图标位，避免按钮内容跳动。
    显式 transform-origin：SVG（含内联在 HTML 里的根 svg）在 WebView2 下

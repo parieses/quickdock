@@ -1,14 +1,16 @@
 <script setup lang="ts">
 /**
- * 本机终端视图（编辑器侧栏的「终端」）：xterm.js 壳 + services/terminal 本地 PTY。
+ * 本机终端视图：xterm.js 壳 + services/terminal 本地 PTY。
  *
  * 与 SshTerminal 的关系：渲染与输入输出这一层相似，但后端通道完全不同——
  * 本组件连的是本机 shell（Wails 绑定 StartSession / WriteSession / ResizeSession /
  * CloseSession），不是 SSH 连接池；事件是 terminal:data / terminal:exit。
  *
- * 生命周期：挂载即启动一个本地 shell，卸载时关闭；本组件由 EditorPage 以
- * 「首次选中后常驻 + v-show 显隐」方式挂载，切换侧栏视图不会杀掉会话。
+ * 两处复用：编辑器侧栏/底部面板（EditorPage / EditorTerminalPanel），以及 SSH
+ * 独立窗口的「本机」标签（SshPage）。两端都用「首次出现后常驻 + v-show 显隐」
+ * 保活，切视图不杀 shell；后端按 sessionId 分发事件，多实例不串台。
  */
+import { eventData } from '../../utils/eventData'
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Terminal, type ITheme } from '@xterm/xterm'
@@ -53,10 +55,12 @@ interface ExitEvent {
 }
 
 const props = defineProps<{
-  /** 编辑器当前根目录；空则后端落到用户主目录 */
+  /** 起始工作目录；空则后端落到用户主目录 */
   root: string
   /** 当前是否在界面上可见（隐藏时不抢焦点，再显示时重新 fit） */
   active: boolean
+  /** 字号；SSH 窗口复用时与 SSH 终端共用同一份字号偏好 */
+  fontSize?: number
 }>()
 
 const { t } = useI18n()
@@ -125,6 +129,15 @@ watch(themeName, async () => {
   term.refresh(0, term.rows - 1)
 })
 
+watch(
+  () => props.fontSize,
+  (size) => {
+    if (!term || !size || size <= 0) return
+    term.options.fontSize = size
+    doFit()
+  },
+)
+
 function doFit() {
   if (!fitAddon || !hostEl.value) return
   // 隐藏（v-show=false）时容器宽高为 0，fit 会把列数算成 1 甚至抛错；跳过即可，
@@ -187,8 +200,8 @@ function finishExit(e: ExitEvent) {
   writeQueue?.enqueue(textToBytes(`\r\n\x1b[90m${msg}\x1b[0m\r\n`))
 }
 
-function handleData(ev: any) {
-  const frame = ev?.data as DataEvent | undefined
+function handleData(ev: unknown) {
+  const frame = eventData<DataEvent>(ev)
   if (!frame?.id || !frame.data) return
   if (!sessionId) {
     if (pendingBytes + frame.data.length > PENDING_LIMIT) return
@@ -200,8 +213,8 @@ function handleData(ev: any) {
   writeQueue?.enqueue(base64ToBytes(frame.data))
 }
 
-function handleExit(ev: any) {
-  const e = ev?.data as ExitEvent | undefined
+function handleExit(ev: unknown) {
+  const e = eventData<ExitEvent>(ev)
   if (!e?.id) return
   if (!sessionId) {
     pendingExit = e
@@ -262,7 +275,7 @@ onMounted(async () => {
   if (!hostEl.value) return
   term = new Terminal({
     fontFamily: "Consolas, 'Cascadia Mono', 'Microsoft YaHei Mono', 'Noto Sans Mono CJK SC', monospace",
-    fontSize: 12,
+    fontSize: props.fontSize || 12,
     lineHeight: 1.2,
     cursorBlink: true,
     scrollback: 2000,

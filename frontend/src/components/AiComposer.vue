@@ -160,6 +160,7 @@ const { enhancing, enhancePrompt } = useAiPromptEnhance({
   canRun: () => !props.streaming,
   getModel: () => props.activeModel ?? '',
 })
+
 defineExpose({
   focus: () => inputEl.value?.focus(),
   // 技能胶囊在输入框内部（行内），所以「插入技能」这件事只能由富输入框自己做

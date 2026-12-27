@@ -2,6 +2,7 @@
 import EnvCoreDialogs from './EnvCoreDialogs.vue'
 import EnvConfigDialogs from './EnvConfigDialogs.vue'
 import EnvOcrPanel from './EnvOcrPanel.vue'
+import EnvAsrPanel from './EnvAsrPanel.vue'
 import EnvMcpPanel from './EnvMcpPanel.vue'
 import EnvWebdavPanel from './EnvWebdavPanel.vue'
 import PageHeader from './PageHeader.vue'
@@ -356,6 +357,8 @@ const RUNTIME_ICONS: Record<string, string> = {
   frpc: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8 7l8 9"/></svg>',
   traefik: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v4.3M12 17.2v4.3M2.5 12h4.3M17.2 12h4.3"/><path d="M5.2 5.2l2.6 2.6M16.2 16.2l2.6 2.6M18.8 5.2l-2.6 2.6M7.8 16.2l-2.6 2.6"/></svg>',
   mkcert: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><path d="M12 2l8 3v6c0 5-3.5 8.5-8 11-4.5-2.5-8-6-8-11V5z"/><path d="M9 12l2 2 4-4"/></svg>',
+  // 离线语音转文字：麦克风 + 声波（自绘描边，与 mkcert 等无官方图标的运行时同风格）
+  asr: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v5"/><path d="M8 22h8"/></svg>',
 }
 function avatarIcon(id: string): string {
   // v-html 注入的内容没有 scoped 的 data-v 属性，样式必须走全局类（styles/app.css）。
@@ -406,6 +409,8 @@ const STATIC_CATALOG: { id: string; name: string; group: string; hasService: boo
   { id: 'ftp', name: 'FTP', group: 'network', hasService: true },
   { id: 'webdav', name: 'WebDAV', group: 'network', hasService: true },
   { id: 'mcp', name: 'MCP 服务', group: 'ai', hasService: true },
+  // 离线语音转文字：sherpa-onnx + SenseVoice-Small-int8，资产准备走专属面板
+  { id: 'asr', name: '语音转文字', group: 'tool', hasService: false, singleVersion: true },
 ]
 function staticRuntime(s: typeof STATIC_CATALOG[number]): RuntimeInfo {
   return {
@@ -816,8 +821,23 @@ function stateFor(id: string, info: RuntimeInfo): UiState {
   return s
 }
 
+// 后端事件载荷的统一形状：有的事件直接传字段，有的包一层 data。
+interface EnvRuntimeEvent {
+  runtime?: string
+  versions?: string[]
+  stage?: string
+  message?: string
+  written?: number
+  total?: number
+  output?: string
+  error?: string
+  durationMs?: number
+  truncated?: boolean
+  data?: EnvRuntimeEvent
+}
+
 // failState 把运行时的错误持久化到可复制的 .env-msg 区域（toast 仅作瞬时提示），避免报错一闪而过且无法复制。
-function failState(r: RuntimeInfo, e: any) {
+function failState(r: RuntimeInfo, e: unknown) {
   const s = stateFor(r.id, r)
   s.message = getErrorMessage(e)
   s.error = true
@@ -992,7 +1012,7 @@ async function saveAlias() {
     toast.success(t('saved'))
     editing.open = false
     await load()
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'EnvironmentPage.saveAlias')
   }
 }
@@ -1007,7 +1027,7 @@ async function toggleEnvVar(r: RuntimeInfo, ins: Install) {
       unwrap(await EnvSetActive(r.id, ins.version))
     }
     await load()
-  } catch (e: any) {
+  } catch (e) {
     failState(r, e)
   }
 }
@@ -1024,7 +1044,7 @@ async function setGlobalDefault(r: RuntimeInfo, ins: Install) {
     unwrap(await EnvSetActive(r.id, ins.version))
     toast.success(t('envDefaultSet', { v: ins.version }))
     await load()
-  } catch (e: any) {
+  } catch (e) {
     failState(r, e)
   } finally {
     settingDefault.value = ''
@@ -1042,7 +1062,7 @@ async function togglePathEntry(id: string, version: string, inPath: boolean) {
       unwrap(await EnvSetActive(id, version))
     }
     await load()
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'EnvironmentPage.togglePathEntry')
   }
 }
@@ -1235,7 +1255,7 @@ async function saveGitIdentity() {
     toast.success(t('saved'))
     gitIdentityModal.open = false
     await loadGitInfo()
-  } catch (e: any) {
+  } catch (e) {
     gitIdentityModal.error = getErrorMessage(e)
   } finally {
     gitIdentityModal.busy = false
@@ -1264,12 +1284,12 @@ async function runTask() {
   taskModal.error = ''
   taskModal.output = ''
   try {
-    const res = unwrap<any>(await EnvRunTask(taskModal.runtime, taskModal.version, taskModal.taskId))
+    const res = unwrap<EnvRuntimeEvent>(await EnvRunTask(taskModal.runtime, taskModal.version, taskModal.taskId))
     taskModal.output = res?.output || ''
     taskModal.error = res?.error || ''
     taskModal.durationMs = res?.durationMs || 0
     taskModal.truncated = !!res?.truncated
-  } catch (e: any) {
+  } catch (e) {
     taskModal.error = getErrorMessage(e)
   } finally {
     taskModal.busy = false
@@ -1312,7 +1332,7 @@ async function doDelete() {
     toast.success(t('deleted'))
     confirmDelete.open = false
     await load()
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'EnvironmentPage.doDelete')
   }
 }
@@ -1325,7 +1345,7 @@ async function importExisting(r: RuntimeInfo) {
     const version = unwrap<string>(await EnvImportVersion(r.id, dir))
     toast.success(t('imported') + ' ' + r.name + ' ' + version)
     await load()
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'EnvironmentPage.importExisting')
   }
 }
@@ -1343,7 +1363,7 @@ async function reveal(path: string) {
   if (!path) return
   try {
     unwrap(await RevealInExplorer(path))
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'EnvironmentPage.reveal')
   }
 }
@@ -1412,7 +1432,7 @@ async function toggleDshAutoStart(on: boolean) {
   try {
     unwrap(await DSHSetAutoStart(on))
     toast.success(t('navDsh') + ' ' + (on ? t('svcWatchOn') : t('svcWatchOff')))
-  } catch (e: any) {
+  } catch (e) {
     dshAutoStart.value = !on // 失败回滚
     reportError(e, 'EnvironmentPage.toggleDshAutoStart')
   } finally {
@@ -1439,7 +1459,7 @@ async function pickHTTPDir() {
   try {
     const dir = unwrap<string | null>(await PickFolderPath(t('pickDirTitle')))
     if (dir) httpForm.dir = dir
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'EnvironmentPage.pickHTTPDir')
   }
 }
@@ -1450,31 +1470,31 @@ async function createHTTPServer() {
     toast.success(t('httpCreated'))
     httpForm.name = ''; httpForm.dir = ''; httpForm.port = 0
     await loadHTTPServers()
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'EnvironmentPage.createHTTPServer')
   }
 }
 async function startHTTP(id: string) {
   try { unwrap(await HTTPServeStart(id)); httpRunning[id] = true; toast.success(t('httpStarted')) }
-  catch (e: any) { reportError(e, 'EnvironmentPage.startHTTP') }
+  catch (e) { reportError(e, 'EnvironmentPage.startHTTP') }
 }
 async function stopHTTP(id: string) {
   try { unwrap(await HTTPServeStop(id)); httpRunning[id] = false; toast.success(t('httpStopped')) }
-  catch (e: any) { reportError(e, 'EnvironmentPage.stopHTTP') }
+  catch (e) { reportError(e, 'EnvironmentPage.stopHTTP') }
 }
 async function deleteHTTP(id: string) {
   // 不可逆操作一律二次确认：和删版本同一档。后端会停服务并移除配置，
   // 目录里的文件保留——确认文案里说清楚，别让人以为磁盘文件一起没了。
   if (!(await toast.confirm(t('httpDeleteConfirm')))) return
   try { unwrap(await HTTPServeDelete(id)); await loadHTTPServers(); toast.success(t('deleted')) }
-  catch (e: any) { reportError(e, 'EnvironmentPage.deleteHTTP') }
+  catch (e) { reportError(e, 'EnvironmentPage.deleteHTTP') }
 }
 // 走系统浏览器而不是 window.open：后者在 WebView 里要么被拦、要么在应用内开窗口，
 // 而本地服务页面同样会把主界面顶掉（与站点面板的 openSite 同一套约定）。
 async function openHTTP(s: HTTPServerItem) {
   try {
     await openExternal('http://localhost:' + s.port + '/')
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'EnvironmentPage.openHTTP')
   }
 }
@@ -1522,7 +1542,7 @@ async function load() {
       // Everything 四态状态 + 设置（外部工具，按需拉取）
       loadEverything()
     }
-  } catch (e: any) {
+  } catch (e) {
     // toast 只给了「前缀: 错误」，完整堆栈写日志，便于定位偶发的 EnvList 失败。
     logErr('EnvironmentPage.load', e)
     loadFailed.value = true
@@ -1562,7 +1582,7 @@ async function refresh() {
     })
     unwrap(await EnvRefresh())
     await done
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'EnvironmentPage.refresh')
   } finally {
     settleRefreshWait()
@@ -1591,7 +1611,7 @@ async function loadAvailable(id: string, force = false) {
       // 手动选过 / 输过版本则保留用户的选择。拉取失败/为空时保持空，不回退到推荐版本。
       if (!s.versionManual && (!s.version || s.version === prevLatest)) s.version = s.available[0] || ''
     }
-  } catch (e: any) {
+  } catch (e) {
     s.loadError = getErrorMessage(e)
   } finally {
     s.fetching = false
@@ -1604,7 +1624,7 @@ async function loadAvailable(id: string, force = false) {
 // 匿名限额（60 次/小时）一次就能撞穿，撞穿后各运行时退回内置清单，界面就会出现
 // 「最新版比已装版还旧」。所以查询走后端落盘缓存，新鲜度交给后端按 TTL 后台补拉，
 // 补拉完成经这个事件回填。
-function onVersionsRefresh(payload: any) {
+function onVersionsRefresh(payload: EnvRuntimeEvent) {
   const p = payload?.data ?? payload
   const id = p?.runtime as string
   const vs = p?.versions as string[] | undefined
@@ -1731,12 +1751,12 @@ const statusPoller = usePollScheduler(pollStatusOnce, { interval: 3000, minGap: 
 
 // 下载速度/ETA 估算状态（相邻两次进度事件的时间差）
 let lastProg = { t: 0, written: 0 }
-function onProgress(payload: any) {
+function onProgress(payload: EnvRuntimeEvent) {
   const p = payload?.data ?? payload
   const rt = p?.runtime
-  // OCR 的下载进度由 useEnvOCR 自己订阅，不进运行时安装的 ui[] 状态
-  // （共用 lastProg 会把 OCR 的字节数算进别的运行时的速度估算）。
-  if (rt === 'ocr') return
+  // OCR / ASR 的下载进度由各自的 composable 订阅，不进运行时安装的 ui[] 状态
+  // （共用 lastProg 会把它们的字节数算进别的运行时的速度估算）。
+  if (rt === 'ocr' || rt === 'asr') return
   if (!rt || !ui[rt]) return
   const s = ui[rt]
   s.stage = p.stage || ''
@@ -1744,7 +1764,7 @@ function onProgress(payload: any) {
   if (typeof p.written === 'number') s.written = p.written
   if (typeof p.total === 'number') s.total = p.total
   // 下载/解压阶段估算速度与时长（基于相邻两次进度事件的时间差）
-  if ((p.stage === 'download' || p.stage === 'extract') && typeof p.written === 'number' && p.total > 0) {
+  if ((p.stage === 'download' || p.stage === 'extract') && typeof p.written === 'number' && typeof p.total === 'number' && p.total > 0) {
     const now = Date.now()
     if (lastProg.t > 0 && p.written > lastProg.written) {
       const dt = (now - lastProg.t) / 1000
@@ -1844,7 +1864,7 @@ async function install(r: RuntimeInfo) {
       s.message = t('envInstallTimeout')
       toast.error(r.id.toUpperCase() + ': ' + s.message)
     })()
-  } catch (e: any) {
+  } catch (e) {
     failState(r, e)
   }
 }
@@ -1862,7 +1882,7 @@ async function cancelInstall(r: RuntimeInfo) {
       s.installing = false
       s.message = t('envInstallCancelNone')
     }
-  } catch (e: any) {
+  } catch (e) {
     s.message = getErrorMessage(e)
     toast.error(s.message)
     logErr('EnvironmentPage.cancelInstall', { runtime: r.id, error: s.message })
@@ -2085,7 +2105,7 @@ async function toggleEnabled(r: RuntimeInfo, on: boolean) {
     // Everything 的四态面板有独立数据源（EnvEverythingStatus），不在 statusPoller 里，
     // 切常驻开关后必须单独刷新，否则面板里的「运行中/已停止」会停在旧值。
     if (r.id === 'everything') loadEverything()
-  } catch (e: any) {
+  } catch (e) {
     // 失败回滚乐观状态
     if (target) target.enabled = !on
     reportError(e, 'EnvironmentPage.toggleEnabled')
@@ -2124,7 +2144,7 @@ async function startService(r: RuntimeInfo, ins: Install) {
     await statusPoller.runNow()
     refreshRuntimeCacheNow(r)
     refreshOllamaPanel()
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'EnvironmentPage.startService')
   } finally {
     starting[key] = false
@@ -2151,7 +2171,7 @@ async function stopService(r: RuntimeInfo, ins: Install) {
     await statusPoller.runNow()
     refreshRuntimeCacheNow(r)
     refreshOllamaPanel()
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'EnvironmentPage.stopService')
   } finally {
     stopping[key] = false
@@ -2169,7 +2189,7 @@ async function restartService(r: RuntimeInfo, ins: Install) {
     await statusPoller.runNow()
     refreshRuntimeCacheNow(r)
     refreshOllamaPanel(1200)
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'EnvironmentPage.restartService')
   } finally {
     restarting[key] = false
@@ -2186,7 +2206,7 @@ function consolePort(r: RuntimeInfo, ins: Install): number {
 async function openConsole(port: number) {
   try {
     await openExternal('http://127.0.0.1:' + port + '/')
-  } catch (e: any) {
+  } catch (e) {
     reportError(e, 'EnvironmentPage.openConsole')
   }
 }
@@ -2211,7 +2231,7 @@ async function enableRabbitMgmt(ins: Install) {
     if (out) logDebug('[RabbitMQ mgmt]', out)
     rabbitMgmt[ins.version] = true
     statusPoller.requestNow()
-  } catch (e: any) {
+  } catch (e) {
     toast.error(t('rabbitmqEnableMgmtFail') + ': ' + getErrorMessage(e))
   } finally {
     mgmtEnabling.value = false
@@ -2226,7 +2246,7 @@ async function disableRabbitMgmt(ins: Install) {
     if (out) logDebug('[RabbitMQ mgmt]', out)
     rabbitMgmt[ins.version] = false
     statusPoller.requestNow()
-  } catch (e: any) {
+  } catch (e) {
     toast.error(t('rabbitmqDisableMgmtFail') + ': ' + getErrorMessage(e))
   } finally {
     mgmtEnabling.value = false
@@ -3113,9 +3133,9 @@ const dialogCtx = reactive({
           </div>
         </section>
 
-        <!-- 已下载 / 已安装版本（Git 走上方状态表，Everything / OCR 走各自的专属面板；
-             OCR 是内建能力，没有「版本」概念，装没装模型由面板里的状态行说明） -->
-        <section v-else-if="selected.id !== 'git' && selected.id !== 'everything' && selected.id !== 'ocr'" class="detail-block">
+        <!-- 已下载 / 已安装版本（Git 走上方状态表，Everything / OCR / ASR 走各自的专属面板；
+             OCR / ASR 是内建能力，没有「版本」概念，装没装模型由面板里的状态行说明） -->
+        <section v-else-if="selected.id !== 'git' && selected.id !== 'everything' && selected.id !== 'ocr' && selected.id !== 'asr'" class="detail-block">
           <div class="block-head">
             <span class="block-title">{{ t('installedVersions') }}</span>
             <span class="block-count">{{ selected.installed.length }}</span>
@@ -3526,6 +3546,9 @@ const dialogCtx = reactive({
         <!-- OCR 文字识别（内建双引擎：系统原生 / PaddleOCR ONNX，不依赖插件） -->
         <EnvOcrPanel v-if="selected.id === 'ocr'" :selected-id="selectedId" />
 
+        <!-- 离线语音转文字（sherpa-onnx + SenseVoice-Small-int8，全程本机） -->
+        <EnvAsrPanel v-if="selected.id === 'asr'" :selected-id="selectedId" />
+
         <!-- MCP 接入（MCP 专属）：启停、监听地址、工具权限、客户端配置与工具清单 -->
         <EnvMcpPanel v-if="selected.id === 'mcp'" :selected-id="selectedId" />
 
@@ -3538,10 +3561,10 @@ const dialogCtx = reactive({
           @open-console="openConsole"
         />
 
-        <!-- 安装 / 更新（MCP / WebDAV 为内置服务，Everything 为外部程序，OCR 的模型准备走专属面板，
+        <!-- 安装 / 更新（MCP / WebDAV 为内置服务，Everything 为外部程序，OCR / ASR 的资产准备走专属面板，
              均无版本可装；后端 Install 直接返回错误，故隐藏）。
              单版本运行时（git/ollama/gh/frpc）隐藏版本下拉框，改为一键装最新 / 一键更新。 -->
-        <section v-if="selected.id !== 'mcp' && selected.id !== 'webdav' && selected.id !== 'everything' && selected.id !== 'ocr' && s" class="detail-block install-card">
+        <section v-if="selected.id !== 'mcp' && selected.id !== 'webdav' && selected.id !== 'everything' && selected.id !== 'ocr' && selected.id !== 'asr' && s" class="detail-block install-card">
           <div class="block-head">
             <span class="block-title">{{ t('installNewVersion') }}</span>
             <!-- 常驻刷新：版本列表默认只在「进入运行时 / 点安装」时自动核对上游，
