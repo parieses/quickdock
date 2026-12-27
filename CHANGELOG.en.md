@@ -4,6 +4,19 @@
 >
 > Release convention: add a `## vX.Y.Z` section per release (heading exactly matches the tag), optional `YYYY-MM-DD` date line, then `- ` bullets written as user-facing feature descriptions. Historical sections are append-only.
 
+## v0.0.77
+
+2026-12-27
+
+- Offline speech-to-text in Environment Manager: prepare once, then transcribe fully on your PC with live word-by-word preview and punctuated final text
+- Background transcription tasks: pick multiple audio files and convert each into a matching .txt file, with a custom output folder, cancel and open-result actions
+- Voice input in notes and quick notes: words appear as you speak and land at the cursor when you stop; the AI assistant keeps read-aloud with preview, voice and speed controls
+- Fixed silent read-aloud: preview and message playback now produce sound, with a clear message if playback fails
+- Larger clipboard popover that remembers its size, rearranged toolbar, saved phrases with presets for one-click pasting, and faster history search
+- New bookmark card and custom 1×1 shortcut cards on the dashboard
+- Local terminal opens in its own window, and the SSH page adds a "This PC" tab
+- RSS feeds now keep a bounded number of entries; downloads follow your system proxy, and speech assets resume cleanly after interruptions
+
 ## v0.0.76
 
 2026-12-25
