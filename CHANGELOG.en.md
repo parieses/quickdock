@@ -4,6 +4,21 @@
 >
 > Release convention: add a `## vX.Y.Z` section per release (heading exactly matches the tag), optional `YYYY-MM-DD` date line, then `- ` bullets written as user-facing feature descriptions. Historical sections are append-only.
 
+## v0.0.78
+
+2026-12-28
+
+- Dashboard moves to a dynamic square-tile grid with tightened size tiers: 1×1 tiles stay perfectly square with real shortcut icons, columns adapt to window width, 4×2 system overview no longer clips its readouts, and layout editing regains its jiggle / dashed grid guide plus a one-click Clear all cards action
+- Widget Center becomes a large-card size carousel (dots / wheel / drag / arrows with 3D corner tilt) and adds cards directly at the previewed size; the wooden fish gets a hand-drawn SVG with a strike animation, and the off-work card gains new 3D cat / bird artwork
+- Dashboard Scene presets (save / overwrite / rename / delete, with one-click Work / Leisure templates) and three offline content cards — Pomodoro, World clock and Daily English — are now live
+- Window Manager overlay (Ctrl+Alt+W) moves to a FluidUI GPU-native window: real app icons, per-app saved tiling bindings, click a cell to snap, plus fixes for the overlay closing after a right-click binding and stale bindings leaking across apps
+- Clipboard probing pauses while the session is locked or remote-disconnected and resumes on unlock, instead of flooding failure logs
+- Upgraded Wails and @wailsio/runtime to v3.2.0
+- Fixed a startup crash where App.vue called useI18n inside mounted, interrupting deep-link, theme and language initialization
+- Fixed functional spinners freezing when Windows "Animation effects" is off, while decorative animations still respect the system setting
+- Restored text selection and copying in Git diffs, commit subjects and file paths, with line numbers excluded from copied text
+- Shortcut cards now fetch site favicons and app icons, and the SSH tab bar's "This PC" entry moves after the "+" new-tab button
+
 ## v0.0.77
 
 2026-12-27

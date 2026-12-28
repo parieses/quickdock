@@ -517,6 +517,23 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">Dynamic square tiles, a carousel Widget Center, and a refreshed Window Manager</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>Dashboard moves to a dynamic square-tile grid: 1×1 tiles stay square with real icons, size tiers are tightened, the 4×2 system overview no longer clips readouts, layout-edit animations return, and one-click Clear all cards is added</li>
+          <li>Widget Center becomes a large-card size carousel (dots / wheel / drag / arrows with 3D corner tilt) that adds cards at the previewed size; the wooden fish gets hand-drawn SVG art with a strike animation</li>
+          <li>Scene presets (with Work / Leisure templates) and three offline content cards — Pomodoro, World clock and Daily English — join the dashboard</li>
+          <li>Window Manager overlay (Ctrl+Alt+W) moves to a FluidUI GPU-native window with real app icons and per-app saved tiling bindings</li>
+          <li>Clipboard probing pauses on lock / remote disconnect and resumes on unlock; upgraded to Wails v3.2.0</li>
+          <li>Fixed a startup crash, functional spinners freezing when system animations are off, and text selection in Git diffs</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.77</span>
+          <span class="log-date">2026-12-27</span>
           <span class="log-title">Offline speech-to-text, voice input in notes, and a smoother clipboard and dashboard</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -565,24 +582,6 @@
           <li>Fixed F1 screenshots crashing the app on some PCs: when a capture method is unavailable on that machine it now switches to a compatible one automatically, so screenshots work again</li>
           <li>Shortcut Settings and Window Management are merged into one Shortcut Settings page with Common and Window Tiling tabs, keeping all hotkey changes in one place; hotkeys are checked together and no longer clash</li>
           <li>GIF / MP4 recording hotkeys are now rebindable in settings; defaults moved to Ctrl+Alt+Shift+R / Ctrl+Alt+Shift+M so they no longer clash with Window Tiling's Restore and Minimize</li>
-        </ul>
-      </details>
-
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.74</span>
-          <span class="log-date">2026-12-23</span>
-          <span class="log-title">MP4 recording, sharper GIFs, and .doc / scanned PDF support in the knowledge base</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>New MP4 screen recording (Ctrl+Alt+Shift+M): H.264 with accurate colors and roughly one tenth the size of the same GIF, using the same select-and-record flow; GIF output width is raised to 1440px with better downscaling and color mapping so tutorial text stays sharp</li>
-          <li>Faster, more reliable captures: desktop duplication via the GPU is now preferred, so hardware overlay areas such as video no longer turn black; it falls back to the original path automatically if unavailable</li>
-          <li>Knowledge base and AI attachments now accept legacy .doc / .wps Word files: when Word or WPS is installed locally, text is extracted after automatic conversion, and MCP file_read supports them too</li>
-          <li>Better OCR for scanned PDFs: when embedded page images cannot be extracted (CCITT / JBIG2 and similar encodings), the page is rasterized in full before recognition</li>
-          <li>Copying the same clipboard item again now updates its copy count, timestamp and list position together instead of leaving it in the old spot</li>
-          <li>Fixed Windows frpc updates failing with "being used by another process"; the Git sidebar badge no longer counts the system and managed copies as two versions, and the Git status table warns about PATH conflicts</li>
-          <li>AI Settings now separates enabling models (checkboxes) from picking the active one (dropdown lists checked models only, closes on outside click or Esc); "Ask AI to continue" moves into the background jobs panel, and the sidebar dropdown no longer renders a white popup in dark mode</li>
         </ul>
       </details>
 
