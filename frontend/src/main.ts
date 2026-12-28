@@ -5,6 +5,7 @@ import { i18n } from './i18n'
 import { Events } from '@wailsio/runtime'
 import { ReportFrontendError } from '../bindings/quickdock/services/diag/diagservice'
 import { installA11y } from './utils/a11y'
+import { isResizeObserverLoopError } from './utils/error'
 import './style.css'
 // 应用外壳与通用控件（页头 / 按钮 / 输入框 / 卡片）：全应用唯一实现，
 // 各业务页不许再自造 xxx-header 或第 N 套按钮尺寸
@@ -75,6 +76,11 @@ if (import.meta.env.DEV) {
 window.addEventListener('error', (e: ErrorEvent) => {
   const err = e.error as { stack?: string } | null | undefined
   const msg = e.message || String(err || 'unknown')
+  // ResizeObserver 通知循环是规范内的良性帧内收敛提示，不是崩溃；顺手压掉控制台报错
+  if (isResizeObserverLoopError(msg)) {
+    e.preventDefault()
+    return
+  }
   // 懒加载 chunk 拉不到时，浏览器也会抛一个 error 事件（上面那条 504 就是从这里来的）
   if (import.meta.env.DEV && reloadOnStaleDep(msg)) return
   reportFrontendError('error', msg, err?.stack || '')

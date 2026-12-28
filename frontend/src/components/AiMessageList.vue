@@ -1111,6 +1111,7 @@ const msgContent = ref<HTMLElement | null>(null)
 const stickToBottom = ref(true)
 const showJumpBtn = ref(false)
 let resizeObs: ResizeObserver | null = null
+let stickScrollRaf: number | null = null
 const BOTTOM_THRESHOLD = 48 // 距底部小于该像素即视为「贴底」
 
 function onMsgScroll() {
@@ -1262,10 +1263,16 @@ function flashMsg(id: string) {
 // 所以用 watch 而不是只在 onMounted 里 observe 一次。
 if (typeof ResizeObserver !== 'undefined') {
   resizeObs = new ResizeObserver(() => {
-    if (!stickToBottom.value) return
-    const el = msgArea.value
-    if (!el) return
-    el.scrollTop = el.scrollHeight
+    // 同一帧内直接写 scrollTop 会让滚动条出现/消失再次改变内容宽度，可能触发
+    // RO 通知循环；推到下一帧并合并多次回调。
+    if (stickScrollRaf !== null) return
+    stickScrollRaf = requestAnimationFrame(() => {
+      stickScrollRaf = null
+      if (!stickToBottom.value) return
+      const el = msgArea.value
+      if (!el) return
+      el.scrollTop = el.scrollHeight
+    })
   })
 }
 
@@ -1338,6 +1345,7 @@ onActivated(() => {
 
 onUnmounted(() => {
   if (resizeObs) { resizeObs.disconnect(); resizeObs = null }
+  if (stickScrollRaf !== null) { cancelAnimationFrame(stickScrollRaf); stickScrollRaf = null }
   disposeImgObserver()
   offCacheProbe()
 })

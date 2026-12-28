@@ -1,4 +1,5 @@
 import { logErr } from './utils/logger'
+import { isResizeObserverLoopError } from './utils/error'
 import { createApp } from 'vue'
 import { i18n } from './i18n'
 import PluginPage from './components/PluginPage.vue'
@@ -22,7 +23,12 @@ function reportFrontendError(kind: string, message: string, stack: string) {
 }
 window.addEventListener('error', (e: ErrorEvent) => {
   const err = e.error as { stack?: string } | null | undefined
-  reportFrontendError('error', e.message || String(err || 'unknown'), err?.stack || '')
+  const msg = e.message || String(err || 'unknown')
+  if (isResizeObserverLoopError(msg)) {
+    e.preventDefault()
+    return
+  }
+  reportFrontendError('error', msg, err?.stack || '')
 })
 window.addEventListener('unhandledrejection', (e: PromiseRejectionEvent) => {
   const r = errOf(e.reason)

@@ -1078,6 +1078,7 @@ const menuMaxHeight = ref(0)
 const menuRef = ref<HTMLElement | null>(null)
 let menuAnchor: DOMRect | null = null
 let menuObserver: ResizeObserver | null = null
+let menuPlaceRaf: number | null = null
 
 /**
  * 按按钮 rect 摆菜单。
@@ -1098,7 +1099,7 @@ function placeMenu() {
   const w = el.offsetWidth || 180
   // 限高跟着「上下两侧较大的一侧」走：放得下就整条显示，放不下才内部滚动。
   const maxH = Math.max(140, Math.min(window.innerHeight - 16, Math.max(spaceBelow, spaceAbove)))
-  menuMaxHeight.value = maxH
+  if (menuMaxHeight.value !== maxH) menuMaxHeight.value = maxH
   // 用 scrollHeight 取「没有被 max-height 压过的自然高度」，
   // 否则上一轮的限高会让这一轮误判「放得下」。
   const h = Math.min(el.scrollHeight || el.offsetHeight, maxH)
@@ -1106,7 +1107,18 @@ function placeMenu() {
   const y = h <= spaceBelow ? below
     : h <= spaceAbove ? Math.max(8, rect.top - gap - h)
     : spaceBelow >= spaceAbove ? below : Math.max(8, window.innerHeight - 8 - h)
-  menuPos.value = { x, y }
+  const prev = menuPos.value
+  if (prev.x !== x || prev.y !== y) menuPos.value = { x, y }
+}
+
+// RO 观察的是菜单自身，而 placeMenu 会写它的 max-height；同一帧直接回写会触发
+// "ResizeObserver loop completed with undelivered notifications"。推到下一帧去重。
+function schedulePlaceMenu() {
+  if (menuPlaceRaf !== null) return
+  menuPlaceRaf = requestAnimationFrame(() => {
+    menuPlaceRaf = null
+    placeMenu()
+  })
 }
 
 /**
@@ -1122,6 +1134,7 @@ function setMenuRef(el: unknown) {
 function stopMenuObserver() {
   menuObserver?.disconnect()
   menuObserver = null
+  if (menuPlaceRaf !== null) { cancelAnimationFrame(menuPlaceRaf); menuPlaceRaf = null }
 }
 /**
  * 安装行的唯一键。
@@ -1160,7 +1173,7 @@ function toggleMenu(v: string, e?: MouseEvent) {
       stopMenuObserver()
       const el = menuRef.value
       if (!el || !openMenu.value) return
-      menuObserver = new ResizeObserver(() => placeMenu())
+      menuObserver = new ResizeObserver(schedulePlaceMenu)
       menuObserver.observe(el)
     })
   }

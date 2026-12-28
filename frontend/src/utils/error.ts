@@ -39,6 +39,20 @@ export function isDialogCanceled(e: unknown): boolean {
   return /cancell?ed by (the )?user/i.test(msg)
 }
 
+/**
+ * 判断是不是浏览器抛出的 ResizeObserver 通知循环错误。
+ *
+ * W3C ResizeObserver 规范规定：当同一帧内 RO 回调引起的布局变化又产生了新的
+ * 尺寸通知、导致本帧通知无法全部交付时，浏览器会向 window 派发一个 ErrorEvent
+ * （"ResizeObserver loop completed with undelivered notifications." /
+ * "ResizeObserver loop limit exceeded"）。这是布局收敛过程中的良性通知，不是
+ * JS 异常，也不影响功能；Chrome/Edge 官方建议忽略。若不过滤，Wails 的全局
+ * error 监听会把它当成前端崩溃写进 crash 日志，误导排查。
+ */
+export function isResizeObserverLoopError(message: string): boolean {
+  return /ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)/i.test(message)
+}
+
 function extractErrorMessage(raw: string): string {
   // 去掉 "Bound method returned an error: " 前缀
   const prefix = 'Bound method returned an error: '

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { getErrorMessage, isDialogCanceled } from './error'
+import { getErrorMessage, isDialogCanceled, isResizeObserverLoopError } from './error'
 
 // Wails 绑定抛出的错误形态不统一（JSON 字符串 / 带前缀文本 / 普通对象 / 字符串），
 // 这里锁死每种形态的提取结果——提取错了，用户看到的就是一坨 JSON 而不是人话。
@@ -58,5 +58,21 @@ describe('isDialogCanceled', () => {
   it('普通业务错误不算取消', () => {
     expect(isDialogCanceled(new Error('路径不存在'))).toBe(false)
     expect(isDialogCanceled(null)).toBe(false)
+  })
+})
+
+// 规范内的 RO 通知循环提示不是 JS 崩溃，不能写进 crash 日志
+describe('isResizeObserverLoopError', () => {
+  it('识别 Chromium 的 undelivered notifications 文案', () => {
+    expect(isResizeObserverLoopError('ResizeObserver loop completed with undelivered notifications.')).toBe(true)
+  })
+
+  it('识别 ResizeObserver loop limit exceeded', () => {
+    expect(isResizeObserverLoopError('ResizeObserver loop limit exceeded')).toBe(true)
+  })
+
+  it('真实 JS 错误不被误过滤', () => {
+    expect(isResizeObserverLoopError("Must be called at the top of a `setup` function")).toBe(false)
+    expect(isResizeObserverLoopError('Cannot read properties of undefined')).toBe(false)
   })
 })

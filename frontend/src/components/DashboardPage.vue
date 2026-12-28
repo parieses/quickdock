@@ -2298,6 +2298,7 @@ function buildGuide() {
   guideRows.value = Math.max(1, Math.ceil((el.offsetHeight + gap) / (gridCellPx.value + gap)))
 }
 let gridRO: ResizeObserver | null = null
+let gridResizeRaf: number | null = null
 function observeGrid() {
   applyGridLayout()
   if (gridRO || typeof ResizeObserver === 'undefined') return
@@ -2309,6 +2310,7 @@ function observeGrid() {
 function unobserveGrid() {
   gridRO?.disconnect()
   gridRO = null
+  if (gridResizeRaf !== null) { cancelAnimationFrame(gridResizeRaf); gridResizeRaf = null }
 }
 
 // 编辑态红 X：每张卡右上角浮一个移除按钮。按钮挂在 .grid-wrap 的浮层里（不塞进 .grid，
@@ -2380,8 +2382,16 @@ function confirmClear() {
   if (dashPrefs.clearCards()) toast.success(t('dashCardClearDone'))
 }
 function onGridResize() {
-  applyGridLayout()
-  if (editing.value) void nextTick(() => { buildGuide(); refreshEditDelBtns() })
+  // RO 回调里同步改写 gridCols / gridCellPx 会改变 .grid 自身高度，
+  // 同一帧内再次触发 RO 就可能被浏览器报 "ResizeObserver loop completed with
+  // undelivered notifications"。推到下一帧并去重，切断同帧反馈。
+  if (gridResizeRaf !== null) return
+  gridResizeRaf = requestAnimationFrame(() => {
+    gridResizeRaf = null
+    if (!gridRO) return
+    applyGridLayout()
+    if (editing.value) void nextTick(() => { buildGuide(); refreshEditDelBtns() })
+  })
 }
 function onEditKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return
