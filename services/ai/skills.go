@@ -365,7 +365,88 @@ func scanSkills() []aiSkill {
 		sk.Enabled = enabled[sk.Name] || enabled[e.Name()]
 		out = append(out, sk)
 	}
+	seen := make(map[string]bool, len(out))
+	for _, sk := range out {
+		seen[strings.ToLower(sk.Name)] = true
+	}
+	out = append(out, scanExternalSkills(externalSkillRoots(), seen, enabled)...)
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	return out
+}
+
+// externalSkillRoots 返回除数据目录外的技能扫描根。
+//
+// 覆盖 .agents / .claude / .codex 的 skills 子目录（用户主目录与当前工作目录），
+// 以及 QUICKDOCK_SKILL_DIRS 指定的自定义目录（按系统路径分隔符分隔）。
+// 这些目录只读扫描，不往里写文件；技能本体仍是纯文本 SKILL.md，不新增执行权限。
+func externalSkillRoots() []string {
+	var roots []string
+	seen := map[string]bool{}
+	add := func(p string) {
+		if p == "" {
+			return
+		}
+		p = filepath.Clean(p)
+		key := strings.ToLower(p)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		roots = append(roots, p)
+	}
+	bases := make([]string, 0, 2)
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		bases = append(bases, home)
+	}
+	if cwd, err := os.Getwd(); err == nil && cwd != "" {
+		bases = append(bases, cwd)
+	}
+	for _, base := range bases {
+		for _, name := range []string{".agents", ".claude", ".codex"} {
+			add(filepath.Join(base, name, "skills"))
+		}
+	}
+	for _, p := range filepath.SplitList(os.Getenv("QUICKDOCK_SKILL_DIRS")) {
+		add(p)
+	}
+	return roots
+}
+
+// scanExternalSkills 扫描外部目录里的一层 SKILL.md；同名技能以数据目录内置/本地为准。
+//
+// 缺 SKILL.md 的普通子目录直接跳过，不标 Error：外部仓库里常见非技能目录，
+// 不像数据目录那样「放进来就是要当技能用」。
+func scanExternalSkills(roots []string, seen map[string]bool, enabled map[string]bool) []aiSkill {
+	out := []aiSkill{}
+	for _, root := range roots {
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			dir := filepath.Join(root, e.Name())
+			path := filepath.Join(dir, skillFileName)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			name, desc, allowed := parseSkillMeta(string(data), e.Name())
+			key := strings.ToLower(name)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, aiSkill{
+				Name: name, Description: desc, AllowedTools: allowed,
+				Entry: parseSkillEntry(string(data)),
+				Dir:   dir, Path: path, Icon: skillIconOf(dir),
+				Enabled: enabled[name] || enabled[e.Name()],
+			})
+		}
+	}
 	return out
 }
 

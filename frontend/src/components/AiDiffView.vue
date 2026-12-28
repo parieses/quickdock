@@ -7,7 +7,7 @@
 //
 // 用 {{ }} 插值而不是 v-html：diff 内容来自被改的文件，改一个 .html 时里面
 // 就是货真价实的标签，v-html 会把它们当成元素插进面板。
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 const props = defineProps<{
@@ -23,6 +23,13 @@ const { t } = useI18n()
 // 折叠阈值：一屏大约 12 行，再多就把卡片撑长、把正文挤出视野。
 const COLLAPSED_LINES = 12
 const expanded = ref(false)
+const fullscreen = ref(false)
+
+function onKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && fullscreen.value) fullscreen.value = false
+}
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
 type DiffLineKind = 'add' | 'del' | 'ctx' | 'hunk'
 interface DiffLine { kind: DiffLineKind; text: string }
@@ -63,12 +70,32 @@ const signOf = (k: DiffLineKind): string => (k === 'add' ? '+' : k === 'del' ? '
     <button v-if="hiddenCount > 0 && !expanded" class="qd-diff-more" @click="expanded = true">
       {{ t('aiDiffExpand', { n: lines.length }) }}
     </button>
+    <button v-if="hiddenCount > 0" class="qd-diff-editor" type="button" @click="fullscreen = true">
+      {{ t('aiDiffFullscreen') }}
+    </button>
     <!-- 事后逐块处理：审批卡的勾选发生在写盘前，这里是写完之后发现某块不想要 -->
     <button
       v-if="path && diff" class="qd-diff-editor" type="button"
       @click="emit('open-in-editor', { path: path!, diff })"
     >{{ t('aiDiffOpenInEditor') }}</button>
   </div>
+  <!-- 几百行大改动：卡片里先扫前 12 行，要细看就全屏打开完整 diff（Esc / 点遮罩关闭） -->
+  <Teleport to="body">
+    <div v-if="fullscreen" class="qd-diff-overlay" @click.self="fullscreen = false">
+      <div class="qd-diff-sheet">
+        <div class="qd-diff-sheet-head">
+          <span class="qd-diff-sheet-title">{{ path ? path.split(/[\\/]/).pop() : t('aiDiffFullscreen') }}</span>
+          <button class="qd-diff-sheet-close" type="button" @click="fullscreen = false">{{ t('aiDiffClose') }}</button>
+        </div>
+        <div class="qd-diff-sheet-body">
+          <div v-for="(l, i) in lines" :key="i" class="qd-diff-line" :class="'is-' + l.kind">
+            <span class="qd-diff-sign">{{ signOf(l.kind) }}</span>
+            <span class="qd-diff-text">{{ l.text }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -78,4 +105,33 @@ const signOf = (k: DiffLineKind): string => (k === 'add' ? '+' : k === 'del' ? '
   font-family: inherit; font-size: var(--text-xs); cursor: pointer;
 }
 .qd-diff-editor:hover { text-decoration: underline; }
+
+.qd-diff-overlay {
+  position: fixed; inset: 0; z-index: var(--z-modal);
+  display: flex; align-items: center; justify-content: center;
+  padding: var(--space-8); background: var(--color-bg-overlay-deep);
+}
+.qd-diff-sheet {
+  display: flex; flex-direction: column;
+  width: min(1200px, 100%); height: min(85vh, 100%);
+  background: var(--color-bg-secondary); border: 1px solid var(--color-border);
+  border-radius: var(--radius-md); box-shadow: var(--shadow-lg); overflow: hidden;
+}
+.qd-diff-sheet-head {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-4);
+  padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--color-border);
+}
+.qd-diff-sheet-title {
+  font-family: var(--font-mono); font-size: var(--text-sm); color: var(--color-text-primary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.qd-diff-sheet-close {
+  border: none; background: transparent; color: var(--color-accent-ink);
+  font-family: inherit; font-size: var(--text-xs); cursor: pointer;
+}
+.qd-diff-sheet-close:hover { text-decoration: underline; }
+.qd-diff-sheet-body {
+  flex: 1; overflow: auto; padding: var(--space-3) 0;
+  font-family: var(--font-mono); font-size: var(--text-xs);
+}
 </style>

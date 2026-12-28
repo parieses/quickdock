@@ -654,6 +654,11 @@ export default {
   aiGrantScopeGlobal: 'Applies globally',
   aiGrantScopeWorkspace: 'Applies under {dir} only',
   aiGrantHint: 'Grants only skip the next confirmation — they do not change what is allowed. Dangerous commands and risky tools are still refused.',
+  aiTrustedDirsTitle: 'Trusted read directories',
+  aiTrustedDirsHint: 'Read-only files under these directories skip the out-of-scope prompt. Read tools only; subagents follow the same rule.',
+  aiTrustedDirsPlaceholder: 'Absolute path, e.g. D:\\project\\shared',
+  aiTrustedDirsAdd: 'Add',
+  aiTrustedDirsRemove: 'Remove',
   // —— Scratch cleanup (WP18) ——
   aiScratchClean: 'Clean scratch files (.quickdock/tmp/)',
   aiScratchCleanConfirm: 'Click again to confirm — cancels in 3s',
@@ -718,6 +723,8 @@ export default {
   aiBoardOpenDetail: 'Click to go back to the list for details and steps',
   aiDiffExpand: 'Show all {n} lines',
   aiDiffOpenInEditor: 'Review blocks in editor',
+  aiDiffFullscreen: 'Full view',
+  aiDiffClose: 'Close',
   aiRulesActive: 'Using {n} rule file(s)',
   // Context compaction (see .ai-compact in AiMessageList). Two phases: compacting → compacted.
   aiCompacting: 'Compacting context',

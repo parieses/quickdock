@@ -363,7 +363,7 @@ func runAIHooks(d Deps, cwd, phase string, vars map[string]string) string {
 		if cmd == "" {
 			continue
 		}
-		out, ok, dur := execHook(d, abs, cmd)
+		out, ok, _, dur := execHook(d, abs, cmd)
 		status := "ok"
 		if !ok {
 			status = "失败"
@@ -387,8 +387,64 @@ func attachHooks(res map[string]any, d Deps, cwd, phase string, vars map[string]
 	}
 }
 
-// execHook 跑一条钩子命令，返回输出与是否成功。
-func execHook(d Deps, dir, command string) (string, bool, time.Duration) {
+// RunGateHooks 跑闸门型钩子：任一命令退出码为 2 即阻止当前操作。
+//
+// 与 runAIHooks 共用 hooks.json 与批准闸门，不引入 matcher/参数插值；
+// 退出码 2 是 Claude Code 等工具约定俗成的「拦下来并说明原因」信号。
+// 返回的 note 同时包含所有命令输出，未阻止时供 stop 阶段通知 UI。
+func RunGateHooks(d Deps, cwd, phase string, vars map[string]string) (bool, string) {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" || d.db() == nil {
+		return false, ""
+	}
+	info := HooksFor(d.db(), cwd)
+	if !info.Found || info.Error != "" || !info.Approved {
+		return false, ""
+	}
+	cmds := phaseCommands(info, phase)
+	if len(cmds) == 0 {
+		return false, ""
+	}
+	abs, err := filepath.Abs(cwd)
+	if err != nil {
+		return false, ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "[%s]（来自 %s）", phaseLabel(phase), filepath.Join(aiHookDirName, aiHookFileName))
+	if v := vars["file"]; v != "" {
+		fmt.Fprintf(&b, "\n文件: %s", v)
+	}
+	if v := vars["command"]; v != "" {
+		fmt.Fprintf(&b, "\n命令: %s", v)
+	}
+	if v := vars["tool"]; v != "" {
+		fmt.Fprintf(&b, "\n工具: %s", v)
+	}
+	blocked := false
+	for i, cmd := range cmds {
+		cmd = strings.TrimSpace(cmd)
+		if cmd == "" {
+			continue
+		}
+		out, ok, exitCode, dur := execHook(d, abs, cmd)
+		status := "ok"
+		if !ok {
+			status = "失败"
+		}
+		if exitCode == 2 {
+			blocked = true
+			status = "阻止"
+		}
+		fmt.Fprintf(&b, "\n%d) %s → %s（%dms）", i+1, cmd, status, dur.Milliseconds())
+		if s := strings.TrimSpace(out); s != "" {
+			fmt.Fprintf(&b, "\n%s", logger.Trunc(s, aiHookOutputMax))
+		}
+	}
+	return blocked, b.String()
+}
+
+// execHook 跑一条钩子命令，返回输出、是否成功、退出码与耗时。
+func execHook(d Deps, dir, command string) (string, bool, int, time.Duration) {
 	ctx, cancel := context.WithTimeout(context.Background(), aiHookTimeout)
 	defer cancel()
 
@@ -411,12 +467,20 @@ func execHook(d Deps, dir, command string) (string, bool, time.Duration) {
 	if ctx.Err() == context.DeadlineExceeded {
 		// 超时：整组杀掉，否则 lint 起的子进程会继续跑。
 		killCommandTree(cmd, dir)
-		return fmt.Sprintf("超时（%ds）已终止", int(aiHookTimeout.Seconds())), false, time.Since(start)
+		return fmt.Sprintf("超时（%ds）已终止", int(aiHookTimeout.Seconds())), false, -1, time.Since(start)
 	}
 	ok := err == nil
-	if !ok && len(out) == 0 {
-		out = []byte(err.Error())
+	exitCode := 0
+	if !ok {
+		if ee, isExit := err.(*exec.ExitError); isExit {
+			exitCode = ee.ExitCode()
+		} else {
+			exitCode = -1
+		}
+		if len(out) == 0 {
+			out = []byte(err.Error())
+		}
 	}
 	logger.I("[ai-hook] %s → %v", command, err)
-	return string(out), ok, time.Since(start)
+	return string(out), ok, exitCode, time.Since(start)
 }

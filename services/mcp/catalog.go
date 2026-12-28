@@ -121,7 +121,8 @@ func domainCatalog() []mcpsrv.Domain {
 		{
 			ID: mcpsrv.CategoryEnv, LabelKey: "mcpCatEnv", Order: orderEnv, External: true,
 			Summary: "运行时与服务的状态、日志、启停",
-			Hint: "**环境**：env_list 看装了哪些运行时/服务，env_status 看某个的当前状态，env_log 看日志，env_versions 看可安装版本。" +
+			Hint: "**环境**：batch_health_check 一次并发核对监控与环境、只回异常项，整体巡检先用它。" +
+				"env_list 看装了哪些运行时/服务，env_status 看某个的当前状态，env_log 看日志，env_versions 看可安装版本。" +
 				"env_port_conflict 查端口被占，env_project_versions 读项目的版本声明，env_disk_usage 看各运行时占多少空间。\n",
 			WriteHint: "env_start / env_stop / env_restart 直接改变正在运行的服务——停之前说清会影响什么，" +
 				"用户没让你停就不要顺手停。\n",

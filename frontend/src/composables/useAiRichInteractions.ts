@@ -3,6 +3,7 @@
 // 这一组全是「消息区 v-html 真实 DOM 上的事件委托 + 浮层」，与对话状态机无关；
 // 从 AIPage.vue 抽出后页面只留传参与渲染，事件与浮层状态都在这里。
 import { onUnmounted, reactive, ref, watch } from 'vue'
+import DOMPurify from 'dompurify'
 import { useFloatMenu } from './useFloatMenu'
 import { useThemeName } from './useThemeName'
 import {
@@ -13,7 +14,7 @@ import {
 import { sortTableByColumn } from '../utils/tableEnhance'
 import {
   copyElementAsImage, downloadBlob, resolveBackground,
-  serializeMermaidSvg, svgToPngBlob,
+  serializeSvgElement, svgToPngBlob,
 } from '../utils/elementImage'
 import type { ToastAPI } from '../types'
 
@@ -198,7 +199,7 @@ function toggleHtmlEmbed(btn: HTMLElement, src: string) {
   const code = btn.closest('.md-code') as HTMLElement | null
   if (!code) return
   const existing = code.nextElementSibling
-  if (existing && existing.classList.contains('md-embed-frame')) {
+  if (existing && (existing.classList.contains('md-embed-frame') || existing.classList.contains('md-svg-figure'))) {
     existing.remove()
     btn.classList.remove('is-open')
     delete code.dataset.embedShown
@@ -207,15 +208,24 @@ function toggleHtmlEmbed(btn: HTMLElement, src: string) {
     code.dataset.embedClosed = '1'
     return
   }
-  const frame = document.createElement('iframe')
-  frame.className = 'md-embed-frame'
-  // 与全屏预览同一套 sandbox：绝不能给 allow-same-origin
-  frame.setAttribute('sandbox', 'allow-scripts allow-modals allow-forms')
-  frame.setAttribute('srcdoc', withEmbedTheme(src))
-  // 原文留在 dataset 上：切主题要用它重拼，不能拿带 <style> 的 srcdoc 再拼一次
-  frame.dataset.embedSrc = src
-  frame.setAttribute('title', t('aiEmbedRender'))
-  code.after(frame)
+  // 纯 SVG 直接内联：自适应高度、直接继承宿主主题变量，不受 480px 固定高 iframe 裁切。
+  // 整页 HTML 仍走沙箱 iframe（无 allow-same-origin），净化只放行 SVG 标签与属性。
+  const isSvg = isSvgSnippet(src)
+  const box: HTMLElement = isSvg ? document.createElement('div') : document.createElement('iframe')
+  box.className = isSvg ? 'md-svg-figure' : 'md-embed-frame'
+  if (isSvg) {
+    box.innerHTML = DOMPurify.sanitize(src, { USE_PROFILES: { svg: true, svgFilters: true } })
+    // 原文留在 dataset：内联图右键「复制源码」要用，v-html 重建时随 autoEmbed 重写
+    box.dataset.svgSrc = src
+  } else {
+    const frame = box as HTMLIFrameElement
+    frame.setAttribute('sandbox', 'allow-scripts allow-modals allow-forms')
+    frame.setAttribute('srcdoc', withEmbedTheme(src))
+    // 原文留在 dataset 上：切主题要用它重拼，不能拿带 <style> 的 srcdoc 再拼一次
+    frame.dataset.embedSrc = src
+  }
+  box.setAttribute('title', t('aiEmbedRender'))
+  code.after(box)
   btn.classList.add('is-open')
   // 铺开以后源码默认收起（CSS 里按这个属性隐藏 <pre>）：一个整页 html 动辄
   // 两百行，图在上面、源码在下面刷屏，等于没有渲染。点按钮收起后源码原样回来。
@@ -230,8 +240,14 @@ function toggleHtmlEmbed(btn: HTMLElement, src: string) {
 // 只认「像整页/整图」的块（见 looksLikeWidget）：三五行示例代码铺成 480px
 // 的空框只是挡路。流式期间的块每帧被 v-html 重建，插进去的 iframe 下一帧就
 // 没了，所以跳过——这一轮结束时会再扫一次。
+function isSvgSnippet(src: string): boolean {
+  return /^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg\b/i.test(src)
+}
+
 function looksLikeWidget(src: string): boolean {
-  if (src.length < 300) return false
+  // 纯 SVG 是成品图，短到 100 字符也值得铺开；整页 html 仍沿用 300 字符门槛，
+  // 免得三五行示例代码铺成 480px 空框
+  if (src.length < (isSvgSnippet(src) ? 100 : 300)) return false
   return /<(?:!doctype|html|body|svg|style)\b/i.test(src)
 }
 
@@ -254,7 +270,7 @@ function autoEmbedWidgets(root: HTMLElement | null) {
 // 而这类内容的去向通常是文档或聊天框——那里需要一张图。
 interface CtxTarget {
   el: HTMLElement
-  kind: 'mermaid' | 'math' | 'code'
+  kind: 'mermaid' | 'math' | 'code' | 'svg'
 }
 const ctxTarget = ref<CtxTarget | null>(null)
 const ctxMenu = useFloatMenu({ placement: 'right-start', offset: 4 })
@@ -265,9 +281,11 @@ function onMsgContextMenu(e: MouseEvent) {
   // 只认已经画出来的图和公式：未渲染的 mermaid 只是一段源码，走原生菜单更合适
   const mmd = target.closest('.md-mermaid[data-mermaid-done="1"]') as HTMLElement | null
   const math = mmd ? null : (target.closest('.md-math') as HTMLElement | null)
+  // 内联 SVG（.md-svg-figure）是 .md-code 的兄弟节点，单独识别
+  const svg = mmd || math ? null : (target.closest('.md-svg-figure') as HTMLElement | null)
   // 普通代码块（.md-code）：右键也能「复制为图片」，与图/公式体验统一
-  const code = mmd || math ? null : (target.closest('.md-code') as HTMLElement | null)
-  const el = mmd || math || code
+  const code = mmd || math || svg ? null : (target.closest('.md-code') as HTMLElement | null)
+  const el = mmd || math || svg || code
   if (!el) return
   // 折叠状态的图尺寸是 0（内容 display:none），转图会得到空图 —— 先展开再弹菜单。
   // 右键本身就意味着「我要对这张图做点什么」，展开是符合预期的，也不留后遗症。
@@ -276,7 +294,7 @@ function onMsgContextMenu(e: MouseEvent) {
   // 与折叠态同样处理：右键即代表要对图操作，自动切到图形视图。
   if (mmd?.hasAttribute('data-mermaid-src')) setMermaidSourceMode(mmd, false, mermaidLabels())
   e.preventDefault()
-  ctxTarget.value = { el, kind: mmd ? 'mermaid' : math ? 'math' : 'code' }
+  ctxTarget.value = { el, kind: mmd ? 'mermaid' : math ? 'math' : svg ? 'svg' : 'code' }
   ctxMenu.showAt(e.clientX, e.clientY)
 }
 
@@ -306,6 +324,8 @@ function ctxCopySource() {
   if (t0.kind === 'math') {
     // 公式源码存在渲染外层 span 的 data-tex（见 utils/mathMarkdown.ts renderMath）
     code = t0.el.dataset.tex || ''
+  } else if (t0.kind === 'svg') {
+    code = t0.el.dataset.svgSrc || ''
   } else {
     // 渲染成功后 DOM 里只剩 SVG，源码在 data-mermaid-code 上（见 utils/mermaidMarkdown.ts）
     code = t0.el.dataset.mermaidCode || t0.el.querySelector('.md-mermaid-src code')?.textContent || ''
@@ -317,7 +337,8 @@ async function ctxDownloadSvg() {
   const t0 = ctxTarget.value
   closeCtxMenu()
   if (!t0) return
-  const xml = serializeMermaidSvg(t0.el)
+  const svg = t0.el.querySelector(t0.kind === 'svg' ? 'svg' : '.md-mermaid-svg svg') as SVGSVGElement | null
+  const xml = svg ? serializeSvgElement(svg) : ''
   if (!xml) { toast.error(t('aiDownloadFail')); return }
   downloadBlob(new Blob([xml], { type: 'image/svg+xml;charset=utf-8' }), 'diagram.svg')
   toast.success(t('aiDownloadOk', { name: 'diagram.svg' }))
@@ -327,7 +348,7 @@ async function ctxDownloadPng() {
   const t0 = ctxTarget.value
   closeCtxMenu()
   if (!t0) return
-  const svg = t0.el.querySelector('.md-mermaid-svg svg') as SVGSVGElement | null
+  const svg = t0.el.querySelector(t0.kind === 'svg' ? 'svg' : '.md-mermaid-svg svg') as SVGSVGElement | null
   if (!svg) { toast.error(t('aiDownloadFail')); return }
   const blob = await svgToPngBlob(svg, resolveBackground(t0.el))
   if (blob) {

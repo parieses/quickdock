@@ -664,6 +664,11 @@ export default {
   aiGrantScopeGlobal: '全局生效',
   aiGrantScopeWorkspace: '仅在 {dir} 下生效',
   aiGrantHint: '沉淀只省掉下次的确认，不改变能不能执行：高危命令与高危工具仍会被拒。',
+  aiTrustedDirsTitle: '可信读取目录',
+  aiTrustedDirsHint: '这些目录内的只读文件不再弹越界确认卡；仅对读工具生效，子代理同样适用。',
+  aiTrustedDirsPlaceholder: '绝对路径，如 D:\\project\\shared',
+  aiTrustedDirsAdd: '添加',
+  aiTrustedDirsRemove: '移除',
   // —— 辅助文件清理（WP18）——
   aiScratchClean: '清理辅助文件（.quickdock/tmp/）',
   aiScratchCleanConfirm: '再点一次确认清理，3 秒后自动取消',
@@ -735,6 +740,8 @@ export default {
   // 行级 diff（见 AiDiffView.vue）。{n} 是总行数，不是剩余行数。
   aiDiffExpand: '展开全部 {n} 行',
   aiDiffOpenInEditor: '在编辑器中逐块处理',
+  aiDiffFullscreen: '全屏查看',
+  aiDiffClose: '关闭',
   // 项目规则文件（AGENTS.md / .quickdock/rules*）生效提示
   aiRulesActive: '本次生效 {n} 个规则文件',
   // 上下文压缩（见 AiMessageList 的 .ai-compact）。两条一组：先「正在压缩」，压完改「已压缩」。

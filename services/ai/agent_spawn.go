@@ -370,6 +370,30 @@ func readonlyRoleNeedsWrite(role, task string) (string, bool) {
 	return "", false
 }
 
+// matchAIProfile 按 ID 或档案名找模型档案；ID 优先，避免改名后同名歧义。
+func matchAIProfile(profiles []AIProfile, want string) (AIProfile, bool) {
+	w := strings.ToLower(strings.TrimSpace(want))
+	for _, p := range profiles {
+		if strings.EqualFold(p.ID, w) {
+			return p, true
+		}
+	}
+	for _, p := range profiles {
+		if strings.EqualFold(p.Name, w) {
+			return p, true
+		}
+	}
+	return AIProfile{}, false
+}
+
+func aiProfileNames(profiles []AIProfile) string {
+	names := make([]string, 0, len(profiles))
+	for _, p := range profiles {
+		names = append(names, p.Name+"("+p.ID+")")
+	}
+	return strings.Join(names, "、")
+}
+
 // registerSpawnTool 注册 spawn_agent。由 NewAIService 调用。
 func (a *AIService) registerSpawnTool() {
 	mcpsrv.Agent.Add(mcpsrv.Tool{
@@ -395,9 +419,10 @@ func (a *AIService) registerSpawnTool() {
 			"派子 agent。role 决定它能用哪些工具："+agentRoleNames()+"。",
 			[]string{"role", "task"},
 			map[string]any{
-				"role": mcpsrv.Str("角色：" + agentRoleNames()),
-				"task": mcpsrv.Str("交给子 agent 的完整任务：写清目标、要看的范围、期望产出。它看不到当前对话"),
-				"cwd":  mcpsrv.Str("子 agent 的工作目录（必须在当前工作目录之内）。不传则继承当前目录"),
+				"role":  mcpsrv.Str("角色：" + agentRoleNames()),
+				"task":  mcpsrv.Str("交给子 agent 的完整任务：写清目标、要看的范围、期望产出。它看不到当前对话"),
+				"cwd":   mcpsrv.Str("子 agent 的工作目录（必须在当前工作目录之内）。不传则继承当前目录"),
+				"model": mcpsrv.Str("可选：子 agent 使用的模型档案名或 ID（设置页里的接入档案）。不传则沿用当前会话模型；只读查可用便宜/本地档案省 token"),
 			},
 		),
 		Level:    mcpsrv.LevelWrite,
@@ -484,15 +509,28 @@ func (a *AIService) handleSpawnAgent(ctx context.Context, args map[string]any) (
 		return nil, err
 	}
 
+	profileID := sc.profileID
 	cfg, okp := a.aiProfileForRun(sc.profileID, sc.convID)
 	model := ""
 	if okp {
 		model = cfg.Model
 	}
+	if want := strings.TrimSpace(mcpsrv.Arg(args, "model")); want != "" {
+		profiles, err := a.loadAIProfilesE()
+		if err != nil {
+			return nil, fmt.Errorf("读取模型档案失败：%w", err)
+		}
+		p, ok := matchAIProfile(profiles, want)
+		if !ok {
+			return nil, fmt.Errorf("找不到子 agent 模型档案 %q：请用设置页里的档案名或 ID（可用：%s）",
+				want, aiProfileNames(profiles))
+		}
+		profileID, model = p.ID, p.Model
+	}
 
 	// 执行核心抽到 executeAgentNode，dag_run 与 spawn_agent 共用。
 	// sink 的构造放在这里：只有这条路径需要把子 agent 的进度回传给父对话卡片。
-	out, err := a.executeAgentNode(ctx, sc, dagNodeMeta{}, role, task, cwd, model, sc.profileID,
+	out, err := a.executeAgentNode(ctx, sc, dagNodeMeta{}, role, task, cwd, model, profileID,
 		func(nodeID, runID string) EventSink {
 			sink := EventSink(&dbSink{db: a.App.DB, runID: runID, nodeID: nodeID})
 			parent := eventSinkFrom(ctx)

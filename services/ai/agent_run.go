@@ -1114,6 +1114,9 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	// 都没做就停了」。连续空回复最多容忍一次提示重试，再空就明确报错。
 	emptyReplyStreak := 0
 	const maxEmptyReplyStreak = 2
+	// stop 钩子闸门：退出码 2 时把 stderr 回灌给模型继续修，最多 3 次防死循环。
+	stopGateLeft := 3
+	stopHookNote := ""
 
 	// —— 分段落库 ——
 	//
@@ -1992,6 +1995,28 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 			if nudgeEmptyAnswer("本轮没有工具调用", turnIdx) {
 				continue
 			}
+			// stop 闸门：项目 stop 钩子退出码 2 时阻止收尾，把检查输出作为用户提示
+			// 回灌，补一轮让模型继续修到通过（最多 stopGateLeft 次）。
+			if !req.Fresh && cwd != "" {
+				blocked, note := aitools.RunGateHooks(a.aiHookDeps(), cwd, "stop", nil)
+				stopHookNote = note
+				if blocked && stopGateLeft > 0 {
+					stopGateLeft--
+					messages = append(messages, map[string]interface{}{
+						"role":    "user",
+						"content": "项目 stop 钩子检查未通过，请继续处理后再作答：\n" + note,
+					})
+					if !budgetClosed && turnIdx >= limit {
+						limit++
+						if limit > maxRounds {
+							limit = maxRounds
+						}
+					}
+					if turnIdx <= limit {
+						continue
+					}
+				}
+			}
 			break // 没有工具调用 = 这一轮就是最终回答
 		}
 		if len(tools) == 0 {
@@ -2392,15 +2417,10 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 		}
 	}
 
-	// 回答结束钩子（stop）：项目自配的收尾动作（比如通知机器人、归档日志）。
-	// 只在正常结束时跑（点停止/上游报错等提前返回的路径不触发）——「收尾」
-	// 的语义是「这轮答完了」，不是「这轮退出了」。输出走 notice 通知 UI，
-	// 模型此时已经收尾，再喂它只会引发新一轮工具调用。
-	if !req.Fresh && cwd != "" {
-		if note := aitools.RunPhaseHooks(a.aiHookDeps(), cwd, "stop", nil); note != "" {
-			sink.Event("notice", map[string]any{"message": note})
-			logger.I("[ai-hook] stop 钩子完成 conv=%s", res.ConvID)
-		}
+	// stop 钩子已在最终回答前跑过（退出码 2 会回灌并续跑），这里只把输出送通知 UI。
+	if !req.Fresh && cwd != "" && stopHookNote != "" {
+		sink.Event("notice", map[string]any{"message": stopHookNote})
+		logger.I("[ai-hook] stop 钩子完成 conv=%s", res.ConvID)
 	}
 
 	res.Text = allText

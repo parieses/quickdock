@@ -2478,6 +2478,34 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
 
 /* 铺开后收起源码：整页 html 动辄两百行，图在上面、源码在下面刷屏等于没渲染。
    想再看源码就点「内嵌渲染」按钮收起框，<pre> 原样回来。 */
+/* 纯 SVG 内联图：按容器宽度等比缩放，高度自适应、不裁切；直接继承宿主 --color-* 变量 */
+.ai-md :deep(.md-svg-figure) {
+  /* 与 iframe 注入的 --qd-* 同名映射：模型按这套变量写的 SVG 内联后同样跟随主题 */
+  --qd-bg: var(--color-bg-primary);
+  --qd-card: var(--color-bg-secondary);
+  --qd-raised: var(--color-bg-tertiary);
+  --qd-text: var(--color-text-primary);
+  --qd-sub: var(--color-text-secondary);
+  --qd-muted: var(--color-text-muted);
+  --qd-line: var(--color-border);
+  --qd-accent: var(--color-accent);
+  --qd-success: var(--color-success);
+  --qd-warning: var(--color-warning);
+  --qd-danger: var(--color-danger);
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-primary);
+}
+.ai-md :deep(.md-svg-figure svg) {
+  display: block;
+  width: 100%;
+  max-width: 680px;
+  height: auto;
+  margin: 0 auto;
+}
+
 .ai-md :deep(.md-code[data-embed-shown] pre) { display: none; }
 
 .ai-md :deep(.md-code-run svg) { width: 13px; height: 13px; }

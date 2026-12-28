@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"quickdock/internal/db"
 )
 
 // TestPhaseCommandsAllPhases 六个阶段都能从 HooksInfo 里取到自己的命令列表，
@@ -88,5 +91,38 @@ func TestHooksForNewPhases(t *testing.T) {
 	}
 	if len(info.SessionStart) != 1 || len(info.BeforeTool) != 1 || len(info.AfterTool) != 1 || len(info.Stop) != 1 {
 		t.Fatalf("新阶段字段缺失: %+v", info)
+	}
+}
+
+// 闸门型钩子：退出码 2 阻止，其余按普通通知处理。
+func TestRunGateHooksExitTwo(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "hooks.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	dir := t.TempDir()
+	deps := Deps{DB: d}
+
+	if err := SaveHooks(dir, HooksConfig{BeforeTool: []string{"exit 2"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetHooksApproved(d, dir, true); err != nil {
+		t.Fatal(err)
+	}
+	blocked, note := RunGateHooks(deps, dir, "beforeTool", map[string]string{"tool": "file_read"})
+	if !blocked || !strings.Contains(note, "阻止") {
+		t.Fatalf("退出码 2 应阻止并给出原因：blocked=%v note=%q", blocked, note)
+	}
+
+	if err := SaveHooks(dir, HooksConfig{BeforeTool: []string{"echo ok"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetHooksApproved(d, dir, true); err != nil {
+		t.Fatal(err)
+	}
+	blocked, note = RunGateHooks(deps, dir, "beforeTool", map[string]string{"tool": "file_read"})
+	if blocked || !strings.Contains(note, "ok") {
+		t.Fatalf("退出码 0 不应阻止：blocked=%v note=%q", blocked, note)
 	}
 }

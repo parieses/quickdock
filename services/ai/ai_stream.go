@@ -272,6 +272,7 @@ func (s *aiStreamServer) handle(w http.ResponseWriter, r *http.Request) {
 	fl := newSSEFlusher(w, flusher, strings.TrimSpace(req.ConvID))
 	defer fl.close()
 
+	startedAt := time.Now()
 	res := s.svc.runAgent(ctx, AgentRunReq{
 		ConvID: req.ConvID,
 		Mode:   firstTurnMode(req.ConvID, req.Mode),
@@ -305,7 +306,7 @@ func (s *aiStreamServer) handle(w http.ResponseWriter, r *http.Request) {
 	app := s.svc.App
 	switch {
 	case res.Err == nil && !res.Stopped:
-		s.notifyAIDone(res.ConvID, req.Message, res.Text, texts)
+		s.notifyAIDone(res.ConvID, req.Message, res.Text, texts, time.Since(startedAt))
 	case res.Stopped && errors.Is(res.StopCause, errStopByUser):
 		services.PushNotificationI18n(app, "ai", "info", texts.stoppedTitle,
 			logger.Trunc(strings.TrimSpace(req.Message), 24), "ai", res.ConvID,
@@ -750,6 +751,7 @@ type aiNotifyTexts struct {
 	doneTitle        string
 	doneNamedTitle   string // 带问题摘要：%s
 	doneEmptyBody    string
+	doneElapsed      string // 带耗时：%s
 	stoppedTitle     string
 	interruptedTitle string
 	interruptedBody  string // 带问题摘要：%s
@@ -767,6 +769,7 @@ func (a *AIService) aiNotifyTexts() aiNotifyTexts {
 			doneTitle:        "AI reply completed",
 			doneNamedTitle:   "AI reply completed: %s",
 			doneEmptyBody:    "(no text output)",
+			doneElapsed:      "took %s",
 			stoppedTitle:     "AI reply stopped",
 			interruptedTitle: "AI reply interrupted",
 			interruptedBody:  "Connection dropped; only the generated part was saved (%s)",
@@ -777,6 +780,7 @@ func (a *AIService) aiNotifyTexts() aiNotifyTexts {
 		doneTitle:        "AI 回答已完成",
 		doneNamedTitle:   "AI 回答已完成：%s",
 		doneEmptyBody:    "（无文本输出）",
+		doneElapsed:      "耗时 %s",
 		stoppedTitle:     "AI 回答已停止",
 		interruptedTitle: "AI 回答被中断",
 		interruptedBody:  "页面连接断开了，只保存了已生成的部分（%s）",
@@ -789,7 +793,7 @@ func (a *AIService) aiNotifyTexts() aiNotifyTexts {
 // 这里不再判断「窗口有没有盯着」——用户明确反馈过：盯着屏幕时也常常注意不到
 // AI 已经答完（尤其回答较长、他中途切去干别的），所以一律通知。
 // 中断与失败由调用方用不同的标题单独通知（且只进通知中心，不弹气泡）。
-func (s *aiStreamServer) notifyAIDone(convID, question, answer string, texts aiNotifyTexts) {
+func (s *aiStreamServer) notifyAIDone(convID, question, answer string, texts aiNotifyTexts, elapsed time.Duration) {
 	if s.svc == nil || s.svc.App == nil || s.svc.App.DB == nil {
 		return
 	}
@@ -802,19 +806,36 @@ func (s *aiStreamServer) notifyAIDone(convID, question, answer string, texts aiN
 		title = fmt.Sprintf(texts.doneNamedTitle, qShort)
 		titlePart = services.NotifyKey("ncAiDoneNamedTitle", map[string]interface{}{"q": qShort})
 	}
-	body := answer
+	answer = logger.Trunc(answer, 160)
 	loc := services.NotifyI18n{Title: []services.NotifyPart{titlePart}}
-	if body == "" {
-		body = texts.doneEmptyBody
+	if answer == "" {
+		answer = texts.doneEmptyBody
 		loc.Body = []services.NotifyPart{services.NotifyKey("ncAiDoneEmptyBody", nil)}
 	}
-	services.PushNotificationI18n(s.svc.App, "ai", "success", title, logger.Trunc(body, 160), "ai", convID, loc)
+	// 耗时追加在截断之后：长回答不能把「跑了多久」挤掉。
+	elapsedLine := ""
+	if elapsed > 0 && texts.doneElapsed != "" {
+		elapsedLine = "\n" + fmt.Sprintf(texts.doneElapsed, aiFmtElapsed(elapsed))
+	}
+	services.PushNotificationI18n(s.svc.App, "ai", "success", title, answer+elapsedLine, "ai", convID, loc)
 	// 桌面气泡：左下角通知中心要用户主动点开才看得见，人切去做别的事时等于没有。
 	// 与待办「发送测试提醒」走同一条系统通知通道（宿主 NotifyDesktop），
 	// 回答越长越需要这一下——用户反馈过"盯着屏幕也会看漏"。
 	// ID 带时间戳：同一会话连问两次，相同 ID 会被系统按同一条通知就地替换、不重弹。
 	s.svc.App.NotifyDesktop("ai-done-"+convID+"-"+time.Now().Format("150405"),
-		title, logger.Trunc(body, 120))
+		title, logger.Trunc(answer, 120)+elapsedLine)
+}
+
+// aiFmtElapsed 完成通知里的耗时：秒 / 分秒 / 时分，双语通用。
+func aiFmtElapsed(d time.Duration) string {
+	sec := int(d.Seconds())
+	if sec < 60 {
+		return fmt.Sprintf("%ds", sec)
+	}
+	if sec < 3600 {
+		return fmt.Sprintf("%dm%ds", sec/60, sec%60)
+	}
+	return fmt.Sprintf("%dh%dm", sec/3600, (sec%3600)/60)
 }
 
 // firstTurnMode / firstTurnAction 把「新建会话时的快捷方式」翻译成一次性动作。

@@ -328,13 +328,17 @@ export function downloadBlob(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-/** Mermaid 图导出：取已渲染的 svg 元素序列化。缺 xmlns 时补上，保证下载的 .svg 能独立打开。 */
-export function serializeMermaidSvg(el: HTMLElement): string | null {
-  const svg = el.querySelector('.md-mermaid-svg svg') as SVGSVGElement | null
-  if (!svg) return null
+/** 序列化 svg 元素：缺 xmlns 时补上，保证下载的 .svg 能独立打开。 */
+export function serializeSvgElement(svg: SVGSVGElement): string {
   const xml = new XMLSerializer().serializeToString(svg)
   if (!/xmlns="http:\/\/www\.w3\.org\/2000\/svg"/.test(xml)) {
     return xml.replace(/^<svg/, '<svg xmlns="http://www.w3.org/2000/svg"')
   }
   return xml
+}
+
+/** Mermaid 图导出：取已渲染的 svg 元素序列化。 */
+export function serializeMermaidSvg(el: HTMLElement): string | null {
+  const svg = el.querySelector('.md-mermaid-svg svg') as SVGSVGElement | null
+  return svg ? serializeSvgElement(svg) : null
 }

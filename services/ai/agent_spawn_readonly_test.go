@@ -101,3 +101,31 @@ func TestToolUnavailableNote(t *testing.T) {
 		t.Fatal("普通的执行错误不该被判成工具不可用")
 	}
 }
+
+// 子 agent 模型档案按 ID 或名称解析，ID 优先。
+func TestMatchAIProfile(t *testing.T) {
+	profiles := []AIProfile{
+		{ID: "p1", Name: "Strata（本地）", Model: "strata"},
+		{ID: "p2", Name: "Cheap", Model: "hy4-flash"},
+	}
+	cases := []struct {
+		want string
+		id   string
+		ok   bool
+	}{
+		{"p2", "p2", true},
+		{" P2 ", "p2", true},
+		{"cheap", "p2", true},
+		{"Strata（本地）", "p1", true},
+		{"no-such", "", false},
+	}
+	for _, c := range cases {
+		p, ok := matchAIProfile(profiles, c.want)
+		if ok != c.ok || (ok && p.ID != c.id) {
+			t.Errorf("matchAIProfile(%q) = (%q,%v)，期望 (%q,%v)", c.want, p.ID, ok, c.id, c.ok)
+		}
+	}
+	if got := aiProfileNames(profiles); !strings.Contains(got, "Cheap(p2)") {
+		t.Fatalf("错误提示应列出可用档案：%s", got)
+	}
+}

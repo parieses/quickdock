@@ -22,6 +22,7 @@ import {
   AIListApprovalRules,
   AISetApprovalRule,
 } from '../../bindings/quickdock/services/ai/aiservice'
+import { GetValue, SetValue } from '../../bindings/quickdock/services/appservice'
 import { unwrap } from '../utils/api'
 import { getErrorMessage } from '../utils/error'
 import { reportError } from '../utils/reportError'
@@ -42,6 +43,11 @@ const { t } = useI18n()
 
 const rules = ref<AIApprovalRuleView[]>([])
 const grants = ref<AIGrantView[]>([])
+/** 额外可信读取根目录：命中这些目录的只读工具不再弹越界确认卡。 */
+const trustedDirs = ref<string[]>([])
+const newDir = ref('')
+const dirSaving = ref(false)
+const TRUSTED_DIRS_KEY = 'qd_ai_trusted_read_dirs'
 const loading = ref(false)
 const error = ref('')
 /** 正在保存的那一行：只锁这一行的下拉，改别的工具不必等它。 */
@@ -85,10 +91,21 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    // 两条查询并发：策略与放行记录互不依赖，串行只是白等一倍。
-    const [r, g] = await Promise.all([AIListApprovalRules(), AIListApprovalGrants()])
+    // 三条查询并发：策略、放行记录与可信目录互不依赖，串行只是白等一倍。
+    const [r, g, d] = await Promise.all([
+      AIListApprovalRules(),
+      AIListApprovalGrants(),
+      GetValue(TRUSTED_DIRS_KEY),
+    ])
     rules.value = unwrap<AIApprovalRuleView[]>(r) ?? []
     grants.value = unwrap<AIGrantView[]>(g) ?? []
+    const raw = unwrap<string>(d) || ''
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      trustedDirs.value = Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
+    } catch {
+      trustedDirs.value = []
+    }
   } catch (e) {
     error.value = getErrorMessage(e)
     reportError(e, 'AiApprovalRulesDialog.load')
@@ -132,6 +149,32 @@ async function revoke(g: AIGrantView) {
   } catch (e) {
     reportError(e, 'AiApprovalRulesDialog.revoke')
   }
+}
+
+async function saveTrustedDirs(dirs: string[]) {
+  dirSaving.value = true
+  error.value = ''
+  try {
+    unwrap(await SetValue(TRUSTED_DIRS_KEY, JSON.stringify(dirs)))
+    trustedDirs.value = dirs
+  } catch (e) {
+    error.value = getErrorMessage(e)
+    reportError(e, 'AiApprovalRulesDialog.saveTrustedDirs')
+  } finally {
+    dirSaving.value = false
+  }
+}
+
+function addDir() {
+  const dir = newDir.value.trim()
+  if (!dir || dirSaving.value || trustedDirs.value.includes(dir)) return
+  newDir.value = ''
+  void saveTrustedDirs([...trustedDirs.value, dir])
+}
+
+function removeDir(dir: string) {
+  if (dirSaving.value) return
+  void saveTrustedDirs(trustedDirs.value.filter((d) => d !== dir))
 }
 
 function scopeText(g: AIGrantView): string {
@@ -263,6 +306,29 @@ function openSettings() {
           </div>
         </div>
         <p v-if="grants.length" class="ar-hint">{{ t('aiGrantHint') }}</p>
+
+        <h4 class="ar-subtitle">{{ t('aiTrustedDirsTitle') }}</h4>
+        <p class="ar-hint">{{ t('aiTrustedDirsHint') }}</p>
+        <div v-for="dir in trustedDirs" :key="dir" class="ar-row is-grant">
+          <div class="ar-tool-cell"><code class="ar-tool">{{ dir }}</code></div>
+          <div class="ar-mode-cell">
+            <button class="ar-revoke" :disabled="dirSaving" @click="removeDir(dir)">
+              {{ t('aiTrustedDirsRemove') }}
+            </button>
+          </div>
+        </div>
+        <div class="ar-dir-add">
+          <input
+            v-model="newDir"
+            class="field-input"
+            :placeholder="t('aiTrustedDirsPlaceholder')"
+            spellcheck="false"
+            @keydown.enter="addDir"
+          />
+          <button class="btn btn-secondary" :disabled="dirSaving || !newDir.trim()" @click="addDir">
+            {{ t('aiTrustedDirsAdd') }}
+          </button>
+        </div>
       </template>
     </div>
 
@@ -485,4 +551,10 @@ function openSettings() {
   font-size: var(--text-sm);
   color: var(--color-danger-ink);
 }
+
+.ar-dir-add {
+  display: flex;
+  gap: var(--space-2);
+}
+.ar-dir-add .field-input { flex: 1; min-width: 0; }
 </style>

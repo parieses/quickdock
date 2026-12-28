@@ -1134,7 +1134,13 @@ func (a *AIService) execOneToolCall(ctx context.Context, c aiToolCall, round int
 	// 有话要说」，不该替用户决定这次调用不许执行。
 	hookBeforeNote := ""
 	if cwd != "" {
-		hookBeforeNote = aitools.RunPhaseHooks(a.aiHookDeps(), cwd, "beforeTool", map[string]string{"tool": c.Name})
+		blocked, note := aitools.RunGateHooks(a.aiHookDeps(), cwd, "beforeTool", map[string]string{"tool": c.Name})
+		hookBeforeNote = note
+		if blocked {
+			rec.Denied = true
+			rec.Error = note
+			return rec, "项目钩子阻止了本次调用：" + note
+		}
 	}
 
 	// 越界读取：只读工具平时不弹卡（读个文件都要确认，三分钟内就会被关掉），
@@ -1146,7 +1152,13 @@ func (a *AIService) execOneToolCall(ctx context.Context, c aiToolCall, round int
 	if scope := mcpsrv.Scope(args); scope != "" && pathReadTools[c.Name] && !skillRead && !memoryRead {
 		if p := mcpsrv.Arg(args, "path"); p != "" {
 			if abs, out := fsguard.Outside(p, scope); out {
-				outsideAbs = abs
+				if root := a.trustedReadRoot(abs); root != "" {
+					// 用户配置的额外可信读取目录：与技能/记忆同口径，注入 _allow 放行，
+					// 不弹越界确认卡；子 agent 无人值守时也一并放行。
+					args["_allow"] = []string{root}
+				} else {
+					outsideAbs = abs
+				}
 			}
 		}
 	}
@@ -1218,6 +1230,36 @@ func (a *AIService) execOneToolCall(ctx context.Context, c aiToolCall, round int
 		seenMu.Unlock()
 	}
 	return rec, text
+}
+
+// aiTrustedReadDirsKey 额外可信读取根目录（JSON 数组）。
+// 用 qd_ 前缀让前端走现成的 GetValue/SetValue，不增绑定方法。
+const aiTrustedReadDirsKey = "qd_ai_trusted_read_dirs"
+
+// trustedReadRoot 判断越界读取目标是否落在用户配置的可信目录内，返回命中的根。
+// 只对读类工具生效，且只认绝对路径；模型伪造的 _allow 已在 prepareToolCall 清掉。
+func (a *AIService) trustedReadRoot(abs string) string {
+	if a == nil || a.App == nil || a.App.DB == nil || abs == "" {
+		return ""
+	}
+	raw, err := a.App.DB.GetSetting(aiTrustedReadDirsKey)
+	if err != nil || strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	var dirs []string
+	if json.Unmarshal([]byte(raw), &dirs) != nil {
+		return ""
+	}
+	for _, d := range dirs {
+		root, err := filepath.Abs(strings.TrimSpace(d))
+		if err != nil {
+			continue
+		}
+		if _, out := fsguard.Outside(abs, root); !out {
+			return root
+		}
+	}
+	return ""
 }
 
 // toolApprover 把审批闸门包成 Approver（WP13 抽出）。

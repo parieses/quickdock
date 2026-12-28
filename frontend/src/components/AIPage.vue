@@ -3681,10 +3681,10 @@ onUnmounted(() => {
           <button class="ai-ctx-item" @click="ctxCopyImage">
             <ImageIcon :size="13" /> {{ t('aiCopyImage') }}
           </button>
-          <button v-if="ctxTarget?.kind === 'mermaid' || ctxTarget?.kind === 'math'" class="ai-ctx-item" @click="ctxCopySource">
+          <button v-if="ctxTarget?.kind === 'mermaid' || ctxTarget?.kind === 'math' || ctxTarget?.kind === 'svg'" class="ai-ctx-item" @click="ctxCopySource">
             <Copy :size="13" /> {{ t('aiCopySource') }}
           </button>
-          <template v-if="ctxTarget?.kind === 'mermaid'">
+          <template v-if="ctxTarget?.kind === 'mermaid' || ctxTarget?.kind === 'svg'">
             <button class="ai-ctx-item" @click="ctxDownloadPng">
               <Download :size="13" /> {{ t('aiDownloadPng') }}
             </button>

@@ -561,3 +561,31 @@ func TestToolFilterDomainCaps(t *testing.T) {
 		t.Error("未声明 DomainCaps 的角色行为不该改变")
 	}
 }
+
+// 额外可信读取根目录：只在用户配置的目录内跳过越界确认卡，且只认合法 JSON。
+func TestTrustedReadRoot(t *testing.T) {
+	svc, d := newTestAIService(t)
+	root := t.TempDir()
+	inside := filepath.Join(root, "sub", "a.txt")
+	outside := filepath.Join(t.TempDir(), "b.txt")
+
+	if got := svc.trustedReadRoot(inside); got != "" {
+		t.Fatalf("未配置时不应放行，得到 %q", got)
+	}
+	raw, _ := json.Marshal([]string{root})
+	if err := d.SetValue(aiTrustedReadDirsKey, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.trustedReadRoot(inside); got != root {
+		t.Fatalf("可信目录内应命中根 %q，得到 %q", root, got)
+	}
+	if got := svc.trustedReadRoot(outside); got != "" {
+		t.Fatalf("可信目录外应继续弹卡，得到 %q", got)
+	}
+	if err := d.SetValue(aiTrustedReadDirsKey, "not-json"); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.trustedReadRoot(inside); got != "" {
+		t.Fatalf("坏 JSON 按未配置处理，得到 %q", got)
+	}
+}

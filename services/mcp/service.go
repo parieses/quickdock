@@ -626,6 +626,7 @@ func toolProviders() []toolProvider {
 	return []toolProvider{
 		{Category: mcpsrv.CategoryApp, Register: registerAppTools},             // 宿主信息、监听端口、机器人通知
 		{Category: mcpsrv.CategoryEnv, Register: registerEnvTools},             // 运行时状态/日志/版本、服务启停
+		{Category: mcpsrv.CategoryEnv, Register: registerBatchTools},           // 批量核对监控与环境，只回异常
 		{Category: mcpsrv.CategoryFile, Register: registerFileTools},           // 文件检索、读取、按内容搜索
 		{Category: mcpsrv.CategoryItem, Register: registerItemTools},           // 快捷项、最近使用、工作空间
 		{Category: mcpsrv.CategoryNote, Register: registerNoteTools},           // 笔记与文件夹

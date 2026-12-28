@@ -313,3 +313,24 @@ func TestApplyStreamCORS_ReflectsWhitelistedOnly(t *testing.T) {
 		}
 	}
 }
+
+// 完成通知的耗时与双语文案：追加在正文截断之后，长回答不能把耗时挤掉。
+func TestNotifyAIDoneElapsed(t *testing.T) {
+	cases := []struct {
+		d    time.Duration
+		want string
+	}{
+		{0, "0s"},
+		{45 * time.Second, "45s"},
+		{83 * time.Second, "1m23s"},
+		{2*time.Hour + 5*time.Minute, "2h5m"},
+	}
+	for _, c := range cases {
+		if got := aiFmtElapsed(c.d); got != c.want {
+			t.Errorf("aiFmtElapsed(%v) = %q，期望 %q", c.d, got, c.want)
+		}
+	}
+	if !strings.Contains((&AIService{}).aiNotifyTexts().doneElapsed, "%s") {
+		t.Fatal("完成通知耗时文案必须带占位符")
+	}
+}
