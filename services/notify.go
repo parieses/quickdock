@@ -105,6 +105,11 @@ func (a *AppService) NotifyDesktop(id, title, body string) {
 	if a.Notifier == nil {
 		return
 	}
+	title = sanitizeToastText(title)
+	body = sanitizeToastText(body)
+	if strings.TrimSpace(title) == "" {
+		return
+	}
 	if strings.TrimSpace(id) == "" {
 		id = "qd-" + time.Now().Format("20060102150405.000")
 	}
@@ -115,4 +120,29 @@ func (a *AppService) NotifyDesktop(id, title, body string) {
 	}); err != nil {
 		logger.W("[notify] 桌面通知发送失败(%s): %v", title, err)
 	}
+}
+
+// sanitizeToastText 剔除 Windows Toast 通道无法承载的字符。
+//
+// Wails v3.2.0 的 Windows 通知经 go-ole v1.3.0 的 NewHString 创建 HSTRING，
+// 它把 utf8.RuneCountInString(s) 当作 UTF-16 码元数传给 WindowsCreateString。
+// 4 字节 emoji（补充平面，如 🔴 💾 🧹）在 UTF-16 里占 2 个码元却只算 1 个 rune，
+// 于是 HSTRING 尾部被截掉 N 个字符（</toast> 变成 </toa>），
+// XmlDocument.LoadXml 报 0xC00CE55F（XML_E_UNCLOSEDENDTAG），整条通知发不出去。
+// 上游 go-ole 尚无发布版修复，这里在入口把这类字符去掉，保证 XML 的 rune 数
+// 与 UTF-16 码元数一致；应用内通知中心仍保存原文，不受影响。
+// 顺带剔除 XML 1.0 不允许的控制字符，避免同类解析失败。
+func sanitizeToastText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r > 0xFFFF {
+			return -1
+		}
+		if r < 0x20 && r != '\t' && r != '\n' && r != '\r' {
+			return -1
+		}
+		if (r & 0xFFFE) == 0xFFFE {
+			return -1
+		}
+		return r
+	}, s)
 }
