@@ -1325,6 +1325,14 @@ func handleWinmgrFloatHotkey() {
 	// 锁定期间照常可用：它只对其他应用的窗口做贴边/等分，不暴露任何 QuickDock 数据
 	// （9 个布局格子 + 目标窗口标题，标题来自 CaptureTilingTarget，不是库里的内容）。
 	// 因此窗口排版是唯一放行的浮窗热键，App.vue 里对 #/window-manager 也不渲染锁层。
+	// 再按一次热键 = 收起，此时不应覆盖已捕获的目标窗口。
+	if windowFlags.Winmgr.Load() {
+		if win := getWinmgrWindow(); win != nil {
+			win.Hide()
+		}
+		windowFlags.Winmgr.Store(false)
+		return
+	}
 	// ① 先捕获目标窗口，必须在「取/建窗口」与 Show 之前：
 	//   浮窗的创建动作会抢一次前台，Show+Focus 更是直接把自己变成前台，
 	//   之后 GetForegroundWindow 就拿不到用户想排的窗口了。
@@ -1335,11 +1343,6 @@ func handleWinmgrFloatHotkey() {
 	if win == nil {
 		return
 	}
-	if windowFlags.Winmgr.Load() {
-		win.Hide()
-		windowFlags.Winmgr.Store(false)
-		return
-	}
 	platform.ShowFloatingWindow(win, winmgrWinWidth, winmgrWinHeight)
 	windowFlags.Winmgr.Store(true)
 	// ② 通知前端「浮层又显示了一次」：窗口是懒创建 + 复用的，Vue 组件只在首次
@@ -1347,6 +1350,9 @@ func handleWinmgrFloatHotkey() {
 	//    第一次拉到的目标窗口上（首次创建时还必然是空的），表现为永远提示未捕获。
 	if a := getHotkeyApp(); a != nil {
 		a.Event.Emit("winmgr:shown")
+	}
+	if winmgrFluidRefresh != nil {
+		winmgrFluidRefresh()
 	}
 }
 

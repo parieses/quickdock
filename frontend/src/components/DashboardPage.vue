@@ -34,13 +34,16 @@ import { logErr } from '../utils/logger'
 import { reportError } from '../utils/reportError'
 import { openExternal } from '../utils/externalLinks'
 import { navigate, navigateTo, pendingTarget, pendingOpenTodoId, pendingCreateTodo, pendingCreateNote, pendingNewAiTask, pendingCreateScript, pendingOpenScriptId, pendingOpenNoteId } from '../composables/bridge'
-import { dashPrefs, loadDashCards, DASH_CARD_TITLE_KEYS, widgetSizeOptions, SHORTCUT_PREFIX, type DashCardId, type ShortcutConfig } from '../composables/useDashPrefs'
+import { dashPrefs, loadDashCards, DASH_CARD_TITLE_KEYS, widgetSizeOptions, SHORTCUT_PREFIX, SCENE_TEMPLATES, type DashCardId, type ShortcutConfig } from '../composables/useDashPrefs'
 import { widgetMeta, type WidgetMeta, type WidgetSize } from '../pages/dashboard/widgetMeta'
 import { useDashWidgets, cdView, CD_SKINS, CD_SKIN_KEYS, HOT_SOURCES, type CountdownState } from '../composables/useDashWidgets'
 import { LP_GROUPS, LP_ITEMS, CONV_CATS } from '../pages/dashboard/demoData'
 import { RecentNotes, CreateNoteDoc } from '../../bindings/quickdock/services/note/noteservice'
 import { ListBookmarks } from '../../bindings/quickdock/services/bookmark/bookmarkservice'
 import QdModal from './QdModal.vue'
+import cdCatImg from '../assets/cd-cat.png'
+import cdBirdImg from '../assets/cd-bird.png'
+import MuyuArt from './dashboard/MuyuArt.vue'
 const DashboardWidgetCenter = defineAsyncComponent(() => import('./dashboard/DashboardWidgetCenter.vue'))
 import { useDragSort } from '../composables/useDragSort'
 import { useToast } from '../composables/useToast'
@@ -85,7 +88,8 @@ import {
   ExternalLink, Link,
   NotebookPen, Sparkles, FileCode2, Pencil, TrendingUp, Bookmark, Blocks,
   Clock, Globe, History, SquareCheckBig, Terminal, Flag, Utensils, Calculator, Heart,
-  Target, CircleDot, Quote, Feather, Flame, Palette, Gauge, AlarmClock, Network, Cpu, AppWindow,
+  Target, CircleDot, Quote, Feather, Flame, Palette, Gauge, AlarmClock, Network, Cpu, AppWindow, Wallet,
+  LayoutTemplate, Timer, Languages, Pause, Play, RotateCcw,
 } from '@lucide/vue'
 import TypeIcon from './TypeIcon.vue'
 import MailDetailDialog from './MailDetailDialog.vue'
@@ -257,7 +261,7 @@ function toggleShelfMenu() {
 }
 function closeShelfMenu() { showShelfMenu.value = false }
 
-function placeAllFloating() { placeDaySettings(); placeMailSettings(); placeShelfMenu(); placeCardSettings() }
+function placeAllFloating() { placeDaySettings(); placeMailSettings(); placeShelfMenu(); placeCardSettings(); placeScenePop() }
 
 function closeDaySettings() { showDaySettings.value = false }
 function closeMailSettings() { showMailSettings.value = false }
@@ -289,6 +293,11 @@ function onDayDocDown(e: MouseEvent) {
     if (shelfAddEl.value?.contains(node)) return
     closeShelfMenu()
   }
+  if (showScenePop.value) {
+    if (scenePopEl.value?.contains(node)) return
+    if ((node as HTMLElement).closest?.('.scene-trigger')) return
+    closeScenePop()
+  }
 }
 
 // 输入法组词时的 Esc 是「取消候选」，不能拿来收起内容。
@@ -298,6 +307,7 @@ function onDayKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
   if (e.isComposing || e.keyCode === 229) return
   if (cardSettingsId.value) closeCardSettings()
+  else if (showScenePop.value) closeScenePop()
   else if (showMailSettings.value) closeMailSettings()
   else if (showShelfMenu.value) closeShelfMenu()
   else if (showDaySettings.value) closeDaySettings()
@@ -326,6 +336,10 @@ function onDayScroll(e: Event) {
   if (showShelfMenu.value) {
     if (target && shelfMenuEl.value?.contains(target)) return
     closeShelfMenu()
+  }
+  if (showScenePop.value) {
+    if (target && scenePopEl.value?.contains(target)) return
+    closeScenePop()
   }
 }
 
@@ -2053,6 +2067,7 @@ const CARD_COLOR: Record<string, string> = {
   ai: 'v', review: 'a', notes: 'a', calendar: 'b', holiday: 'v', eats: 'r', conv: 'b',
   anniv: 'r', habit: 'g', muyu: 'o', quote: 'a', poem: 'c', hot: 'o',
   schedule: 'a', netact: 'v', sysres: 'c',
+  pomodoro: 'r', worldclock: 'c', english: 'a',
 }
 const CARD_ICONS: Record<string, Component> = {
   daybar: Sun, overview: Gauge,
@@ -2063,6 +2078,7 @@ const CARD_ICONS: Record<string, Component> = {
   eats: Utensils, conv: Calculator, anniv: Heart, habit: Target, muyu: CircleDot,
   quote: Quote, poem: Feather, hot: Flame,
   schedule: AlarmClock, netact: Network, sysres: Cpu,
+  pomodoro: Timer, worldclock: Globe, english: Languages,
 }
 function cardColor(id: string): string { return CARD_COLOR[id] || 'b' }
 function cardIcon(id: string): Component { return CARD_ICONS[id] || CloudSun }
@@ -2074,6 +2090,7 @@ function cardSizeClass(id: string): string {
 // 响应式列数：格宽稳定在 ~80px（80~92px），列数随窗口宽度增减，格子恒为正方形
 const GRID_CELL = 80
 const GRID_MIN_COLS = 6
+const GRID_GAP = 12
 const gridCols = ref(12)
 const gridCellPx = ref(GRID_CELL)
 const gridLayoutStyle = computed(() => ({
@@ -2087,7 +2104,9 @@ const guideStyle = computed(() => ({
 const guideRows = ref(0)
 function cardStyle(id: string): Record<string, string> {
   const [w, h] = dashPrefs.widgetSize(id)
-  return { order: String(cardOrder(id)), '--w': String(Math.min(w, gridCols.value)), '--h': String(h) }
+  return {
+    order: String(cardOrder(id)), '--w': String(Math.min(w, gridCols.value)), '--h': String(h),
+  }
 }
 function sizeBadge(id: string): string {
   const [w, h] = dashPrefs.widgetSize(id)
@@ -2105,6 +2124,111 @@ const {
   calTitle: wCalTitle, calWeekHead: wCalWeekHead, calCells: wCalCells,
   annivInfo, calMove, calToday, setHotSource, toggleHabit,
 } = dw
+
+// ---- 内容型小组件：番茄钟 / 世界时钟 / 每日英语（纯本地，无外部接口） ----
+type PomoMode = 'focus' | 'short' | 'long'
+const POMO_MINS: Record<PomoMode, number> = { focus: 25, short: 5, long: 15 }
+const POMO_MODES: readonly PomoMode[] = ['focus', 'short', 'long']
+const POMO_MODE_KEYS: Record<PomoMode, string> = {
+  focus: 'dashwPomoModeFocus', short: 'dashwPomoModeShort', long: 'dashwPomoModeLong',
+}
+const POMO_KEY = 'qd_dash_pomodoro_v1'
+const pomoMode = ref<PomoMode>('focus')
+const pomoLeft = ref(POMO_MINS.focus * 60)
+const pomoRunning = ref(false)
+const pomoStat = ref<{ date: string; done: number; minutes: number }>({ date: '', done: 0, minutes: 0 })
+function loadPomoStat() {
+  const today = localISO(new Date())
+  try {
+    const raw = JSON.parse(localStorage.getItem(POMO_KEY) || '{}')
+    pomoStat.value = raw?.date === today && typeof raw.done === 'number' && typeof raw.minutes === 'number'
+      ? { date: today, done: raw.done, minutes: raw.minutes }
+      : { date: today, done: 0, minutes: 0 }
+  } catch {
+    pomoStat.value = { date: today, done: 0, minutes: 0 }
+  }
+}
+function savePomoStat() {
+  try { localStorage.setItem(POMO_KEY, JSON.stringify(pomoStat.value)) } catch { /* 本地存储不可用时仅保留内存 */ }
+}
+let pomoTimer: number | null = null
+function pomoTick() {
+  if (!pomoRunning.value) return
+  if (pomoLeft.value > 0) { pomoLeft.value--; return }
+  pomoRunning.value = false
+  if (pomoMode.value === 'focus') {
+    const today = localISO(new Date())
+    const cur = pomoStat.value.date === today ? pomoStat.value : { date: today, done: 0, minutes: 0 }
+    pomoStat.value = { ...cur, done: cur.done + 1, minutes: cur.minutes + POMO_MINS.focus }
+    savePomoStat()
+    toast.success(t('dashwPomoDone'))
+  }
+  const next: PomoMode = pomoMode.value === 'focus'
+    ? (pomoStat.value.done % 4 === 0 ? 'long' : 'short')
+    : 'focus'
+  pomoMode.value = next
+  pomoLeft.value = POMO_MINS[next] * 60
+}
+function togglePomo() {
+  pomoRunning.value = !pomoRunning.value
+  if (pomoRunning.value && pomoTimer === null) pomoTimer = window.setInterval(pomoTick, 1000)
+}
+function resetPomo() { pomoRunning.value = false; pomoLeft.value = POMO_MINS[pomoMode.value] * 60 }
+function setPomoMode(m: PomoMode) { pomoMode.value = m; pomoRunning.value = false; pomoLeft.value = POMO_MINS[m] * 60 }
+const pomoClock = computed(() =>
+  `${String(Math.floor(pomoLeft.value / 60)).padStart(2, '0')}:${String(pomoLeft.value % 60).padStart(2, '0')}`)
+const pomoPercent = computed(() =>
+  Math.round((1 - pomoLeft.value / (POMO_MINS[pomoMode.value] * 60)) * 100))
+loadPomoStat()
+
+const WORLD_ZONES = [
+  { label: 'dashwZoneLocal', tz: '' },
+  { label: 'dashwZoneTokyo', tz: 'Asia/Tokyo' },
+  { label: 'dashwZoneLondon', tz: 'Europe/London' },
+  { label: 'dashwZoneNewYork', tz: 'America/New_York' },
+]
+function zoneClock(tz: string, d: Date): { text: string; day: boolean } {
+  try {
+    const s = new Intl.DateTimeFormat('en-GB', {
+      timeZone: tz || undefined, hour: '2-digit', minute: '2-digit', hour12: false,
+    }).format(d)
+    const h = Number(s.slice(0, 2))
+    return { text: s, day: h >= 6 && h < 18 }
+  } catch {
+    return { text: '--:--', day: false }
+  }
+}
+const worldRows = computed(() => WORLD_ZONES.map((z) => ({
+  label: t(z.label), ...zoneClock(z.tz, wNow.value),
+})))
+
+const DAILY_ENGLISH: readonly { en: string; zh: string }[] = [
+  { en: 'Small steps every day beat big plans that never start.', zh: '每天迈一小步，胜过从未开始的宏大计划。' },
+  { en: 'Focus on what you can control, and let the rest settle.', zh: '专注你能掌控的事，其余的交给时间。' },
+  { en: 'A clear mind is a productive mind.', zh: '头脑清爽，效率才高。' },
+  { en: 'Done is better than perfect.', zh: '完成比完美更重要。' },
+  { en: 'Take a breath before you reply.', zh: '回复之前，先深呼吸一次。' },
+  { en: 'Good tools disappear into the work.', zh: '好工具会隐入工作本身，不抢戏。' },
+  { en: 'Protect your attention like your calendar.', zh: '像守护日程一样守护注意力。' },
+  { en: 'One task at a time, one step at a time.', zh: '一次只做一件事，一次只走一步。' },
+  { en: 'Rest is part of the work, not a reward for it.', zh: '休息是工作的一部分，不是它的奖赏。' },
+  { en: 'Measure progress, not just activity.', zh: '衡量进展，而不只是忙碌。' },
+  { en: 'Write it down so your mind can let it go.', zh: '写下来，脑子才能真正放下它。' },
+  { en: 'Curiosity opens doors that discipline walks through.', zh: '好奇心打开门，自律走出门。' },
+  { en: 'Keep the simple things simple.', zh: '把简单的事继续保持简单。' },
+  { en: 'Finish the day knowing what matters next.', zh: '收工时清楚明天最先做什么。' },
+  { en: 'The best time to tidy up is before it piles up.', zh: '整理的最佳时机，是在堆积之前。' },
+  { en: 'Make room for the work that actually matters.', zh: '为真正重要的事腾出位置。' },
+]
+const engIdx = ref(0)
+const engKey = ref(0)
+function pickDailyEnglish() {
+  const day = Math.floor(Date.now() / 86400000)
+  engIdx.value = ((day % DAILY_ENGLISH.length) + DAILY_ENGLISH.length) % DAILY_ENGLISH.length
+}
+function onEnglishNext() { engIdx.value = (engIdx.value + 1) % DAILY_ENGLISH.length; engKey.value++ }
+const engCur = computed(() => DAILY_ENGLISH[engIdx.value])
+pickDailyEnglish()
 
 // 外部数据卡首显才请求：隐藏卡不白打外网，每张卡只拉一轮，
 // 失败走内置演示表 + 角标，用户可点卡片上的刷新按钮 force 重拉。
@@ -2227,6 +2351,7 @@ function setEditing(on: boolean) {
   if (on) {
     toast.success(t('dashwEditEntered'))
   } else {
+    closeScenePop()
     resetArm.value = false
     clearArm.value = false
     if (resetTimer !== null) { clearTimeout(resetTimer); resetTimer = null }
@@ -2540,7 +2665,7 @@ function changeCardSize(w: number, h: number) {
     toast.success(t('dashwSizeChanged', { name: cardTitle(id), w, h }))
     void nextTick(() => {
       placeCardSettings()
-      if (editing.value) refreshEditDelBtns()
+      if (editing.value) { buildGuide(); refreshEditDelBtns() }
     })
   }
 }
@@ -2553,6 +2678,7 @@ function hideCardFromSettings() {
   }
   toast.success(t('dashwHiddenToast', { name: cardTitle(id) }))
   cardSettingsId.value = null
+  void nextTick(() => { if (editing.value) { buildGuide(); refreshEditDelBtns() } })
 }
 /** 编辑态点卡片右上角红 X：从总览移除（落进隐藏，可在组件中心重新添加） */
 function removeCard(id: string) {
@@ -2563,6 +2689,62 @@ function removeCard(id: string) {
   }
   if (cardSettingsId.value === id) closeCardSettings()
   toast.success(t('dashwHiddenToast', { name: cardTitle(id) }))
+  void nextTick(() => { if (editing.value) { buildGuide(); refreshEditDelBtns() } })
+}
+
+// ---- 场景预设 ----
+const showScenePop = ref(false)
+const scenePopEl = ref<HTMLElement | null>(null)
+const scenePopPos = ref<Record<string, string>>({})
+const sceneName = ref('')
+const sceneRename = ref<{ id: string; name: string } | null>(null)
+const SCENE_POP_W = 316
+let sceneAnchor: HTMLElement | null = null
+
+function placeScenePop() {
+  if (sceneAnchor) placeFloating(sceneAnchor, scenePopPos, SCENE_POP_W)
+}
+function toggleScenePop(e?: MouseEvent) {
+  showScenePop.value = !showScenePop.value
+  if (showScenePop.value) {
+    sceneAnchor = (e?.currentTarget as HTMLElement | null) || null
+    sceneRename.value = null
+    void nextTick(placeScenePop)
+  }
+}
+function closeScenePop() { showScenePop.value = false; sceneRename.value = null }
+function saveCurrentScene() {
+  const s = dashPrefs.saveScene(sceneName.value)
+  if (!s) { toast.error(t('dashwSceneNameEmpty')); return }
+  sceneName.value = ''
+  toast.success(t('dashwSceneSaved', { name: s.name }))
+}
+function applySceneById(id: string) {
+  if (dashPrefs.applyScene(id)) {
+    toast.success(t('dashwSceneApplied'))
+    closeScenePop()
+    void nextTick(() => { buildGuide(); refreshEditDelBtns() })
+  }
+}
+function overwriteSceneById(id: string) {
+  if (dashPrefs.overwriteScene(id)) toast.success(t('dashwSceneSaved', { name: t('dashwSceneCurrent') }))
+}
+function startSceneRename(id: string, name: string) { sceneRename.value = { id, name } }
+function commitSceneRename() {
+  const r = sceneRename.value
+  if (r && dashPrefs.renameScene(r.id, r.name)) toast.success(t('dashwSceneRenamed'))
+  sceneRename.value = null
+}
+function deleteSceneById(id: string) {
+  if (dashPrefs.deleteScene(id)) toast.success(t('dashwSceneDeleted'))
+}
+function createTemplateScene(key: 'work' | 'leisure') {
+  const s = dashPrefs.createTemplateScene(key)
+  if (s) {
+    toast.success(t('dashwSceneApplied'))
+    closeScenePop()
+    void nextTick(() => { buildGuide(); refreshEditDelBtns() })
+  }
 }
 
 const cardSettingsTitle = computed(() => (cardSettingsId.value
@@ -2620,26 +2802,30 @@ const cdDraftSkin = computed(() => {
     : st.bg === 'photo' ? 'photo' : 'theme'
 })
 const cdDraftView = computed(() => cdView(cdDraft.value, dw.now.value, t, wHoliday.value))
-const cdDraftMinis = computed<[string, string][]>(() => {
+// 卡片与预览弹框共用的小读数列表（只含用户勾选的项）
+const CD_MINI_ICONS: Record<string, Component> = {
+  payday: Wallet, rest: CalendarDays, holiday: Sparkles, earned: TrendingUp,
+}
+type CdMiniItem = { k: string; label: string; val: string; sub: string; icon: Component }
+const cdDraftMinis = computed<CdMiniItem[]>(() => {
   const v = cdDraftView.value
   const it = cdDraft.value.items
-  const out: [string, string][] = []
-  if (it.payday) out.push([t('dashwCdPayday'), v.payVal])
-  if (it.rest) out.push([t('dashwCdRest'), v.restVal])
-  if (it.holiday) out.push([t('dashwCdHoliday'), v.holName])
-  if (it.earned) out.push([t('dashwCdEarned'), v.earnVal])
-  if (!out.length) out.push([t('dashwCdOffWork'), v.timeText])
+  const out: CdMiniItem[] = []
+  if (it.payday) out.push({ k: 'payday', label: t('dashwCdPayday'), val: v.payVal, sub: v.paySub, icon: CD_MINI_ICONS.payday })
+  if (it.rest) out.push({ k: 'rest', label: t('dashwCdRest'), val: v.restVal, sub: v.restSub, icon: CD_MINI_ICONS.rest })
+  if (it.holiday) out.push({ k: 'holiday', label: t('dashwCdHoliday'), val: v.holName, sub: v.holSub, icon: CD_MINI_ICONS.holiday })
+  if (it.earned) out.push({ k: 'earned', label: t('dashwCdEarned'), val: v.earnVal, sub: v.earnSub, icon: CD_MINI_ICONS.earned })
+  if (!out.length) out.push({ k: 'offwork', label: t('dashwCdOffWork'), val: v.timeText, sub: '', icon: Clock })
   return out
 })
-// 卡片与预览弹框共用的小读数列表（只含用户勾选的项）
 const cdMinis = computed(() => {
   const v = wCd.value
   const it = wState.cd.items
-  const out: { k: string; label: string; val: string; sub: string }[] = []
-  if (it.payday) out.push({ k: 'payday', label: t('dashwCdPayday'), val: v.payVal, sub: v.paySub })
-  if (it.rest) out.push({ k: 'rest', label: t('dashwCdRest'), val: v.restVal, sub: v.restSub })
-  if (it.holiday) out.push({ k: 'holiday', label: t('dashwCdHoliday'), val: v.holName, sub: v.holSub })
-  if (it.earned) out.push({ k: 'earned', label: t('dashwCdEarned'), val: v.earnVal, sub: v.earnSub })
+  const out: { k: string; label: string; val: string; sub: string; icon: Component }[] = []
+  if (it.payday) out.push({ k: 'payday', label: t('dashwCdPayday'), val: v.payVal, sub: v.paySub, icon: CD_MINI_ICONS.payday })
+  if (it.rest) out.push({ k: 'rest', label: t('dashwCdRest'), val: v.restVal, sub: v.restSub, icon: CD_MINI_ICONS.rest })
+  if (it.holiday) out.push({ k: 'holiday', label: t('dashwCdHoliday'), val: v.holName, sub: v.holSub, icon: CD_MINI_ICONS.holiday })
+  if (it.earned) out.push({ k: 'earned', label: t('dashwCdEarned'), val: v.earnVal, sub: v.earnSub, icon: CD_MINI_ICONS.earned })
   return out
 })
 const cdDraftStyle = computed(() => ({ '--cd-mask': ((Number(cdDraft.value.mask) || 0) / 100).toFixed(2) }))
@@ -2970,7 +3156,7 @@ function onMuyuHit() {
   muyuHit.value = false
   muyuPop.value = false
   void nextTick(() => { muyuHit.value = true; muyuPop.value = true })
-  muyuHitTimer = window.setTimeout(() => { muyuHit.value = false }, 200)
+  muyuHitTimer = window.setTimeout(() => { muyuHit.value = false }, 360)
   muyuPopTimer = window.setTimeout(() => { muyuPop.value = false }, 650)
 }
 
@@ -3167,7 +3353,8 @@ watch(() => dashPrefs.visibleCards.value.includes('notes'), (on) => {
 
 const anyModalOpen = computed(() => !!(
   cardSettingsId.value || cdSettingsOpen.value || lpSettingsOpen.value || lpAllOpen.value ||
-  eatsModalOpen.value || annivModalOpen.value || habitModalOpen.value || showWidgetCenter.value
+  eatsModalOpen.value || annivModalOpen.value || habitModalOpen.value || showWidgetCenter.value ||
+  showScenePop.value
 ))
 
 async function toggleTodo(x: Todo) {
@@ -3498,6 +3685,7 @@ onDeactivated(stopPage)
 onUnmounted(() => {
   disposed = true
   if (snapshotRetryTimer !== null) { clearTimeout(snapshotRetryTimer); snapshotRetryTimer = null }
+  if (pomoTimer !== null) { clearInterval(pomoTimer); pomoTimer = null }
   detachGlobal()
 })
 </script>
@@ -3549,14 +3737,16 @@ onUnmounted(() => {
 
     <div class="qd-page-body">
       <div class="dash">
-        <!-- 固定格子网格：14 列（细列）。普通卡 5×3，紧凑 4 格，加宽 6/9 格，整行 14 格。
-             卡片显隐/顺序/尺寸都来自 dashPrefs，缺省沿用 widgetMeta 的默认值。
-             布局编辑：拖一张卡到另一张卡上松手交换，或点一张再点另一张；坐标格由 .guide 显示。 -->
+        <!-- 响应式正方形格：格宽 ~80px，列数随画布宽度增减，卡片按 w×h 跨格并 dense 回填。
+             场景预设保存整组卡片组合；卡片显隐/顺序/尺寸都来自 dashPrefs，缺省沿用 widgetMeta 的默认值。 -->
         <!-- 编辑布局提示条：长按任意卡片进入，拖拽 / 点选交换的规则写在这里 -->
         <div v-if="editing" class="edit-bar">
           <Pencil :size="13" />
           <span class="edit-hint">{{ pickedTitle ? t('dashwPicked', { name: pickedTitle }) : t('dashwEditHint') }}</span>
           <span class="edit-tools">
+            <button class="btn sm scene-trigger" type="button" @click="toggleScenePop($event)">
+              <LayoutTemplate :size="12" />{{ t('dashwScenes') }}
+            </button>
             <button v-if="!clearArm" class="btn sm" type="button" @click="armClear()">{{ t('dashCardClear') }}</button>
             <button v-else class="btn sm btn-danger" type="button" @click="confirmClear()">{{ t('dashCardClearConfirm') }}</button>
             <button v-if="!resetArm" class="btn sm" type="button" @click="armReset()">{{ t('dashCardReset') }}</button>
@@ -4172,49 +4362,15 @@ onUnmounted(() => {
                 </div>
                 <div v-if="cdMinis.length" class="cd-minis" :class="'n' + cdMinis.length">
                   <div v-for="m in cdMinis" :key="m.k" class="cd-mini">
-                    <span class="m1">{{ m.label }}</span>
+                    <span class="m1"><component :is="m.icon" :size="11" />{{ m.label }}</span>
                     <span class="m2">{{ m.val }}</span>
                     <span class="m3">{{ m.sub }}</span>
                   </div>
                 </div>
               </div>
               <div v-if="wState.cd.mascot !== 'none'" class="cd-mascot">
-                <svg v-if="wState.cd.mascot === 'cat'" viewBox="0 0 92 116" aria-hidden="true">
-                  <ellipse cx="46" cy="108" rx="26" ry="5" fill="rgba(43,33,69,.16)" />
-                  <path d="M66 88 q16 -6 12 -20 q-3 -10 -13 -8 q8 4 6 11 q-2 8 -11 10z" fill="#f3b56a" stroke="#2b2145" stroke-width="2.2" stroke-linejoin="round" />
-                  <path d="M28 74 q0 -22 18 -22 q18 0 18 22 q0 16 -18 20 q-18 -4 -18 -20z" fill="#f9c87a" stroke="#2b2145" stroke-width="2.4" />
-                  <ellipse cx="46" cy="82" rx="9" ry="11" fill="#fff4e2" stroke="#2b2145" stroke-width="2" />
-                  <path d="M33 96 q0 -6 6 -6 q5 0 5 6 v4 h-11z" fill="#f9c87a" stroke="#2b2145" stroke-width="2.2" stroke-linejoin="round" />
-                  <path d="M48 96 q0 -6 6 -6 q5 0 5 6 v4 h-11z" fill="#f9c87a" stroke="#2b2145" stroke-width="2.2" stroke-linejoin="round" />
-                  <path d="M20 38 l3 -20 l15 9 q8 -3 16 0 l15 -9 l3 20 q6 9 1 20 q-6 12 -27 12 q-21 0 -27 -12 q-5 -11 1 -20z" fill="#f9c87a" stroke="#2b2145" stroke-width="2.4" stroke-linejoin="round" />
-                  <path d="M26 23 l2 11 l8 -5z" fill="#f08bb4" />
-                  <path d="M66 23 l-2 11 l-8 -5z" fill="#f08bb4" />
-                  <circle cx="36" cy="46" r="3.2" fill="#2b2145" />
-                  <circle cx="56" cy="46" r="3.2" fill="#2b2145" />
-                  <circle cx="37.2" cy="45" r="1" fill="#fff" />
-                  <circle cx="57.2" cy="45" r="1" fill="#fff" />
-                  <ellipse cx="30" cy="53" rx="4.5" ry="2.8" fill="#f6a8c0" opacity=".8" />
-                  <ellipse cx="62" cy="53" rx="4.5" ry="2.8" fill="#f6a8c0" opacity=".8" />
-                  <path d="M43.5 51.5 q2.5 2.5 5 0" fill="none" stroke="#2b2145" stroke-width="2.2" stroke-linecap="round" />
-                  <path d="M42 56 q4 3.5 8 0" fill="none" stroke="#2b2145" stroke-width="2" stroke-linecap="round" />
-                  <rect x="38" y="70" width="16" height="14" rx="3" fill="#c9b6f7" stroke="#2b2145" stroke-width="2" />
-                  <path d="M46 70 v-4" stroke="#2b2145" stroke-width="2" stroke-linecap="round" />
-                </svg>
-                <svg v-else viewBox="0 0 92 116" aria-hidden="true">
-                  <ellipse cx="46" cy="108" rx="24" ry="5" fill="rgba(43,33,69,.16)" />
-                  <path d="M26 78 q0 -26 20 -26 q20 0 20 26 q0 18 -20 22 q-20 -4 -20 -22z" fill="#8fd3ef" stroke="#1d2a44" stroke-width="2.4" />
-                  <ellipse cx="46" cy="84" rx="10" ry="12" fill="#eff8ff" stroke="#1d2a44" stroke-width="2" />
-                  <path d="M33 98 q0 -6 6 -6 q5 0 5 6 v3 h-11z" fill="#f5b03f" stroke="#1d2a44" stroke-width="2.2" stroke-linejoin="round" />
-                  <path d="M48 98 q0 -6 6 -6 q5 0 5 6 v3 h-11z" fill="#f5b03f" stroke="#1d2a44" stroke-width="2.2" stroke-linejoin="round" />
-                  <circle cx="46" cy="38" r="22" fill="#8fd3ef" stroke="#1d2a44" stroke-width="2.4" />
-                  <path d="M46 14 q4 -9 12 -8 q-3 5 -6 9z" fill="#f5b03f" stroke="#1d2a44" stroke-width="2" stroke-linejoin="round" />
-                  <circle cx="38" cy="36" r="3.2" fill="#1d2a44" /><circle cx="54" cy="36" r="3.2" fill="#1d2a44" />
-                  <circle cx="39.2" cy="35" r="1" fill="#fff" /><circle cx="55.2" cy="35" r="1" fill="#fff" />
-                  <path d="M43 43 l3 4 l3 -4z" fill="#f5b03f" stroke="#1d2a44" stroke-width="2" stroke-linejoin="round" />
-                  <ellipse cx="31" cy="43" rx="4" ry="2.6" fill="#f6a8c0" opacity=".8" />
-                  <ellipse cx="61" cy="43" rx="4" ry="2.6" fill="#f6a8c0" opacity=".8" />
-                  <path d="M64 74 q12 2 10 -10 q-8 2 -10 10z" fill="#6cc0e0" stroke="#1d2a44" stroke-width="2.2" stroke-linejoin="round" />
-                </svg>
+                <img v-if="wState.cd.mascot === 'cat'" :src="cdCatImg" alt="" />
+                <img v-else :src="cdBirdImg" alt="" />
               </div>
             </section>
 
@@ -4731,18 +4887,7 @@ onUnmounted(() => {
                 <div class="muyu-stage">
                   <button class="muyu-btn" type="button" :class="{ hit: muyuHit }" :aria-label="t('dashwMuyuMerit', { n: wState.muyu.merit })"
                           @click="onMuyuHit">
-                    <svg viewBox="0 0 120 104" aria-hidden="true">
-                      <g transform="rotate(24 98 66)">
-                        <rect x="95" y="16" width="6.5" height="48" rx="3.2" fill="#9a693c" />
-                        <rect x="90" y="60" width="17" height="25" rx="7" fill="#6b4526" />
-                      </g>
-                      <ellipse cx="55" cy="59" rx="42" ry="33" fill="#754a26" />
-                      <ellipse cx="55" cy="54" rx="39" ry="30" fill="#9c6a3d" />
-                      <path d="M17 62c6 13 19 21 38 21s32-8 38-21c-8 7-21 10-38 10s-30-3-38-10Z" fill="#57371c" />
-                      <circle cx="80" cy="43" r="3.5" fill="#2e1c10" />
-                      <path d="M32 41c6-7 14-10 23-9" stroke="#d8ab76" stroke-width="3" fill="none" stroke-linecap="round" opacity=".55" />
-                      <path d="M40 51c4-3 8-4 12-4" stroke="#d8ab76" stroke-width="2.4" fill="none" stroke-linecap="round" opacity=".35" />
-                    </svg>
+                    <MuyuArt :hit="muyuHit" />
                     <span class="muyu-ripple" aria-hidden="true"></span>
                   </button>
                   <span class="muyu-pop" :class="{ go: muyuPop }" aria-hidden="true">+1</span>
@@ -4896,6 +5041,76 @@ onUnmounted(() => {
                   </div>
                 </div>
                 <div v-if="wPoem.demo" class="hot-demo-line">{{ t('dashwHotDemo') }}</div>
+              </div>
+            </section>
+
+            <!-- 番茄钟 -->
+            <section
+              v-if="cardVisible('pomodoro')" class="w"
+              :class="[cardSizeClass('pomodoro'), { picked: picked === 'pomodoro', flash: flashIds.includes('pomodoro') }]"
+              data-id="pomodoro" :data-size="sizeBadge('pomodoro')" :style="cardStyle('pomodoro')">
+              <div class="head">
+                <span class="chip-ic r"><component :is="cardIcon('pomodoro')" :size="12" /></span>
+                <span class="title">{{ cardTitle('pomodoro') }}</span>
+                <span class="badge">{{ t('dashwPomoToday', { n: pomoStat.done }) }}</span>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('pomodoro')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body pomo-body">
+                <div class="pomo-modes">
+                  <button v-for="m in POMO_MODES" :key="m" class="pomo-mode" type="button"
+                          :class="{ on: pomoMode === m }" @click="setPomoMode(m)">
+                    {{ t(POMO_MODE_KEYS[m]) }}
+                  </button>
+                </div>
+                <div class="pomo-clock">{{ pomoClock }}</div>
+                <div class="pomo-bar"><i :style="{ width: pomoPercent + '%' }" /></div>
+                <div class="pomo-acts">
+                  <button class="btn btn-primary sm" type="button" @click="togglePomo()">
+                    <Pause v-if="pomoRunning" :size="11" /><Play v-else :size="11" />
+                    {{ pomoRunning ? t('dashwPomoPause') : t('dashwPomoStart') }}
+                  </button>
+                  <button class="btn sm" type="button" :title="t('dashwPomoReset')" @click="resetPomo()"><RotateCcw :size="11" /></button>
+                </div>
+              </div>
+            </section>
+
+            <!-- 世界时钟 -->
+            <section
+              v-if="cardVisible('worldclock')" class="w"
+              :class="[cardSizeClass('worldclock'), { picked: picked === 'worldclock', flash: flashIds.includes('worldclock') }]"
+              data-id="worldclock" :data-size="sizeBadge('worldclock')" :style="cardStyle('worldclock')">
+              <div class="head">
+                <span class="chip-ic c"><component :is="cardIcon('worldclock')" :size="12" /></span>
+                <span class="title">{{ cardTitle('worldclock') }}</span>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('worldclock')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body wc-body">
+                <div v-for="r in worldRows" :key="r.label" class="wc-row">
+                  <span class="wc-zone"><i class="wc-dot" :class="{ day: r.day }" />{{ r.label }}</span>
+                  <span class="wc-time">{{ r.text }}</span>
+                </div>
+              </div>
+            </section>
+
+            <!-- 每日英语 -->
+            <section
+              v-if="cardVisible('english')" class="w"
+              :class="[cardSizeClass('english'), { picked: picked === 'english', flash: flashIds.includes('english') }]"
+              data-id="english" :data-size="sizeBadge('english')" :style="cardStyle('english')">
+              <div class="head">
+                <span class="chip-ic a"><component :is="cardIcon('english')" :size="12" /></span>
+                <span class="title">{{ cardTitle('english') }}</span>
+                <button class="link" type="button" @click="onEnglishNext()">{{ t('dashwEnglishNext') }}</button>
+                <button class="gear" type="button" :title="t('dashCardSettingsTitle')" :aria-label="t('dashCardSettingsTitle')"
+                        @click.stop="openCardSettings('english')"><Settings2 :size="12" /></button>
+              </div>
+              <div class="body">
+                <div :key="engKey" class="en-wrap swap">
+                  <div class="en-sentence">{{ engCur.en }}</div>
+                  <div class="en-zh">{{ engCur.zh }}</div>
+                </div>
               </div>
             </section>
 
@@ -5114,6 +5329,46 @@ onUnmounted(() => {
           </div>
         </Teleport>
 
+        <!-- 场景预设浮层：保存 / 切换整组卡片组合，另有「上班 / 摸鱼」一键模板 -->
+        <Teleport to="body">
+          <div v-if="showScenePop" ref="scenePopEl" class="scene-pop" :style="scenePopPos"
+               role="dialog" :aria-label="t('dashwScenes')" @click.stop @pointerdown.stop>
+            <div class="cs-pop-head">
+              <span class="cs-pop-title">{{ t('dashwScenes') }}</span>
+              <button class="db-icon-btn" type="button" :aria-label="t('dashwCancel')" @click="closeScenePop()">
+                <X :size="13" />
+              </button>
+            </div>
+            <div class="scene-save">
+              <input v-model="sceneName" class="scene-input" type="text" maxlength="24"
+                     :placeholder="t('dashwSceneNamePh')" @keydown.enter="saveCurrentScene()" />
+              <button class="btn btn-primary sm" type="button" @click="saveCurrentScene()">{{ t('dashwSceneSave') }}</button>
+            </div>
+            <div class="scene-tpls">
+              <button v-for="tpl in SCENE_TEMPLATES" :key="tpl.key" class="btn sm" type="button"
+                      @click="createTemplateScene(tpl.key)">{{ t('dashwSceneTpl', { name: tpl.name }) }}</button>
+            </div>
+            <div v-if="dashPrefs.scenes.value.length" class="scene-list">
+              <div v-for="s in dashPrefs.scenes.value" :key="s.id" class="scene-row">
+                <template v-if="sceneRename?.id === s.id">
+                  <input v-model="sceneRename.name" class="scene-input" type="text" maxlength="24"
+                         @keydown.enter="commitSceneRename()" @keydown.esc="sceneRename = null" />
+                  <button class="btn sm" type="button" @click="commitSceneRename()">{{ t('dashwEditDone') }}</button>
+                </template>
+                <template v-else>
+                  <button class="scene-name" type="button" @click="applySceneById(s.id)">{{ s.name }}</button>
+                  <span class="scene-acts">
+                    <button class="scene-act" type="button" :title="t('dashwSceneOverwrite')" @click="overwriteSceneById(s.id)">{{ t('dashwSceneOverwriteShort') }}</button>
+                    <button class="scene-act" type="button" :title="t('dashwSceneRename')" @click="startSceneRename(s.id, s.name)">{{ t('dashwSceneRenameShort') }}</button>
+                    <button class="scene-act danger" type="button" :title="t('dashwSceneDelete')" @click="deleteSceneById(s.id)">{{ t('dashwSceneDeleteShort') }}</button>
+                  </span>
+                </template>
+              </div>
+            </div>
+            <div v-else class="scene-empty">{{ t('dashwSceneEmpty') }}</div>
+          </div>
+        </Teleport>
+
         <!-- 今日宜忌全量：弹框展示，卡片本身不放大、不占额外行 -->
         <QdModal v-if="showYiJiDetail" v-model="showYiJiDetail" :title="t('daybarYiJiFullTitle')" width="min(620px, 92vw)">
           <div v-if="huangli" class="yj-m">
@@ -5143,7 +5398,7 @@ onUnmounted(() => {
         </QdModal>
 
         <!-- 下班倒计时设置：左预览 · 右 tab（基础设置 / 外观） -->
-        <QdModal v-if="cdSettingsOpen" v-model="cdSettingsOpen" :title="t('dashwCdSettingsTitle')" width="min(860px, 94vw)">
+        <QdModal v-if="cdSettingsOpen" v-model="cdSettingsOpen" :title="t('dashwCdSettingsTitle')" width="min(940px, 94vw)">
           <div class="cs">
             <div class="cs-left">
               <div class="cs-cap">
@@ -5155,31 +5410,32 @@ onUnmounted(() => {
                   { 'has-mascot': cdDraft.mascot !== 'none' },
                   cdDraft.fontColor !== 'auto' ? 'fcol-' + cdDraft.fontColor : '',
                 ]" :style="cdDraftStyle">
-                  <div class="pvcd-label">{{ t('dashwCdOffWork') }}</div>
-                  <div class="pvcd-time">{{ cdDraftView.timeText }}</div>
-                  <div class="pvcd-bar"><i :style="{ width: (cdDraftView.pct * 100).toFixed(1) + '%' }"></i></div>
-                  <div class="pvcd-meta">
-                    <span>{{ t('dashwCdWorkStart', { time: cdDraft.start }) }}</span>
-                    <span>{{ t('dashwCdTodayProgress', { n: Math.round(cdDraftView.pct * 100) }) }}</span>
-                    <span>{{ t('dashwCdWorkEnd', { time: cdDraft.end }) }}</span>
+                  <div class="pvcd-head">
+                    <span class="pvcd-label">{{ t('dashwCdOffWork') }}</span>
+                    <span class="pvcd-date">{{ solarMonthYear }} {{ solarDay }} · {{ weekdayText }}</span>
+                  </div>
+                  <div class="pvcd-hero">
+                    <div class="pvcd-hero-tx">
+                      <div class="pvcd-time">{{ cdDraftView.timeText }}</div>
+                      <div class="pvcd-bar"><i :style="{ width: (cdDraftView.pct * 100).toFixed(1) + '%' }"></i></div>
+                      <div class="pvcd-meta">
+                        <span>{{ t('dashwCdWorkStart', { time: cdDraft.start }) }}</span>
+                        <span class="pvcd-pct">{{ t('dashwCdTodayProgress', { n: Math.round(cdDraftView.pct * 100) }) }}</span>
+                        <span>{{ t('dashwCdWorkEnd', { time: cdDraft.end }) }}</span>
+                      </div>
+                    </div>
+                    <span v-if="cdDraft.mascot !== 'none'" class="pvcd-mascot">
+                      <img v-if="cdDraft.mascot === 'cat'" :src="cdCatImg" alt="" />
+                      <img v-else :src="cdBirdImg" alt="" />
+                    </span>
                   </div>
                   <div class="pvcd-minis">
-                    <span v-for="m in cdDraftMinis" :key="m[0]">{{ m[0] }}<b>{{ m[1] }}</b></span>
+                    <div v-for="m in cdDraftMinis" :key="m.k" class="pvcd-mini">
+                      <span class="pm1"><component :is="m.icon" :size="12" />{{ m.label }}</span>
+                      <span class="pm2">{{ m.val }}</span>
+                      <span v-if="m.sub" class="pm3">{{ m.sub }}</span>
+                    </div>
                   </div>
-                  <span v-if="cdDraft.mascot !== 'none'" class="pvcd-mascot">
-                    <svg v-if="cdDraft.mascot === 'cat'" viewBox="0 0 92 116" aria-hidden="true">
-                      <path d="M66 88 q16 -6 12 -20 q-3 -10 -13 -8 q8 4 6 11 q-2 8 -11 10z" fill="#f3b56a" stroke="#2b2145" stroke-width="2.2" stroke-linejoin="round" />
-                      <path d="M28 74 q0 -22 18 -22 q18 0 18 22 q0 16 -18 20 q-18 -4 -18 -20z" fill="#f9c87a" stroke="#2b2145" stroke-width="2.4" />
-                      <path d="M20 38 l3 -20 l15 9 q8 -3 16 0 l15 -9 l3 20 q6 9 1 20 q-6 12 -27 12 q-21 0 -27 -12 q-5 -11 1 -20z" fill="#f9c87a" stroke="#2b2145" stroke-width="2.4" stroke-linejoin="round" />
-                      <circle cx="36" cy="46" r="3.2" fill="#2b2145" /><circle cx="56" cy="46" r="3.2" fill="#2b2145" />
-                    </svg>
-                    <svg v-else viewBox="0 0 92 116" aria-hidden="true">
-                      <path d="M26 78 q0 -26 20 -26 q20 0 20 26 q0 18 -20 22 q-20 -4 -20 -22z" fill="#8fd3ef" stroke="#1d2a44" stroke-width="2.4" />
-                      <circle cx="46" cy="38" r="22" fill="#8fd3ef" stroke="#1d2a44" stroke-width="2.4" />
-                      <path d="M46 14 q4 -9 12 -8 q-3 5 -6 9z" fill="#f5b03f" stroke="#1d2a44" stroke-width="2" stroke-linejoin="round" />
-                      <circle cx="38" cy="36" r="3.2" fill="#1d2a44" /><circle cx="54" cy="36" r="3.2" fill="#1d2a44" />
-                    </svg>
-                  </span>
                 </div>
               </div>
               <div class="cs-tip">{{ t('dashwCdPreviewTip') }}</div>
@@ -5268,20 +5524,12 @@ onUnmounted(() => {
                         <span class="avatars">
                           <button class="avatar" type="button" :class="{ on: cdDraft.mascot === 'cat' }" @click="cdDraft.mascot = 'cat'">
                             <span class="dot">
-                              <svg viewBox="0 0 92 116" aria-hidden="true">
-                                <path d="M28 74 q0 -22 18 -22 q18 0 18 22 q0 16 -18 20 q-18 -4 -18 -20z" fill="#f9c87a" stroke="#2b2145" stroke-width="2.4" />
-                                <path d="M20 38 l3 -20 l15 9 q8 -3 16 0 l15 -9 l3 20 q6 9 1 20 q-6 12 -27 12 q-21 0 -27 -12 q-5 -11 1 -20z" fill="#f9c87a" stroke="#2b2145" stroke-width="2.4" stroke-linejoin="round" />
-                                <circle cx="36" cy="46" r="3.2" fill="#2b2145" /><circle cx="56" cy="46" r="3.2" fill="#2b2145" />
-                              </svg>
+                              <img :src="cdCatImg" alt="" />
                             </span>{{ t('dashwCdMascotCat') }}
                           </button>
                           <button class="avatar" type="button" :class="{ on: cdDraft.mascot === 'bird' }" @click="cdDraft.mascot = 'bird'">
                             <span class="dot">
-                              <svg viewBox="0 0 92 116" aria-hidden="true">
-                                <circle cx="46" cy="38" r="22" fill="#8fd3ef" stroke="#1d2a44" stroke-width="2.4" />
-                                <path d="M46 14 q4 -9 12 -8 q-3 5 -6 9z" fill="#f5b03f" stroke="#1d2a44" stroke-width="2" stroke-linejoin="round" />
-                                <circle cx="38" cy="36" r="3.2" fill="#1d2a44" /><circle cx="54" cy="36" r="3.2" fill="#1d2a44" />
-                              </svg>
+                              <img :src="cdBirdImg" alt="" />
                             </span>{{ t('dashwCdMascotBird') }}
                           </button>
                           <button class="avatar" type="button" :class="{ on: cdDraft.mascot === 'none' }" @click="cdDraft.mascot = 'none'">
@@ -5337,9 +5585,7 @@ onUnmounted(() => {
             </div>
           </div>
           <template #footer>
-            <span class="modal-hint">{{ t(cdDraft.incomeType === 'day' ? 'dashwCdIncomeNoteDay' : 'dashwCdIncomeNoteMonth') }}</span>
-            <button class="qd-btn" type="button" @click="cdSettingsOpen = false">{{ t('dashwCancel') }}</button>
-            <button class="qd-btn qd-btn-primary" type="button" @click="saveCdSettings()">{{ t('dashwDone') }}</button>
+            <button class="cs-done" type="button" @click="saveCdSettings()">{{ t('dashwDone') }}</button>
           </template>
         </QdModal>
 
@@ -5671,6 +5917,22 @@ onUnmounted(() => {
   .band-head { padding: 4px 10px; }
   .readout { padding: var(--space-1) var(--space-3); gap: 0; }
   .r-num { font-size: var(--text-2xl); }
+}
+/* 4×2 / 5×2 这类窄卡：卡头单行（隐藏长提示），两行读数三行内容全部留出空间，
+   不再把第二行的数字与注脚裁掉 */
+.band-grid { min-height: 0; }
+@container (max-width: 520px) {
+  .band-head { padding: 5px 8px; gap: 6px; }
+  .band-head-title { white-space: nowrap; flex-shrink: 0; }
+  .band-head-hint { display: none; }
+  .band-head-meta { font-size: var(--text-2xs); }
+}
+@container (max-width: 860px) and (min-height: 111px) and (max-height: 220px) {
+  .readout { padding: 4px 8px; gap: 1px; }
+  .r-label { font-size: var(--text-2xs); gap: 3px; }
+  .r-label svg { width: 10px; height: 10px; }
+  .r-num { font-size: var(--text-xl); line-height: 1.12; }
+  .r-foot { font-size: var(--text-2xs); line-height: 1.25; }
 }
 /* 异常读数只染数字——一排四个数字里，颜色比符号更快被看见。
    再加一档很轻的呼吸（2.4s、opacity 1→0.55）：静止的红字在深色底上容易被当成装饰，
@@ -6448,6 +6710,36 @@ onUnmounted(() => {
 }
 /* 拖到空白网格上松手会插入到该位置：整块网格给一圈虚线提示 */
 .grid.drop-empty { outline: 2px dashed var(--color-accent); outline-offset: 4px; border-radius: var(--radius-lg); }
+.edit-bar .btn.sm { display: inline-flex; align-items: center; gap: 4px; }
+.scene-pop {
+  position: fixed; z-index: 1200; width: 316px; max-height: 70vh; overflow: auto;
+  background: var(--color-popover-bg); border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg); box-shadow: var(--dash-shadow-pop); padding: 10px;
+}
+.scene-save { display: flex; gap: 6px; margin: 8px 0; }
+.scene-input {
+  flex: 1; min-width: 0; height: 28px; padding: 0 8px; font-size: var(--text-sm);
+  color: var(--color-text-primary); background: var(--color-bg-tertiary);
+  border: 1px solid var(--color-border); border-radius: var(--radius-md); outline: none;
+}
+.scene-input:focus { border-color: var(--color-accent); }
+.scene-tpls { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.scene-list { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--color-border); padding-top: 8px; }
+.scene-row { display: flex; align-items: center; gap: 6px; min-height: 30px; }
+.scene-name {
+  flex: 1; min-width: 0; text-align: left; padding: 4px 6px; font-size: var(--text-sm);
+  color: var(--color-text-primary); background: transparent; border: 0; border-radius: var(--radius-md);
+  cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.scene-name:hover { background: var(--color-bg-hover); }
+.scene-acts { display: inline-flex; gap: 2px; flex-shrink: 0; }
+.scene-act {
+  padding: 2px 5px; font-size: var(--text-xs); color: var(--color-text-muted);
+  background: transparent; border: 0; border-radius: var(--radius-sm); cursor: pointer;
+}
+.scene-act:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
+.scene-act.danger:hover { color: var(--color-danger-ink); background: var(--color-danger-bg); }
+.scene-empty { padding: 10px 4px 4px; font-size: var(--text-xs); color: var(--color-text-disabled); text-align: center; }
 .guide {
   position: absolute; inset: 0; z-index: 0; pointer-events: none;
   display: grid; grid-auto-flow: row; gap: var(--space-5);
@@ -6646,6 +6938,28 @@ onUnmounted(() => {
   border: 1px solid var(--color-hairline);
   transition: box-shadow .15s ease, border-color .15s ease, opacity .12s ease;
 }
+/* 默认皮肤：通透粉紫磨砂玻璃 + 亮边 + 柔光，贴近参考卡片质感 */
+.w.is-cd.skin-s1 {
+  border-color: var(--dash-skin-s1-edge, rgba(255, 255, 255, .42));
+  box-shadow: 0 10px 28px rgba(118, 60, 138, .20), inset 0 1px 0 rgba(255, 255, 255, .34);
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+}
+.w.is-cd.skin-s1 .cd-orn {
+  right: -18px; bottom: -42px; width: 210px; height: 160px;
+  background: radial-gradient(closest-side, rgba(255, 255, 255, .24), transparent 72%);
+}
+.w.is-cd.skin-s1 .cd-time { text-shadow: 0 2px 10px rgba(96, 44, 112, .18); }
+.w.is-cd.skin-s1 .chip-ic { background: rgba(255, 255, 255, .24); }
+.w.is-cd.skin-s1 .cd-bar i {
+  background: linear-gradient(90deg, #60a5fa, var(--cd-accent, #3b82f6));
+  box-shadow: 0 0 10px rgba(59, 130, 246, .45);
+}
+.w.is-cd.skin-s1 .cd-mini {
+  border: 1px solid rgba(255, 255, 255, .20);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+}
 .w.is-cd .cd-orn {
   position: absolute; right: -36px; bottom: -52px; width: 210px; height: 150px;
   background: radial-gradient(closest-side, var(--dash-tint-25), transparent 72%);
@@ -6655,53 +6969,60 @@ onUnmounted(() => {
 .w.is-cd.skin-s6 .cd-orn, .w.is-cd.skin-s7 .cd-orn { display: none; }
 .w.is-cd .cd-inner {
   position: relative; z-index: 1; flex: 1; min-height: 0; overflow: clip;
-  padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 2px;
+  padding: 10px 13px 11px; display: flex; flex-direction: column; gap: 3px;
 }
 .w.is-cd .cd-inner > * { flex-shrink: 0; }
 .cd-top { display: flex; align-items: center; gap: var(--space-4); }
-.cd-label { font-size: var(--text-md); font-weight: 600; white-space: nowrap; }
+.cd-label { font-size: var(--text-xs); font-weight: 600; letter-spacing: .3px; opacity: .92; white-space: nowrap; }
 .w.is-cd .chip-ic { background: var(--dash-tint-25); color: inherit; }
 .w.is-cd.skin-theme .chip-ic { background: var(--color-violet-bg); color: var(--color-violet-ink); }
 .w.is-cd.skin-photo .chip-ic { background: var(--dash-tint-16); }
 .w.is-cd.skin-s6 .chip-ic, .w.is-cd.skin-s7 .chip-ic { background: var(--dash-tint-10); }
-.w.is-cd .link { color: inherit; opacity: .72; margin-left: auto; }
-.w.is-cd .gear { color: inherit; opacity: .72; }
+.w.is-cd .link { color: inherit; opacity: .78; margin-left: auto; }
+.w.is-cd .gear { color: inherit; opacity: .78; }
 .w.is-cd .link:hover, .w.is-cd .gear:hover { color: inherit; opacity: 1; background: var(--dash-tint-16); }
 .cd-time {
   font-family: var(--font-mono); font-variant-numeric: tabular-nums;
-  font-size: var(--text-4xl); font-weight: 700; letter-spacing: -.5px; line-height: 1.15; margin-top: 2px;
+  font-size: var(--text-4xl); font-weight: 800; letter-spacing: -1px; line-height: 1.08; margin-top: 1px;
 }
-.cd-bar-row { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; max-width: 64%; }
-.cd-bar { height: 5px; border-radius: var(--radius-full); background: var(--cd-bar, var(--dash-tint-10)); overflow: hidden; }
+.cd-bar-row { display: flex; flex-direction: column; gap: 4px; margin-top: 3px; max-width: calc(100% - 108px); }
+.w.is-cd.no-mascot .cd-bar-row { max-width: 100%; }
+.cd-bar { height: 6px; border-radius: var(--radius-full); background: var(--cd-bar, var(--dash-tint-10)); overflow: hidden; }
 .cd-bar i { display: block; height: 100%; border-radius: inherit; background: var(--cd-accent, var(--color-accent)); transition: width .3s linear; }
-.cd-meta { display: flex; justify-content: space-between; gap: 6px; font-size: var(--text-2xs); opacity: .82; white-space: nowrap; }
-.cd-minis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 8px; max-width: calc(100% - 92px); }
+.cd-meta { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: var(--text-2xs); opacity: .88; white-space: nowrap; }
+.cd-meta span:nth-child(2) {
+  padding: 1px 8px; border-radius: var(--radius-full); background: var(--cd-accent, var(--color-accent));
+  color: #fff; opacity: 1; font-weight: 600; box-shadow: 0 2px 8px rgba(59, 130, 246, .25);
+}
+.cd-minis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin-top: 7px; max-width: calc(100% - 90px); }
 .w.is-cd.no-mascot .cd-minis { max-width: 100%; }
 .cd-minis.n1 { grid-template-columns: 1fr; }
 .cd-minis.n2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .cd-minis.n3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.cd-mini { background: var(--cd-mini, var(--color-bg-tertiary)); border-radius: 8px; padding: 5px 7px 4px; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.cd-mini .m1 { font-size: var(--text-2xs); opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cd-mini .m2 { font-size: var(--text-base); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
-.cd-mini .m3 { font-size: var(--text-2xs); opacity: .7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cd-mascot { position: absolute; right: 8px; bottom: 2px; width: 86px; height: 108px; pointer-events: none; z-index: 1; }
-.cd-mascot svg { width: 100%; height: 100%; display: block; }
+.cd-mini { background: var(--cd-mini, var(--color-bg-tertiary)); border-radius: 10px; padding: 5px 4px 4px; display: flex; flex-direction: column; justify-content: center; gap: 1px; min-width: 0; }
+.cd-mini .m1 { font-size: calc(9px * var(--font-scale)); opacity: .85; display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cd-mini .m1 svg { display: none; flex-shrink: 0; opacity: .9; }
+.cd-mini .m2 { font-size: calc(11px * var(--font-scale)); font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
+.cd-mini .m3 { font-size: calc(9px * var(--font-scale)); opacity: .74; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cd-mascot { position: absolute; right: 0; bottom: 0; width: 92px; height: 104px; pointer-events: none; z-index: 1; filter: drop-shadow(0 6px 10px rgba(94, 45, 88, .22)); }
+.cd-mascot svg, .cd-mascot img { width: 100%; height: 100%; object-fit: contain; display: block; }
 
 /* 倒计时卡高度固定 3 行，按容器高度收缩内容，避免出滚动条或裁掉底部指标小格。
    阈值用 em 而不是 px：容器 font-size = body = --text-md（随「文字大小」设置放大），
    em 阈值跟着一起放大，字体调大时 2 行卡（≤212px）会自动落进紧凑档而不溢出。 */
 /* 临界区（小屏行高 80~92px 时的 6×2 / 9×2 卡）：只收掉小格第三行，四格与数值留全 */
-@container (max-height: 15.4em) {
+@container (max-height: 13.2em) {
   .cd-mini .m3 { display: none; }
 }
-@container (max-height: 13.7em) {
+@container (max-height: 12.4em) {
   .w.is-cd .cd-inner { padding: 6px 12px; }
   .cd-time { font-size: var(--text-2xl); margin-top: 0; }
   .cd-bar-row { gap: 2px; margin-top: 0; }
   .cd-minis { margin-top: 2px; }
-  .cd-mini { padding: 3px 6px 2px; gap: 0; }
+  .cd-mini { padding: 3px 4px 2px; gap: 0; }
+  .cd-mini .m2 { font-size: calc(11px * var(--font-scale)); }
   .cd-mini .m3 { display: none; }
-  .cd-mascot { width: 68px; height: 86px; }
+  .cd-mascot { width: 76px; height: 86px; }
 }
 /* 极小卡体（行高落到下限 64px 且字体有放大）：紧凑档仍放不下时再收掉进度条下的小字，四格数值保底 */
 @container (max-height: 10.2em) {
@@ -6716,11 +7037,13 @@ onUnmounted(() => {
   .w.is-cd .cd-time { font-size: var(--text-5xl); }
   .w.is-cd .cd-minis { margin-top: 12px; gap: 8px; }
   .w.is-cd .cd-mini { padding: 7px 9px 6px; }
-  .w.is-cd .cd-mini .m2 { font-size: var(--text-lg); }
-  .w.is-cd .cd-mascot { width: 112px; height: 140px; }
-  .w.is-cd:not(.no-mascot) .cd-minis { max-width: calc(100% - 118px); }
-  .w.is-w9.is-cd .cd-mascot { width: 132px; height: 164px; }
-  .w.is-w9.is-cd:not(.no-mascot) .cd-minis { max-width: calc(100% - 138px); }
+  .w.is-cd .cd-mini .m1, .w.is-cd .cd-mini .m3 { font-size: var(--text-2xs); }
+  .w.is-cd .cd-mini .m1 svg { display: inline-block; }
+  .w.is-cd .cd-mini .m2 { font-size: var(--text-xl); }
+  .w.is-cd .cd-mascot { width: 142px; height: 160px; }
+  .w.is-cd:not(.no-mascot) .cd-minis { max-width: calc(100% - 148px); }
+  .w.is-w9.is-cd .cd-mascot { width: 164px; height: 184px; }
+  .w.is-w9.is-cd:not(.no-mascot) .cd-minis { max-width: calc(100% - 154px); }
   .w.is-w9.is-cd .cd-bar-row { max-width: 42%; }
 }
 
@@ -7019,11 +7342,9 @@ onUnmounted(() => {
 .muyu-side { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .muyu-stage { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; }
 .muyu-btn { position: relative; width: 92px; height: 80px; border: 0; background: none; padding: 0; cursor: pointer; color: inherit; -webkit-tap-highlight-color: transparent; }
-.muyu-btn svg { width: 100%; height: 100%; display: block; filter: drop-shadow(0 6px 10px var(--dash-shadow-card)); }
-.muyu-btn:active svg { transform: scale(.94); }
-.muyu-btn.hit svg { animation: muyuHit .16s ease; }
-@keyframes muyuHit { 0% { transform: scale(1); } 45% { transform: scale(.9) rotate(-2deg); } 100% { transform: scale(1); } }
-.muyu-ripple { position: absolute; left: 50%; top: 54%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; border: 2px solid var(--color-orange-ink); opacity: 0; pointer-events: none; }
+.muyu-btn :deep(svg) { width: 100%; height: 100%; display: block; filter: drop-shadow(0 6px 10px var(--dash-shadow-card)); }
+.muyu-btn:active :deep(svg) { transform: scale(.97); }
+.muyu-ripple { position: absolute; left: 44%; top: 56%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; border: 2px solid var(--color-orange-ink); opacity: 0; pointer-events: none; }
 .muyu-btn.hit .muyu-ripple { animation: muyuRipple .38s ease-out; }
 @keyframes muyuRipple { 0% { transform: scale(.55); opacity: .8; } 100% { transform: scale(1.5); opacity: 0; } }
 .muyu-pop { position: absolute; left: 50%; top: 4px; margin-left: 26px; font-size: var(--text-sm); font-weight: 700; color: var(--color-warning-ink); opacity: 0; pointer-events: none; }
@@ -7098,6 +7419,30 @@ onUnmounted(() => {
 .pm-author { font-size: var(--text-2xs); color: var(--color-text-disabled); margin-bottom: 4px; }
 .pm-lines { display: flex; flex-direction: column; gap: 4px; font-family: "KaiTi", "楷体", "STKaiti", "Kaiti SC", serif; font-size: var(--text-base); line-height: 1.7; color: var(--color-text-secondary); }
 .pm-lines.swap { animation: swapIn .26s ease; }
+
+/* ---- 番茄钟 / 世界时钟 / 每日英语 ---- */
+.pomo-body { justify-content: center; gap: 5px; padding: 2px 10px 6px; }
+.pomo-modes { display: flex; gap: 4px; }
+.pomo-mode { flex: 1; padding: 2px 4px; font-size: var(--text-2xs); color: var(--color-text-muted); background: var(--dash-tint-5); border: 0; border-radius: var(--radius-sm); cursor: pointer; white-space: nowrap; }
+.pomo-mode.on { color: var(--color-text-primary); background: var(--color-danger-bg); }
+.pomo-clock { font-family: var(--font-mono); font-size: 26px; font-weight: 600; line-height: 1.15; color: var(--color-text-primary); text-align: center; letter-spacing: 1px; }
+.is-w3 .pomo-clock { font-size: 22px; }
+.is-h3 .pomo-clock { font-size: 32px; }
+.pomo-bar { height: 3px; border-radius: 3px; background: var(--dash-tint-10); overflow: hidden; }
+.pomo-bar i { display: block; height: 100%; background: var(--color-danger-ink); transition: width .3s linear; }
+.pomo-acts { display: flex; gap: 4px; justify-content: center; }
+.pomo-acts .btn.sm { display: inline-flex; align-items: center; gap: 3px; }
+.wc-body { display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 2px 10px 6px; flex: 1; }
+.wc-row { display: flex; align-items: center; justify-content: space-between; padding: 3px 4px; border-radius: var(--radius-sm); font-size: var(--text-xs); }
+.wc-row:nth-child(odd) { background: var(--dash-tint-3); }
+.wc-zone { display: inline-flex; align-items: center; gap: 6px; color: var(--color-text-secondary); }
+.wc-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--color-text-disabled); }
+.wc-dot.day { background: var(--color-warning-ink); }
+.wc-time { font-family: var(--font-mono); color: var(--color-text-primary); font-size: var(--text-sm); }
+.en-wrap { display: flex; flex-direction: column; justify-content: center; gap: 8px; flex: 1; padding: 4px 8px; }
+.en-sentence { font-size: var(--text-base); line-height: 1.5; color: var(--color-text-primary); }
+.en-zh { font-size: var(--text-xs); line-height: 1.5; color: var(--color-text-muted); }
+.en-wrap.swap { animation: swapIn .26s ease; }
 
 /* ---- 日历 ---- */
 .cal-ctl { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; }
@@ -7681,10 +8026,22 @@ onUnmounted(() => {
 .w.is-w9.is-cd:not(.no-mascot) .cd-minis { max-width: calc(100% - 122px); }
 .w.is-w9.is-cd .cd-bar-row { max-width: 48%; }
 
-/* 加高但内容行数固定时（纪念日/习惯/复盘/换算/假期）竖直居中，避免下半截空着；
-   用首尾 auto margin 而非 justify-content:center，内容超高时 margin 归零，滚动仍能到顶 */
-.w[data-id="anniv"] .an-list,
+/* 加高但内容行数固定时（习惯/复盘/换算/假期）竖直居中，避免下半截空着；
+   用首尾 auto margin 而非 justify-content:center，内容超高时 margin 归零，滚动仍能到顶。
+   纪念日单独处理：只有一条时铺满卡体做成主视觉，多条时顶部对齐，不再上下各留一大片空白。 */
 .w[data-id="habit"] .hb-list { margin-block: auto; }
+.w[data-id="anniv"] .body > .an-list { flex: 1 1 auto; min-height: 0; }
+.w[data-id="anniv"] .an-item:only-child {
+  height: 100%;
+  justify-content: center;
+  gap: 6px;
+  padding: 14px 16px;
+}
+.w[data-id="anniv"] .an-item:only-child .an-name { font-size: var(--text-lg); }
+.w[data-id="anniv"] .an-item:only-child .an-days { font-size: var(--text-2xl); }
+.w[data-id="anniv"] .an-item:only-child .an-sub { font-size: var(--text-xs); }
+.w[data-id="anniv"] .an-mid { flex-direction: column; align-items: flex-start; gap: 2px; }
+.w[data-id="anniv"] .an-days { font-size: var(--text-lg); }
 .w[data-id="review"] .body > :first-child,
 .w[data-id="conv"] .body > :first-child { margin-top: auto; }
 .w[data-id="review"] .body > :last-child,
@@ -7784,28 +8141,35 @@ onUnmounted(() => {
 .sz-opt.on .sz-tag { color: inherit; opacity: .8; }
 .sz-hint { font-size: var(--text-xs); color: var(--color-text-disabled); margin-top: 6px; line-height: 1.6; }
 
-/* 倒计时设置弹窗：左预览 · 右 tab */
-.cs { display: flex; min-height: 420px; }
+/* 倒计时设置弹窗：左预览 · 右 tab（贴近参考编辑面板的深色左右分栏） */
+.cs { display: flex; min-height: 470px; }
 .cs-left {
-  width: 300px; flex-shrink: 0; padding: 14px; display: flex; flex-direction: column; gap: 12px;
-  border-right: 1px solid var(--dash-tint-6); background: var(--dash-tint-3);
+  width: 44%; flex-shrink: 0; padding: 2px 18px 2px 0; display: flex; flex-direction: column; gap: 12px;
+  border-right: 1px solid var(--dash-tint-6);
 }
 .cs-cap { display: flex; align-items: center; gap: 6px; font-size: var(--text-xs); color: var(--color-text-muted); }
 .cs-cap .pill {
-  border: 1px solid var(--color-border); border-radius: var(--radius-full); padding: 2px 9px;
-  background: var(--dash-tint-3); display: inline-flex; align-items: center; gap: 5px;
+  border: 1px solid var(--color-accent-border); border-radius: var(--radius-full); padding: 4px 12px;
+  background: var(--color-accent-bg); color: var(--color-accent-light); display: inline-flex; align-items: center; gap: 5px;
 }
 .cs-left .pv { margin: auto 0; display: flex; justify-content: center; }
 .cs-tip { font-size: var(--text-2xs); color: var(--color-text-disabled); line-height: 1.65; }
-.cs-right { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
-.cs-tabs { display: flex; gap: 8px; padding: 10px 14px 12px; border-bottom: 1px solid var(--dash-tint-6); flex-shrink: 0; }
+.cs-right { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; padding-left: 20px; }
+.cs-tabs { display: flex; gap: 8px; padding: 2px 0 14px; flex-shrink: 0; }
 .cs-tab {
-  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: var(--radius-full);
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 14px; border-radius: var(--radius-full);
   font-size: var(--text-sm); color: var(--color-text-secondary); border: 1px solid var(--color-border); background: transparent; cursor: pointer; font-family: inherit;
 }
-.cs-tab.on { color: var(--color-accent-light); border-color: var(--color-accent); background: var(--color-accent-bg); font-weight: 600; }
-.cs-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px 4px; display: flex; flex-direction: column; gap: 10px; }
-.cs-group { background: var(--dash-tint-3); border: 1px solid var(--color-border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.cs-tab.on { color: #fff; border-color: var(--color-accent); background: var(--color-accent); font-weight: 600; }
+.cs-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 2px 4px 0; display: flex; flex-direction: column; gap: 10px; }
+.cs-group { background: var(--dash-tint-3); border: 1px solid var(--color-border); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.cs-done {
+  flex: 1; height: 38px; border: 0; border-radius: 10px;
+  background: var(--color-accent); color: #fff; font-family: inherit; font-size: var(--text-md); font-weight: 600; cursor: pointer;
+  transition: filter .12s ease;
+}
+.cs-done:hover { filter: brightness(1.08); }
+.cs-done:active { filter: brightness(.95); }
 .cs .input, .cs .select { height: 28px; font-size: var(--text-sm); }
 .cs .select { width: auto; min-width: 104px; padding-right: 26px; background-position: calc(100% - 14px) 11px, calc(100% - 10px) 11px; }
 .cs .input.time { width: 96px; text-align: center; padding: 0 6px; font-family: var(--font-mono); }
@@ -7825,7 +8189,7 @@ onUnmounted(() => {
 }
 .avatar.on { border-color: var(--color-accent); background: var(--color-accent-bg); color: var(--color-text-primary); }
 .avatar .dot { width: 22px; height: 22px; border-radius: 50%; background: var(--color-bg-tertiary); display: inline-flex; align-items: center; justify-content: center; overflow: hidden; flex-shrink: 0; }
-.avatar .dot svg { width: 18px; height: 18px; display: block; }
+.avatar .dot svg, .avatar .dot img { width: 18px; height: 18px; object-fit: contain; display: block; }
 .avatar .dot.none { color: var(--color-text-disabled); font-size: var(--text-xs); }
 .swatches { display: flex; gap: 6px; flex-wrap: wrap; }
 .swatch { width: 28px; height: 28px; border-radius: 8px; position: relative; border: 2px solid transparent; padding: 0; cursor: pointer; }
@@ -7854,29 +8218,52 @@ onUnmounted(() => {
 
 /* 倒计时预览卡（组件设置弹窗） */
 .pvcd {
-  position: relative; width: 100%; max-width: 264px; border-radius: 10px; padding: 9px 11px;
+  position: relative; width: 100%; max-width: 380px; border-radius: 16px; padding: 14px 15px 15px;
   overflow: hidden; background: var(--cd-bg, var(--color-card-bg));
   color: var(--cd-font, var(--cd-ink, var(--color-text-primary)));
   border: 1px solid var(--color-hairline); text-align: left;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .22);
 }
-.pvcd-label { font-size: var(--text-2xs); font-weight: 600; opacity: .92; }
-.pvcd-time { font-family: var(--font-mono); font-size: var(--text-2xl); font-weight: 700; letter-spacing: -.3px; line-height: 1.2; font-variant-numeric: tabular-nums; }
-.pvcd-bar { height: 4px; border-radius: var(--radius-full); background: var(--cd-bar, var(--dash-tint-10)); overflow: hidden; margin-top: 4px; }
-.pvcd-bar i { display: block; height: 100%; border-radius: inherit; background: var(--cd-accent, var(--color-accent)); }
-.pvcd-meta { display: flex; justify-content: space-between; gap: 4px; font-size: var(--text-2xs); opacity: .78; margin-top: 3px; white-space: nowrap; }
-.pvcd-minis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin-top: 6px; }
-.pvcd.has-mascot .pvcd-minis { max-width: calc(100% - 42px); }
-.pvcd-minis span { display: flex; justify-content: space-between; gap: 4px; background: var(--cd-mini, var(--color-bg-tertiary)); border-radius: 5px; padding: 2px 5px; font-size: var(--text-2xs); line-height: 1.5; white-space: nowrap; overflow: hidden; }
-.pvcd-minis b { font-weight: 600; flex-shrink: 0; }
-.pvcd-mascot { position: absolute; right: 4px; bottom: 2px; width: 40px; height: 50px; }
-.pvcd-mascot svg { width: 100%; height: 100%; display: block; }
+.pvcd.skin-s1 {
+  border-color: var(--dash-skin-s1-edge, rgba(255, 255, 255, .42));
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+}
+.pvcd-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pvcd-label { font-size: var(--text-xs); font-weight: 600; opacity: .94; }
+.pvcd-date { font-size: var(--text-2xs); opacity: .8; }
+.pvcd-hero { position: relative; display: flex; align-items: flex-start; min-height: 124px; margin-top: 6px; }
+.pvcd-hero-tx { flex: 1; min-width: 0; padding-top: 6px; }
+.pvcd.has-mascot .pvcd-hero-tx { max-width: calc(100% - 110px); }
+.pvcd-time {
+  font-family: var(--font-mono); font-size: var(--text-4xl); font-weight: 800;
+  letter-spacing: -1px; line-height: 1.08; font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 10px rgba(96, 44, 112, .18);
+}
+.pvcd-bar { height: 6px; border-radius: var(--radius-full); background: var(--cd-bar, var(--dash-tint-10)); overflow: hidden; margin-top: 8px; }
+.pvcd-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #60a5fa, var(--cd-accent, #3b82f6)); }
+.pvcd-meta { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: var(--text-2xs); opacity: .88; margin-top: 6px; white-space: nowrap; }
+.pvcd-pct { padding: 1px 8px; border-radius: var(--radius-full); background: var(--cd-accent, var(--color-accent)); color: #fff; opacity: 1; font-weight: 600; }
+.pvcd-mascot {
+  position: absolute; right: -2px; top: 2px; width: 108px; height: 122px;
+  filter: drop-shadow(0 6px 10px rgba(94, 45, 88, .22));
+}
+.pvcd-mascot svg, .pvcd-mascot img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.pvcd-minis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 10px; }
+.pvcd-mini {
+  background: var(--cd-mini, var(--color-bg-tertiary)); border-radius: 10px; padding: 8px 10px 7px;
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  border: 1px solid rgba(255, 255, 255, .18); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+}
+.pvcd-mini .pm1 { font-size: var(--text-2xs); opacity: .88; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.pvcd-mini .pm2 { font-size: var(--text-xl); font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; }
+.pvcd-mini .pm3 { font-size: var(--text-2xs); opacity: .72; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---- 响应式：只调弹框与卡内列数；总览列数与格宽随窗口动态计算 ---- */
 @media (max-width: 900px) {
   .next-grid { grid-template-columns: 1fr; }
   .cs { flex-direction: column; }
-  .cs-left { width: auto; border-right: 0; border-bottom: 1px solid var(--dash-tint-6); }
-  .cs-right { min-height: 320px; }
+  .cs-left { width: auto; padding: 0 0 14px; border-right: 0; border-bottom: 1px solid var(--dash-tint-6); }
+  .cs-right { min-height: 320px; padding-left: 0; }
   .two-col { grid-template-columns: 1fr; }
   .lp-all { grid-template-columns: 1fr; }
 }

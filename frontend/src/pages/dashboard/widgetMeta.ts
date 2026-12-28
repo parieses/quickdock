@@ -27,7 +27,7 @@ export type WidgetIcon =
   | 'SquareCheckBig' | 'Terminal' | 'Mail' | 'Plug' | 'Server' | 'FolderGit2' | 'Sparkles'
   | 'TrendingUp' | 'NotebookPen' | 'CalendarDays' | 'Flag' | 'Utensils' | 'Calculator'
   | 'Heart' | 'Target' | 'CircleDot' | 'Quote' | 'Feather' | 'Flame' | 'Sun' | 'Gauge'
-  | 'AlarmClock' | 'Network' | 'Cpu' | 'Bookmark' | 'Zap'
+  | 'AlarmClock' | 'Network' | 'Cpu' | 'Bookmark' | 'Zap' | 'Timer' | 'Languages'
 
 /** 卡片可选尺寸（宽, 高），单位是正方形格数 */
 export type WidgetSize = readonly [number, number]
@@ -150,11 +150,23 @@ export const WIDGET_META: readonly WidgetMeta[] = [
   },
   {
     id: 'muyu', titleKey: 'dashMuyuTitle', descKey: 'dashMuyuDesc', icon: 'CircleDot',
-    category: 'life', w: 4, h: 3, sizes: [[4, 3], [5, 3], [3, 2]], defaultHidden: true,
+    category: 'life', w: 3, h: 2, sizes: [[3, 2], [4, 2]], defaultHidden: true,
   },
   {
     id: 'poem', titleKey: 'dashPoemTitle', descKey: 'dashPoemDesc', icon: 'Feather',
     category: 'info', w: 4, h: 3, sizes: [[4, 3], [5, 3], [6, 3]], defaultHidden: true,
+  },
+  {
+    id: 'pomodoro', titleKey: 'dashPomodoroTitle', descKey: 'widgetDescPomodoro', icon: 'Timer',
+    category: 'efficiency', w: 3, h: 2, sizes: [[3, 2], [4, 2], [4, 3]], defaultHidden: true,
+  },
+  {
+    id: 'worldclock', titleKey: 'dashWorldClockTitle', descKey: 'widgetDescWorldClock', icon: 'Globe',
+    category: 'info', w: 4, h: 2, sizes: [[4, 2], [4, 3], [5, 2]], defaultHidden: true,
+  },
+  {
+    id: 'english', titleKey: 'dashEnglishTitle', descKey: 'widgetDescEnglish', icon: 'Languages',
+    category: 'info', w: 3, h: 2, sizes: [[3, 2], [4, 2], [4, 3]], defaultHidden: true,
   },
   {
     id: 'hot', titleKey: 'dashHotTitle', descKey: 'dashHotDesc', icon: 'Flame',
@@ -186,7 +198,7 @@ export type DashCardId =
   | 'weather' | 'todo' | 'monitor' | 'countdown' | 'launchpad' | 'recent' | 'next'
   | 'shelf' | 'scripts' | 'mail' | 'ports' | 'resident' | 'git' | 'ai' | 'review'
   | 'notes' | 'calendar' | 'holiday' | 'eats' | 'conv' | 'anniv' | 'habit'
-  | 'muyu' | 'quote' | 'poem' | 'hot'
+  | 'muyu' | 'quote' | 'poem' | 'hot' | 'pomodoro' | 'worldclock' | 'english'
   | 'schedule' | 'netact' | 'sysres' | 'shortcut'
 
 export const WIDGET_META_BY_ID: Record<string, WidgetMeta> = Object.fromEntries(

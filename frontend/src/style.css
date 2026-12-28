@@ -491,11 +491,14 @@
   --dash-ico-g7: linear-gradient(145deg, #d39a3c, #9c6c1f);
   --dash-ico-g8: linear-gradient(145deg, #3f8f96, #256166);
 
-  --dash-skin-s1-bg: linear-gradient(135deg, #c9b6f7 0%, #e8c7f0 55%, #f3d3e4 100%);
-  --dash-skin-s1-ink: #2b2145;
-  --dash-skin-s1-bar: rgba(43, 33, 69, 0.16);
-  --dash-skin-s1-accent: #5b4bc4;
-  --dash-skin-s1-mini: rgba(255, 255, 255, 0.36);
+  --dash-skin-s1-bg:
+    radial-gradient(115% 95% at 86% 12%, rgba(255, 218, 234, .52) 0%, transparent 58%),
+    linear-gradient(128deg, rgba(163, 121, 222, .90) 0%, rgba(213, 130, 192, .88) 52%, rgba(244, 164, 177, .90) 100%);
+  --dash-skin-s1-ink: #fff;
+  --dash-skin-s1-bar: rgba(255, 255, 255, .30);
+  --dash-skin-s1-accent: #3b82f6;
+  --dash-skin-s1-mini: rgba(255, 255, 255, .22);
+  --dash-skin-s1-edge: rgba(255, 255, 255, .42);
   --dash-skin-s8-bg: linear-gradient(135deg, #ffc2d4, #f08bb4);
   --dash-skin-s8-ink: #3b1826;
   --dash-skin-s8-bar: rgba(59, 24, 38, 0.16);
@@ -766,11 +769,14 @@
   --dash-ico-g7: linear-gradient(145deg, #d39a3c, #9c6c1f);
   --dash-ico-g8: linear-gradient(145deg, #3f8f96, #256166);
 
-  --dash-skin-s1-bg: linear-gradient(135deg, #c9b6f7 0%, #e8c7f0 55%, #f3d3e4 100%);
-  --dash-skin-s1-ink: #2b2145;
-  --dash-skin-s1-bar: rgba(43, 33, 69, 0.16);
-  --dash-skin-s1-accent: #5b4bc4;
-  --dash-skin-s1-mini: rgba(255, 255, 255, 0.36);
+  --dash-skin-s1-bg:
+    radial-gradient(115% 95% at 86% 12%, rgba(255, 218, 234, .52) 0%, transparent 58%),
+    linear-gradient(128deg, rgba(163, 121, 222, .90) 0%, rgba(213, 130, 192, .88) 52%, rgba(244, 164, 177, .90) 100%);
+  --dash-skin-s1-ink: #fff;
+  --dash-skin-s1-bar: rgba(255, 255, 255, .30);
+  --dash-skin-s1-accent: #3b82f6;
+  --dash-skin-s1-mini: rgba(255, 255, 255, .22);
+  --dash-skin-s1-edge: rgba(255, 255, 255, .42);
   --dash-skin-s8-bg: linear-gradient(135deg, #ffc2d4, #f08bb4);
   --dash-skin-s8-ink: #3b1826;
   --dash-skin-s8-bar: rgba(59, 24, 38, 0.16);
@@ -842,33 +848,48 @@
 
 /* 系统「减少动态效果」全局兜底。项目有 100+ 动画、300+ transition，逐个文件写降级
    不现实；这里统一压到近乎瞬时，组件里已有的局部 @media 仍然生效。
-   !important 必须保留：scoped 规则带属性选择器，特异性高于 `html *`，不加就压不住。
-   个别确实需要保留的过渡，请在组件自己的 @media 里用同等 !important 覆盖。 */
+   !important 必须保留：scoped 规则带属性选择器，特异性高于 `*`，不加就压不住。
+   个别确实需要保留的过渡，请在组件自己的 @media 里用同等 !important 覆盖。
+
+   为什么反复出现「转圈不动」：之前是对所有元素一刀切压 animation，再用
+   `[class*="spin"]` 逐个补豁免。但 spinner 的动画经常不落在带 spin 类名的元素上，
+   而是落在子 svg / 图标上（.is-spinning > svg、.qd-icon-btn.spinning svg、
+   .dl-setup-icon.is-loading svg、.port-btn.is-loading .port-btn-icon），
+   每新增或重构一处就可能漏掉，成了打地鼠。
+   现在改为「压停规则直接排除 spinner 容器及其整棵子树」：只要容器类名含 spin
+   或 loading，不管动画写在容器本身还是任意后代（含伪元素），都不被压停，
+   并保留组件自己的旋转时长。装饰动画照旧随系统设置关闭。 */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-  /* 转圈是「还在跑」的功能性信号，不是装饰动画：Windows 关掉「动画效果」后
-     WebView2 上报 prefers-reduced-motion，上面的兜底会把所有 spinner 压成
-     0.01ms/1 次而静止，用户只会以为点了没反应。项目里所有 spinner 的类名
-     都含 "spin"（.spin / .sc-spin / .qd-search-spin / .is-spin ……），
-     这里按子串统一豁免，免得每加一个转圈就再来一处局部 @media 打补丁。 */
-  [class*="spin"] {
-    animation-duration: 1s !important;
-    animation-iteration-count: infinite !important;
+  *:not([class*="spin"]):not([class*="spin"] *):not([class*="loading"] *),
+  *:not([class*="spin"]):not([class*="spin"] *):not([class*="loading"] *)::before,
+  *:not([class*="spin"]):not([class*="spin"] *):not([class*="loading"] *)::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
   }
 }
 
 /* WebView2 下 SVG 根元素的 transform-origin 不总是 50% 50%，缺省时绕
    viewBox 左上角转，图标看着「不居中、来回跳」。spinner 都绕自身中心转，
    统一钉到 center（个别需要别原点的组件自行覆盖）。 */
-[class*="spin"] {
+[class*="spin"],
+[class*="spin"] svg {
   transform-origin: center;
+}
+
+/* body 默认 user-select: none 防列表/按钮误选；但代码块与输入控件承载的
+   是需要复制的内容（diff、日志、hash、命令），显式恢复可选。 */
+pre,
+code,
+input,
+textarea {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* 全站文本选中色。不给浏览器默认（浅色下是深蓝底白字、深色下是亮蓝，

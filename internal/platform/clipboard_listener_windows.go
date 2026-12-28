@@ -26,11 +26,24 @@ import (
 	"quickdock/internal/logger"
 )
 
-const wmClipboardUpdate = 0x031D
+const (
+	wmClipboardUpdate = 0x031D
+
+	// WM_WTSSESSION_CHANGE / WTS_SESSION_* 用于感知锁屏与远程断开。
+	// 这些状态下 OpenClipboard 必然 errno=5，但此刻没人在复制，
+	// 继续每分钟探测只会刷出几十条无用告警（见 ClipboardProbePaused）。
+	wmWtsSessionChange   = 0x02B1
+	wtsSessionConnect    = 0x0002
+	wtsSessionDisconnect = 0x0003
+	wtsSessionLock       = 0x0007
+	wtsSessionUnlock     = 0x0008
+	notifyForThisSession = 0
+)
 
 var (
 	listenerUser32       = syscall.NewLazyDLL("user32.dll")
 	listenerKernel32     = syscall.NewLazyDLL("kernel32.dll")
+	listenerWts          = syscall.NewLazyDLL("wtsapi32.dll")
 	procRegisterClassW   = listenerUser32.NewProc("RegisterClassW")
 	procCreateWindowExW  = listenerUser32.NewProc("CreateWindowExW")
 	procDefWindowProcW   = listenerUser32.NewProc("DefWindowProcW")
@@ -42,7 +55,28 @@ var (
 	procGetModuleHandleW = listenerKernel32.NewProc("GetModuleHandleW")
 	procClipSeqNum       = listenerUser32.NewProc("GetClipboardSequenceNumber")
 	procIsWindow         = listenerUser32.NewProc("IsWindow")
+	procWTSRegister      = listenerWts.NewProc("WTSRegisterSessionNotification")
+	procWTSUnRegister    = listenerWts.NewProc("WTSUnRegisterSessionNotification")
 )
+
+// sessionLocked 由锁屏/远程断开事件维护，供 ClipboardProbePaused 第一时间判定。
+// 默认 false（未锁定）；事件漏收时由 OpenInputDesktop / sessionIdle 兜底。
+var (
+	sessionLocked       atomic.Bool
+	sessionChangeNotify = make(chan struct{}, 1)
+)
+
+// notifySessionChange 更新锁定状态并唤醒探测协程立即响应（解锁时不必等满 60s）。
+func notifySessionChange(locked bool) {
+	sessionLocked.Store(locked)
+	select {
+	case sessionChangeNotify <- struct{}{}:
+	default:
+	}
+}
+
+// SessionChangeNotify 返回会话锁定/解锁状态变化信号。
+func SessionChangeNotify() <-chan struct{} { return sessionChangeNotify }
 
 // ClipboardSequenceNumber 返回系统剪贴板序号：每次有程序写入/清空剪贴板都会递增。
 //
@@ -161,7 +195,18 @@ func clipboardWndProc(onChange func()) func(hwnd uintptr, msg uint32, wParam, lP
 				onChange()
 			}
 			return 0
+		case wmWtsSessionChange:
+			switch wParam {
+			case wtsSessionLock, wtsSessionDisconnect:
+				notifySessionChange(true)
+				logger.I("[platform] 会话锁定/远程断开，暂停剪贴板可用性探测")
+			case wtsSessionUnlock, wtsSessionConnect:
+				notifySessionChange(false)
+				logger.I("[platform] 会话恢复交互，继续剪贴板可用性探测")
+			}
+			return 0
 		case 0x0002: // WM_DESTROY
+			procWTSUnRegister.Call(hwnd)
 			procPostQuitMessage.Call(0)
 			return 0
 		}
@@ -227,6 +272,9 @@ func runClipboardListener(onChange func(), ready chan struct{}) {
 		logger.I("[platform] 剪贴板监听已启动 (AddClipboardFormatListener)")
 	} else {
 		logger.E("[platform] AddClipboardFormatListener 失败")
+	}
+	if ret, _, _ := procWTSRegister.Call(hwnd, notifyForThisSession); ret == 0 {
+		logger.W("[platform] WTSRegisterSessionNotification 失败，锁屏判定退回桌面/空闲兜底")
 	}
 
 	var msg struct {

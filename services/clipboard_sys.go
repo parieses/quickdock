@@ -198,47 +198,69 @@ func (a *AppService) startClipboardWorker(ctx context.Context) {
 	}()
 
 	// 可用性探测：剪贴板拿不到时，本程序既收不到 WM_CLIPBOARDUPDATE，也没有别的
-	// 入口能感知。定期探一次，但必须把「真的被锁死」与「锁屏 / RDP 断开的无人值守」
-	// 分开——后者在过夜时段会连续失败十小时，此刻根本没有人在复制，旧实现却把
-	// 每一段都断言成「系统内所有程序都无法复制」并按 E 级刷屏。
+	// 入口能感知。定期探一次，但屏幕锁定 / 远程断开 / 安全桌面期间直接暂停——
+	// 这类状态下 OpenClipboard 必然 errno=5，此刻没人在复制，继续每分钟探测
+	// 只会刷出几十条无用告警（见 platform.ClipboardProbePaused）。
+	// 解锁后由 WTS_SESSION_UNLOCK 事件立即唤醒、重置计数并重探。
 	go func() {
 		ticker := time.NewTicker(clipboardProbeInterval)
 		defer ticker.Stop()
 		fails := 0
+		paused := ""
+		probe := func() {
+			if stop, reason := platform.ClipboardProbePaused(); stop {
+				if paused == "" {
+					logger.I("QuickDock: %s，暂停剪贴板可用性探测；桌面恢复交互后自动继续", reason)
+				}
+				paused = reason
+				fails = 0 // 锁定期间不计失败，避免解锁后误报「此前连续 N 次」
+				return
+			}
+			if paused != "" {
+				paused = ""
+				fails = 0
+				logger.I("QuickDock: 桌面恢复交互，剪贴板可用性探测已继续")
+			}
+			ok, idle, detail := platform.ClipboardProbe()
+			if ok {
+				if fails >= clipboardProbeWarnAfter {
+					logger.I("QuickDock: 剪贴板已恢复可用（此前连续 %d 次探测失败，约 %v）",
+						fails, time.Duration(fails)*clipboardProbeInterval)
+				}
+				fails = 0
+				return
+			}
+			fails++
+			if !probeWarnDue(fails) {
+				return
+			}
+			// 点名占用者。必须在探测失败之后才查——本进程一旦成功打开
+			// 剪贴板，GetOpenClipboardWindow 报的就是本进程自己。
+			desc := clipboardHolderDesc()
+			if idle {
+				// 兜底：事件与桌面判定都漏掉、但会话已长时间无输入。留一条 W 级线索，
+				// 桌面恢复交互后探测会自行转绿并打 I 级恢复日志。
+				logger.W("QuickDock: 剪贴板探测连续 %d 次失败（约 %v），但系统已长时间无用户输入，"+
+					"判定为锁屏 / 远程会话断开 / 安全桌面；%s；%s。桌面恢复交互后自动重试，通常无需处理",
+					fails, time.Duration(fails)*clipboardProbeInterval, detail, desc)
+				return
+			}
+			logger.E("QuickDock: 剪贴板探测失败 %d 次（每次间隔 %v），占用者：%s；%s。"+
+				"若此刻确实无法复制，重启占用者或注销即可恢复；"+
+				"查不到持有者时常见成因是 cbdhsvc（剪贴板历史/云同步）、rdpclip（远程桌面）"+
+				"或虚拟机剪贴板共享卡住，可先试 taskkill /f /im cbdhsvc* 或 taskkill /f /im rdpclip.exe",
+				fails, clipboardProbeInterval, desc, detail)
+		}
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				ok, idle, detail := platform.ClipboardProbe()
-				if ok {
-					if fails >= clipboardProbeWarnAfter {
-						logger.I("QuickDock: 剪贴板已恢复可用（此前连续 %d 次探测失败，约 %v）",
-							fails, time.Duration(fails)*clipboardProbeInterval)
-					}
-					fails = 0
-					continue
-				}
-				fails++
-				if !probeWarnDue(fails) {
-					continue
-				}
-				// 点名占用者。必须在探测失败之后才查——本进程一旦成功打开
-				// 剪贴板，GetOpenClipboardWindow 报的就是本进程自己。
-				desc := clipboardHolderDesc()
-				if idle {
-					// 无人值守：没有程序在复制，也没有用户被挡住。留一条 W 级线索，
-					// 桌面恢复交互后探测会自行转绿并打 I 级恢复日志。
-					logger.W("QuickDock: 剪贴板探测连续 %d 次失败（约 %v），但系统已长时间无用户输入，"+
-						"判定为锁屏 / 远程会话断开 / 安全桌面；%s；%s。桌面恢复交互后自动重试，通常无需处理",
-						fails, time.Duration(fails)*clipboardProbeInterval, detail, desc)
-					continue
-				}
-				logger.E("QuickDock: 剪贴板探测失败 %d 次（每次间隔 %v），占用者：%s；%s。"+
-					"若此刻确实无法复制，重启占用者或注销即可恢复；"+
-					"查不到持有者时常见成因是 cbdhsvc（剪贴板历史/云同步）、rdpclip（远程桌面）"+
-					"或虚拟机剪贴板共享卡住，可先试 taskkill /f /im cbdhsvc* 或 taskkill /f /im rdpclip.exe",
-					fails, clipboardProbeInterval, desc, detail)
+				probe()
+			case <-platform.SessionChangeNotify():
+				// 锁屏/解锁立即生效，周期对齐到当前时刻，避免刚解锁就撞上旧 tick。
+				ticker.Reset(clipboardProbeInterval)
+				probe()
 			}
 		}
 	}()

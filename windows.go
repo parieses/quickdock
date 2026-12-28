@@ -812,36 +812,9 @@ func initEditorWindow(app *application.App) *application.WebviewWindow {
 }
 
 // initWinmgrWindow 创建窗口管理浮窗（延迟初始化：9 种布局模板，点格子把当前窗口贴过去）
+// FluidUI 试水分支：改由 winmgr_fluid.go 的 GPU 原生窗口实现，回退只需还原本函数。
 func initWinmgrWindow(app *application.App) *application.WebviewWindow {
-	opts := application.WebviewWindowOptions{
-		Title:            uiText("快启坞 - 窗口管理", "QuickDock - Window Manager"),
-		Width:            winmgrWinWidth,
-		Height:           winmgrWinHeight,
-		Frameless:        true,
-		AlwaysOnTop:      true,
-		BackgroundColour: floatingWindowBackground(),
-		URL:              lockAwareURL("/#/window-manager"),
-		Zoom:             uiZoom,
-
-		// 关掉 WebView2 原生右键菜单（返回 / 刷新 / 另存为 / 打印 / 更多工具）。
-		// dev 下框架强制开启默认菜单供调试，正式包由本开关关闭；详见 main.go。
-		DefaultContextMenuDisabled: true,
-	}
-	applyWindowPlatformOptions(&opts)
-	applySavedWinPos(app, &opts, "winmgr")
-	win := app.Window.NewWithOptions(opts)
-	logWindowCreated("floating", opts.Title)
-	stripGhostCaptionButtons(win)
-	keepBackdropOnShow(win)
-	win.Hide()
-	hide := hideFloatingWindow(win, "winmgr", &windowFlags.Winmgr)
-	win.OnWindowEvent(events.Common.WindowLostFocus, func(event *application.WindowEvent) {
-		hide()
-	})
-	// 同剪贴板窗口：默认取消 Alt+F4 销毁并隐藏，仅真退出时放行。理由见 hideOnCloseHook。
-	// 这个窗口尤其需要：它是被 Alt+F4 关得最多的一个，修之前关掉后再唤起会没反应。
-	win.RegisterHook(events.Common.WindowClosing, hideOnCloseHook(hide))
-	return win
+	return initWinmgrFluidWindow(app)
 }
 
 // initPaletteWindow 创建命令面板独立窗口（延迟初始化）

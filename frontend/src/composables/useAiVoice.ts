@@ -1,5 +1,4 @@
 import { computed, ref } from 'vue'
-import { useI18n } from 'vue-i18n'
 import { Events } from '@wailsio/runtime'
 import { i18n } from '../i18n'
 import { eventData } from '../utils/eventData'
@@ -53,7 +52,6 @@ function ensureVoiceDoneListener() {
  * 默认关闭，设置页开启前界面零变化。
  */
 export function useAiVoice() {
-  const { t } = useI18n()
   const toast = useToast()
 
   const ttsReady = computed(() => !!capabilities.value?.tts)
@@ -134,7 +132,7 @@ export function useAiVoice() {
       unwrap(await AIVoiceSpeak(clean, voiceName.value, voiceRate.value))
     } catch (e) {
       speakingId.value = ''
-      reportError(e, 'useAiVoice.speak', { fallback: t('aiVoiceSpeakFailed') })
+      reportError(e, 'useAiVoice.speak', { fallback: i18n.global.t('aiVoiceSpeakFailed') })
     }
   }
 

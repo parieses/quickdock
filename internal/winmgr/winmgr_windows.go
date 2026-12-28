@@ -5,11 +5,14 @@ package winmgr
 import (
 	"fmt"
 	"math"
+	"strings"
+	"sync"
 	"syscall"
 	"unsafe"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/w32"
+	"golang.org/x/sys/windows"
 
 	"quickdock/internal/logger"
 )
@@ -64,6 +67,33 @@ func ForegroundInfo() (WindowInfo, error) {
 func windowInfoOf(h w32.HWND) WindowInfo {
 	return WindowInfo{HWND: uintptr(h), Title: w32.GetWindowText(h), Rect: currentRect(uintptr(h))}
 }
+
+// WindowExecutablePath 取窗口所属进程的可执行文件路径，供 FluidUI 右键菜单提取应用图标。
+// 无权限读取（部分系统进程）返回空串，属正常。
+func WindowExecutablePath(hwnd uintptr) string {
+	if hwnd == 0 {
+		return ""
+	}
+	_, pid := w32.GetWindowThreadProcessId(w32.HWND(hwnd))
+	if pid == 0 {
+		return ""
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseHandle(h)
+	buf := make([]uint16, 1024)
+	size := uint32(len(buf))
+	r, _, _ := procQueryFullProcessImageNameW.Call(uintptr(h), 0,
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)))
+	if r == 0 {
+		return ""
+	}
+	return strings.TrimSpace(windows.UTF16ToString(buf[:size]))
+}
+
+var procQueryFullProcessImageNameW = syscall.NewLazyDLL("kernel32.dll").NewProc("QueryFullProcessImageNameW")
 
 // WindowAlive 判断窗口是否仍然存在：排版目标可能在浮层打开后被用户关掉。
 func WindowAlive(hwnd uintptr) bool {
@@ -275,11 +305,17 @@ type WindowInfo struct {
 }
 
 // enumWindowsCallback 持有回调指针，防止枚举期间被 GC 回收（syscall.NewCallback 的经典坑）。
-var enumWindowsCallback uintptr
+// EnumWindows 会被热键回调、FluidUI 交互与 AI 工具并发调用，必须串行化回调的创建/销毁。
+var (
+	enumWindowsMu       sync.Mutex
+	enumWindowsCallback uintptr
+)
 
 // EnumWindows 枚举所有「可见、非工具窗口、非 cloaked、有标题」的第三方顶层窗口，
 // 排除自身进程（QuickDock 的全部窗口），返回物理像素几何。供窗口管理浮层列出候选。
 func EnumWindows() ([]WindowInfo, error) {
+	enumWindowsMu.Lock()
+	defer enumWindowsMu.Unlock()
 	infos := make([]WindowInfo, 0, 32)
 
 	enumWindowsCallback = syscall.NewCallback(func(hwnd w32.HWND, lparam uintptr) uintptr {
@@ -366,6 +402,35 @@ func ApplyTiling(cells []TilingCell, targetCell int, targetHWND uintptr, useCurs
 		res.Titles = append(res.Titles, w32.GetWindowText(w32.HWND(hwnd)))
 	}
 	logger.I("QuickDock: 排版 %d/%d 格到屏#%d（目标格=%d，同屏候选=%d）", res.Applied, len(cells), idx, targetCell, res.Peers)
+	return res, nil
+}
+
+// ApplyTilingToWindows 把 hwnds 里的窗口按 cells 的几何贴到目标屏，只排传入的窗口，
+// 不自动用其他窗口填充剩余格子。用于「格子右键绑定窗口」后的定点分屏。
+// hwnds[i] 对应 cells[i]；某项为 0 表示该格留空。
+func ApplyTilingToWindows(cells []TilingCell, hwnds []uintptr, useCursorScreen bool) (TilingResult, error) {
+	if len(cells) == 0 {
+		return TilingResult{}, fmt.Errorf("no cells to tile")
+	}
+	work, idx, err := tilingWorkArea(0, useCursorScreen)
+	if err != nil {
+		return TilingResult{}, err
+	}
+	res := TilingResult{}
+	placed := make(map[uintptr]bool, len(cells))
+	for i, c := range cells {
+		if i >= len(hwnds) || hwnds[i] == 0 || !WindowAlive(hwnds[i]) || placed[hwnds[i]] {
+			continue
+		}
+		if !placeWindow(hwnds[i], cellRect(c, work)) {
+			logger.W("QuickDock: 定点排版窗口 %d 失败（目标 %+v）", hwnds[i], c)
+			continue
+		}
+		placed[hwnds[i]] = true
+		res.Applied++
+		res.Titles = append(res.Titles, w32.GetWindowText(w32.HWND(hwnds[i])))
+	}
+	logger.I("QuickDock: 定点排版 %d/%d 格到屏#%d", res.Applied, len(cells), idx)
 	return res, nil
 }
 

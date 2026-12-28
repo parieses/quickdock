@@ -16,6 +16,9 @@
 - New bookmark card and custom 1×1 shortcut cards on the dashboard
 - Local terminal opens in its own window, and the SSH page adds a "This PC" tab
 - RSS feeds now keep a bounded number of entries; downloads follow your system proxy, and speech assets resume cleanly after interruptions
+- Dashboard moves to a responsive square-tile grid (80px target cell, dense fill) with tightened size tiers (1×1 / 3×2 / 4×2 / 4×3 plus 5/6-wide options); the Widget Center becomes a large-card size carousel with wheel / drag / arrow switching and 3D corner tilt
+- Dashboard adds Scene presets: save, overwrite, rename, delete and switch whole card sets in one click, with one-click Work / Leisure templates
+- Three offline content cards join the dashboard: Pomodoro, World clock and Daily English, available from the Widget Center
 
 ## v0.0.76
 

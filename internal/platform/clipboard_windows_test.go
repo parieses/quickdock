@@ -200,3 +200,43 @@ func TestClipboardOwnerResponsive(t *testing.T) {
 		t.Fatal("对无 owner 的剪贴板应判定为可读，实际判定为不可读")
 	}
 }
+
+// TestClipboardProbePausedOnSessionLock 验证锁屏事件立即暂停探测、解锁立即恢复并发出唤醒信号。
+func TestClipboardProbePausedOnSessionLock(t *testing.T) {
+	if !inputDesktopAvailable() {
+		t.Skip("当前桌面不可交互，跳过锁屏状态切换断言")
+	}
+	if d, known := sessionIdle(); known && d >= clipboardIdleThreshold {
+		t.Skipf("会话已空闲 %v，跳过锁屏状态切换断言", d)
+	}
+	defer notifySessionChange(false)
+	notifySessionChange(false)
+	select {
+	case <-sessionChangeNotify:
+	default:
+	}
+
+	if paused, reason := ClipboardProbePaused(); paused {
+		t.Fatalf("正常交互会话不应暂停探测: %s", reason)
+	}
+
+	notifySessionChange(true)
+	if paused, reason := ClipboardProbePaused(); !paused {
+		t.Fatalf("锁屏后应暂停探测，reason=%q", reason)
+	}
+	select {
+	case <-sessionChangeNotify:
+	default:
+		t.Fatal("锁屏状态变化未发出唤醒信号")
+	}
+
+	notifySessionChange(false)
+	select {
+	case <-sessionChangeNotify:
+	default:
+		t.Fatal("解锁状态变化未发出唤醒信号")
+	}
+	if paused, reason := ClipboardProbePaused(); paused {
+		t.Fatalf("解锁后应恢复探测: %s", reason)
+	}
+}

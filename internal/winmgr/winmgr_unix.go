@@ -23,6 +23,10 @@ func WindowAlive(hwnd uintptr) bool {
 	return false
 }
 
+func WindowExecutablePath(hwnd uintptr) string {
+	return ""
+}
+
 func ToggleAlwaysOnTop(hwnd uintptr) (bool, error) {
 	return false, fmt.Errorf("window management is only supported on Windows")
 }
@@ -67,5 +71,9 @@ func PlanTiling(targetHWND uintptr, useCursorScreen bool) (TilingInfo, error) {
 }
 
 func ApplyTiling(cells []TilingCell, targetCell int, targetHWND uintptr, useCursorScreen bool) (TilingResult, error) {
+	return TilingResult{}, fmt.Errorf("window management is only supported on Windows")
+}
+
+func ApplyTilingToWindows(cells []TilingCell, hwnds []uintptr, useCursorScreen bool) (TilingResult, error) {
 	return TilingResult{}, fmt.Errorf("window management is only supported on Windows")
 }

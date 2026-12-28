@@ -95,6 +95,7 @@ watch(() => i18n.global.locale.value, () => {
 
 const store = useWorkspaceStore();
 const { t } = useI18n()
+const aiVoice = useAiVoice()
 const { items, remove, error, success, confirm, confirmItems, resolveConfirm } = useToast();
 const showSettings = ref(false);
 const settingsPage = ref<string | undefined>(undefined);
@@ -389,7 +390,7 @@ onMounted(async () => {
   // 标签恢复、场景选择一旦抛错，不能带走它后面的深链/主题/语言/引导初始化。
   try { await store.initialize() } catch (e) { logErr('App.initialize', e) }
   // 语音开关与本机识别能力：启动一次加载，composable 内部已兜错，不连坐其它初始化。
-  void useAiVoice().initVoice()
+  void aiVoice.initVoice()
   // 首启深链兜底：后端在窗口就绪时就把结果放进了槽里，但那时前端还没挂载，
   // 提醒事件已经丢了。挂载后主动取一次，取走即清空，不会重复跳转。
   void drainDeepLink();

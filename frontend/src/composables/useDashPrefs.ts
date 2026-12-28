@@ -5,6 +5,7 @@
 // 顺序含隐藏项，恢复时原地回归。
 // 尺寸（sizes）只存与默认值不同的 [宽, 高]；旧版本的 spans（只有宽度 3/6）读到时
 // 自动折算成 sizes，其余多余字段忽略，降级打开不崩。
+// v4 起同一份偏好还保存命名场景预设（旧数据里的布局模式/格坐标字段读到时忽略）。
 // v3 起默认只摆 5 张卡（今日 / 系统概览 / 接下来 / 端口占用 / 邮件验证码），
 // 旧版本（无 v / v2）读到一律套用新默认显隐；未拖过顺序的也换用新默认顺序。
 //
@@ -18,6 +19,29 @@ import { logErr } from '../utils/logger'
 import { WIDGET_META, WIDGET_META_BY_ID, widgetSizesOf, type DashCardId, type WidgetSize } from '../pages/dashboard/widgetMeta'
 
 export type { DashCardId, WidgetSize } from '../pages/dashboard/widgetMeta'
+
+/** 场景预设：一份完整的卡片组合快照（显隐 / 顺序 / 尺寸） */
+export interface DashScene {
+  id: string
+  name: string
+  hidden: string[]
+  order: string[]
+  sizes: Record<string, WidgetSize>
+}
+
+/** 一键创建的场景模板：对应 iTab 的「场景分组」，按需取用不覆盖当前布局 */
+export const SCENE_TEMPLATES: readonly { key: 'work' | 'leisure'; name: string; cards: readonly string[] }[] = [
+  {
+    key: 'work',
+    name: '上班',
+    cards: ['daybar', 'overview', 'next', 'ports', 'mail', 'monitor', 'git', 'scripts'],
+  },
+  {
+    key: 'leisure',
+    name: '摸鱼',
+    cards: ['daybar', 'weather', 'countdown', 'hot', 'quote', 'poem', 'eats', 'muyu'],
+  },
+]
 
 /** 总览卡片 id 清单：顺序即默认顺序（模板里每张卡的 v-if 必须与此对应） */
 export const DASH_CARDS: readonly DashCardId[] = WIDGET_META.map((m) => m.id as DashCardId)
@@ -47,6 +71,7 @@ interface DashCardPrefs {
   sizes: Record<string, WidgetSize>
   shortcuts: Record<string, ShortcutConfig>
   shortcutOrder: string[]
+  scenes?: DashScene[]
 }
 
 const hiddenIds = ref<string[]>([])
@@ -54,6 +79,7 @@ const orderIds = ref<string[]>([])
 const sizeMap = ref<Record<string, WidgetSize>>({})
 const shortcutMap = ref<Record<string, ShortcutConfig>>({})
 const shortcutOrderIds = ref<string[]>([])
+const scenes = ref<DashScene[]>([])
 let loadPromise: Promise<void> | null = null
 let writeSeq = 0
 let writeChain: Promise<void> = Promise.resolve()
@@ -96,7 +122,31 @@ function migrateLegacySize(id: string, oldW: number, oldH: number): WidgetSize |
 }
 
 function defaultPrefs(): DashCardPrefs {
-  return { order: [], hidden: defaultHiddenIds(), sizes: {}, shortcuts: {}, shortcutOrder: [] }
+  return {
+    order: [], hidden: defaultHiddenIds(), sizes: {}, shortcuts: {}, shortcutOrder: [], scenes: [],
+  }
+}
+
+function parseScenes(raw: unknown): DashScene[] {
+  if (!Array.isArray(raw)) return []
+  const out: DashScene[] = []
+  for (const v of raw.slice(0, 20)) {
+    if (!v || typeof v !== 'object') continue
+    const o = v as Record<string, unknown>
+    if (typeof o.id !== 'string' || typeof o.name !== 'string' || !o.name.trim()) continue
+    const sizes: Record<string, WidgetSize> = {}
+    for (const [id, val] of Object.entries(o.sizes && typeof o.sizes === 'object' ? (o.sizes as Record<string, unknown>) : {})) {
+      if (WIDGET_META_BY_ID[id] && isPair(val)) sizes[id] = [val[0], val[1]]
+    }
+    out.push({
+      id: o.id.slice(0, 60),
+      name: o.name.trim().slice(0, 24),
+      hidden: stringsOf(o.hidden),
+      order: stringsOf(o.order),
+      sizes,
+    })
+  }
+  return out
 }
 
 function parseShortcuts(raw: unknown): Record<string, ShortcutConfig> {
@@ -154,7 +204,10 @@ function parsePrefs(raw: string): DashCardPrefs {
       if (order.length === V2_DEFAULT_ORDER.length &&
         order.every((id, i) => id === V2_DEFAULT_ORDER[i])) order = []
     }
-    return { order, hidden, sizes, shortcuts: parseShortcuts(v.shortcuts), shortcutOrder: stringsOf(v.shortcutOrder) }
+    return {
+      order, hidden, sizes, shortcuts: parseShortcuts(v.shortcuts), shortcutOrder: stringsOf(v.shortcutOrder),
+      scenes: parseScenes(v.scenes),
+    }
   } catch {
     return defaultPrefs()
   }
@@ -183,6 +236,7 @@ function applyPrefs(prefs: DashCardPrefs) {
     if (val[0] !== meta.w || val[1] !== meta.h) sizes[id] = val
   }
   sizeMap.value = sizes
+  scenes.value = parseScenes(prefs.scenes)
 }
 
 /** 读取一次；卡片区与组件中心并发调用也只发一次 IPC。偏好坏了退回清单默认顺序。 */
@@ -211,6 +265,7 @@ function persist() {
   const payload = JSON.stringify({
     v: CARDS_VERSION, order: orderIds.value, hidden: hiddenIds.value, sizes,
     shortcuts: shortcutMap.value, shortcutOrder: shortcutOrderIds.value,
+    scenes: scenes.value,
   })
   writeChain = writeChain
     .then(async () => { await SetValue(DASH_CARDS_KEY, payload) })
@@ -275,7 +330,7 @@ function widgetSize(id: string): WidgetSize {
   return fallback
 }
 
-/** 宽度档（14 列网格下为 4 / 5 / 6 / 9 / 14）：给 CSS 的 is-w{列数} 判断用 */
+/** 宽度档（响应式正方形格下为 1 / 3 / 4 / 5 / 6）：给 CSS 的 is-w{列数} 判断用 */
 function widgetWidth(id: string): number {
   return widgetSize(id)[0]
 }
@@ -411,11 +466,103 @@ function resetCards() {
   return true
 }
 
+// ---- 场景预设分组 ----
+const scenesRef = scenes
+
+function snapshotScene(name: string): DashScene {
+  return {
+    id: 'scn_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    name: name.trim().slice(0, 24),
+    hidden: [...hiddenIds.value],
+    order: [...orderIds.value],
+    sizes: { ...sizeMap.value },
+  }
+}
+
+function saveScene(name: string): DashScene | null {
+  const clean = name.trim().slice(0, 24)
+  if (!clean) return null
+  const existing = scenesRef.value.find((s) => s.name === clean)
+  if (existing) {
+    const snap = snapshotScene(clean)
+    scenesRef.value = scenesRef.value.map((s) => (s.id === existing.id ? { ...snap, id: s.id } : s))
+    persist()
+    return scenesRef.value.find((s) => s.id === existing.id) || null
+  }
+  const snap = snapshotScene(clean)
+  scenesRef.value = [...scenesRef.value, snap].slice(0, 20)
+  persist()
+  return snap
+}
+
+function overwriteScene(id: string): boolean {
+  const target = scenesRef.value.find((s) => s.id === id)
+  if (!target) return false
+  const snap = snapshotScene(target.name)
+  scenesRef.value = scenesRef.value.map((s) => (s.id === id ? { ...snap, id } : s))
+  persist()
+  return true
+}
+
+function renameScene(id: string, name: string): boolean {
+  const clean = name.trim().slice(0, 24)
+  if (!clean || !scenesRef.value.some((s) => s.id === id)) return false
+  scenesRef.value = scenesRef.value.map((s) => (s.id === id ? { ...s, name: clean } : s))
+  persist()
+  return true
+}
+
+function deleteScene(id: string): boolean {
+  if (!scenesRef.value.some((s) => s.id === id)) return false
+  scenesRef.value = scenesRef.value.filter((s) => s.id !== id)
+  persist()
+  return true
+}
+
+function applyScene(id: string): boolean {
+  const s = scenesRef.value.find((x) => x.id === id)
+  if (!s) return false
+  const known = new Set<string>(DASH_CARDS)
+  const validHidden = new Set<string>([...known, ...Object.keys(shortcutMap.value).map((k) => SHORTCUT_PREFIX + k)])
+  hiddenIds.value = s.hidden.filter((x, i) => validHidden.has(x) && s.hidden.indexOf(x) === i)
+  const { fixed, scs } = splitOrder(s.order)
+  orderIds.value = fixed.filter((x, i) => known.has(x) && fixed.indexOf(x) === i)
+  shortcutOrderIds.value = scs.filter((x, i) => !!shortcutMap.value[x] && scs.indexOf(x) === i)
+  const sizes: Record<string, WidgetSize> = {}
+  for (const [cid, val] of Object.entries(s.sizes)) {
+    const meta = WIDGET_META_BY_ID[cid]
+    if (meta?.sizes.some((opt) => opt[0] === val[0] && opt[1] === val[1])) sizes[cid] = val
+  }
+  sizeMap.value = sizes
+  persist()
+  return true
+}
+
+/** 一键生成「上班 / 摸鱼」等模板场景并立即应用，不影响用户已保存的其它场景 */
+function createTemplateScene(key: 'work' | 'leisure'): DashScene | null {
+  const tpl = SCENE_TEMPLATES.find((t) => t.key === key)
+  if (!tpl) return null
+  const picked = new Set(tpl.cards)
+  hiddenIds.value = orderedCards.value.filter((id) => !picked.has(id))
+  const sizes: Record<string, WidgetSize> = {}
+  for (const id of visibleCards.value) {
+    const [w, h] = widgetSize(id)
+    const meta = WIDGET_META_BY_ID[id]
+    if (meta && (w !== meta.w || h !== meta.h)) sizes[id] = [w, h]
+  }
+  sizeMap.value = sizes
+  const snap = snapshotScene(tpl.name)
+  scenesRef.value = [...scenesRef.value.filter((s) => s.name !== tpl.name), snap].slice(0, 20)
+  persist()
+  return snap
+}
+
 export const dashPrefs = {
-  orderedCards, visibleCards, hiddenCards, shortcutOrderIds, shortcutConfig,
+  orderedCards, visibleCards, hiddenCards, shortcutOrderIds, shortcutConfig, scenes: scenesRef,
   hideCard, showCard, reorderCards, swapCards, clearCards, resetCards,
   addShortcut, removeShortcut, updateShortcut,
   widgetSize, widgetWidth, setWidgetSize,
+  saveScene, overwriteScene, renameScene, deleteScene, applyScene, createTemplateScene,
 }
 
 /** 尺寸档列表（组件中心 / 卡片设置弹框读） */

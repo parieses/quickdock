@@ -40,3 +40,9 @@ func ClipboardSelfHold(min time.Duration) (time.Duration, bool) { return 0, fals
 
 // ClipboardContentOwnerInfo 非 Windows 平台没有 GetClipboardOwner 语义。
 func ClipboardContentOwnerInfo() string { return "" }
+
+// SessionChangeNotify 非 Windows 平台无 WTS 会话通知，返回 nil channel（select 永不命中）。
+func SessionChangeNotify() <-chan struct{} { return nil }
+
+// ClipboardProbePaused 非 Windows 平台无需按锁屏暂停探测。
+func ClipboardProbePaused() (bool, string) { return false, "" }

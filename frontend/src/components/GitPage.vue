@@ -3743,6 +3743,7 @@ const dialogCtx = reactive({
   min-width: 0; flex: 0 1 auto;
   color: var(--color-text-primary);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  user-select: text;
 }
 .ref {
   flex: 0 0 auto; max-width: 130px;
@@ -3872,6 +3873,7 @@ const dialogCtx = reactive({
   padding: var(--space-4); border-radius: var(--radius-sm);
   border: 1px solid var(--color-border); background: var(--color-bg-primary);
   color: var(--color-text-primary); font: inherit; font-size: var(--text-sm); line-height: 1.5;
+  user-select: text; -webkit-user-select: text;
 }
 .cb-input:focus { outline: none; border-color: var(--color-border-focus-soft); }
 .cb-input::placeholder { color: var(--color-text-disabled); }
@@ -3950,6 +3952,7 @@ const dialogCtx = reactive({
   font-size: var(--text-sm); cursor: pointer;
 }
 .file-row:hover { background: var(--color-bg-hover); }
+.file-path, .td-name { user-select: text; }
 /* 行尾的「+ / −」：悬停才出现，和勾选框是同一个动作的两个入口。
    勾选框在行首、目标小；整行扫过时手已经在右侧，这里点一下更快。 */
 .file-quick {
@@ -4001,11 +4004,13 @@ const dialogCtx = reactive({
 .file-num .add { color: var(--color-success-ink); }
 .file-num .del { color: var(--color-danger-ink); }
 
+/* 全局 body 设了 user-select: none 防止误选；diff / 提交摘要 / 文件路径这类
+   需要选中复制的文字必须显式开放，行号（.sd-ln）仍保持 none 不混进剪贴板。 */
 .diff-title {
   font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-secondary);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text;
 }
-.diff-hash { margin-left: auto; font-family: var(--font-mono); color: var(--color-text-muted); }
+.diff-hash { margin-left: auto; font-family: var(--font-mono); color: var(--color-text-muted); user-select: text; }
 .diff-reset {
   margin-left: auto; background: none; border: 0; padding: 0; cursor: pointer;
   font: inherit; font-size: var(--text-xs); color: var(--color-accent-ink);
@@ -4016,6 +4021,7 @@ const dialogCtx = reactive({
   margin: 0; padding: var(--space-3) 0; overflow: auto; flex: 1; min-height: 0;
   font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6;
   color: var(--color-text-secondary); white-space: pre;
+  user-select: text; -webkit-user-select: text;
 }
 .diff span { display: block; padding: 0 var(--space-4); }
 .diff span.add { color: var(--color-success-ink); background: var(--color-success-bg); }
@@ -4032,7 +4038,10 @@ const dialogCtx = reactive({
 }
 .diff-toggle:hover { color: var(--color-accent-ink); }
 .diff-toggle + .diff-reset { margin-left: var(--space-4); }
-.diff-side { flex: 1; min-height: 0; overflow: auto; font-family: var(--font-mono); font-size: var(--text-xs); }
+.diff-side {
+  flex: 1; min-height: 0; overflow: auto; font-family: var(--font-mono); font-size: var(--text-xs);
+  user-select: text; -webkit-user-select: text;
+}
 .side-block + .side-block { border-top: 1px solid var(--color-border); }
 .side-file {
   position: sticky; left: 0; padding: var(--space-2) var(--space-4); font-size: var(--text-xs);

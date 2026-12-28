@@ -183,7 +183,11 @@ var (
 	procCloseClipboardForProbe = modUser32.NewProc("CloseClipboard")
 	procGetLastInputInfo       = modUser32.NewProc("GetLastInputInfo")
 	procGetTickCount           = syscall.NewLazyDLL("kernel32.dll").NewProc("GetTickCount")
+	procOpenInputDesktop       = modUser32.NewProc("OpenInputDesktop")
+	procCloseDesktop           = modUser32.NewProc("CloseDesktop")
 )
+
+const desktopReadObjects = 0x0001
 
 // clipboardIdleThreshold 判定「当前会话无人交互」的空闲阈值。
 //
@@ -248,6 +252,42 @@ func ClipboardProbe() (ok, idle bool, detail string) {
 		return false, false, "CloseClipboard 失败（本进程自身剪贴板临界区未释放，重启 QuickDock 才能恢复）"
 	}
 	return true, false, ""
+}
+
+// inputDesktopAvailable 判断当前是否有可交互的输入桌面。
+//
+// 锁屏（WinSta0\Winlogon）、UAC 安全桌面、RDP 断开时 OpenInputDesktop 返回 0，
+// 此时 OpenClipboard 同样必然 errno=5——所以拿它当事件漏收后的兜底判定，
+// 比干等 5 分钟空闲阈值及时得多，也不会误伤正常后台运行。
+func inputDesktopAvailable() bool {
+	h, _, _ := procOpenInputDesktop.Call(0, 0, desktopReadObjects)
+	if h == 0 {
+		return false
+	}
+	procCloseDesktop.Call(h)
+	return true
+}
+
+// ClipboardProbePaused 报告当前是否因「屏幕锁定 / 会话不可交互」而应跳过可用性探测。
+//
+// 三层判定，任一命中即暂停：
+//  1. WTS_SESSION_LOCK / WTS_SESSION_DISCONNECT 事件（锁定瞬间生效，最及时）；
+//  2. OpenInputDesktop 失败（覆盖 UAC 安全桌面、事件未注册或漏收）；
+//  3. 会话空闲超过 clipboardIdleThreshold（最后兜底）。
+//
+// 暂停期间既不调 OpenClipboard，也不累加失败计数、不刷告警；桌面恢复交互后
+// 由服务层立即重探并重置计数。
+func ClipboardProbePaused() (bool, string) {
+	if sessionLocked.Load() {
+		return true, "屏幕锁定 / 远程会话断开"
+	}
+	if !inputDesktopAvailable() {
+		return true, "当前桌面不可交互（锁屏 / 安全桌面）"
+	}
+	if d, known := sessionIdle(); known && d >= clipboardIdleThreshold {
+		return true, fmt.Sprintf("会话空闲 %v", d.Truncate(time.Minute))
+	}
+	return false, ""
 }
 
 // 剪贴板「打开锁」持有者查询所需的 Win32 入口（w32 包未提供）。
