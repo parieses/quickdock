@@ -145,12 +145,6 @@ function clearDrag() {
 <template>
   <div class="tabs" role="tablist">
     <div class="tabs-strip">
-      <!-- 本机入口常驻：用户想开一个本机 PowerShell/cmd 不必去编辑器里找。
-           点一下聚焦已有本机标签，双击已有本机标签可再开一个独立终端。 -->
-      <button class="tab tab-local-open" :title="t('sshLocalNewTab')" @click="emit('localOpen')">
-        <Monitor :size="13" />
-        <span>{{ t('sshLocalTerminal') }}</span>
-      </button>
       <button
         v-for="(lt, i) in localTabs"
         :key="lt.id"
@@ -210,6 +204,10 @@ function clearDrag() {
 
       <button class="tab tab-new" :title="t('sshNewTab')" @click="emit('new')">
         <Plus :size="13" />
+      </button>
+      <!-- 本机入口常驻在「+」旁：纯图标不占标签位，避免与已打开的「本机」标签重名 -->
+      <button class="tab tab-local-open" :title="t('sshLocalNewTab')" @click="emit('localOpen')">
+        <Monitor :size="13" />
       </button>
 
       <div class="tabs-actions">
@@ -400,6 +398,7 @@ function clearDrag() {
 }
 
 .tab-local-open {
+  padding: 0 var(--space-4);
   color: var(--color-accent-ink);
 }
 

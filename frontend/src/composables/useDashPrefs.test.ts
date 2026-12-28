@@ -41,26 +41,26 @@ describe('useDashPrefs 总览卡片偏好', () => {
     expect(m.dashPrefs.hiddenCards.value).toContain('hot')
   })
 
-  it('旧 9 列尺寸与 spans 折算到 14 列档位，非法值回落默认', async () => {
+  it('旧 9 列尺寸与 spans 折算后不在合法档位时回落默认', async () => {
     const m = await loadPrefs(JSON.stringify({
       order: [], hidden: [],
       sizes: { todo: [6, 3], weather: [9, 9] },
       spans: { monitor: 6 },
     }))
-    // 旧 6 列宽 → 9 列；旧 9 列宽对 weather 无对应档 → 回落默认 6×3
-    expect(m.dashPrefs.widgetSize('todo')).toEqual([9, 3])
-    expect(m.dashPrefs.widgetSize('weather')).toEqual([6, 3])
-    expect(m.dashPrefs.widgetSize('monitor')).toEqual([9, 3])
+    // 9 宽档已全部移除，旧折算值均不在合法档内 → 回落各卡默认
+    expect(m.dashPrefs.widgetSize('todo')).toEqual([4, 3])
+    expect(m.dashPrefs.widgetSize('weather')).toEqual([4, 3])
+    expect(m.dashPrefs.widgetSize('monitor')).toEqual([4, 2])
   })
 
   it('v2 偏好直读：4 列紧凑档生效，旧列数被过滤', async () => {
     const m = await loadPrefs(JSON.stringify({
       v: 2, order: [], hidden: [],
-      sizes: { holiday: [4, 3], todo: [3, 3], weather: [9, 2] },
+      sizes: { holiday: [4, 3], todo: [3, 3], weather: [6, 2] },
     }))
     expect(m.dashPrefs.widgetSize('holiday')).toEqual([4, 3])
-    expect(m.dashPrefs.widgetSize('todo')).toEqual([5, 3])
-    expect(m.dashPrefs.widgetSize('weather')).toEqual([9, 2])
+    expect(m.dashPrefs.widgetSize('todo')).toEqual([4, 3])
+    expect(m.dashPrefs.widgetSize('weather')).toEqual([6, 2])
   })
 
   it('v2 → v3：显隐重置为新默认；未拖过卡换用新默认顺序，拖过的自定义顺序保留', async () => {
@@ -72,7 +72,7 @@ describe('useDashPrefs 总览卡片偏好', () => {
     const a = await loadPrefs(JSON.stringify({ v: 2, order: v2Order, hidden: ['hot'], sizes: { todo: [9, 3] } }))
     expect(a.dashPrefs.visibleCards.value).toEqual(['daybar', 'overview', 'next', 'ports', 'mail'])
     expect(a.dashPrefs.orderedCards.value).toEqual([...a.DASH_CARDS])
-    expect(a.dashPrefs.widgetSize('todo')).toEqual([9, 3])
+    expect(a.dashPrefs.widgetSize('todo')).toEqual([4, 3])
 
     const custom = [v2Order[0], v2Order[1], ...v2Order.slice(2).reverse()]
     const b = await loadPrefs(JSON.stringify({ v: 2, order: custom, hidden: [] }))
@@ -99,5 +99,19 @@ describe('useDashPrefs 总览卡片偏好', () => {
     const last = JSON.parse(state.writes[1])
     expect(last.hidden).toContain('ports')
     expect(last.hidden).toContain('mail')
+  })
+
+  it('clearCards 清空全部可见卡（含自定义快捷方式）且可 resetCards 恢复', async () => {
+    const m = await loadPrefs()
+    const sid = m.dashPrefs.addShortcut({ kind: 'web', label: 'A', url: 'https://a.com', path: '', bookmarkId: '' })
+    expect(sid).toBeTruthy()
+    expect(m.dashPrefs.visibleCards.value).toContain('shortcut:' + sid)
+    expect(m.dashPrefs.clearCards()).toBe(true)
+    expect(m.dashPrefs.visibleCards.value).toEqual([])
+    expect(m.dashPrefs.hiddenCards.value.length).toBe(m.dashPrefs.orderedCards.value.length)
+    expect(m.dashPrefs.shortcutConfig('shortcut:' + sid)).toBeTruthy()
+    expect(m.dashPrefs.clearCards()).toBe(false)
+    expect(m.dashPrefs.resetCards()).toBe(true)
+    expect(m.dashPrefs.visibleCards.value).toEqual(['daybar', 'overview', 'next', 'ports', 'mail'])
   })
 })

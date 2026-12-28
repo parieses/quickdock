@@ -61,9 +61,9 @@ import { DSHStatus } from '../../bindings/quickdock/services/dsh/dshservice'
 // 状态轮询与时间档切换，不再参与 refreshAll。
 import { DashboardSnapshot, ReviewWeek } from '../../bindings/quickdock/services/dashboard/dashboardservice'
 import { FeedCounts } from '../../bindings/quickdock/services/feed/feedservice'
-import { GetValue, SetValue, ListScheduledTasks, LaunchInstalledApp, ScanInstalledApps } from '../../bindings/quickdock/services/appservice'
+import { GetValue, SetValue, ListScheduledTasks, LaunchInstalledApp, ScanInstalledApps, GetFileIcon } from '../../bindings/quickdock/services/appservice'
 import { Snapshot as NetActivitySnapshot } from '../../bindings/quickdock/services/netactivity/netactivityservice'
-import { GetResourceStats } from '../../bindings/quickdock/services/system/systemservice'
+import { GetResourceStats, FetchSiteFavicons } from '../../bindings/quickdock/services/system/systemservice'
 import { formatBytes } from '../utils/bytes'
 import { OpenItem, OpenItemWithQuery } from '../../bindings/quickdock/services/collection/collectionservice'
 import {
@@ -2067,13 +2067,27 @@ const CARD_ICONS: Record<string, Component> = {
 function cardColor(id: string): string { return CARD_COLOR[id] || 'b' }
 function cardIcon(id: string): Component { return CARD_ICONS[id] || CloudSun }
 function cardSizeClass(id: string): string {
-  // 尺寸档类：宽度档 is-w{1|4|5|6|9|14} 决定列数/内部重排，高度档 is-h{1..4} 决定露出行数与密度
+  // 尺寸档类：宽度档 is-w{1|3|4|5|6|9} 决定列数与内部重排，高度档 is-h{1..4} 决定露出行数与密度
   const [w, h] = dashPrefs.widgetSize(id)
   return `is-w${w} is-h${h}`
 }
+// 响应式列数：格宽稳定在 ~80px（80~92px），列数随窗口宽度增减，格子恒为正方形
+const GRID_CELL = 80
+const GRID_MIN_COLS = 6
+const gridCols = ref(12)
+const gridCellPx = ref(GRID_CELL)
+const gridLayoutStyle = computed(() => ({
+  gridTemplateColumns: `repeat(${gridCols.value}, minmax(0, 1fr))`,
+  gridAutoRows: `${gridCellPx.value}px`,
+}))
+const guideStyle = computed(() => ({
+  gridTemplateColumns: `repeat(${gridCols.value}, minmax(0, 1fr))`,
+  gridAutoRows: `${gridCellPx.value}px`,
+}))
+const guideRows = ref(0)
 function cardStyle(id: string): Record<string, string> {
   const [w, h] = dashPrefs.widgetSize(id)
-  return { order: String(cardOrder(id)), '--w': String(w), '--h': String(h) }
+  return { order: String(cardOrder(id)), '--w': String(Math.min(w, gridCols.value)), '--h': String(h) }
 }
 function sizeBadge(id: string): string {
   const [w, h] = dashPrefs.widgetSize(id)
@@ -2110,8 +2124,6 @@ const picked = ref<DashCardId | null>(null)
 const pickedTitle = computed(() => (picked.value ? cardTitle(picked.value) : ''))
 const flashIds = ref<string[]>([])
 const gridEl = ref<HTMLElement | null>(null)
-const guideStyle = ref<Record<string, string>>({})
-const guideCells = ref(0)
 let flashTimer: number | null = null
 
 function flashCards(a: string, b: string) {
@@ -2140,30 +2152,30 @@ function handleTap(id: DashCardId) {
   swapCards(picked.value, id)
 }
 
-// 网格恒 14 列不折叠：列宽 = (网格宽 − 13×间距) / 14。
-// 列宽很细（约 60px），行高与列宽解耦：按列宽 ×1.65 换算并封顶 100px、下限 64px，
-// 让 2/3/4 行卡高度在全屏、窗口、窄窗下都稳定（2 行约 212px），不会随列宽一起塌下去。
-// 用内联样式而非 CSS 变量，buildGuide 直接读 computed 的 px 值不用猜单位。
-const GRID_COLS = 14
-const GRID_ROW_MIN = 64
-const GRID_ROW_MAX = 100
-const GRID_ROW_RATIO = 1.65
-const gridRowStyle = ref<Record<string, string>>({})
-// 只认元素宽度变化：ResizeObserver 在行高变化时也会回调，值没变就不写，避免循环。
-function applyGridRowHeight() {
+// 响应式列数正方形格：格宽稳定 ~80px，列数随窗口宽度增减，行高 = 格宽，
+// 卡片按 w/h 档跨列跨行，grid-auto-flow: dense 回填行尾空位（iTab 式布局）。
+// 仅编辑态需要观察网格宽度以重算红 × 浮层位置。
+function applyGridLayout() {
   const el = gridEl.value
   if (!el || !el.clientWidth) return
   const gap = parseFloat(getComputedStyle(el).columnGap) || 12
-  const cell = (el.clientWidth - (GRID_COLS - 1) * gap) / GRID_COLS
-  const row = Math.round(cell * GRID_ROW_RATIO)
-  const px = `${Math.min(GRID_ROW_MAX, Math.max(GRID_ROW_MIN, row))}px`
-  if (gridRowStyle.value.gridAutoRows === px) return
-  gridRowStyle.value = { gridAutoRows: px }
+  const cols = Math.max(GRID_MIN_COLS, Math.floor((el.clientWidth + gap) / (GRID_CELL + gap)))
+  const cell = (el.clientWidth - (cols - 1) * gap) / cols
+  const nextCols = cols
+  const nextCell = Math.round(cell * 10) / 10
+  if (gridCols.value === nextCols && gridCellPx.value === nextCell) return
+  gridCols.value = nextCols
+  gridCellPx.value = nextCell
 }
-// 窗口最大化/还原时 WebView 的 window resize 不一定送达（实测点全屏再还原行高不变），
-// 直接观察网格自身宽度，任何布局变化都能补一拍。
+function buildGuide() {
+  const el = gridEl.value
+  if (!el) return
+  const gap = parseFloat(getComputedStyle(el).rowGap) || 12
+  guideRows.value = Math.max(1, Math.ceil((el.offsetHeight + gap) / (gridCellPx.value + gap)))
+}
 let gridRO: ResizeObserver | null = null
 function observeGrid() {
+  applyGridLayout()
   if (gridRO || typeof ResizeObserver === 'undefined') return
   const el = gridEl.value
   if (!el) return
@@ -2173,23 +2185,6 @@ function observeGrid() {
 function unobserveGrid() {
   gridRO?.disconnect()
   gridRO = null
-}
-
-function buildGuide() {
-  const el = gridEl.value
-  if (!el) return
-  const cs = getComputedStyle(el)
-  const cols = (cs.gridTemplateColumns || '').split(' ').filter(Boolean).length || GRID_COLS
-  const gapX = parseFloat(cs.columnGap) || 12
-  const gapY = parseFloat(cs.rowGap) || 12
-  const rh = parseFloat(cs.gridAutoRows) || 64
-  const rows = Math.max(1, Math.round((el.offsetHeight + gapY) / (rh + gapY)))
-  guideStyle.value = {
-    gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
-    gridTemplateRows: `repeat(${rows}, ${rh}px)`,
-    gap: `${gapY}px ${gapX}px`,
-  }
-  guideCells.value = rows * cols
 }
 
 // 编辑态红 X：每张卡右上角浮一个移除按钮。按钮挂在 .grid-wrap 的浮层里（不塞进 .grid，
@@ -2212,16 +2207,18 @@ function refreshEditDelBtns() {
   editDelBtns.value = out
 }
 watch(editing, (on) => {
-  if (on) void nextTick(refreshEditDelBtns)
+  if (on) void nextTick(() => { buildGuide(); refreshEditDelBtns() })
   else editDelBtns.value = []
 }, { flush: 'post' })
 watch(
   () => `${dashPrefs.visibleCards.value.join('|')}#${dashPrefs.orderedCards.value.join('|')}`,
-  () => { if (editing.value) void nextTick(refreshEditDelBtns) },
+  () => { if (editing.value) void nextTick(() => { buildGuide(); refreshEditDelBtns() }) },
 )
 
 const resetArm = ref(false)
 let resetTimer: number | null = null
+const clearArm = ref(false)
+let clearTimer: number | null = null
 
 function setEditing(on: boolean) {
   if (editing.value === on) return
@@ -2229,14 +2226,14 @@ function setEditing(on: boolean) {
   picked.value = null
   if (on) {
     toast.success(t('dashwEditEntered'))
-    void nextTick(buildGuide)
   } else {
-    guideCells.value = 0
     resetArm.value = false
+    clearArm.value = false
     if (resetTimer !== null) { clearTimeout(resetTimer); resetTimer = null }
+    if (clearTimer !== null) { clearTimeout(clearTimer); clearTimer = null }
   }
 }
-// 重置会清掉顺序 / 尺寸 / 显隐，不可撤销：点一次变红，4 秒内再点一次才真正执行
+// 重置 / 清空都会改动全部卡片，不可撤销：点一次变红，4 秒内再点一次才真正执行
 function armReset() {
   resetArm.value = true
   if (resetTimer !== null) clearTimeout(resetTimer)
@@ -2247,8 +2244,18 @@ function confirmReset() {
   resetArm.value = false
   if (dashPrefs.resetCards()) toast.success(t('dashCardResetDone'))
 }
+function armClear() {
+  clearArm.value = true
+  if (clearTimer !== null) clearTimeout(clearTimer)
+  clearTimer = window.setTimeout(() => { clearArm.value = false; clearTimer = null }, 4000)
+}
+function confirmClear() {
+  if (clearTimer !== null) { clearTimeout(clearTimer); clearTimer = null }
+  clearArm.value = false
+  if (dashPrefs.clearCards()) toast.success(t('dashCardClearDone'))
+}
 function onGridResize() {
-  applyGridRowHeight()
+  applyGridLayout()
   if (editing.value) void nextTick(() => { buildGuide(); refreshEditDelBtns() })
 }
 function onEditKeydown(e: KeyboardEvent) {
@@ -2272,6 +2279,11 @@ interface DragState {
   empty: { before: string | null } | null
   offX: number
   offY: number
+  /** 拖拽期间缓存的网格与各卡几何，避免每帧 getBoundingClientRect 触发同步重排 */
+  rects: Map<string, DOMRect>
+  raf: number | null
+  moveX: number
+  moveY: number
 }
 let dragState: DragState | null = null
 const dropEmpty = ref(false)
@@ -2326,6 +2338,7 @@ function trackDrag(card: HTMLElement, x: number, y: number, active: boolean) {
   dragState = {
     id: card.dataset.id || '', el: card, startX: x, startY: y,
     active: false, ghost: null, target: null, empty: null, offX: 0, offY: 0,
+    rects: new Map(), raf: null, moveX: x, moveY: y,
   }
   window.addEventListener('pointermove', onDragMove, { passive: false })
   window.addEventListener('pointerup', onDragEnd)
@@ -2335,6 +2348,14 @@ function trackDrag(card: HTMLElement, x: number, y: number, active: boolean) {
 
 function activateDrag(d: DragState) {
   d.active = true
+  const grid = gridEl.value
+  if (grid) {
+    d.rects.set('__grid', grid.getBoundingClientRect())
+    for (const id of dashPrefs.visibleCards.value) {
+      const el = grid.querySelector<HTMLElement>(`.w[data-id="${id}"]`)
+      if (el) d.rects.set(id, el.getBoundingClientRect())
+    }
+  }
   const r = d.el.getBoundingClientRect()
   d.offX = d.startX - r.left
   d.offY = d.startY - r.top
@@ -2362,18 +2383,18 @@ function activateDrag(d: DragState) {
 // 空白格落点 → 插入位置：网格流式布局按 visibleCards 顺序摆放，找第一张起点落在落点之后
 // （更靠下，或同一行的更靠右）的卡，把拖拽卡插到它前面；落点在最末行之下则插到最后。
 // 压到空白处但顺序不会有变化时（== 原位置）返回 null，避免显示无效高亮。
-function insertBeforeAt(x: number, y: number, dragId: DashCardId): { before: string | null } | null {
+function insertBeforeAt(x: number, y: number, dragId: DashCardId,
+  rects?: Map<string, DOMRect>): { before: string | null } | null {
   const grid = gridEl.value
   if (!grid) return null
-  const gr = grid.getBoundingClientRect()
+  const gr = rects?.get('__grid') ?? grid.getBoundingClientRect()
   if (x < gr.left || x > gr.right || y < gr.top || y > gr.bottom) return null
   const vis = dashPrefs.visibleCards.value
   let before: string | null = null
   for (const id of vis) {
     if (id === dragId) continue
-    const el = grid.querySelector<HTMLElement>(`.w[data-id="${id}"]`)
-    if (!el) continue
-    const r = el.getBoundingClientRect()
+    const r = rects?.get(id) ?? grid.querySelector<HTMLElement>(`.w[data-id="${id}"]`)?.getBoundingClientRect()
+    if (!r) continue
     if (r.top > y || (y >= r.top && y <= r.bottom && r.left > x)) { before = id; break }
   }
   const vi = vis.indexOf(dragId)
@@ -2400,7 +2421,7 @@ function moveCardBefore(id: DashCardId, before: string | null) {
   picked.value = null
   flashCards(id, id)
   toast.success(t('dashwMoved', { name: cardTitle(id) }))
-  if (editing.value) void nextTick(() => { buildGuide(); refreshEditDelBtns() })
+  if (editing.value) void nextTick(refreshEditDelBtns)
 }
 
 function onDragMove(e: PointerEvent) {
@@ -2411,17 +2432,25 @@ function onDragMove(e: PointerEvent) {
     activateDrag(d)
   }
   e.preventDefault()
-  if (d.ghost) d.ghost.style.transform = `translate(${e.clientX - d.offX}px,${e.clientY - d.offY}px)`
-  const hit = document.elementFromPoint(e.clientX, e.clientY)
-  const over = hit?.closest?.('.w') as HTMLElement | null
-  const target = (over && over !== d.el && gridEl.value?.contains(over)) ? over : null
-  if (target !== d.target) {
-    d.target?.classList.remove('drop')
-    d.target = target
-    target?.classList.add('drop')
-  }
-  d.empty = target ? null : insertBeforeAt(e.clientX, e.clientY, d.id as DashCardId)
-  dropEmpty.value = !!d.empty
+  d.moveX = e.clientX
+  d.moveY = e.clientY
+  if (d.raf !== null) return
+  d.raf = requestAnimationFrame(() => {
+    d.raf = null
+    const s = dragState
+    if (!s || !s.active) return
+    if (s.ghost) s.ghost.style.transform = `translate(${s.moveX - s.offX}px,${s.moveY - s.offY}px)`
+    const hit = document.elementFromPoint(s.moveX, s.moveY)
+    const over = hit?.closest?.('.w') as HTMLElement | null
+    const target = (over && over !== s.el && gridEl.value?.contains(over)) ? over : null
+    if (target !== s.target) {
+      s.target?.classList.remove('drop')
+      s.target = target
+      target?.classList.add('drop')
+    }
+    s.empty = target ? null : insertBeforeAt(s.moveX, s.moveY, s.id as DashCardId, s.rects)
+    dropEmpty.value = !!s.empty
+  })
 }
 
 function onDragEnd() {
@@ -2430,6 +2459,7 @@ function onDragEnd() {
   window.removeEventListener('pointercancel', onDragEnd)
   const d = dragState
   dragState = null
+  if (d && d.raf !== null) cancelAnimationFrame(d.raf)
   dropEmpty.value = false
   if (!d) return
   if (d.active) {
@@ -2510,7 +2540,7 @@ function changeCardSize(w: number, h: number) {
     toast.success(t('dashwSizeChanged', { name: cardTitle(id), w, h }))
     void nextTick(() => {
       placeCardSettings()
-      if (editing.value) { buildGuide(); refreshEditDelBtns() }
+      if (editing.value) refreshEditDelBtns()
     })
   }
 }
@@ -2523,7 +2553,6 @@ function hideCardFromSettings() {
   }
   toast.success(t('dashwHiddenToast', { name: cardTitle(id) }))
   cardSettingsId.value = null
-  if (editing.value) void nextTick(buildGuide)
 }
 /** 编辑态点卡片右上角红 X：从总览移除（落进隐藏，可在组件中心重新添加） */
 function removeCard(id: string) {
@@ -2665,8 +2694,8 @@ const lpSettingsOpen = ref(false)
 const lpAllOpen = ref(false)
 const lpEditGroup = ref('all')
 const bmTiles = ref<BookmarkTile[]>([])
-// 导航图标每行个数：14 列整行卡（约 1000px）下 10 列更贴 iTab 的密度，与 .lp-grid 列数保持一致
-const LP_COLS = 10
+// 导航图标每行个数：卡片最大 5 宽（约 473px），4 列与 .lp-grid 列数一致
+const LP_COLS = 4
 function bmColor(name: string) {
   let h = 0
   for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0
@@ -2773,14 +2802,15 @@ function shortcutDisplay(id: string) {
   if (cfg.kind === 'web') {
     url = normWebUrl(cfg.url)
     autoLabel = hostOfUrl(cfg.url)
+    icon = shortcutIcons.value[shortcutIconKey('web', url)] || ''
   } else if (cfg.kind === 'app') {
     const app = shortcutApps.value.find((a) => a.path.toLowerCase() === cfg.path.toLowerCase())
-    icon = app?.iconBase64 || ''
+    icon = shortcutIcons.value[shortcutIconKey('app', cfg.path)] || app?.iconBase64 || ''
     autoLabel = app?.name || baseOfPath(cfg.path)
   } else {
     const bm = bmTiles.value.find((b) => b.id === cfg.bookmarkId)
-    url = bm?.url || ''
-    icon = bm?.icon || ''
+    url = normWebUrl(bm?.url || '')
+    icon = bm?.icon || shortcutIcons.value[shortcutIconKey('web', url)] || ''
     autoLabel = bm?.name || ''
     missing = !!cfg.bookmarkId && !bm
   }
@@ -2791,6 +2821,76 @@ function shortcutDisplay(id: string) {
     missing,
   }
 }
+// 快捷方式图标缓存：网页走 FetchSiteFavicons（按 host 落盘缓存），软件走 GetFileIcon（按路径缓存）。
+// 路径/URL 都是用户自选的，不一定在开始菜单扫描列表里，所以按需独立提取，不依赖 shortcutApps。
+const shortcutIcons = ref<Record<string, string>>({})
+const shortcutIconKey = (kind: string, v: string): string => `${kind}:${v}`
+const shortcutIconRequested = new Set<string>()
+async function loadShortcutIcons() {
+  if (PREVIEW) return
+  const appPaths: string[] = []
+  const webUrls: string[] = []
+  let needBookmarks = false
+  for (const sid of shortcutIds.value) {
+    const id = SHORTCUT_PREFIX + sid
+    if (!dashPrefs.visibleCards.value.includes(id as DashCardId)) continue
+    const cfg = dashPrefs.shortcutConfig(id)
+    if (!cfg) continue
+    if (cfg.kind === 'app' && cfg.path) {
+      const k = shortcutIconKey('app', cfg.path)
+      if (!shortcutIcons.value[k] && !shortcutIconRequested.has(k)) appPaths.push(cfg.path)
+    } else if (cfg.kind === 'web') {
+      const u = normWebUrl(cfg.url)
+      const k = shortcutIconKey('web', u)
+      if (u && !shortcutIcons.value[k] && !shortcutIconRequested.has(k)) webUrls.push(u)
+    } else if (cfg.kind === 'bookmark') {
+      needBookmarks = true
+    }
+  }
+  if (needBookmarks && !bmTiles.value.length) await loadBookmarkTiles()
+  // 书签型网页：库里无图标时按 URL 补抓 favicon
+  if (needBookmarks) {
+    for (const sid of shortcutIds.value) {
+      const cfg = dashPrefs.shortcutConfig(SHORTCUT_PREFIX + sid)
+      if (cfg?.kind !== 'bookmark') continue
+      const bm = bmTiles.value.find((b) => b.id === cfg.bookmarkId)
+      const u = normWebUrl(bm?.url || '')
+      const k = shortcutIconKey('web', u)
+      if (!bm?.icon && u && !shortcutIcons.value[k] && !shortcutIconRequested.has(k)) webUrls.push(u)
+    }
+  }
+  if (appPaths.length) {
+    await Promise.all(appPaths.map(async (p) => {
+      const k = shortcutIconKey('app', p)
+      shortcutIconRequested.add(k)
+      try {
+        const icon = unwrap<string>(await GetFileIcon(p)) || ''
+        if (icon) shortcutIcons.value = { ...shortcutIcons.value, [k]: icon }
+        else shortcutIconRequested.delete(k) // 瞬时失败留待下次重试
+      } catch (e) { logErr('dashboard.shortcut.icon', e); shortcutIconRequested.delete(k) }
+    }))
+  }
+  if (webUrls.length) {
+    const batch = [...new Set(webUrls)].slice(0, 24) // 与后端 maxFaviconsPerBatch 对齐
+    for (const u of batch) shortcutIconRequested.add(shortcutIconKey('web', u))
+    try {
+      const data = unwrap<Record<string, string>>(await FetchSiteFavicons(batch)) || {}
+      const next = { ...shortcutIcons.value }
+      for (const [u, icon] of Object.entries(data)) if (icon) next[shortcutIconKey('web', u)] = icon
+      shortcutIcons.value = next
+      // 抓不到的站点不永久封死，下次打开总览/改配置时可重试（后端按 host 落盘缓存，重复请求很轻）
+      for (const u of batch) if (!data[u]) shortcutIconRequested.delete(shortcutIconKey('web', u))
+    } catch (e) { logErr('dashboard.shortcut.icon', e); for (const u of batch) shortcutIconRequested.delete(shortcutIconKey('web', u)) }
+  }
+}
+// 可见快捷方式卡变化（新增 / 改配置 / 切显隐）时补拉图标
+const visibleShortcutSig = computed(() => dashPrefs.visibleCards.value
+  .filter((id) => id.startsWith(SHORTCUT_PREFIX))
+  .map((id) => {
+    const c = dashPrefs.shortcutConfig(id)
+    return c ? `${id}|${c.kind}|${c.url || ''}|${c.path || ''}|${c.bookmarkId || ''}` : ''
+  }).join(','))
+watch(visibleShortcutSig, (sig) => { if (sig) void loadShortcutIcons() }, { immediate: true })
 async function ensureShortcutSources() {
   if (!PREVIEW && !shortcutApps.value.length) {
     try { shortcutApps.value = unwrap<InstalledAppItem[]>(await ScanInstalledApps()) ?? [] }
@@ -3285,7 +3385,7 @@ function attachGlobal() {
   dw.attachClock()
   window.addEventListener('resize', placeAllFloating)
   window.addEventListener('resize', onGridResize)
-  void nextTick(() => { applyGridRowHeight(); observeGrid() })
+  void nextTick(observeGrid)
   window.addEventListener('scroll', onDayScroll, true)
   document.addEventListener('mousedown', onDayDocDown, true)
   document.addEventListener('keydown', onDayKeydown)
@@ -3371,7 +3471,6 @@ onMounted(async () => {
   void loadDashCards().then(async () => {
     dashLoaded.value = true
     await nextTick()
-    applyGridRowHeight()
     observeGrid()
     loadWidgetFeeds()
     if (cardVisible('launchpad')) void loadBookmarkTiles()
@@ -3458,6 +3557,8 @@ onUnmounted(() => {
           <Pencil :size="13" />
           <span class="edit-hint">{{ pickedTitle ? t('dashwPicked', { name: pickedTitle }) : t('dashwEditHint') }}</span>
           <span class="edit-tools">
+            <button v-if="!clearArm" class="btn sm" type="button" @click="armClear()">{{ t('dashCardClear') }}</button>
+            <button v-else class="btn sm btn-danger" type="button" @click="confirmClear()">{{ t('dashCardClearConfirm') }}</button>
             <button v-if="!resetArm" class="btn sm" type="button" @click="armReset()">{{ t('dashCardReset') }}</button>
             <button v-else class="btn sm btn-danger" type="button" @click="confirmReset()">{{ t('dashCardResetConfirm') }}</button>
             <span class="esc">{{ t('dashwEscHint') }}</span>
@@ -3465,7 +3566,7 @@ onUnmounted(() => {
           </span>
         </div>
         <div v-if="dashLoaded" class="grid-wrap">
-          <div ref="gridEl" class="grid" :class="{ editing, 'drop-empty': dropEmpty }" :style="gridRowStyle" @pointerdown="onGridPointerDown">
+          <div ref="gridEl" class="grid" :class="{ editing, 'drop-empty': dropEmpty }" :style="gridLayoutStyle" @pointerdown="onGridPointerDown">
 
         <!-- 今日卡与系统概览：作为整行卡纳入网格，可隐藏、可调尺寸与排序 -->
         <section
@@ -4933,10 +5034,13 @@ onUnmounted(() => {
               </section>
             </template>
 
+            <div v-if="dashLoaded && !dashPrefs.visibleCards.value.length" class="dash-empty">
+              {{ t('dashwEmptyCards') }}
+            </div>
           </div>
-          <!-- 编辑态下的坐标格：由 buildGuide() 读实际列数/行高生成，只做背景参考线 -->
-          <div class="guide" :style="guideStyle" aria-hidden="true">
-            <div v-for="i in guideCells" :key="i" class="gcell"></div>
+          <!-- 编辑态虚线坐标格：与 .grid 同列宽/行高/间距，只作空白格参考 -->
+          <div v-if="editing" class="guide" :style="guideStyle" aria-hidden="true">
+            <div v-for="i in guideRows * gridCols" :key="i" class="gcell"></div>
           </div>
           <!-- 编辑态红 X：每张卡右上角，点击移除卡片（位置运行时按卡片 rect 算，见 refreshEditDelBtns） -->
           <div v-if="editing" class="edit-del-layer">
@@ -5487,7 +5591,7 @@ onUnmounted(() => {
 /* ---- 概览带：卡头 + 六读数共用一根线 ----
  * 问候搬到上面的「今日」卡后，原第一列会整块空掉；改成一条窄卡头 + 六等分网格，
  * 既补上留白，也把读数从四个扩到六个（新增两项取本页已有数据，不发新请求）。 */
-/* 外壳沿用 .w 统一背景/边框/圆角/阴影。读数带默认 14×1/14×2，高度随行高变：
+/* 外壳沿用 .w 统一背景/边框/圆角/阴影。读数带 9×2 / 4×2 / 4×3，高度随格宽变：
    纵向余量由 .band-grid 撑开、读数自身居中，高卡时放大数字，矮卡时收紧内边距。 */
 .w.band { container-type: size; }
 .band-head {
@@ -5550,8 +5654,9 @@ onUnmounted(() => {
   .r-num { font-size: var(--text-3xl); }
   .readout { gap: var(--space-2); }
 }
-/* 14×2 等高卡：数字再放大一档，别让读数带上下空半截 */
-@container (min-height: 230px) {
+/* 高且宽的读数带：数字再放大一档，别让读数带上下空半截；
+   4×2 折成两行读数，不能用这条放大规则，否则大格宽下会撑出卡底 */
+@container (min-width: 600px) and (min-height: 230px) {
   .r-num { font-size: var(--text-4xl); }
   .readout { gap: var(--space-3); padding-block: var(--space-5); }
   .r-label { font-size: var(--text-sm); }
@@ -5560,6 +5665,12 @@ onUnmounted(() => {
   .readout { padding: var(--space-2) var(--space-4); gap: 0; }
   .r-label, .r-foot { line-height: 1.3; }
   .r-num { font-size: var(--text-xl); }
+}
+/* 窄窗压宽后七读数折成 4 列两行：收紧数字与内边距，矮卡内不裁切 */
+@container (max-width: 860px) and (max-height: 220px) {
+  .band-head { padding: 4px 10px; }
+  .readout { padding: var(--space-1) var(--space-3); gap: 0; }
+  .r-num { font-size: var(--text-2xl); }
 }
 /* 异常读数只染数字——一排四个数字里，颜色比符号更快被看见。
    再加一档很轻的呼吸（2.4s、opacity 1→0.55）：静止的红字在深色底上容易被当成装饰，
@@ -5962,7 +6073,7 @@ onUnmounted(() => {
 .rows { list-style: none; margin: 0; padding: var(--space-2); display: flex; flex-direction: column; }
 .row {
   display: flex; align-items: center; gap: var(--space-4);
-  height: 32px; padding: 0 var(--space-4); border-radius: var(--radius-xs);
+  height: 28px; padding: 0 var(--space-4); border-radius: var(--radius-xs);
   font-size: var(--text-sm); min-width: 0;
 }
 /* WebView2 不支持 :has()，所以「这行可点」只能靠显式 class，不能靠子元素推断 */
@@ -6304,7 +6415,8 @@ onUnmounted(() => {
 }
 
 /* ===================================================================
-   总览画布网格（14 列；行高由 applyGridRowHeight() 内联覆盖）
+   总览画布：响应式列数正方形格（格宽 ≈80px，列数随窗口宽度增减，行高=格宽，
+   卡片按 w/h 档跨列跨行并 dense 回填行尾空位）
    卡片皮肤配色全部来自 style.css 的 --dash-* / --color-* 令牌，
    组件内不写硬编码色值。
    =================================================================== */
@@ -6321,23 +6433,27 @@ onUnmounted(() => {
 .edit-tools { margin-left: auto; display: flex; align-items: center; gap: var(--space-4); }
 .edit-bar .esc { color: var(--color-text-disabled); font-size: var(--text-xs); }
 
-/* ---- 网格与背景坐标格 ---- */
+/* ---- 响应式列数画布 ---- */
 .grid-wrap { position: relative; }
+.dash-empty {
+  grid-column: 1 / -1; min-height: 180px; display: flex; align-items: center; justify-content: center;
+  border: 1px dashed var(--color-border); border-radius: var(--radius-lg);
+  color: var(--color-text-disabled); font-size: var(--text-sm);
+}
 .grid {
   position: relative; z-index: 1;
-  display: grid; grid-template-columns: repeat(14, minmax(0, 1fr));
-  grid-auto-rows: 64px; /* 实际行高由 applyGridRowHeight() 按窗口宽度内联覆盖 */
+  display: grid; grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-auto-rows: 80px; grid-auto-flow: row dense;
   gap: var(--space-5);
-  grid-auto-flow: row;
 }
+/* 拖到空白网格上松手会插入到该位置：整块网格给一圈虚线提示 */
+.grid.drop-empty { outline: 2px dashed var(--color-accent); outline-offset: 4px; border-radius: var(--radius-lg); }
 .guide {
   position: absolute; inset: 0; z-index: 0; pointer-events: none;
-  display: grid; gap: var(--space-5);
+  display: grid; grid-auto-flow: row; gap: var(--space-5);
   opacity: 0; transition: opacity .15s ease;
 }
 .grid.editing + .guide { opacity: 1; }
-/* 拖到空白网格上松手会插入到该位置：整块网格给一圈虚线提示 */
-.grid.drop-empty { outline: 2px dashed var(--color-accent); outline-offset: 4px; border-radius: var(--radius-lg); }
 .guide .gcell {
   border: 1px dashed var(--color-accent-border); border-radius: var(--radius-md);
   background: var(--dash-tint-3);
@@ -6355,7 +6471,7 @@ onUnmounted(() => {
 }
 .w .head {
   display: flex; align-items: center; gap: var(--space-4);
-  padding: 11px 12px 8px; flex-shrink: 0; min-width: 0;
+  padding: 8px 10px 6px; flex-shrink: 0; min-width: 0;
 }
 .chip-ic {
   width: 24px; height: 24px; border-radius: 8px; display: inline-flex;
@@ -6399,7 +6515,7 @@ onUnmounted(() => {
 
 /* 卡高固定 → 内容放不下时只在卡内纵向滚动 */
 .w .body {
-  padding: 2px 4px 11px 12px; display: flex; flex-direction: column; gap: 7px;
+  padding: 2px 4px 6px 10px; display: flex; flex-direction: column; gap: 4px;
   min-height: 0; flex: 1; overflow-y: auto; scrollbar-gutter: stable;
   overscroll-behavior: auto;
 }
@@ -6427,7 +6543,7 @@ onUnmounted(() => {
 /* ---- 通用紧凑行（脚本 / 邮件 / 端口 / 常驻 / Git / 置物架 / 备忘录） ---- */
 .qrow {
   display: flex; align-items: center; gap: var(--space-4); width: calc(100% + 8px); margin: 0 -4px;
-  padding: 5px 6px; border: 0; border-radius: 7px; background: none; color: var(--color-text-secondary);
+  padding: 3px 6px; border: 0; border-radius: 7px; background: none; color: var(--color-text-secondary);
   font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; min-width: 0;
   transition: background .12s;
 }
@@ -6661,14 +6777,14 @@ onUnmounted(() => {
 .wx-range { margin-left: auto; display: flex; align-items: center; gap: 10px; padding-bottom: 5px; font-size: var(--text-xs); color: var(--wx-dim); white-space: nowrap; }
 .wx-kind-row { display: flex; align-items: baseline; gap: var(--space-3); margin-top: 2px; min-width: 0; }
 .wx-kind { font-size: var(--text-sm); color: var(--wx-dim); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wx-extra { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: var(--text-xs); color: var(--wx-dim); margin-top: auto; padding-top: 4px; }
+.wx-extra { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: var(--text-xs); color: var(--wx-dim); margin-top: 4px; padding-top: 4px; }
 .wx-foot { font-size: var(--text-2xs); color: var(--wx-dim); opacity: .8; margin-left: auto; white-space: nowrap; }
 
 /* 未来几天预报行：一列一天（名字 / 图标 / 高低温）。来源没有预报时整行隐藏。
    副行文字行高压到 1.2——3 行高的卡是全站最挤的容器，这里每像素都要省。 */
 .wx-days {
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-2); margin-top: var(--space-2);
+  gap: var(--space-2); margin-top: auto;
   padding-top: var(--space-2);
   border-top: 1px solid var(--wx-dim);
 }
@@ -6712,6 +6828,7 @@ onUnmounted(() => {
 .lp-bm-note { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--color-hairline); font-size: var(--text-xs); color: var(--color-text-muted); }
 
 /* ---- 自定义 1×1 快捷方式卡 ---- */
+/* 格子本身是正方形（行高=列宽），1×1 卡自然方整填满 */
 .w.sc-card { padding: 0; }
 .sc-btn {
   flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -6737,7 +6854,7 @@ onUnmounted(() => {
 }
 .lp-gtab:hover { color: var(--color-text-primary); }
 .lp-gtab.on { color: var(--color-text-primary); background: var(--color-bg-hover); }
-.lp-grid { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 8px 6px; }
+.lp-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 6px; }
 .lp-tile {
   display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0;
   background: none; border: 0; padding: 0; color: inherit; cursor: pointer;
@@ -6775,7 +6892,7 @@ onUnmounted(() => {
 /* ---- 接下来 ---- */
 .next-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .next-item {
-  display: flex; flex-direction: column; gap: 1px; padding: 8px 9px; border-radius: 9px;
+  display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; border-radius: 9px;
   background: var(--dash-tint-3); border: 1px solid var(--dash-card-border); min-width: 0;
   text-align: left; color: inherit; cursor: pointer; transition: border-color .12s, background .12s;
 }
@@ -6787,7 +6904,7 @@ onUnmounted(() => {
 /* ---- 最近使用（整行） ---- */
 .recent-row { display: flex; flex-wrap: wrap; gap: 8px; overflow: hidden; }
 .recent-item {
-  flex: 1 1 150px; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 9px;
+  flex: 1 1 150px; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 9px;
   background: var(--dash-tint-3); border: 1px solid var(--dash-card-border);
   text-align: left; color: inherit; cursor: pointer; transition: border-color .12s, background .12s;
 }
@@ -6799,9 +6916,12 @@ onUnmounted(() => {
 }
 .recent-item .tx { min-width: 0; font-size: var(--text-xs); color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent-ic-img { width: 16px; height: 16px; object-fit: contain; }
+/* 4/5 宽卡两列：3 行卡 6 项、2 行卡 4 项，多余的隐藏防撑出卡底 */
+.w[data-id="recent"] .recent-item:nth-child(n+7) { display: none; }
+.w.is-h2[data-id="recent"] .recent-item:nth-child(n+5) { display: none; }
 
 /* ---- 备忘录 ---- */
-.notes { display: flex; flex-direction: column; gap: 6px; }
+.notes { display: flex; flex-direction: column; gap: 4px; }
 .note-add { display: flex; gap: 6px; margin-bottom: 2px; flex-shrink: 0; }
 .note-add .input { height: 28px; font-size: var(--text-sm); flex: 1; min-width: 0; }
 .note-add .btn { height: 28px; flex-shrink: 0; }
@@ -6815,6 +6935,7 @@ onUnmounted(() => {
 .scr-tag { font-family: var(--font-mono); font-size: var(--text-2xs); padding: 0 5px; border-radius: 4px; background: var(--color-bg-tertiary); color: var(--color-text-muted); flex-shrink: 0; }
 
 /* ---- 邮件验证码 ---- */
+.ml-row { padding: 1px 6px; }
 .ml-code {
   flex-shrink: 0; font-family: var(--font-mono); font-size: var(--text-md); font-weight: 600; letter-spacing: .8px;
   color: var(--color-accent-light); padding: 1px 6px; border-radius: 6px; background: var(--color-accent-bg);
@@ -6938,29 +7059,30 @@ onUnmounted(() => {
 
 /* ---- 下一个假期 ---- */
 .hol-hero {
-  display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 10px 12px; border-radius: 10px;
-  background: var(--color-accent-bg); border: 1px solid var(--color-accent-border);
+  flex: none;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 8px 10px; border-radius: var(--radius-md);
+  background: var(--color-violet-bg); border: 1px solid var(--dash-card-border);
 }
-.hol-kicker { font-size: var(--text-sm); color: var(--color-text-secondary); }
-.hol-kicker b { color: var(--color-text-primary); font-weight: 700; }
-.hol-days { display: flex; align-items: baseline; gap: 3px; }
-.hol-days b { font-family: var(--font-mono); font-size: var(--text-4xl); font-weight: 600; line-height: 1.15; font-variant-numeric: tabular-nums; color: var(--color-text-primary); }
-.hol-days span { font-size: var(--text-sm); color: var(--color-text-muted); }
-.hol-sub { font-size: var(--text-2xs); color: var(--color-text-disabled); text-align: center; }
-.hol-list { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; }
+.hol-kicker { font-size: var(--text-xs); color: var(--color-text-secondary); }
+.hol-kicker b { color: var(--color-violet-ink); font-weight: 700; }
+.hol-days { display: flex; align-items: baseline; gap: 4px; }
+.hol-days b { font-family: var(--font-mono); font-size: var(--text-3xl); font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; color: var(--color-text-primary); }
+.hol-days span { font-size: var(--text-xs); color: var(--color-text-muted); }
+.hol-sub { font-size: var(--text-2xs); color: var(--color-text-disabled); }
+.hol-list { display: flex; flex-direction: column; gap: 2px; flex: 1; justify-content: space-evenly; margin-top: 6px; }
 .hol-row {
-  display: flex; align-items: center; gap: 7px; width: calc(100% + 8px); margin: 0 -4px; padding: 5px 6px;
-  border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; font-size: var(--text-sm);
+  display: flex; align-items: center; gap: 7px; width: calc(100% + 8px); margin: 0 -4px; padding: 3px 6px;
+  border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; font-size: var(--text-xs);
   text-align: left; cursor: pointer;
 }
 .hol-row:hover { background: var(--color-bg-hover); }
 .hol-rn { font-weight: 600; flex-shrink: 0; color: var(--color-text-primary); }
 .hol-rdate { flex: 1; min-width: 0; color: var(--color-text-disabled); font-size: var(--text-2xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hol-rdays { flex-shrink: 0; font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--color-accent-light); }
+.hol-rdays { flex-shrink: 0; font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--color-violet-ink); }
 
 /* ---- 纪念日 ---- */
 .an-list { display: flex; flex-direction: column; gap: 7px; }
-.an-item { padding: 8px 10px; border-radius: 9px; background: var(--dash-tint-3); border: 1px solid var(--dash-card-border); display: flex; flex-direction: column; gap: 3px; }
+.an-item { padding: 6px 8px; border-radius: 9px; background: var(--dash-tint-3); border: 1px solid var(--dash-card-border); display: flex; flex-direction: column; gap: 2px; }
 .an-top { display: flex; align-items: center; gap: 7px; }
 .an-name { font-size: var(--text-sm); font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-primary); }
 .an-date { font-size: var(--text-2xs); color: var(--color-text-disabled); font-family: var(--font-mono); flex-shrink: 0; }
@@ -7089,7 +7211,7 @@ onUnmounted(() => {
 .res-bar.hot i { background: var(--color-danger-ink); }
 
 /* ---- 习惯养成 ---- */
-.hb-list { display: flex; flex-direction: column; gap: 6px; }
+.hb-list { display: flex; flex-direction: column; gap: 4px; }
 .hb-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .hb-name { flex: 1; min-width: 0; font-size: var(--text-sm); color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hb-dots { display: inline-flex; gap: 3px; flex-shrink: 0; }
@@ -7107,27 +7229,23 @@ onUnmounted(() => {
 .grid.editing .w {
   overflow: visible; cursor: grab;
   outline: 1px dashed var(--color-accent-border-strong); outline-offset: 2px;
-  box-shadow: var(--dash-shadow-drag);
+  box-shadow: var(--dash-shadow-card);
   touch-action: none; user-select: none; -webkit-user-select: none;
-  transform-origin: 50% 50%;
-  /* 坐标格在卡片背后，半透明卡底会把它透出来糊成一片：编辑态垫一层实底合成同样观感 */
-  background: linear-gradient(var(--color-card-bg), var(--color-card-bg)), var(--color-bg-primary);
-  animation: wJiggle .3s ease-in-out infinite alternate;
+  /* 只动 transform + will-change 提层：拖拽卡顿已由 rAF 合帧与 rect 缓存解决 */
+  animation: wJiggle .34s ease-in-out infinite alternate;
+  will-change: transform;
 }
-/* 倒计时皮肤自带整块背景（照片/纯色），不要被上面的合底盖掉 */
-.grid.editing .w.is-cd { background: var(--cd-bg, var(--color-card-bg)); }
-.grid.editing .w.is-cd.skin-theme { background: linear-gradient(var(--color-card-bg), var(--color-card-bg)), var(--color-bg-primary); }
-/* 进入排版态的「可拖」抖动。全局 reduced-motion 兜底会压成 0.01ms 单次，
-   这里像 spinner 一样豁免（这是模式状态信号，不是装饰）；各卡错开相位更像 iOS 图标。 */
-.grid.editing .w:nth-child(3n) { animation-duration: .34s; animation-delay: -.12s; }
-.grid.editing .w:nth-child(3n + 2) { animation-duration: .26s; animation-delay: -.2s; }
+.grid.editing .w:nth-child(3n) { animation-delay: -.11s; }
+.grid.editing .w:nth-child(3n + 2) { animation-delay: -.22s; }
 @keyframes wJiggle {
-  0% { transform: rotate(-0.6deg) translateY(0); }
-  100% { transform: rotate(0.6deg) translateY(-1px); }
+  0% { transform: translate3d(0, 0, 0) rotate(-0.8deg); }
+  100% { transform: translate3d(0, -1.5px, 0) rotate(0.8deg); }
 }
+/* 全局 reduced-motion 兜底会把动画压成 0.01ms 单次；编辑态抖动是「可拖拽」的
+   模式状态信号，与 spinner 一样豁免（Windows 关掉系统动画效果时 WebView2 会上报 reduce）。 */
 @media (prefers-reduced-motion: reduce) {
   .grid.editing .w {
-    animation-duration: .3s !important;
+    animation-duration: .34s !important;
     animation-iteration-count: infinite !important;
   }
 }
@@ -7193,17 +7311,16 @@ onUnmounted(() => {
 }
 
 /* ===================================================================
-   分档布局（14 列网格）
-   宽度档：is-w4 紧凑(≈277px) / is-w5 标准(≈349) / is-w6 舒展(≈422) /
-           is-w9 宽(≈639) / is-w14 整行(≈1000)
-   高度档：is-h1..is-h4，决定露出行数与纵向密度。
+   分档布局（响应式列数正方形格，格宽 ≈80px，间距 12px）
+   宽度档：is-w3 / is-w4 标准 / is-w5 宽 / is-w6 舒展 / is-w9 双列
+   高度档：is-h2 / is-h3，决定露出行数与纵向密度。
    每张卡的每个可用档位都是独立排版，不是同一套 CSS 拉宽缩小。
    =================================================================== */
 
 /* ---- 待办 ---- */
-.w.is-w5[data-id="todo"] .todo { padding: 2px 0; }
+:is(.w.is-w4, .w.is-w5)[data-id="todo"] .todo { padding: 2px 0; }
 .w.is-h2[data-id="todo"] .body > .todo:nth-child(n+5) { display: none; }         /* 5×2：4 条 */
-.w.is-w5.is-h3[data-id="todo"] .body > .todo:nth-child(n+9) { display: none; }   /* 5×3：8 条 */
+:is(.w.is-w4, .w.is-w5).is-h3[data-id="todo"] .body > .todo:nth-child(n+9) { display: none; }   /* 5×3：8 条 */
 .w.is-w9[data-id="todo"] .body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 16px; align-content: start; }
 .w.is-w9[data-id="todo"] .body > .empty { grid-column: 1 / -1; }
 .w.is-w9.is-h2[data-id="todo"] .body > .todo:nth-child(n+11) { display: none; }  /* 9×2：每列 5 条（共 10） */
@@ -7211,7 +7328,7 @@ onUnmounted(() => {
 
 /* ---- 服务健康 ---- */
 .w.is-h2[data-id="monitor"] .body > .svc:nth-child(n+5) { display: none; }
-.w.is-w5.is-h3[data-id="monitor"] .body > .svc:nth-child(n+9) { display: none; }
+:is(.w.is-w4, .w.is-w5).is-h3[data-id="monitor"] .body > .svc:nth-child(n+9) { display: none; }
 .w.is-w9[data-id="monitor"] .body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 16px; align-content: start; }
 .w.is-w9[data-id="monitor"] .body > .empty { grid-column: 1 / -1; }
 .w.is-w9[data-id="monitor"] .svc { width: auto; margin: 0; }
@@ -7219,11 +7336,9 @@ onUnmounted(() => {
 .w.is-w9.is-h3[data-id="monitor"] .body > .svc:nth-child(n+17) { display: none; }  /* 9×3：每列 8 条 */
 
 /* ---- 接下来：单项约 72px（时间 + 标题 + 副行） ---- */
-.w.is-w5[data-id="next"] .next-grid { grid-template-columns: 1fr; }
-.w.is-w4[data-id="next"] .next-grid { grid-template-columns: 1fr; }              /* 4×3 默认档：单列 */
-.w.is-w4.is-h3[data-id="next"] .next-item:nth-child(n+4) { display: none; }     /* 4×3：3 项 */
+:is(.w.is-w4, .w.is-w5)[data-id="next"] .next-grid { grid-template-columns: 1fr; }   /* 4/5 宽：单列 */
+:is(.w.is-w4, .w.is-w5).is-h3[data-id="next"] .next-item:nth-child(n+4) { display: none; } /* 4/5×3：3 项 */
 .w.is-h2[data-id="next"] .next-item:nth-child(n+3) { display: none; }            /* 5×2：2 项 */
-.w.is-w5.is-h3[data-id="next"] .next-item:nth-child(n+4) { display: none; }     /* 5×3：3 项，第 4 项会探出卡底 */
 .w.is-w9[data-id="next"] .next-grid { grid-template-columns: repeat(4, 1fr); }   /* 9×2：一行 4 项 */
 .w.is-w9.is-h2[data-id="next"] .next-item:nth-child(n+9) { display: none; }      /* 9×2：4 列 × 2 行 = 8 项 */
 .w.is-w9.is-h3[data-id="next"] .next-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } /* 9×3：两列舒展 */
@@ -7233,12 +7348,15 @@ onUnmounted(() => {
    行高按内容分两类（5×2 内高 ≈156px / 5×3 ≈268px / 5×4 ≈380px）：
    - 两行卡（q-meta：名称 + 副行）单行 ≈46.5px，加 7px 行距 → 3 / 5 / 7 条；9 宽双列行距 4px → 6 / 10 条
    - 单行卡（q-t / q-s 一排）≈30px → 4 / 7 / 10 条；9 宽双列 → 8 / 14 条 */
+/* 4/5 宽下 2 行条目略高，纵向 padding 收 1px 消除 2~6px 溢出 */
+:is(.w.is-w4, .w.is-w5)[data-id="shelf"] .qrow,
+:is(.w.is-w4, .w.is-w5)[data-id="netact"] .qrow { padding-block: 2px; }
 .w.is-h2[data-id="shelf"] .body > .qrow:nth-child(n+4),
 .w.is-h2[data-id="mail"] .body > .qrow:nth-child(n+4),
 .w.is-h2[data-id="netact"] .body > .qrow:nth-child(n+4) { display: none; }                 /* 5×2：3 条 */
-.w.is-w5.is-h3[data-id="shelf"] .body > .qrow:nth-child(n+6),
-.w.is-w5.is-h3[data-id="mail"] .body > .qrow:nth-child(n+6),
-.w.is-w5.is-h3[data-id="netact"] .body > .qrow:nth-child(n+6) { display: none; }           /* 5×3：5 条 */
+:is(.w.is-w4, .w.is-w5).is-h3[data-id="shelf"] .body > .qrow:nth-child(n+6),
+:is(.w.is-w4, .w.is-w5).is-h3[data-id="mail"] .body > .qrow:nth-child(n+6),
+:is(.w.is-w4, .w.is-w5).is-h3[data-id="netact"] .body > .qrow:nth-child(n+6) { display: none; }           /* 5×3：5 条 */
 .w.is-w9.is-h2[data-id="shelf"] .body > .qrow:nth-child(n+7),
 .w.is-w9.is-h2[data-id="mail"] .body > .qrow:nth-child(n+7),
 .w.is-w9.is-h2[data-id="netact"] .body > .qrow:nth-child(n+7) { display: none; }           /* 9×2：3 行 × 2 列 = 6 条 */
@@ -7251,11 +7369,11 @@ onUnmounted(() => {
 .w.is-h2[data-id="resident"] .body > .qrow:nth-child(n+5),
 .w.is-h2[data-id="git"] .body > .qrow:nth-child(n+5),
 .w.is-h2[data-id="schedule"] .body > .qrow:nth-child(n+5) { display: none; }               /* 5×2：4 条 */
-.w.is-w5.is-h3[data-id="scripts"] .body > .qrow:nth-child(n+8),
-.w.is-w5.is-h3[data-id="ports"] .body > .qrow:nth-child(n+8),
-.w.is-w5.is-h3[data-id="resident"] .body > .qrow:nth-child(n+8),
-.w.is-w5.is-h3[data-id="git"] .body > .qrow:nth-child(n+8),
-.w.is-w5.is-h3[data-id="schedule"] .body > .qrow:nth-child(n+8) { display: none; }         /* 5×3：7 条 */
+:is(.w.is-w4, .w.is-w5).is-h3[data-id="scripts"] .body > .qrow:nth-child(n+8),
+:is(.w.is-w4, .w.is-w5).is-h3[data-id="ports"] .body > .qrow:nth-child(n+8),
+:is(.w.is-w4, .w.is-w5).is-h3[data-id="resident"] .body > .qrow:nth-child(n+8),
+:is(.w.is-w4, .w.is-w5).is-h3[data-id="git"] .body > .qrow:nth-child(n+8),
+:is(.w.is-w4, .w.is-w5).is-h3[data-id="schedule"] .body > .qrow:nth-child(n+8) { display: none; }         /* 5×3：7 条 */
 .w.is-w9.is-h2[data-id="scripts"] .body > .qrow:nth-child(n+9),
 .w.is-w9.is-h2[data-id="ports"] .body > .qrow:nth-child(n+9),
 .w.is-w9.is-h2[data-id="resident"] .body > .qrow:nth-child(n+9),
@@ -7281,53 +7399,54 @@ onUnmounted(() => {
 .w.is-w9 .qrow > .empty, .w.is-w9 .body > .empty { grid-column: 1 / -1; }
 
 /* ---- 备忘录：体部上方固定一条输入框（约 47px），余下给列表 ---- */
-.w.is-w5.is-h2[data-id="notes"] .notes > .qrow:nth-child(n+3) { display: none; }   /* 5×2：2 条 */
-.w.is-w5.is-h3[data-id="notes"] .notes > .qrow:nth-child(n+5) { display: none; }   /* 5×3：4 条 */
+:is(.w.is-w4, .w.is-w5).is-h2[data-id="notes"] .notes > .qrow:nth-child(n+3) { display: none; }   /* 5×2：2 条 */
+:is(.w.is-w4, .w.is-w5).is-h3[data-id="notes"] .notes > .qrow:nth-child(n+5) { display: none; }   /* 5×3：4 条 */
 .w.is-w9.is-h2[data-id="notes"] .notes > .qrow:nth-child(n+5) { display: none; }   /* 9×2：2 行 × 2 列 = 4 条 */
 .w.is-w9.is-h3[data-id="notes"] .notes > .qrow:nth-child(n+9) { display: none; }   /* 9×3：4 行 × 2 列 = 8 条 */
 .w.is-w9[data-id="notes"] .notes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
 .w.is-w9[data-id="notes"] .notes > .empty { grid-column: 1 / -1; }
 
 /* ---- AI 用量 ---- */
-.w.is-w5[data-id="ai"] .ai-body { flex-direction: column; gap: 8px; }
-.w.is-w5[data-id="ai"] .ai-side { flex-direction: row; gap: 18px; justify-content: flex-start; }
-.w.is-w5[data-id="ai"] .ai-side .ai-stat { flex: 1; }
-.w.is-w5.is-h2[data-id="ai"] .ai-models { display: none; }
-.w.is-w5.is-h2[data-id="ai"] .ai-bars { min-height: 26px; }
+:is(.w.is-w4, .w.is-w5)[data-id="ai"] .ai-body { flex-direction: column; gap: 8px; }
+:is(.w.is-w4, .w.is-w5)[data-id="ai"] .ai-side { flex-direction: row; gap: 18px; justify-content: flex-start; }
+:is(.w.is-w4, .w.is-w5)[data-id="ai"] .ai-side .ai-stat { flex: 1; }
+:is(.w.is-w4, .w.is-w5).is-h2[data-id="ai"] .ai-models { display: none; }
+:is(.w.is-w4, .w.is-w5).is-h2[data-id="ai"] .ai-bars { min-height: 26px; }
 .w.is-w9[data-id="ai"] .ai-bar i { max-width: 34px; }
 
 /* ---- 系统资源 ---- */
+:is(.w.is-w4, .w.is-w5).is-h3[data-id="sysres"] .res-grid { gap: 8px; }
+:is(.w.is-w4, .w.is-w5).is-h3[data-id="sysres"] .res-cell { gap: 4px; }
 .w.is-w9[data-id="sysres"] .res-grid {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 18px; align-content: center;
 }
 
 /* ---- 本周复盘 ---- */
-.w.is-w5.is-h2[data-id="review"] .rv-foot { display: none; }
+:is(.w.is-w4, .w.is-w5).is-h2[data-id="review"] .rv-foot { display: none; }
 .w.is-w9[data-id="review"] .rv-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
 /* ---- 纪念日 ---- */
-.w.is-w5[data-id="anniv"] .an-item { padding: 6px 8px; gap: 1px; }
-.w.is-w5[data-id="anniv"] .an-date { display: none; }
+:is(.w.is-w4, .w.is-w5)[data-id="anniv"] .an-item { padding: 6px 8px; gap: 1px; }
+:is(.w.is-w4, .w.is-w5)[data-id="anniv"] .an-date { display: none; }
 .w.is-h2[data-id="anniv"] .an-list > .an-item:nth-child(n+3) { display: none; }
-.w.is-w5.is-h3[data-id="anniv"] .an-list > .an-item:nth-child(n+5) { display: none; }   /* 5×3：4 条，第 5 条会探出卡片底 */
+:is(.w.is-w4, .w.is-w5).is-h3[data-id="anniv"] .an-list > .an-item:nth-child(n+4) { display: none; }   /* 4/5×3：3 条 */
 .w.is-w9[data-id="anniv"] .an-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 10px; align-content: start; }
 .w.is-w9.is-h2[data-id="anniv"] .an-list > .an-item:nth-child(n+5) { display: none; }
 .w.is-w9.is-h3[data-id="anniv"] .an-list > .an-item:nth-child(n+9) { display: none; }   /* 9×3：4 行 × 2 列 = 8 条 */
 
 /* ---- 习惯养成：每行约 21px，行距 7 → 5 宽 5×2 五条 / 5×3 九条；9 宽双列行距 6 ---- */
-.w.is-w5[data-id="habit"] .hb-row { gap: 6px; }
-.w.is-w5[data-id="habit"] .hb-dot { width: 19px; height: 19px; font-size: 10px; }
-.w.is-w5.is-h2[data-id="habit"] .hb-list > .hb-row:nth-child(n+6) { display: none; }
-.w.is-w5.is-h3[data-id="habit"] .hb-list > .hb-row:nth-child(n+10) { display: none; }
-.w.is-w9.is-h2[data-id="habit"] .hb-list > .hb-row:nth-child(n+11) { display: none; }
-.w.is-w9.is-h3[data-id="habit"] .hb-list > .hb-row:nth-child(n+19) { display: none; }
+:is(.w.is-w4, .w.is-w5)[data-id="habit"] .hb-row { gap: 6px; }
+:is(.w.is-w4, .w.is-w5)[data-id="habit"] .hb-dot { width: 19px; height: 19px; font-size: 10px; }
+:is(.w.is-w4, .w.is-w5).is-h2[data-id="habit"] .hb-list > .hb-row:nth-child(n+6) { display: none; }
+:is(.w.is-w4, .w.is-w5).is-h3[data-id="habit"] .hb-list > .hb-row:nth-child(n+10) { display: none; }
+.w.is-w9.is-h2[data-id="habit"] .hb-list > .hb-row:nth-child(n+9) { display: none; }
+.w.is-w9.is-h3[data-id="habit"] .hb-list > .hb-row:nth-child(n+17) { display: none; }
 .w.is-w9[data-id="habit"] .hb-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; }
 
 /* ---- 热搜榜 ---- */
-.w.is-w5[data-id="hot"] .hot-srcs { display: none; }   /* 5 格卡头放不下切源按钮 */
-.w.is-w5[data-id="hot"] .hot-h { display: none; }
-.w.is-w5.is-h3[data-id="hot"] .body > .hot-item:nth-child(n+7) { display: none; }
-.w.is-w5.is-h4[data-id="hot"] .body > .hot-item:nth-child(n+11) { display: none; }
+:is(.w.is-w4, .w.is-w5)[data-id="hot"] .hot-srcs { display: none; }   /* 5 格卡头放不下切源按钮 */
+:is(.w.is-w4, .w.is-w5)[data-id="hot"] .hot-h { display: none; }
+:is(.w.is-w4, .w.is-w5).is-h3[data-id="hot"] .body > .hot-item:nth-child(n+7) { display: none; }
 .w.is-w9[data-id="hot"] .body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 16px; align-content: start; }
 .w.is-w9[data-id="hot"] .body > .empty { grid-column: 1 / -1; }
 .w.is-w9[data-id="hot"] .hot-item { width: auto; margin: 0; }
@@ -7338,11 +7457,10 @@ onUnmounted(() => {
 /* ---- 紧凑正方形档：3 格 ≈208px × 2 行 ≈212px（列宽≈行高的一半时是真方形），
        只给单一主体的卡；卡头保留主操作（换一条 / 刷新 / 查看全部），过长时标题先省略 ---- */
 .w.is-w3 .head { gap: var(--space-2); }   /* 208px 卡头：收紧间距给标题 / 主操作留位 */
-.w.is-w3[data-id="holiday"] .hol-list { display: none; }
-.w.is-w3[data-id="holiday"] .hol-hero { flex: 1; justify-content: center; padding: 4px 2px; text-align: center; }
-.w.is-w3[data-id="holiday"] .hol-kicker { font-size: var(--text-xs); }
+.w.is-w3[data-id="holiday"] .hol-list { margin-top: 4px; }
+.w.is-w3[data-id="holiday"] .hol-hero { padding: 5px 8px; gap: 0; }
 .w.is-w3[data-id="holiday"] .hol-days b { font-size: var(--text-2xl); }
-.w.is-w3[data-id="holiday"] .hol-sub { font-size: var(--text-2xs); }
+.w.is-w3[data-id="holiday"] .hol-row { padding: 1px 4px; font-size: var(--text-2xs); }
 .w.is-w3[data-id="eats"] .eats-plate { display: none; }
 .w.is-w3[data-id="eats"] .eats-body { gap: 3px; padding-bottom: 4px; }
 .w.is-w3[data-id="eats"] .eats-name { font-size: var(--text-lg); }
@@ -7385,7 +7503,7 @@ onUnmounted(() => {
 .w.is-w3[data-id="schedule"] .body,
 .w.is-w3[data-id="netact"] .body { gap: 2px; padding: 2px 4px 10px 11px; }
 .w.is-w3[data-id="schedule"] .qrow,
-.w.is-w3[data-id="netact"] .qrow { padding: 3px 4px; }
+.w.is-w3[data-id="netact"] .qrow { padding: 2px 4px; }
 .w.is-w3[data-id="schedule"] .badge,
 .w.is-w3[data-id="netact"] .badge { display: none; }
 /* 系统资源：小方格只留指标名 + 盘符 + 百分比 + 细条，数值细节收掉 */
@@ -7394,17 +7512,17 @@ onUnmounted(() => {
 .w.is-w3[data-id="sysres"] .res-cell { gap: 3px; }
 .w.is-w3[data-id="sysres"] .res-sub { display: none; }
 /* 矮卡（h2）多块磁盘时压紧行距并收起数值，避免非编辑态还要滚动；9 宽三列放得下，不压 */
-.w.is-h2:not(.is-w9)[data-id="sysres"] .res-grid { gap: 4px; }
+.w.is-h2:not(.is-w9)[data-id="sysres"] .res-grid { gap: 2px; }
 .w.is-h2:not(.is-w9)[data-id="sysres"] .res-cell { gap: 2px; }
 .w.is-h2:not(.is-w9)[data-id="sysres"] .res-sub { display: none; }
 .w.is-h2:not(.is-w9)[data-id="sysres"] .res-k,
 .w.is-h2:not(.is-w9)[data-id="sysres"] .res-v { font-size: var(--text-xs); line-height: 1.25; }
-.w.is-h2:not(.is-w9)[data-id="sysres"] .res-bar { height: 4px; }
+.w.is-h2:not(.is-w9)[data-id="sysres"] .res-bar { height: 3px; }
 
 /* 待办：6 条，行距压紧 */
 .w.is-w3[data-id="todo"] .body { padding: 2px 4px 10px 11px; gap: 5px; }
 .w.is-w3[data-id="todo"] .todo { gap: 7px; }
-.w.is-w3[data-id="todo"] .body > .todo:nth-child(-n+6) { display: flex; }      /* 矮卡上限 4 → 小方格放 6 条 */
+.w.is-w3[data-id="todo"] .body > .todo:nth-child(-n+5) { display: flex; }      /* 矮卡上限 4 → 小方格放 5 条 */
 /* 接下来：只露最近 1 项，竖直居中 */
 .w.is-w3[data-id="next"] .next-grid { grid-template-columns: 1fr; }
 .w.is-w3[data-id="next"] .next-item:nth-child(n+2) { display: none; }
@@ -7441,13 +7559,10 @@ onUnmounted(() => {
 .w.is-w3[data-id="calendar"] .cal-grid { gap: 0; }
 .w.is-w3[data-id="calendar"] .cal-d { min-height: 0; padding: 0; font-size: var(--text-2xs); border-radius: 4px; }
 
-/* ---- 日历 ---- */
-/* 5 格：纯月历（隐藏农历副行与选中日详情） */
-.w.is-w5[data-id="calendar"] .cal-d i,
-.w.is-w5[data-id="calendar"] .cal-detail { display: none; }
-.w.is-w5[data-id="calendar"] .cal-d { min-height: 30px; font-size: var(--text-sm); }
-/* 6 格：月历 + 农历副行，详情收起 */
-.w.is-w6[data-id="calendar"] .cal-detail { display: none; }
+/* ---- 万年历 ---- */
+/* 4/5/6 格：月历 + 农历/节气/节日副行；选中日详情（宜忌/干支）空间不足时收起 */
+:is(.w.is-w4, .w.is-w5, .w.is-w6)[data-id="calendar"] .cal-detail { display: none; }
+:is(.w.is-w4, .w.is-w5)[data-id="calendar"] .cal-d { min-height: 32px; font-size: var(--text-xs); }
 .w.is-w6[data-id="calendar"] .cal-d { min-height: 36px; font-size: var(--text-sm); }
 /* 9 格：左月历 + 右选中日详情（两栏） */
 .w.is-w9[data-id="calendar"] .body {
@@ -7464,15 +7579,12 @@ onUnmounted(() => {
 .w.is-w9.is-h4[data-id="calendar"] .cal-d { min-height: 46px; }
 
 /* ---- 下一个假期 ---- */
-.w.is-w4[data-id="holiday"] .hol-list { display: none; }
-.w.is-w4[data-id="holiday"] .hol-hero { flex: 1; justify-content: center; padding: 6px 8px; }
-.w.is-w4[data-id="holiday"] .hol-days b { font-size: var(--text-3xl); }
+.w.is-w4[data-id="holiday"] .hol-hero { padding: 8px 10px; }
+.w.is-h2[data-id="holiday"] .hol-row:nth-child(n+3) { display: none; }
 .w.is-h3[data-id="holiday"] .hol-row:nth-child(n+4) { display: none; }
-.w.is-w6[data-id="holiday"] .hol-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 12px; }
 
 /* ---- 今天吃什么 ---- */
-.w.is-w4[data-id="eats"] .eats-plate { display: none; }
-.w.is-w4[data-id="eats"] .eats-body { gap: 3px; padding-bottom: 6px; }
+.w.is-w4[data-id="eats"] .eats-body { gap: 5px; padding-bottom: 8px; }
 .w.is-w4[data-id="eats"] .eats-name { font-size: var(--text-lg); }
 .w.is-w6[data-id="eats"] .eats-body { flex-direction: row; justify-content: flex-start; gap: 16px; padding-inline: 14px; text-align: left; }
 .w.is-w6[data-id="eats"] .eats-side { align-items: flex-start; }
@@ -7507,7 +7619,7 @@ onUnmounted(() => {
 }
 
 /* ---- 今日诗词 ---- */
-.w.is-w5.is-h3[data-id="poem"] .pm-lines span:nth-child(n+7) { display: none; }   /* 5×3：最多 6 句（4 句诗能整首放下） */
+:is(.w.is-w4, .w.is-w5).is-h3[data-id="poem"] .pm-lines span:nth-child(n+7) { display: none; }   /* 5×3：最多 6 句（4 句诗能整首放下） */
 .w.is-w6[data-id="poem"] .pm-title { font-size: var(--text-lg); }
 .w.is-w6[data-id="poem"] .pm-lines { font-size: var(--text-lg); line-height: 1.85; }
 .w.is-w9[data-id="poem"] .pm-wrap { width: 100%; max-width: 640px; margin-inline: auto; }
@@ -7523,10 +7635,21 @@ onUnmounted(() => {
 .w.is-w9.is-h3[data-id="recent"] .recent-item:nth-child(n+11) { display: none; }  /* 9×3：2 列 × 5 行 = 10 项 */
 
 /* ---- 天气 ---- */
-/* 6 格：单列标准排版；6×2 矮卡只留大温度 + 描述 */
-.w.is-w6.is-h2[data-id="weather"] .wx-days,
-.w.is-w6.is-h2[data-id="weather"] .wx-extra { display: none; }
+/* 6 格：单列标准排版；6×2 矮卡三行铺开——城市 / 温度+描述 / 体感湿度风 */
+.w.is-w6.is-h2[data-id="weather"] .wx-days { display: none; }
 .w.is-w6.is-h2[data-id="weather"] .wx-temp { font-size: var(--text-5xl); }
+.w.is-w6.is-h2[data-id="weather"] .wx-inner {
+  display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto 1fr auto; align-items: center;
+}
+.w.is-w6.is-h2[data-id="weather"] .wx-top { grid-column: 1 / -1; grid-row: 1; }
+.w.is-w6.is-h2[data-id="weather"] .wx-main { grid-column: 1; grid-row: 2; margin: 0; }
+.w.is-w6.is-h2[data-id="weather"] .wx-range { margin-left: 12px; }
+.w.is-w6.is-h2[data-id="weather"] .wx-kind-row { grid-column: 2; grid-row: 2; margin: 0; }
+.w.is-w6.is-h2[data-id="weather"] .wx-foot { margin-left: var(--space-3); }
+.w.is-w6.is-h2[data-id="weather"] .wx-extra {
+  grid-column: 1 / -1; grid-row: 3; display: flex; margin: 0; padding-top: 6px;
+  border-top: 1px solid var(--wx-dim);
+}
 /* 9 格：左右分栏——左当天（温度/描述/体感），右 6 天预报纵列 */
 .w.is-w9[data-id="weather"] .wx-inner {
   display: grid; grid-template-columns: minmax(0, 1fr) 204px;
@@ -7563,11 +7686,9 @@ onUnmounted(() => {
 .w[data-id="anniv"] .an-list,
 .w[data-id="habit"] .hb-list { margin-block: auto; }
 .w[data-id="review"] .body > :first-child,
-.w[data-id="conv"] .body > :first-child,
-.w[data-id="holiday"] .body > :first-child { margin-top: auto; }
+.w[data-id="conv"] .body > :first-child { margin-top: auto; }
 .w[data-id="review"] .body > :last-child,
-.w[data-id="conv"] .body > :last-child,
-.w[data-id="holiday"] .body > :last-child { margin-bottom: auto; }
+.w[data-id="conv"] .body > :last-child { margin-bottom: auto; }
 
 
 /* ===================================================================
@@ -7750,7 +7871,7 @@ onUnmounted(() => {
 .pvcd-mascot { position: absolute; right: 4px; bottom: 2px; width: 40px; height: 50px; }
 .pvcd-mascot svg { width: 100%; height: 100%; display: block; }
 
-/* ---- 响应式：只调弹框与卡内列数；总览格子恒 14 列，行高由 applyGridRowHeight() 随宽换算 ---- */
+/* ---- 响应式：只调弹框与卡内列数；总览列数与格宽随窗口动态计算 ---- */
 @media (max-width: 900px) {
   .next-grid { grid-template-columns: 1fr; }
   .cs { flex-direction: column; }

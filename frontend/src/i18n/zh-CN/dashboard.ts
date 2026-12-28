@@ -5,6 +5,7 @@ export default {
   // ---- 编辑布局 / 卡片设置 ----
   dashwEditDone: '完成',
   dashwEscHint: 'Esc / 点「完成」退出',
+  dashwEmptyCards: '暂无卡片，可从组件中心添加或点「恢复默认」',
   dashwMuyuMeritLabel: '功德',
   dashwEditHint: '拖动卡片到另一张卡片上松手交换，拖到空白处松手插入到该位置；也可以点一张卡、再点另一张卡交换。点右上角红 × 可移除卡片，点齿轮可改大小或隐藏。',
   dashwPicked: '已选中「{name}」，再点另一张卡即可交换；也可以直接拖动。',
@@ -44,8 +45,8 @@ export default {
   dashLaunchpadDesc: '直接读取书签页的网页收藏，按场景或集合分组展示图标墙，点一下就在浏览器打开',
   dashNotesTitle: '备忘录',
   dashNotesDesc: '最近编辑的笔记 + 快速记一条：点一条打开笔记，在下面输入就新建一篇笔记',
-  dashCalendarTitle: '日历',
-  dashCalendarDesc: '当月月历，今天高亮，可翻看前后月份',
+  dashCalendarTitle: '万年历',
+  dashCalendarDesc: '当月月历含农历、节气与节日，今天高亮，可翻看前后月份',
   dashHolidayTitle: '下一个假期',
   dashHolidayDesc: '离下一个法定假期还有几天，后面几个假期也列出来',
   dashEatsTitle: '今天吃什么',

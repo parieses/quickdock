@@ -28,3 +28,13 @@ func (a *AppService) LaunchInstalledApp(path string) *ApiResult {
 	}
 	return Ok(nil)
 }
+
+// GetFileIcon 提取任意 exe/.lnk 的图标（data URL，走 platform 的磁盘缓存）。
+// 总览 1×1 快捷方式卡的路径由用户自选，不一定在开始菜单扫描列表里，不能只靠 ScanInstalledApps 匹配。
+// 取不到返回空串，前端按「无图标」回退默认图标。
+func (a *AppService) GetFileIcon(path string) *ApiResult {
+	if path == "" {
+		return Ok("")
+	}
+	return Ok(platform.ExtractIconBase64(path))
+}

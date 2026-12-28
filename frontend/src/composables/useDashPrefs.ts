@@ -388,6 +388,14 @@ function shortcutConfig(id: string): ShortcutConfig | undefined {
   return shortcutMap.value[id.slice(SHORTCUT_PREFIX.length)]
 }
 
+/** 一键清空：全部卡片收进隐藏（保留顺序 / 尺寸 / 快捷方式配置），可从组件中心或恢复默认找回 */
+function clearCards() {
+  if (!visibleCards.value.length) return false
+  hiddenIds.value = [...orderedCards.value]
+  persist()
+  return true
+}
+
 function resetCards() {
   const defaultHidden = WIDGET_META.filter((m) => m.defaultHidden).map((m) => m.id)
   const sameHidden = defaultHidden.length === hiddenIds.value.length &&
@@ -405,7 +413,7 @@ function resetCards() {
 
 export const dashPrefs = {
   orderedCards, visibleCards, hiddenCards, shortcutOrderIds, shortcutConfig,
-  hideCard, showCard, reorderCards, swapCards, resetCards,
+  hideCard, showCard, reorderCards, swapCards, clearCards, resetCards,
   addShortcut, removeShortcut, updateShortcut,
   widgetSize, widgetWidth, setWidgetSize,
 }
