@@ -18,6 +18,8 @@
 - Fixed functional spinners freezing when Windows "Animation effects" is off, while decorative animations still respect the system setting
 - Restored text selection and copying in Git diffs, commit subjects and file paths, with line numbers excluded from copied text
 - Shortcut cards now fetch site favicons and app icons, and the SSH tab bar's "This PC" entry moves after the "+" new-tab button
+- Fixed desktop notifications containing emoji failing to send on Windows (Toast XML truncated by UTF-16 code-unit mismatch); system toasts now strip unsupported characters while the in-app notification center keeps the original text
+- Fixed benign ResizeObserver layout notification loops being logged as frontend crashes; layout callbacks are coalesced into the next frame so crash logs stay clean
 
 ## v0.0.77
 
