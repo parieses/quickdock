@@ -48,14 +48,13 @@ func ResolveLink(lnkPath string) (target, args, workingDir string, err error) {
 	}()
 
 	var ppvSL unsafe.Pointer
-	r, _, _ := syscall.Syscall6(
-		procCoCreateInstance.Addr(), 5,
+	r, _, _ := syscall.SyscallN(
+		procCoCreateInstance.Addr(),
 		uintptr(unsafe.Pointer(&clsidShellLink)),
 		0,
 		CLSCTX_INPROC_SERVER,
 		uintptr(unsafe.Pointer(&iidIShellLinkW)),
 		uintptr(unsafe.Pointer(&ppvSL)),
-		0,
 	)
 	if r != 0 || ppvSL == nil {
 		return "", "", "", fmt.Errorf("CoCreateInstance(IShellLink) 失败 hr=0x%x", uint32(r))
@@ -169,21 +168,10 @@ type findDataW struct {
 // index 为虚表偏移（IUnknown: 0=QueryInterface,1=AddRef,2=Release，其后为接口方法）。
 // 第一个变参必须是接口指针 this。最多支持 6 个参数（含 this）。
 func comCall(vtable unsafe.Pointer, index uintptr, a ...uintptr) (uintptr, uintptr, error) {
+	if len(a) < 1 || len(a) > 6 {
+		return 0, 0, fmt.Errorf("comCall 不支持的参数数量: %d", len(a))
+	}
 	vtableArr := (*[1 << 30]uintptr)(vtable)
 	m := vtableArr[index]
-	switch len(a) {
-	case 1:
-		return syscall.Syscall(m, 1, a[0], 0, 0)
-	case 2:
-		return syscall.Syscall(m, 2, a[0], a[1], 0)
-	case 3:
-		return syscall.Syscall6(m, 3, a[0], a[1], a[2], 0, 0, 0)
-	case 4:
-		return syscall.Syscall6(m, 4, a[0], a[1], a[2], a[3], 0, 0)
-	case 5:
-		return syscall.Syscall6(m, 5, a[0], a[1], a[2], a[3], a[4], 0)
-	case 6:
-		return syscall.Syscall6(m, 6, a[0], a[1], a[2], a[3], a[4], a[5])
-	}
-	return 0, 0, fmt.Errorf("comCall 不支持的参数数量: %d", len(a))
+	return syscall.SyscallN(m, a...)
 }

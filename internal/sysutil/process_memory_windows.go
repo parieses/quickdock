@@ -13,10 +13,7 @@ import (
 // 走 K32GetProcessMemoryInfo（usage_windows.go 里已绑定），对当前进程句柄
 // 不需要额外权限；调用失败返回零值，让诊断页显示 0 而不是报错。
 func CurrentProcessMemory() ProcessMemory {
-	h, err := windows.GetCurrentProcess()
-	if err != nil {
-		return ProcessMemory{}
-	}
+	h := windows.CurrentProcess()
 	var pmc processMemoryCounters
 	pmc.Size = uint32(unsafe.Sizeof(pmc))
 	if r, _, _ := procK32GetProcessMemoryInfo.Call(uintptr(h),
