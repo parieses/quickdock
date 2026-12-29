@@ -73,7 +73,8 @@ func (p *residentProc) dial(e *Engine, ctx context.Context) (*websocket.Conn, er
 	}
 	p.stopLocked()
 
-	exe, args, err := p.buildCmd(e, 0, "")
+	var args []string
+	exe, _, err := p.buildCmd(e, 0, "")
 	if err != nil {
 		return nil, err
 	}

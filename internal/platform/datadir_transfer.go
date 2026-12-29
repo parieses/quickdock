@@ -83,17 +83,6 @@ func ParseTransferManifest(data []byte) (TransferManifest, error) {
 // quickdock.db 写进包根；manifest 记录源目录。vaultFile 非空时再塞一份密码库
 // 便携包（口令加密）。其余文件内容与 ArchiveDataDir 一致。progress 可为 nil。
 func WriteTransferArchive(src, dstZip, dbSnapshot, vaultFile string, m TransferManifest, progress archiveProgress) (int, int64, error) {
-	manifestBytes, err := MarshalTransferManifest(m)
-	if err != nil {
-		return 0, 0, err
-	}
-	extra := []archiveExtra{
-		{name: TransferDBName, srcFile: dbSnapshot},
-		{name: TransferManifestName, data: manifestBytes},
-	}
-	if vaultFile != "" {
-		extra = append(extra, archiveExtra{name: TransferVaultName, srcFile: vaultFile})
-	}
 	return WriteTransferArchiveFiltered(src, dstZip, dbSnapshot, vaultFile, m, nil, progress)
 }
 

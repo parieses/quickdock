@@ -17,6 +17,9 @@
  * 兜底：没语法（纯文本 / 语言包没加载）或行数过多时按行长画横条，窗口与行高不变。
  */
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 type Span = { line: number; c0: number; c1: number; cls: string }
 type Data = { lines: number; spans: Span[]; texts?: string[]; ready?: boolean }
@@ -408,7 +411,7 @@ defineExpose({ attach })
   <div
     ref="host"
     class="mm"
-    :title="'点击或拖动定位'"
+    :title="t('editorMinimapTitle')"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup="onPointerUp"

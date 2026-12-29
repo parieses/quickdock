@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
@@ -27,7 +28,7 @@ func (a *AppService) NotifyFocusComplete(title string, minutes int) *ApiResult {
 	// 系统通知
 	if a.Notifier != nil {
 		_ = a.Notifier.SendNotification(notifications.NotificationOptions{
-			ID:    "focus-" + fmt.Sprintf("%d", time.Now().UnixNano()),
+			ID:    "focus-" + uuid.NewString(),
 			Title: "🍅 专注完成：" + title,
 			Body:  fmt.Sprintf("已专注 %d 分钟，该休息了", minutes),
 		})
@@ -50,7 +51,7 @@ func (a *AppService) NotifyFocusStart(title string, minutes int) *ApiResult {
 		minutes = 25
 	}
 	_ = a.Notifier.SendNotification(notifications.NotificationOptions{
-		ID:    "focus-start-" + fmt.Sprintf("%d", time.Now().UnixNano()),
+		ID:    "focus-start-" + uuid.NewString(),
 		Title: "🍅 开始专注",
 		Body:  fmt.Sprintf("「%s」开始 %d 分钟计时", title, minutes),
 	})

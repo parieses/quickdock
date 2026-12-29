@@ -346,19 +346,19 @@ func resolveImportAlias(f *ast.File, name string) string {
 // 因此这里改为在 AuditPermissions 里对 CallExpr 单独处理，
 // 判定其 Fun 是否为 SelectorExpr，再取其第一个字符串字面量实参。
 func firstStringArg(call *ast.CallExpr) string {
-	for _, arg := range call.Args {
-		lit, ok := arg.(*ast.BasicLit)
-		if !ok || lit.Kind != token.STRING {
-			// 只取第一个位置为字符串字面量的参数；遇到非字面量即停止
-			return ""
-		}
-		s, err := strconv.Unquote(lit.Value)
-		if err != nil {
-			return ""
-		}
-		return s
+	// 只取第一个位置为字符串字面量的参数；遇到非字面量即返回空串。
+	if len(call.Args) == 0 {
+		return ""
 	}
-	return ""
+	lit, ok := call.Args[0].(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return ""
+	}
+	s, err := strconv.Unquote(lit.Value)
+	if err != nil {
+		return ""
+	}
+	return s
 }
 
 // dedupStrings 去重（保持顺序）

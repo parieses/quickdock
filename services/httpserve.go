@@ -11,7 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
+
+	"github.com/google/uuid"
 
 	"quickdock/internal/logger"
 	"quickdock/internal/platform"
@@ -159,7 +160,7 @@ func (h *HTTPServeManager) Create(name, dir string, port int) (*HTTPServer, erro
 		}
 	}
 	entry := &httpServerEntry{HTTPServer: HTTPServer{
-		ID:   fmt.Sprintf("%d", time.Now().UnixNano()),
+		ID:   uuid.NewString(),
 		Name: name,
 		Dir:  dir,
 		Port: port,

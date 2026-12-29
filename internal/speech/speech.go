@@ -6,8 +6,13 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
+
+	"quickdock/internal/logger"
 )
+
+const stopWait = 2 * time.Second
 
 // 系统 TTS 朗读：由宿主进程调用 Windows System.Speech，
 // 不依赖 WebView2 的 speechSynthesis（全局 --mute-audio 会静音）。
@@ -64,7 +69,11 @@ func (e *Engine) Stop() {
 		cancel()
 	}
 	if done != nil {
-		<-done
+		select {
+		case <-done:
+		case <-time.After(stopWait):
+			logger.W("system TTS stop: 等待子进程退出超时，不再阻塞")
+		}
 	}
 }
 

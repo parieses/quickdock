@@ -525,9 +525,9 @@ func hideFloatingWindow(win *application.WebviewWindow, posKey string, flag *ato
 // initClipboardWindow 创建剪贴板独立窗口（延迟初始化）
 func initClipboardWindow(app *application.App) *application.WebviewWindow {
 	opts := application.WebviewWindowOptions{
-		Title:            uiText("快启坞 - 剪贴板", "QuickDock - Clipboard"),
-		Width:            clipWinWidth,
-		Height:           clipWinHeight,
+		Title:  uiText("快启坞 - 剪贴板", "QuickDock - Clipboard"),
+		Width:  clipWinWidth,
+		Height: clipWinHeight,
 		// 无边框 Wails v3 窗口保留 WS_OVERLAPPEDWINDOW，边缘可拖拽缩放（与编辑器同）。
 		// 给最小尺寸免得拖到只剩一条缝；宽高记忆见 winsize/clipboard。
 		MinWidth:         int(400 * uiZoom),

@@ -45,8 +45,17 @@ func (s *GitService) GitStashList(path string) *services.ApiResult {
 		if len(parts) < 3 {
 			continue
 		}
-		e := StashEntry{Ref: strings.TrimSpace(parts[0])}
-		e.Index, _ = strconv.Atoi(strings.Trim(e.Ref, "stash@{}"))
+		ref := strings.TrimSpace(parts[0])
+		e := StashEntry{Ref: ref}
+		rest, ok := strings.CutPrefix(ref, "stash@{")
+		if !ok {
+			rest, ok = strings.CutPrefix(ref, "refs/stash@{")
+		}
+		if ok {
+			if n, found := strings.CutSuffix(rest, "}"); found {
+				e.Index, _ = strconv.Atoi(n)
+			}
+		}
 		e.Ts, _ = strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64)
 		e.Branch, e.Message, e.Auto = parseStashSubject(parts[2])
 		entries = append(entries, e)

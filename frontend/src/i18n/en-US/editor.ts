@@ -104,6 +104,7 @@ export default {
   editorMenuReplace: 'Replace…',
   editorMenuToggleSidebar: 'Toggle sidebar',
   editorMenuMinimap: 'Minimap',
+  editorMinimapTitle: 'Click or drag to navigate',
   editorMenuWrap: 'Word wrap',
   editorMenuFoldAll: 'Fold All',
   editorMenuUnfoldAll: 'Unfold All',

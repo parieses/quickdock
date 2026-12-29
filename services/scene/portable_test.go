@@ -108,7 +108,8 @@ func TestSceneExportImportRoundTrip(t *testing.T) {
 	if !ok {
 		t.Fatalf("导入结果类型异常: %T", data)
 	}
-	if res.SceneName != "后端开发" || res.Collections != 1 || res.Items != 3 {
+	// SceneImport 语义是「总是新建 + 同名追加 (导入)」，不是覆盖原场景。
+	if res.SceneName != "后端开发 (导入)" || res.Collections != 1 || res.Items != 3 {
 		t.Fatalf("导入计数不符: %+v", res)
 	}
 	// Env 为 nil → serviceableRuntimes 为空 → mysql 应被记为跳过而非让导入失败
@@ -121,7 +122,7 @@ func TestSceneExportImportRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("取回导入场景失败: %v", err)
 	}
-	if sc2.Name != "后端开发" || sc2.Type != "通用" || sc2.Description != "后端日常" ||
+	if sc2.Name != res.SceneName || sc2.Type != "通用" || sc2.Description != "后端日常" ||
 		sc2.Icon != "server" || sc2.Color != "#cfa93f" {
 		t.Errorf("场景字段未完整还原: %+v", sc2)
 	}

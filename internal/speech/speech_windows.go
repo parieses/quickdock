@@ -74,6 +74,9 @@ func (e *Engine) Speak(parent context.Context, text, voice string, rate int) err
 	text = CleanForSpeech(text)
 	if text == "" {
 		logger.I("system TTS skipped: no speakable text (raw=%d runes)", rawRunes)
+		// 先 Stop() 递增 gen 让旧轮回调失效，再只对当前轮回调一次结束：
+		// 否则正在朗读 A 时来一条空文本 B，会误清前端状态且旧回调可重复触发。
+		e.Stop()
 		e.mu.Lock()
 		fn := e.onEnd
 		e.mu.Unlock()

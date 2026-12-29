@@ -148,7 +148,13 @@ func synthesizeEdge(parent context.Context, text, voice string, rate int) ([]byt
 		if parent.Err() != nil {
 			break
 		}
-		time.Sleep(250 * time.Millisecond)
+		timer := time.NewTimer(250 * time.Millisecond)
+		select {
+		case <-parent.Done():
+			timer.Stop()
+			return nil, parent.Err()
+		case <-timer.C:
+		}
 	}
 	return nil, lastErr
 }

@@ -238,7 +238,7 @@ func probeAdapterOutputs(adapter unsafe.Pointer, level *string) (outputs, duplic
 			time.Sleep(80 * time.Millisecond)
 			dup = nil
 			if h := comCall(out1, idxDuplicateOutput, uintptr(dev), uintptr(unsafe.Pointer(&dup))); int32(h) >= 0 && dup != nil {
-				hr, ok, why = testDuplicateCycle(dup)
+				_, ok, why = testDuplicateCycle(dup)
 			} else {
 				why = fmt.Sprintf("重建复制失败 hr=%#x", uint32(h))
 			}

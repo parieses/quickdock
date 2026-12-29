@@ -104,6 +104,7 @@ export default {
   editorMenuReplace: '替换…',
   editorMenuToggleSidebar: '显示/隐藏侧栏',
   editorMenuMinimap: '缩略图',
+  editorMinimapTitle: '点击或拖动定位',
   editorMenuWrap: '自动换行',
   editorMenuFoldAll: '折叠全部',
   editorMenuUnfoldAll: '展开全部',

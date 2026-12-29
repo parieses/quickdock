@@ -4,11 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"quickdock/internal/platform"
@@ -36,6 +37,9 @@ const (
 // historyRoot 历史目录的父目录，默认跟数据目录走；测试里换成 t.TempDir，
 // 避免 `go test` 在用户真实 QuickDock 里留下一堆历史版本。
 var historyRoot = platform.DefaultDataDir
+
+// historySeq 为同纳秒生成的快照 ID 提供严格递增后缀。
+var historySeq atomic.Uint64
 
 // editorHistoryEntry 落盘的一版。Content 存解码后的正文 + 编码/EOL，
 // 恢复时走 EditorSave 原样写回（不另开「恢复即覆盖」的旁路）。
@@ -80,7 +84,7 @@ func historyFilePath(norm, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// id 由后端生成（纳秒时间戳），这里仍做一次清洗，杜绝任何路径穿越的可能。
+	// id 由后端生成（纳秒+序号），这里仍做一次清洗，杜绝任何路径穿越的可能。
 	id = strings.NewReplacer("/", "_", "\\", "_", "..", "_").Replace(id)
 	return filepath.Join(dir, historyFilePrefix(norm)+"-"+id+".json"), nil
 }
@@ -101,7 +105,9 @@ func snapshotHistory(norm string, cur []byte, encoding, eol string) {
 	if eol == "" {
 		eol, _ = detectEOL(text)
 	}
-	id := strconv.FormatInt(time.Now().UnixNano(), 10)
+	// 纳秒主导 + 定宽原子序号兜底：Windows 同纳秒不碰撞，且字典序仍是时间序
+	// （listHistory / pruneHistory 依赖这一契约按 ID 排序）。
+	id := fmt.Sprintf("%d-%016d", time.Now().UnixNano(), historySeq.Add(1))
 	entry := editorHistoryEntry{
 		ID:       id,
 		SavedAt:  time.Now().Format(time.RFC3339Nano),

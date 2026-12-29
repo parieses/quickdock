@@ -405,9 +405,22 @@ func (m *Manager) LoadPlugin(manifest PluginManifest, dir string) error {
 					logger.PluginE(manifest.ID, "stderr reader panic: %v", r)
 				}
 			}()
-			scanner := bufio.NewScanner(stderr)
-			for scanner.Scan() {
-				logger.PluginW(manifest.ID, "%s", scanner.Text())
+			// 与 stdout 共用 boundedReadLine：裸 bufio.Scanner 默认 64KB 单行上限，
+			// 超长行会停止读取且无人排空管道，插件写 stderr 即阻塞卡死。
+			reader := bufio.NewReaderSize(stderr, 64*1024)
+			for {
+				line, truncated, err := boundedReadLine(reader, maxPluginLineBytes)
+				if len(line) > 0 {
+					s := strings.TrimRight(string(line), "\r\n")
+					if truncated {
+						logger.PluginW(manifest.ID, "%s ... [stderr 单行超过 %d 字节，已截断]", s, maxPluginLineBytes)
+					} else {
+						logger.PluginW(manifest.ID, "%s", s)
+					}
+				}
+				if err != nil {
+					return
+				}
 			}
 		}()
 
