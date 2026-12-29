@@ -2290,7 +2290,10 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
 }
 
 .ai-msg.user .ai-msg-content {
-  background: var(--color-accent-bg);
+  /* 不用 accent-bg：深色档 #1b2236 比对话区更暗更蓝，压在中性深灰里像一块深蓝洞。
+     改用中性灰 bg-hover，比对话区亮一档、保留气泡块感，靠一圈低饱和蓝描边
+     区分「我说的」，不引入色相冲突。 */
+  background: var(--color-bg-hover);
   border: 1px solid var(--color-accent-border);
   color: var(--color-text-primary);
   padding: var(--space-4) var(--space-5);
