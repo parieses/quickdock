@@ -31,7 +31,9 @@ type Engine struct {
 	cancel   context.CancelFunc
 	speaking bool
 	done     chan struct{}
-	onEnd    func(error)
+	/** 每轮朗读递增：旧朗读的结束回调若迟到，不得清掉新一轮的前端状态 */
+	gen   uint64
+	onEnd func(error)
 }
 
 var Default = &Engine{}
@@ -54,6 +56,9 @@ func (e *Engine) Stop() {
 	e.mu.Lock()
 	cancel := e.cancel
 	done := e.done
+	// 主动停止/被新一轮顶替：让旧朗读的结束回调失效，避免它的 voice:done
+	// 在下一轮启动期间清掉前端刚设置的 speakingId。
+	e.gen++
 	e.mu.Unlock()
 	if cancel != nil {
 		cancel()

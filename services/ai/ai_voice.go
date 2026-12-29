@@ -20,6 +20,7 @@ type voiceCapabilities struct {
 	STT              bool           `json:"stt"`
 	TTS              bool           `json:"tts"`
 	Voices           []speech.Voice `json:"voices"`
+	EdgeVoices       []speech.Voice `json:"edgeVoices"`
 	HasChineseVoice  bool           `json:"hasChineseVoice"`
 	MaxSeconds       int            `json:"maxSeconds"`
 	Recording        bool           `json:"recording"`
@@ -118,6 +119,7 @@ func bumpVoiceLiveGen() {
 // 常驻识别服务按需预热：只在真正开始录音时拉起，避免仅打开设置页就占用模型内存。
 func (a *AIService) AIVoiceCapabilities() *services.ApiResult {
 	voices, _ := speech.ListVoices()
+	edgeVoices, _ := speech.EdgeVoices()
 	hasZH := false
 	for _, v := range voices {
 		if strings.HasPrefix(strings.ToLower(v.Culture), "zh") {
@@ -129,6 +131,7 @@ func (a *AIService) AIVoiceCapabilities() *services.ApiResult {
 		STT:              asr.Supported() && asr.CaptureSupported() && asr.Default.Ready(),
 		TTS:              speech.Supported(),
 		Voices:           voices,
+		EdgeVoices:       edgeVoices,
 		HasChineseVoice:  hasZH,
 		MaxSeconds:       asr.MaxRecordSeconds(),
 		Recording:        asr.DefaultRecorder.IsRecording(),

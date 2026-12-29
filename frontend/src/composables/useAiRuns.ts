@@ -675,6 +675,7 @@ export function useAiRuns(deps: AiRunsDeps) {
       tools: [],
       rules: [],
       compacts: [],
+      attachReading: '',
       blocks: [],
       error: '',
       startedAt: performance.now(),
@@ -1137,11 +1138,17 @@ export function useAiRuns(deps: AiRunsDeps) {
             // 不再把中文写死在事件里。
             const message = aiEventText(data, t)
             if (message) {
-              const away = run.convId && run.convId !== activeId.value
-              const who = away ? (conversations.value.find((c) => c.id === run.convId)?.title || '').trim() : ''
-              const text = who ? `${who} · ${message}` : message
-              if (data.level === 'error') toast.error(text)
-              else toast.success(text)
+              // 附件解析是发请求前的预处理，可能耗时几十秒：画在对话区的过程行，
+              // 不弹 toast（一闪而过会让人以为卡死），也不伪装成工具卡。
+              if (data.code === 'attachReading') {
+                run.attachReading = message
+              } else {
+                const away = run.convId && run.convId !== activeId.value
+                const who = away ? (conversations.value.find((c) => c.id === run.convId)?.title || '').trim() : ''
+                const text = who ? `${who} · ${message}` : message
+                if (data.level === 'error') toast.error(text)
+                else toast.success(text)
+              }
             }
             break
           }

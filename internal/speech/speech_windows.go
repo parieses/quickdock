@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"quickdock/internal/logger"
 )
@@ -69,9 +70,20 @@ func ListVoices() ([]Voice, error) {
 // Speak 用系统语音朗读文本；文本经临时文件传给 PowerShell，不进命令行与日志。
 // 新朗读会先取消旧朗读。
 func (e *Engine) Speak(parent context.Context, text, voice string, rate int) error {
+	rawRunes := utf8.RuneCountInString(text)
 	text = CleanForSpeech(text)
 	if text == "" {
+		logger.I("system TTS skipped: no speakable text (raw=%d runes)", rawRunes)
+		e.mu.Lock()
+		fn := e.onEnd
+		e.mu.Unlock()
+		if fn != nil {
+			fn(nil)
+		}
 		return nil
+	}
+	if v, ok := strings.CutPrefix(voice, edgeVoicePrefix); ok {
+		return e.speakEdgeVoice(parent, text, v, rate)
 	}
 	e.Stop()
 
@@ -106,6 +118,8 @@ func (e *Engine) Speak(parent context.Context, text, voice string, rate int) err
 	cmd.Stderr = &stderr
 
 	e.mu.Lock()
+	e.gen++
+	gen := e.gen
 	e.cancel = cancel
 	e.done = done
 	e.speaking = true
@@ -113,6 +127,7 @@ func (e *Engine) Speak(parent context.Context, text, voice string, rate int) err
 
 	// 临时文本文件必须等 PowerShell 读完再删：原来在 Speak() 上 defer 删除，
 	// 子进程还没启动文件就没了，朗读脚本读不到文本、静默无声。
+	started := time.Now()
 	if err := cmd.Start(); err != nil {
 		_ = os.Remove(name)
 		cancel()
@@ -122,7 +137,10 @@ func (e *Engine) Speak(parent context.Context, text, voice string, rate int) err
 			e.cancel = nil
 			e.done = nil
 		}
-		fn := e.onEnd
+		var fn func(error)
+		if e.gen == gen {
+			fn = e.onEnd
+		}
 		e.mu.Unlock()
 		close(done)
 		if fn != nil {
@@ -131,18 +149,29 @@ func (e *Engine) Speak(parent context.Context, text, voice string, rate int) err
 		return fmt.Errorf("启动系统朗读失败: %w", err)
 	}
 
+	logger.I("system TTS started: pid=%d runes=%d voice=%q rate=%d", cmd.Process.Pid, utf8.RuneCountInString(text), voice, rate)
 	go func() {
 		err := cmd.Wait()
 		_ = os.Remove(name)
 		cancel()
+		if err == nil && ctx.Err() == nil {
+			logger.I("system TTS done: pid=%d elapsed=%s", cmd.Process.Pid, time.Since(started))
+		}
 		if err != nil {
-			detail := strings.TrimSpace(stderr.String())
-			if len(detail) > 300 {
-				detail = detail[:300]
-			}
-			logger.W("system TTS failed: %v; stderr=%s", err, detail)
-			if detail != "" {
-				err = fmt.Errorf("%w (%s)", err, detail)
+			// Stop()/父 context 取消会让 Windows 上的 PowerShell 以 exit status 1
+			// 退出且 stderr 为空：这是主动停止，不是系统朗读失败，别记 WARN 也别弹错。
+			if ctx.Err() != nil {
+				logger.I("system TTS canceled: pid=%d elapsed=%s", cmd.Process.Pid, time.Since(started))
+				err = nil
+			} else {
+				detail := strings.TrimSpace(stderr.String())
+				if len(detail) > 300 {
+					detail = detail[:300]
+				}
+				logger.W("system TTS failed: %v; stderr=%s", err, detail)
+				if detail != "" {
+					err = fmt.Errorf("%w (%s)", err, detail)
+				}
 			}
 		}
 		e.mu.Lock()
@@ -151,7 +180,10 @@ func (e *Engine) Speak(parent context.Context, text, voice string, rate int) err
 			e.cancel = nil
 			e.done = nil
 		}
-		fn := e.onEnd
+		var fn func(error)
+		if e.gen == gen {
+			fn = e.onEnd
+		}
 		e.mu.Unlock()
 		close(done)
 		if fn != nil {

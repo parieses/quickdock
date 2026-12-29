@@ -1045,17 +1045,21 @@ async function saveGlobalMemory() {
 const {
   enabled: voiceEnabled,
   capabilities: voiceCaps,
+  voiceEngine,
   voiceName,
   voiceRate,
   ttsReady: voiceTTSReady,
   initVoice: voiceInit,
   loadCapabilities: voiceLoadCapabilities,
   setVoiceEnabled: voiceSetEnabled,
+  setVoiceEngine: voiceSetEngine,
   setVoicePref: voiceSetPref,
   speak: voiceSpeak,
   speakingId: voiceSpeakingId,
 } = useAiVoice()
-const voiceVoices = computed(() => voiceCaps.value?.voices ?? [])
+const voiceVoices = computed(() => voiceEngine.value === 'edge'
+  ? (voiceCaps.value?.edgeVoices ?? []).map((v) => ({ ...v, name: `edge:${v.name}` }))
+  : (voiceCaps.value?.voices ?? []))
 const voiceHasChinese = computed(() => !!voiceCaps.value?.hasChineseVoice)
 function onVoiceNameChange(ev: Event) {
   void voiceSetPref((ev.target as HTMLSelectElement).value, voiceRate.value)
@@ -1824,12 +1828,20 @@ watch(() => props.visible, (v) => {
         </div>
         <template v-if="voiceEnabled">
           <label class="field">
+            <span class="field-label">{{ t('aiVoiceEngine') }}</span>
+            <select class="field-input" :value="voiceEngine" @change="voiceSetEngine(($event.target as HTMLSelectElement).value)">
+              <option value="system">{{ t('aiVoiceEngineSystem') }}</option>
+              <option value="edge">{{ t('aiVoiceEngineEdge') }}</option>
+            </select>
+          </label>
+          <label class="field">
             <span class="field-label">{{ t('aiVoiceVoice') }}</span>
             <select class="field-input" :value="voiceName" @change="onVoiceNameChange">
               <option value="">{{ t('aiVoiceDefault') }}</option>
               <option v-for="v in voiceVoices" :key="v.name" :value="v.name">{{ v.name }}（{{ v.culture }}）</option>
             </select>
           </label>
+          <p v-if="voiceEngine === 'edge' && !voiceVoices.length" class="result-hint">{{ t('aiVoiceEdgeEmpty') }}</p>
           <label class="field">
             <span class="field-label">{{ t('aiVoiceRate') }}</span>
             <input type="range" min="-10" max="10" step="1" :value="voiceRate" @input="onVoiceRateChange" />

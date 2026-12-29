@@ -23,6 +23,7 @@ export interface VoiceInfo {
 export interface VoiceCapabilities {
   tts: boolean
   voices: VoiceInfo[]
+  edgeVoices?: VoiceInfo[]
   hasChineseVoice: boolean
 }
 
@@ -30,6 +31,7 @@ export interface VoiceCapabilities {
 const enabled = ref(false)
 const capabilities = ref<VoiceCapabilities | null>(null)
 const speakingId = ref('')
+const voiceEngine = ref('system')
 const voiceName = ref('')
 const voiceRate = ref(0)
 let initialized = false
@@ -69,11 +71,13 @@ export function useAiVoice() {
     if (initialized) return
     initialized = true
     try {
-      const [on, name, rate] = await Promise.all([
+      const [on, engine, name, rate] = await Promise.all([
         unwrap<string>(await GetValue('qd_ai_voice_enabled')),
+        unwrap<string>(await GetValue('qd_ai_voice_engine')),
         unwrap<string>(await GetValue('qd_ai_voice_name')),
         unwrap<string>(await GetValue('qd_ai_voice_rate')),
       ])
+      voiceEngine.value = engine === 'edge' ? 'edge' : 'system'
       voiceName.value = name ?? ''
       const n = Number(rate)
       voiceRate.value = Number.isFinite(n) ? Math.max(-10, Math.min(10, n)) : 0
@@ -83,6 +87,9 @@ export function useAiVoice() {
       logErr('useAiVoice.initVoice', e)
     }
     await loadCapabilities()
+    if (voiceEngine.value === 'edge' && !voiceName.value.startsWith('edge:')) {
+      await setVoicePref('edge:zh-CN-XiaoxiaoNeural', voiceRate.value)
+    }
   }
 
   async function setVoiceEnabled(on: boolean) {
@@ -94,6 +101,20 @@ export function useAiVoice() {
     } catch (e) {
       toast.error(getErrorMessage(e))
       logErr('useAiVoice.setVoiceEnabled', e)
+    }
+  }
+
+  async function setVoiceEngine(engine: string) {
+    voiceEngine.value = engine === 'edge' ? 'edge' : 'system'
+    const defaultName = voiceEngine.value === 'edge' ? 'edge:zh-CN-XiaoxiaoNeural' : ''
+    const isEdgeVoice = voiceName.value.startsWith('edge:')
+    const pref = (voiceEngine.value === 'edge') === isEdgeVoice ? voiceName.value : defaultName
+    await setVoicePref(pref, voiceRate.value)
+    try {
+      await SetValue('qd_ai_voice_engine', voiceEngine.value)
+    } catch (e) {
+      toast.error(getErrorMessage(e))
+      logErr('useAiVoice.setVoiceEngine', e)
     }
   }
 
@@ -130,6 +151,8 @@ export function useAiVoice() {
     speakingId.value = id
     try {
       unwrap(await AIVoiceSpeak(clean, voiceName.value, voiceRate.value))
+      // 上一轮迟到的 voice:done 可能在 await 期间到达，成功后重新确认当前状态。
+      speakingId.value = id
     } catch (e) {
       speakingId.value = ''
       reportError(e, 'useAiVoice.speak', { fallback: i18n.global.t('aiVoiceSpeakFailed') })
@@ -140,12 +163,14 @@ export function useAiVoice() {
     enabled,
     capabilities,
     speakingId,
+    voiceEngine,
     voiceName,
     voiceRate,
     ttsReady,
     initVoice,
     loadCapabilities,
     setVoiceEnabled,
+    setVoiceEngine,
     setVoicePref,
     stopSpeaking,
     speak,

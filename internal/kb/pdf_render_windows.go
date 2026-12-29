@@ -9,13 +9,15 @@ package kb
 // 这是微软自家的 PDF 渲染管线（Edge 浏览器同款），对 CCITT/JBIG2/JPX
 // 这些 pdfcpu 抽不动的编码全部按显示效果正确栅格化。
 //
-// 实现细节的三个坑（都踩过验证）：
-//   - WinRT 的 IAsyncOperation 在 PowerShell 里要经 WindowsRuntimeSystemExtensions
-//     的 AsTask 转 Task 再 Wait；泛型参数名 IAsyncOperation`1 带反引号，
-//     Go 原始字符串里写不了，用 [char]96 拼出来。
-//   - 渲染目标必须经 StorageFolder.CreateFileAsync 拿流——直接 new
-//     InMemoryRandomAccessStream 再另存要多走一套异步，不值当。
-//   - Dpi 属性是 float32，直接赋 int 会被 PS 隐式转换卡住，显式转。
+// 实现细节的坑（都在本机 PowerShell 5.1 实测过）：
+//   - WinRT 的 IAsyncOperation 要经 WindowsRuntimeSystemExtensions 的 AsTask 转
+//     Task 再 Wait；泛型参数名 IAsyncOperation`1 带反引号，用 [char]96 拼。
+//   - 不能把 WinRT 异步对象传进 PowerShell 函数参数：PS 5.1 的参数绑定会把
+//     它包成 PSObject，随后 MakeGenericMethod/Invoke 报「无法转换为 System.Type」。
+//     所以每个异步调用都内联 AsTask，不走 Await 辅助函数。
+//   - PdfPageRenderOptions 没有 Dpi 属性，分辨率靠 DestinationWidth/Height
+//     按 Size(in pt) * Dpi / 72 算；渲染方法是 RenderToStreamAsync 返回 IAsyncAction。
+//   - 渲染目标必须经 StorageFolder.CreateFileAsync 拿流。
 //
 // 脚本整体纯 ASCII：go 侧写到临时 .ps1，powershell.exe 5.1 按 ANSI 读
 // 无 BOM 文件，混入 UTF-8 中文注释必炸，所以一个中文都不留。
@@ -46,32 +48,49 @@ $null = [Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]
 $null = [Windows.Storage.StorageFolder,Windows.Storage,ContentType=WindowsRuntime]
 $null = [Windows.Storage.Streams.IRandomAccessStream,Windows.Storage.Streams,ContentType=WindowsRuntime]
 
-$genericName = 'IAsyncOperation' + [char]96 + '1'
-function Await($Op, [type]$T) {
-    $m = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
-        $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
-        $_.GetParameters()[0].ParameterType.Name -eq $genericName
-    } | Select-Object -First 1
-    if ($null -eq $m) { throw 'AsTask projection not found (need Windows PowerShell 5.1)' }
-    $t = $m.MakeGenericMethod($T).Invoke($null, @($Op))
-    $null = $t.Wait(-1)
-    return $t.Result
-}
+$asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
+    $_.GetParameters()[0].ParameterType.Name -eq ('IAsyncOperation' + [char]96 + '1')
+} | Select-Object -First 1
+$asAction = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
+    $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction'
+} | Select-Object -First 1
+if ($null -eq $asTask -or $null -eq $asAction) { throw 'AsTask projection not found (need Windows PowerShell 5.1)' }
 
-$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($PdfPath)) ([Windows.Storage.StorageFile])
-$pdf = Await ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($file)) ([Windows.Data.Pdf.PdfDocument])
-$folder = Await ([Windows.Storage.StorageFolder]::GetFolderFromPathAsync($OutDir)) ([Windows.Storage.StorageFolder])
+$gFile = $asTask.MakeGenericMethod([Windows.Storage.StorageFile])
+$tFile = $gFile.Invoke($null, [object[]]@([Windows.Storage.StorageFile]::GetFileFromPathAsync($PdfPath)))
+$null = $tFile.Wait(-1)
+$file = $tFile.Result
 
+$gPdf = $asTask.MakeGenericMethod([Windows.Data.Pdf.PdfDocument])
+$tPdf = $gPdf.Invoke($null, [object[]]@([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($file)))
+$null = $tPdf.Wait(-1)
+$pdf = $tPdf.Result
+
+$gFolder = $asTask.MakeGenericMethod([Windows.Storage.StorageFolder])
+$tFolder = $gFolder.Invoke($null, [object[]]@([Windows.Storage.StorageFolder]::GetFolderFromPathAsync($OutDir)))
+$null = $tFolder.Wait(-1)
+$folder = $tFolder.Result
+
+$gStream = $asTask.MakeGenericMethod([Windows.Storage.Streams.IRandomAccessStream])
 $count = $pdf.PageCount
 if ($count -gt $MaxPages) { $count = $MaxPages }
 for ($i = 0; $i -lt $count; $i++) {
     $page = $pdf.GetPage([uint32]$i)
     $name = 'page-{0:d3}.png' -f ($i + 1)
-    $outFile = Await ($folder.CreateFileAsync($name, [Windows.Storage.CreationCollisionOption]::ReplaceExisting)) ([Windows.Storage.StorageFile])
-    $stream = Await ($outFile.OpenAsync([Windows.Storage.FileAccessMode]::ReadWrite)) ([Windows.Storage.Streams.IRandomAccessStream])
+    $tCreate = $gFile.Invoke($null, [object[]]@($folder.CreateFileAsync($name, [Windows.Storage.CreationCollisionOption]::ReplaceExisting)))
+    $null = $tCreate.Wait(-1)
+    $outFile = $tCreate.Result
+    $tOpen = $gStream.Invoke($null, [object[]]@($outFile.OpenAsync([Windows.Storage.FileAccessMode]::ReadWrite)))
+    $null = $tOpen.Wait(-1)
+    $stream = $tOpen.Result
     $opts = New-Object Windows.Data.Pdf.PdfPageRenderOptions
-    $opts.Dpi = [float32]$Dpi
-    $page.RenderToStream($stream, $opts)
+    $sz = $page.Size
+    $opts.DestinationWidth = [uint32][math]::Round($sz.Width * $Dpi / 72.0)
+    $opts.DestinationHeight = [uint32][math]::Round($sz.Height * $Dpi / 72.0)
+    $tRender = $asAction.Invoke($null, [object[]]@($page.RenderToStreamAsync($stream, $opts)))
+    $null = $tRender.Wait(-1)
     $stream.Dispose()
     $page.Dispose()
 }

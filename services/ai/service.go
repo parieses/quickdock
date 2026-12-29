@@ -11,6 +11,7 @@ import (
 
 	"quickdock/internal/db"
 	envengine "quickdock/internal/env"
+	"quickdock/internal/logger"
 	"quickdock/internal/speech"
 	"quickdock/services"
 	aitools "quickdock/services/ai/tools"
@@ -124,6 +125,7 @@ func NewAIService(app *services.AppService) *AIService {
 			if err != nil {
 				msg = "系统朗读失败：" + err.Error()
 			}
+			logger.I("system TTS emit voice:done ok=%v", err == nil)
 			app.App().Event.Emit("quickdock:ai:voice:done", map[string]any{"ok": err == nil, "error": msg})
 		})
 		// 后台任务注册表同时装一个通知出口：任务结束时说话的是它自己（没有前端在等），

@@ -20,6 +20,8 @@ import (
 
 	"github.com/pdfcpu/pdfcpu/pkg/api"
 	pdfmodel "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
+
+	"quickdock/internal/logger"
 )
 
 const (
@@ -93,6 +95,7 @@ func pdfOCRPageTexts(ctx context.Context, path string, maxPages int) ([]ocrPageT
 			if errors.Is(err, ErrOCRUnavailable) {
 				return nil, truncated, err
 			}
+			logger.W("[pdf-ocr] 页面图像识别失败 page=%d: %v", page, err)
 			continue
 		}
 		text := strings.TrimSpace(res.Text)
@@ -106,6 +109,9 @@ func pdfOCRPageTexts(ctx context.Context, path string, maxPages int) ([]ocrPageT
 		// 抽出的图识别为空）——换「整页渲染」兜底：按显示效果栅格化，
 		// 不再依赖页面图像的编码方式。渲染器缺失/失败则维持原错误。
 		rdir, rpages, rerr := renderPDFPagesToPNG(ctx, path, maxPages)
+		if rerr != nil {
+			logger.W("[pdf-ocr] 整页渲染失败，放弃 OCR: %v", rerr)
+		}
 		if rerr == nil {
 			defer os.RemoveAll(rdir)
 			for _, img := range rpages {

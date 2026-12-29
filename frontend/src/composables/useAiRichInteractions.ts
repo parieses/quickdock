@@ -81,6 +81,14 @@ function onMsgClick(e: MouseEvent) {
     }
     return
   }
+  // 内联 SVG 点击放大到全屏预览：680px 宽的流程图字太小，看细节得铺开。
+  // 有文本选区时不触发，免得拖选文字想复制却弹出遮罩。
+  const svgFig = target.closest?.('.md-svg-figure') as HTMLElement | null
+  if (svgFig && !window.getSelection()?.toString().trim()) {
+    const src = svgFig.dataset.svgSrc
+    if (src) openHtmlPreview(src)
+    return
+  }
   // 「内嵌渲染」：把 html / svg 组件直接画在消息里（可再点收起）。
   // 历史消息走 toggle；流式期间的块每帧都在重建，插进去的 iframe 下一帧就被
   // v-html 抹掉——那种情况直接给全屏预览，看到的总是同一个东西。
@@ -173,7 +181,12 @@ function withEmbedTheme(src: string): string {
   if (headEnd >= 0) return src.slice(0, headEnd) + style + src.slice(headEnd)
   const doctype = /^\s*<!doctype[^>]*>/i.exec(src)
   if (doctype) return src.slice(0, doctype[0].length) + style + src.slice(doctype[0].length)
-  return style + src
+  // 裸 SVG 没有 body 布局：不给宽度会按默认 300x150 缩成一小块，
+  // 全屏预览里照样看不清。铺满 iframe 宽度、高度自适应、溢出可滚。
+  const svgStyle = isSvgSnippet(src)
+    ? '<style>html,body{margin:0;padding:12px;}svg{display:block;width:100%;height:auto;max-width:none;}</style>'
+    : ''
+  return style + svgStyle + src
 }
 
 /** 主题切换后让已铺开的内嵌页与全屏预览重新取色（srcdoc 换了才重载） */
@@ -198,8 +211,9 @@ watch(useThemeName(), () => refreshEmbedTheme())
 function toggleHtmlEmbed(btn: HTMLElement, src: string) {
   const code = btn.closest('.md-code') as HTMLElement | null
   if (!code) return
-  const existing = code.nextElementSibling
-  if (existing && (existing.classList.contains('md-embed-frame') || existing.classList.contains('md-svg-figure'))) {
+  const existing = code.querySelector<HTMLElement>(':scope > .md-svg-figure')
+    || (code.nextElementSibling?.classList.contains('md-embed-frame') ? code.nextElementSibling : null)
+  if (existing) {
     existing.remove()
     btn.classList.remove('is-open')
     delete code.dataset.embedShown
@@ -225,7 +239,9 @@ function toggleHtmlEmbed(btn: HTMLElement, src: string) {
     frame.dataset.embedSrc = src
   }
   box.setAttribute('title', t('aiEmbedRender'))
-  code.after(box)
+  // 纯 SVG 挂进 .md-code 内部，与顶栏共用同一个卡片，不再分成两个分离的块
+  if (isSvg) code.appendChild(box)
+  else code.after(box)
   btn.classList.add('is-open')
   // 铺开以后源码默认收起（CSS 里按这个属性隐藏 <pre>）：一个整页 html 动辄
   // 两百行，图在上面、源码在下面刷屏，等于没有渲染。点按钮收起后源码原样回来。
@@ -281,7 +297,7 @@ function onMsgContextMenu(e: MouseEvent) {
   // 只认已经画出来的图和公式：未渲染的 mermaid 只是一段源码，走原生菜单更合适
   const mmd = target.closest('.md-mermaid[data-mermaid-done="1"]') as HTMLElement | null
   const math = mmd ? null : (target.closest('.md-math') as HTMLElement | null)
-  // 内联 SVG（.md-svg-figure）是 .md-code 的兄弟节点，单独识别
+  // 内联 SVG（.md-svg-figure）嵌在 .md-code 内，须先于代码块识别
   const svg = mmd || math ? null : (target.closest('.md-svg-figure') as HTMLElement | null)
   // 普通代码块（.md-code）：右键也能「复制为图片」，与图/公式体验统一
   const code = mmd || math || svg ? null : (target.closest('.md-code') as HTMLElement | null)

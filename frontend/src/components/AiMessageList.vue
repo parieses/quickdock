@@ -10,6 +10,8 @@
  * 仍然直接参与 .ai-main 的 flex 布局 / 绝对定位，与拆分前的排版一致。
  */
 import { computed, nextTick, reactive, ref, watch, onActivated, onDeactivated, onUnmounted } from 'vue'
+import { Events } from '@wailsio/runtime'
+import { eventData } from '../utils/eventData'
 import { FetchSiteFavicons } from '../../bindings/quickdock/services/system/systemservice'
 import { AILoadImage } from '../../bindings/quickdock/services/ai/aiservice'
 import { unwrap } from '../utils/api'
@@ -21,7 +23,7 @@ import { useAiCostPreference } from '../composables/useAiCostPreference'
 import { useSaveAs } from '../composables/useSaveAs'
 import { useAiVoice } from '../composables/useAiVoice'
 import {
-  ArrowDown, Bot, Check, ChevronDown, Copy, ExternalLink, FileText, GitFork, Globe, Loader2, Pencil, Play, Sparkles, Square, StickyNote, Volume2, Wrench, Save,
+  ArrowDown, Bot, Check, ChevronDown, Copy, ExternalLink, FileText, GitFork, Globe, Loader2, Pencil, Play, Sparkles, StickyNote, Volume2, Wrench, Save,
 } from '@lucide/vue'
 import AgentRunTree from './AgentRunTree.vue'
 import AgentTeamCard from './AgentTeamCard.vue'
@@ -399,6 +401,13 @@ const streamSources = computed<AISource[]>(() => sourcesFromCalls(streamTools.va
 // 每帧都在变的全文字符串传进来，只为一个布尔判断 —— 它让 AIPage 的模板多了一条
 // 每帧失效的依赖，代价是整页重渲染。块数组本来就要传（渲染靠它），零额外成本。
 const hasStreamText = computed(() => streamBlocks.value.length > 0)
+// 模型开始产出（正文 / 工具 / 思考）就收起「正在读取附件」：那时解析早已结束，
+// 继续挂着「请稍候」会误导。收起条件与下面的流式气泡保持一致。
+const runAttachReading = computed(() =>
+  (hasStreamText.value || streamTools.value.length || hasStreamProcess.value)
+    ? ''
+    : (activeRun.value?.attachReading ?? '')
+)
 
 const emit = defineEmits<{
   (e: 'open-settings'): void
@@ -581,18 +590,21 @@ function copyTextOf(m: AIMessage): string {
 }
 
 // 朗读：共享全局单例状态，选中文本优先，否则读整条回复。
-const {
-  ttsReady: voiceTTSReady,
-  speakingId: voiceSpeakingId,
-  speak: voiceSpeak,
-  stopSpeaking: voiceStopSpeaking,
-} = useAiVoice()
+const { ttsReady: voiceTTSReady, speak: voiceSpeak, stopSpeaking: voiceStopSpeaking } = useAiVoice()
+// 朗读高亮由本地 ref 驱动，并列入 .ai-msg 的 v-memo 依赖；
+// 朗读完成/失败由后端 voice:done 事件复位。
+const speakingMsgId = ref('')
+const offVoiceDone = Events.On('quickdock:ai:voice:done', (ev) => {
+  if (eventData<{ ok?: boolean }>(ev)) speakingMsgId.value = ''
+}) as (() => void) | null
 function speakMessage(m: AIMessage) {
-  if (voiceSpeakingId.value === m.id) {
+  if (speakingMsgId.value === m.id) {
+    speakingMsgId.value = ''
     void voiceStopSpeaking()
     return
   }
   const sel = window.getSelection()?.toString().trim() ?? ''
+  speakingMsgId.value = m.id
   void voiceSpeak(m.id, sel || copyTextOf(m))
 }
 
@@ -1348,6 +1360,7 @@ onUnmounted(() => {
   if (stickScrollRaf !== null) { cancelAnimationFrame(stickScrollRaf); stickScrollRaf = null }
   disposeImgObserver()
   offCacheProbe()
+  offVoiceDone?.()
 })
 
 // 父组件要用这两个容器做外部扫描（Mermaid / 表格增强），以及把视口带回最新
@@ -1392,13 +1405,15 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
                                                    消息全部重建）
                · 是否最后一条                    —— 按钮只给最后一条回答；新消息到达时
                                                    上一条要在同一份缓存里把按钮收掉
+               · speakingMsgId === m.id          —— 朗读高亮/声波条/「停止朗读」文案；
+                                                   只让当前那条失效，其余消息继续命中缓存
              编译器生成的代码含 `_cached.key === m.id` 校验，
              切换会话（消息 id 变化）不会误命中旧缓存。 -->
         <div
           v-for="m in shownMessages"
           :key="m.id"
           :data-msg-id="m.id"
-          v-memo="[m.content, m.reasoning_content, statMap.get(m.id), costLines.get(m.id), locale, (m.imgList?.length ?? 0), imgVersion, shotSeq, m.attached_files, m.attachedList?.length, m.tool_calls, m.skills, m.plan, m.id !== latestPlanMsgId, mode, jobSeqOf(m), m.id === messages[messages.length - 1]?.id, expandedInMessage(m), schedTimes, m.created_at, elapsedByMsg.get(m.id), cpVersion, faviconSeqOf(m)]"
+          v-memo="[m.content, m.reasoning_content, statMap.get(m.id), costLines.get(m.id), locale, (m.imgList?.length ?? 0), imgVersion, shotSeq, m.attached_files, m.attachedList?.length, m.tool_calls, m.skills, m.plan, m.id !== latestPlanMsgId, mode, jobSeqOf(m), m.id === messages[messages.length - 1]?.id, expandedInMessage(m), schedTimes, m.created_at, elapsedByMsg.get(m.id), cpVersion, faviconSeqOf(m), speakingMsgId === m.id]"
           :class="['ai-msg', m.role]"
         >
           <div class="ai-msg-role">
@@ -1602,13 +1617,13 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
             <button
               v-if="voiceTTSReady && !streaming && m.role === 'assistant' && m.content"
               class="ai-copy"
-              :class="{ 'is-speaking': voiceSpeakingId === m.id }"
-              :title="voiceSpeakingId === m.id ? t('aiVoiceStopSpeaking') : t('aiVoiceSpeak')"
+              :class="{ 'is-speaking': speakingMsgId === m.id }"
+              :title="speakingMsgId === m.id ? t('aiVoiceStopSpeaking') : t('aiVoiceSpeak')"
               @click="speakMessage(m)"
             >
-              <Square v-if="voiceSpeakingId === m.id" :size="12" />
+              <span v-if="speakingMsgId === m.id" class="ai-speaking-bars is-spin" aria-hidden="true"><i /><i /><i /></span>
               <Volume2 v-else :size="12" />
-              {{ voiceSpeakingId === m.id ? t('aiVoiceStopSpeaking') : t('aiVoiceSpeak') }}
+              {{ speakingMsgId === m.id ? t('aiVoiceStopSpeaking') : t('aiVoiceSpeak') }}
             </button>
             <button v-if="m.role === 'assistant' && m.content" class="ai-copy" @click="saveAsMsg($event, m)" :title="t('saveAsTitle')">
               <Save :size="12" /> {{ t('saveAsTitle') }}
@@ -1698,6 +1713,13 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
             v-if="c.phase === 'done' && c.kind === 'history' && !c.attempted"
             class="ai-compact-warn"
           >{{ t('aiCompactCooldown') }}</span>
+        </div>
+
+        <!-- 附件解析（扫描件 PDF 自动 OCR）发生在发模型请求之前，比压缩更早；
+             这段没有工具卡也没有正文，不画一行用户只会看到「已处理 XXs」干等。 -->
+        <div v-if="runAttachReading" class="ai-compact is-running">
+          <Loader2 :size="12" class="ai-compact-ico is-spin" />
+          <span class="ai-compact-text">{{ runAttachReading }}</span>
         </div>
 
         <!-- 流式区：模型先调工具时还没有正文，这里的 v-if 必须带上 streamTools；
@@ -2303,6 +2325,30 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
 
 .ai-copy:hover { color: var(--color-text-muted); background: var(--color-bg-active); }
 
+/* 朗读中：高亮 + 声波条动画，「正在出声」一眼可见（点同一按钮停止） */
+.ai-copy.is-speaking {
+  color: var(--color-accent-ink);
+  background: var(--color-accent-bg);
+  box-shadow: inset 0 0 0 1px var(--color-accent-ink);
+  font-weight: 600;
+}
+.ai-speaking-bars {
+  display: inline-flex; align-items: center; gap: 2px;
+  width: 12px; height: 12px; flex: none;
+}
+.ai-speaking-bars i {
+  display: block; width: 2px; height: 100%;
+  border-radius: 1px; background: currentColor;
+  transform-origin: center;
+  animation: ai-speaking-bar 900ms ease-in-out infinite;
+}
+.ai-speaking-bars i:nth-child(2) { animation-delay: 180ms; }
+.ai-speaking-bars i:nth-child(3) { animation-delay: 360ms; }
+@keyframes ai-speaking-bar {
+  0%, 100% { transform: scaleY(0.3); }
+  50% { transform: scaleY(1); }
+}
+
 .ai-msg.user .ai-copy { color: var(--color-text-muted); }
 
 .ai-msg.user .ai-copy:hover { color: var(--color-accent-ink); background: var(--color-accent-bg); }
@@ -2492,18 +2538,19 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
   --qd-success: var(--color-success);
   --qd-warning: var(--color-warning);
   --qd-danger: var(--color-danger);
-  margin-top: var(--space-2);
-  padding: var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-primary);
+  /* 挂在 .md-code 内部与顶栏共用一张卡片：不另设边框/圆角/外边距，避免与代码块割裂 */
+  padding: 0;
 }
+
+.ai-md :deep(.md-code[data-embed-shown]) { background: var(--color-bg-primary); }
+.ai-md :deep(.md-code[data-embed-shown] .md-code-bar) { background: var(--color-bg-primary); }
 .ai-md :deep(.md-svg-figure svg) {
   display: block;
   width: 100%;
   max-width: 680px;
   height: auto;
   margin: 0 auto;
+  cursor: zoom-in;
 }
 
 .ai-md :deep(.md-code[data-embed-shown] pre) { display: none; }

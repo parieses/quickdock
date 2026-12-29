@@ -483,9 +483,9 @@ func TestListSessionsCarriesHostIdentity(t *testing.T) {
 	if got.Cols != 100 || got.Rows != 30 {
 		t.Fatalf("尺寸不对: %dx%d", got.Cols, got.Rows)
 	}
-	// RTT 还没测到（保活默认 45s），必须是 0 而不是负数或垃圾值。
-	if got.RTTMs != 0 {
-		t.Fatalf("未保活时 RTT 应为 0，实际 %d", got.RTTMs)
+	// 建连即探一次 RTT，不白等一个保活周期（默认 45s）；不能是负数或垃圾值。
+	if got.RTTMs < 0 {
+		t.Fatalf("RTT 不应为负，实际 %d", got.RTTMs)
 	}
 }
 

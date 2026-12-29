@@ -38,6 +38,8 @@ export interface AIRun extends RunLike {
   rules: AIRuleFile[]
   /** 这一轮的上下文压缩记录（通常 0～2 行） */
   compacts: AICompact[]
+  /** 附件解析中的过程提示（扫描件 PDF OCR 可能几十秒，必须留在对话区） */
+  attachReading: string
   blocks: LiveBlock[]
   /** 只属于这一条的错误（切走再切回来仍能看到失败原因） */
   error: string

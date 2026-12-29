@@ -91,6 +91,9 @@ function reload() {
   border: 1px solid var(--card-border-color);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-card);
+  /* body 默认 user-select: none；错误原文和恢复命令需要能选中复制 */
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .ple-title {
@@ -120,7 +123,7 @@ function reload() {
   border-radius: var(--radius-sm);
 }
 
-.ple-actions { display: flex; justify-content: flex-end; }
+.ple-actions { display: flex; justify-content: flex-end; user-select: none; }
 
 /* dev 恢复提示：故意和错误原文分开一档色，它是要用户「做一件事」而不是「看现场」 */
 .ple-hint {

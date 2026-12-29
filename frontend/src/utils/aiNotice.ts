@@ -23,6 +23,7 @@ const AI_EVENT_I18N: Record<string, string> = {
   toolErrors: 'aiNoticeToolErrors',
   roundLimit: 'aiNoticeRoundLimit',
   attachRejected: 'aiNoticeAttachRejected',
+  attachReading: 'aiNoticeAttachReading',
   mentionsRejected: 'aiNoticeMentionsRejected',
   // 致命错误（event: error）
   keyMissing: 'aiNoticeKeyMissing',

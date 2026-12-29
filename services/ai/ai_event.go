@@ -33,6 +33,7 @@ const (
 	aiEvtToolErrors       = "toolErrors"
 	aiEvtRoundLimit       = "roundLimit"
 	aiEvtAttachRejected   = "attachRejected"
+	aiEvtAttachReading    = "attachReading"
 	aiEvtMentionsRejected = "mentionsRejected"
 )
 

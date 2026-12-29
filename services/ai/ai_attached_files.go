@@ -19,6 +19,7 @@ package ai
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -114,6 +115,16 @@ func buildAttachedFilesBlock(files []AIAttachedFile, sink EventSink) string {
 		if name == "" && path != "" {
 			name = filepath.Base(path)
 		}
+		// 扫描件 PDF 要走内建 OCR（抽图 / WinRT 整页渲染 + 逐页识别），
+		// 比普通文本慢得多；不发一条过程提示，用户只会看到「没输出也没进度」。
+		judge := path
+		if judge == "" {
+			judge = name
+		}
+		if sink != nil && strings.EqualFold(filepath.Ext(judge), ".pdf") {
+			sink.Event("notice", aiEvent("", aiEvtAttachReading,
+				map[string]any{"name": name}, "正在读取附件「"+name+"」（扫描件会自动 OCR，请稍候）"))
+		}
 		body, ok := attachedFileText(f, name, aiAttachedTotalMaxLines-used)
 		if !ok {
 			rejected = append(rejected, name)
@@ -201,6 +212,8 @@ func attachedFileText(f AIAttachedFile, name string, budget int) (string, bool) 
 	return parseAttachedAt(path, name, budget)
 }
 
+const attachedOCRHintText = "（这份 PDF 没有可提取的文本，像是扫描件，需要先用 OCR 转成文字）"
+
 // parseAttachedAt 真正做「读盘 → kb 解析 → 拼文本 → 裁行」。
 // 从原 attachedFileText 拆出，路径 / 临时文件两条来源共用。
 func parseAttachedAt(path, name string, budget int) (string, bool) {
@@ -215,6 +228,11 @@ func parseAttachedAt(path, name string, budget int) (string, bool) {
 	}
 	doc, err := kb.ParseFile(path)
 	if err != nil {
+		// 扫描件 PDF 无文本层时 ParseFile 会同时返回 doc(OCRHint=true) 与 ErrNoText，
+		// 不能一律拒绝，否则下面那段 OCR 提示永远走不到。
+		if errors.Is(err, kb.ErrNoText) && doc != nil && doc.OCRHint {
+			return attachedOCRHintText, true
+		}
 		logger.W("[ai] 插入文件解析失败 name=%s path=%s: %v", name, path, err)
 		return "", false
 	}
@@ -234,10 +252,10 @@ func parseAttachedAt(path, name string, budget int) (string, bool) {
 	}
 	text := strings.TrimSpace(b.String())
 	if text == "" {
-		// 扫描件 PDF 提不出文本：kb 会置 OCRHint，提示用户走 OCR 插件，
-		// 而不是把一句「解析失败」塞进上下文让模型猜。
+		// 扫描件 PDF 连内建 OCR 都没抽出文本：kb 会置 OCRHint，
+		// 给出明确提示而不是把一句「解析失败」塞进上下文让模型猜。
 		if doc.OCRHint {
-			return "（这份 PDF 没有可提取的文本，像是扫描件，需要先用 OCR 转成文字）", true
+			return attachedOCRHintText, true
 		}
 		return "", false
 	}

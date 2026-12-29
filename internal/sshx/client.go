@@ -328,6 +328,21 @@ func (c *Client) startKeepalive(interval time.Duration) {
 	ctx, cancel := context.WithCancel(context.Background())
 	c.stopKeepalive = cancel
 	go func() {
+		// 保活要 reply，顺手测一次往返时延。建连后先立即探一次，别让状态条
+		// 白等满一个保活周期（默认 45s）才显示真实延迟。
+		probe := func() bool {
+			start := time.Now()
+			if _, _, err := c.conn.SendRequest(keepaliveRequest, true, nil); err != nil {
+				c.fireDisconnect(fmt.Errorf("sshx: 保活失败，连接已断开: %w", err))
+				c.Close()
+				return false
+			}
+			c.lastRTT.Store(int64(time.Since(start)))
+			return true
+		}
+		if !probe() {
+			return
+		}
 		t := time.NewTicker(interval)
 		defer t.Stop()
 		for {
@@ -335,14 +350,9 @@ func (c *Client) startKeepalive(interval time.Duration) {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				// 测一次往返时延：keepalive 要 reply，顺手就能拿到 RTT。
-				start := time.Now()
-				if _, _, err := c.conn.SendRequest(keepaliveRequest, true, nil); err != nil {
-					c.fireDisconnect(fmt.Errorf("sshx: 保活失败，连接已断开: %w", err))
-					c.Close()
+				if !probe() {
 					return
 				}
-				c.lastRTT.Store(int64(time.Since(start)))
 			}
 		}
 	}()
