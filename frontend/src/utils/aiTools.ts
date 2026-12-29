@@ -80,6 +80,8 @@ export function serializeTools(list: AIToolCall[]): string {
     id: t.id, name: t.name, args: t.args || '',
     result: t.result || '', error: t.error || '',
     ms: t.ms || 0, round: t.round || 0,
+    // 用途短句随卡片一起落库/展示，否则流结束从 tool_calls 重建时标题退回命令原文。
+    ...(t.form ? { form: t.form } : {}),
     ...(t.dedup ? { dedup: true } : {}),
     // 拒绝是结果不是瞬时态：刷新后卡片还要显示「已拒绝」，所以必须落库。
     // approval 状态本身不落——pending 在这条消息进库时早已有结论。

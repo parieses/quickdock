@@ -182,9 +182,12 @@ type aiToolCall struct {
 // 与 aiToolCall 分开：Args 在记录里是格式化后的样子，Result 是给用户看的摘要，
 // 两者混用会让「回传给模型的内容」和「界面上展示的内容」互相污染。
 type aiToolRecord struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Args   string `json:"args"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Args string `json:"args"`
+	// Form 模型在 _activeForm 里自带的用途短句；Args 是剥离内部键后的执行参数，
+	// 所以单独留一份给历史卡片当标题（与流式期 tool 事件的 form 同源）。
+	Form   string `json:"form,omitempty"`
 	Result string `json:"result"`
 	Error  string `json:"error,omitempty"`
 	Ms     int64  `json:"ms"`
@@ -1066,7 +1069,7 @@ func prepareToolCall(ctx context.Context, c aiToolCall, cwd string) toolCallPrep
 //  5. 审批 + 执行（toolApprover + callToolWithTimeout）；
 //  6. 结果整形（shapeToolResult：diff 摘除、截断、产物路径、编排链接）。
 func (a *AIService) execOneToolCall(ctx context.Context, c aiToolCall, round int, seen map[string]aiToolRecord, seenMu *sync.Mutex, cwd string) (aiToolRecord, string) {
-	rec := aiToolRecord{ID: c.ID, Name: c.Name, Round: round}
+	rec := aiToolRecord{ID: c.ID, Name: c.Name, Round: round, Form: activeFormOf(c.Args)}
 
 	// 阶段 1：用户点了停止。
 	//

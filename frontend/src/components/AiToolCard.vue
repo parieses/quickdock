@@ -97,7 +97,9 @@ const jobIsRunning = computed(() => {
   <details class="ai-tool" :data-tool-key="tc.approvalKey || tc.id" :class="{ 'is-err': !!tc.error, 'is-run': tc.running, 'is-ask': tc.approval === 'pending' }">
     <summary class="ai-tool-line">
       <component :is="callIcon(tc)" :size="12" class="ai-tool-icon" />
-      <span class="ai-tool-verb">{{ callVerb(tc, t) }}</span>
+      <!-- 模型自带的 _activeForm 优先当标题：命令类写「复核 SA1019 清零」这类用途，
+           比机械的「执行 · bash」更能一眼看出这一步在做什么；没有时回退工具动词。 -->
+      <span class="ai-tool-verb">{{ tc.form || callVerb(tc, t) }}</span>
       <span v-if="!memKind && callTarget(tc)" class="ai-tool-target" :title="callTarget(tc)">{{ callTarget(tc) }}</span>
       <!-- 增删行数放摘要行：改文件这一件事上，「改了几行」比「成功了」更值得先看到。
            记忆维护不显示（见 memKind）。 -->
@@ -108,7 +110,7 @@ const jobIsRunning = computed(() => {
       <span v-if="!memKind && hunkCount" class="ai-tool-hunks" @click.stop.prevent="openToolDiff($event)">{{ t('aiToolEdits', { n: hunkCount }) }}</span>
       <span v-if="tc.approval === 'pending'" class="ai-tool-ms is-ask">{{ t('aiApprovalWaiting') }}</span>
       <span v-else-if="tc.approval === 'denied'" class="ai-tool-ms is-denied">{{ t('aiToolDenied') }}</span>
-      <span v-else-if="tc.running" class="ai-tool-ms">{{ tc.form || t('aiToolRunning') }}</span>
+      <span v-else-if="tc.running" class="ai-tool-ms">{{ t('aiToolRunning') }}</span>
       <span v-else-if="tc.dedup" class="ai-tool-ms">{{ t('aiToolDedup') }}</span>
       <span v-else-if="tc.ms" class="ai-tool-ms">{{ fmtElapsed(tc.ms) }}</span>
       <!-- 流式期也能回滚：改错了最好在那一步刚结束时退回去，而不是等整轮跑完。 -->

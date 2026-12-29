@@ -77,4 +77,16 @@ func TestPrepareToolCallStripsActiveForm(t *testing.T) {
 	if prep.Args["path"] != "a.md" {
 		t.Errorf("正常参数应保留: %v", prep.Args["path"])
 	}
+	// 落库记录要给历史卡片保留用途短句：args 剥离后 form 不能跟着丢。
+	rec := aiToolRecord{ID: c.ID, Name: c.Name, Args: prep.ArgsText, Form: activeFormOf(c.Args)}
+	var out []struct {
+		Args string `json:"args"`
+		Form string `json:"form"`
+	}
+	if err := json.Unmarshal([]byte(encodeToolRecords([]aiToolRecord{rec})), &out); err != nil {
+		t.Fatalf("落库记录应可解析: %v", err)
+	}
+	if len(out) != 1 || out[0].Form != "正在读取文档" || strings.Contains(out[0].Args, "_activeForm") {
+		t.Fatalf("历史卡片应保留 form 且 args 不含内部键: %+v", out)
+	}
 }

@@ -186,7 +186,7 @@ func TestActiveFormHintConditions(t *testing.T) {
 	if got == "" {
 		t.Fatal("有工具时应追加进行时状态协议")
 	}
-	for _, want := range []string{"_activeForm", "12 个字", "进行时"} {
+	for _, want := range []string{"_activeForm", "24 个字", "命令的用途", "进行时"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("进行时状态协议缺少 %q: %q", want, got)
 		}

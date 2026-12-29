@@ -172,8 +172,9 @@ func destructiveHintFor(cwd string, tools []map[string]any) string {
 // 「正在执行 file_read」贴合得多。_ 前缀与 _cwd / _scope 同族：宿主内部键，
 // 执行前剥掉，工具永远看不到。
 const activeFormHint = "\n\n[进行时状态]\n" +
-	"- 发起每个工具调用时，在参数里附带一个 _activeForm 字段：一句进行时短句（不超过 12 个字，" +
-	"如「正在读取配置」「正在跑测试」），界面会把它显示为执行状态。只写当下这个动作，不要写完整计划。\n"
+	"- 发起每个工具调用时，在参数里附带一个 _activeForm 字段：一句不超过 24 个字的中文短句，说明这一步在做什么，" +
+	"界面会把它显示为工具卡标题。命令类工具必须概括这条命令的用途（如「复核 SA1019 清零」「运行全量 Go 测试」），" +
+	"不要只写「正在执行命令」；其余工具写具体动作（如「正在读取配置」）。只写当下这一步，不要写完整计划。\n"
 
 func activeFormHintFor(tools []map[string]any) string {
 	if len(tools) == 0 {

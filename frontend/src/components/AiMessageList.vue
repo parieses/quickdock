@@ -341,10 +341,11 @@ const streamActivity = computed(() => {
   if (!activeRun.value) return null
   const running = streamTools.value.filter((tc) => tc.running && tc.name !== 'spawn_agent' && tc.name !== 'clarify')
   if (running.length) {
-    const target = callTarget(running[0])
-    // 模型自带的进行时短句（_activeForm）优先：它比「读取 · 文件名」更贴合
-    // 此刻在干嘛；没带就回退工具动词，行为与旧版一致。
-    let label = (running[0].form || callVerb(running[0], t)) + (target ? ' · ' + target : '')
+    // 模型自带的 _activeForm 优先：它比「读取 · 文件名」更贴合此刻在干嘛；
+    // 带了 form 时不再拼目标，免得长命令行把这句用途说明压没了。
+    let label = running[0].form || callVerb(running[0], t)
+    const target = running[0].form ? '' : callTarget(running[0])
+    if (target) label += ' · ' + target
     // 并行跑好几个工具时只亮第一个，但要用「+N」说明后面还压着几个，
     // 不然每完成一个这行就换一次字，看着像在乱跳。
     if (running.length > 1) label += ` +${running.length - 1}`

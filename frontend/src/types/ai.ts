@@ -309,8 +309,8 @@ export interface AIToolCall {
   id: string; name: string; args?: string
   result?: string; error?: string; ms?: number
   round?: number; running?: boolean
-  // 模型在参数 _activeForm 里自带的进行时状态短句（后端 tool 事件随 form 下发）。
-  // 只在流式期存在：跑动中的活动行/卡片标题优先显示它，取不到回退工具动词。
+  // 模型在参数 _activeForm 里自带的状态短句（流式来自 tool 事件，历史来自 tool_calls 记录）。
+  // 活动行/卡片标题优先显示它，取不到回退工具动词。
   form?: string
   // dedup 与本次提问里之前某次调用完全相同，宿主跳过了执行。
   dedup?: boolean

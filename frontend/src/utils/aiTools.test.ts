@@ -59,6 +59,12 @@ describe('serializeTools', () => {
     expect(out.round).toBe(1)
   })
 
+  it('form 要随卡片保留，否则流结束重建时标题退回命令原文', () => {
+    const out = JSON.parse(serializeTools([call({ form: '查看最近 3 条提交' })]))[0]
+    expect(out.form).toBe('查看最近 3 条提交')
+    expect('form' in JSON.parse(serializeTools([call({})]))[0]).toBe(false)
+  })
+
   it('output 只在有值时出现（刷新后卡片仍显示命令输出，而不是原始 JSON）', () => {
     const out = JSON.parse(serializeTools([call({ name: 'run_command', output: 'ok\nline2' })]))[0]
     expect(out.output).toBe('ok\nline2')
