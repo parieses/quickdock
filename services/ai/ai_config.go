@@ -1164,7 +1164,7 @@ func (a *AIService) testConnection(profileID string) (map[string]interface{}, er
 		}
 	}
 	if s == nil {
-		return nil, fmt.Errorf("Profile not found")
+		return nil, fmt.Errorf("profile not found")
 	}
 	apiKey := s.APIKey
 	if apiKey != "" {
