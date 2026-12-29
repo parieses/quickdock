@@ -119,18 +119,8 @@ func billableTokens(u db.TokenUsage) int {
 	return uncached + u.Completion
 }
 
-// recordAIChatTurn 记录多轮工具循环里的一轮模型调用。
-//
-// 与 recordAIUsage 的唯一差别在会话行：
-//   - 明细（ai_usage）每轮一行 —— 那是真实的多次计费，少记就会系统性低估花费；
-//   - 会话行的问答次数只在第一轮 +1 —— 用户问的是一句话，不是五句。
-//     列表里那一栏叫「问答次数」，按轮累加会让它失去意义。
-func (a *AIService) recordAIChatTurn(convID string, cfg AIProfile, u db.TokenUsage, first bool) {
-	a.recordAIChatTurnScoped(convID, "", "", cfg, u, first)
-}
-
-// recordAIChatTurnScoped 同 recordAIChatTurn，额外把这次调用归到某次编排的
-// run / node 上（用于「这次编排花了多少」的归集）。
+// recordAIChatTurnScoped 记录多轮工具循环里的一轮模型调用，并把这次调用归到
+// 某次编排的 run / node 上（用于「这次编排花了多少」的归集）。
 //
 // 必须逐轮带 runID：一次编排有很多次模型调用，只在结束时补一条总量的话，
 // 统计面板里就查不出「哪个子 agent 最贵」，中途失败也留不下任何花费记录。

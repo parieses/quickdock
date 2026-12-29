@@ -145,7 +145,6 @@ func (a *AIService) AISessionStats(convID string) *services.ApiResult {
 	}
 
 	// —— 用时 / TTFT：agent_runs + agent_events 聚合 ——
-	type span struct{ start, end time.Time }
 	runs, err := a.App.DB.ListAgentRunsByConv(convID, 200)
 	if err != nil {
 		return services.Fail(err)

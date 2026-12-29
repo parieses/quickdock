@@ -100,15 +100,6 @@ func aiActionDefaultParam(action, key string) string {
 	return ""
 }
 
-// aiActionNeedsTools 该动作是否需要工具面。
-//
-// 目前四个动作都是「纯文本产出」，理论上不需要工具；但仍保留工具面，
-// 因为用户完全可能先要求「总结这个仓库」再让它读文件。真正收窄工具面的
-// 只有只读档（安全边界），不是动作。
-func aiActionNeedsTools(action aiAction) bool {
-	return action.Name == aiActionChat
-}
-
 // aiActionNameFor 解析一次请求的动作名（含旧 mode 回填）。
 //
 // 单独成函数是因为 runAgent 里的 saveSegment 是**在动作解析之前定义的闭包**，

@@ -116,17 +116,6 @@ func (e *paddleEngine) destroyLocked() {
 	e.loaded = false
 }
 
-// prepare 允许环境管理页在下载完模型后预热引擎，避免第一次识别等太久。
-func (e *paddleEngine) prepare() error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if err := e.loadLocked(); err != nil {
-		return err
-	}
-	e.armIdleLocked(idleRelease)
-	return nil
-}
-
 func (e *paddleEngine) isLoaded() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()

@@ -1178,13 +1178,8 @@ func (a *AppService) SyncTodoSchedule(m *db.Todo) {
 	a.syncTodoSchedule(m)
 }
 
-// executeHTTP 发起 HTTP 请求（curl 能力），返回状态码与简要正文
-func (a *AppService) executeHTTP(t *db.ScheduledTask) (string, string) {
-	return a.executeHTTPContext(context.Background(), t)
-}
-
-// executeHTTPContext 是 executeHTTP 的可取消版本：ctx 取消时 client.Do 立即
-// 返回 context.Canceled，收尾文案与命令取消对齐（status=canceled）。
+// executeHTTPContext 发起 HTTP 请求（curl 能力），返回状态码与简要正文。
+// ctx 取消时 client.Do 立即返回 context.Canceled，收尾文案与命令取消对齐（status=canceled）。
 func (a *AppService) executeHTTPContext(ctx context.Context, t *db.ScheduledTask) (string, string) {
 	method := strings.ToUpper(strings.TrimSpace(t.HTTPMethod))
 	if method == "" {

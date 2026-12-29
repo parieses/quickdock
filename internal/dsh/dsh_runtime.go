@@ -656,20 +656,6 @@ func noProxyClient(timeout time.Duration) *http.Client {
 	}
 }
 
-// dshReachable 实时探测 dsh 是否真正可达（与 waitReady 相同的就绪语义：2xx/3xx/401/403，
-// 404 与 5xx 视为未就绪）。与 isDSHAlive 不同，这里不依赖 aliveCache，用于两次判断之间的
-// 竞态窗口（就绪判定后、WebView 实际导航前 dsh 可能抖动/崩溃），避免把窗口导航到死地址
-// 而让用户直面浏览器"无法访问此网站"。探测很快（~ms 级），命中即返回。
-func (m *DSHProcessManager) dshReachable(url string) bool {
-	client := noProxyClient(800 * time.Millisecond)
-	resp, err := client.Get(url)
-	if err != nil {
-		return false
-	}
-	resp.Body.Close()
-	return resp.StatusCode >= 200 && resp.StatusCode < 400 && resp.StatusCode != 404
-}
-
 // findPortPID 返回 127.0.0.1:<port> 上 LISTENING 进程的 PID；无占用返回 0。
 // netstat 是控制台程序，GUI 主进程（-H windowsgui）直接拉起会弹 cmd，必须隐藏窗口。
 

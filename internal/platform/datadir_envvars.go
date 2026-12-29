@@ -179,13 +179,3 @@ func containsPathEntry(list []string, target string) bool {
 func samePath(a, b string) bool {
 	return strings.EqualFold(strings.TrimRight(a, `\/`), strings.TrimRight(b, `\/`))
 }
-
-// pathUnderDir 判断某个路径条目是否位于 dir 之下（含相等）。
-func pathUnderDir(entry, dir string) bool {
-	e := filepath.Clean(strings.TrimSpace(entry))
-	d := filepath.Clean(dir)
-	if samePath(e, d) {
-		return true
-	}
-	return strings.HasPrefix(strings.ToLower(e), strings.ToLower(d)+string(filepath.Separator))
-}

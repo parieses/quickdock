@@ -165,20 +165,6 @@ func readMemoryAt(root string, overallCap, dailyCap int) string {
 	return strings.TrimSpace(b.String())
 }
 
-// readProjectMemory 读取某个 cwd 对应的那一份记忆（项目任务读项目层，无空间任务读共享层）。
-// 两层叠加由 memoryBlock 负责，这里保持单份语义，便于测试与复用。
-func readProjectMemory(cwd string) string {
-	sc := resolveMemoryScope(cwd)
-	if sc.root == "" {
-		return ""
-	}
-	dailyCap := memoryCapDaily
-	if !sc.project {
-		dailyCap = memoryCapDailyShared
-	}
-	return readMemoryAt(sc.root, memoryCapOverall, dailyCap)
-}
-
 // readDailyMemory 读一天的活动日志并压进 cap：**工作重点块始终保留**，活动记录只留最近的。
 //
 // 不能整份 TruncateRunesTail：重点块在文件顶部，按尾巴截正是最先被裁掉的那部分，
@@ -666,26 +652,6 @@ func isContinuationText(s string) bool {
 	switch s {
 	case "继续", "接著做", "接着做", "继续做", "往下", "continue", "go on", "keep going", "ok", "好", "好的", "嗯":
 		return true
-	}
-	return false
-}
-
-// hasDailySectionFor 今天的日志里有没有这个会话的小节。
-//
-// 判据是「小节标题里带会话短 id」：项目作用域下标题只有时间（不带 id），
-// 所以这里对项目日志恒为 false —— 那种情况不值得为「续跑多一条」做特判，
-// 而共享日志（不带项目目录）正是最容易堆重复的地方。
-func hasDailySectionFor(content, key string) bool {
-	if key == "" || content == "" {
-		return false
-	}
-	for _, line := range strings.Split(content, "\n") {
-		if !strings.HasPrefix(line, "## ") {
-			continue
-		}
-		if strings.Contains(line, key) {
-			return true
-		}
 	}
 	return false
 }

@@ -29,9 +29,6 @@ import (
 // 区别于 ai/images 相对引用：图片在用户的任意可读目录里，不在数据目录下。
 const aiImageRefAbsPrefix = "abs:"
 
-// aiImageRefKey 工具结果 JSON 里的截图引用键。
-const aiImageRefKey = "_image_ref"
-
 // imageRefRe 从工具结果文本里抠出截图引用。
 // 结果可能是被截断的 JSON（truncateToolResult 的兜底路径），正则比整包
 // Unmarshal 皮实——截断后的半截 JSON 里残留的合法键值对照样能被找到。

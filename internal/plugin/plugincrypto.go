@@ -38,8 +38,6 @@ const (
 	pluginCryptoIterations = 100000
 	// pluginCryptoKeyLen AES-256
 	pluginCryptoKeyLen = 32
-	// pluginCryptoSaltLen 128-bit salt
-	pluginCryptoSaltLen = 16
 )
 
 var (

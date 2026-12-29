@@ -93,7 +93,7 @@ const (
 // agentScope 一次顶层执行的编排状态。
 //
 // 零值不可用，用 newAgentScope 构造。并发安全：同一轮里多个 spawn_agent
-// 会同时进入 reserveNode / ensureRun。
+// 会同时进入 reserveNodeWithMeta / ensureRun。
 type agentScope struct {
 	svc    *AIService
 	convID string
@@ -277,15 +277,10 @@ func (sc *agentScope) ensureRun() (runID, nodeID string, err error) {
 	return sc.runID, sc.nodeID, nil
 }
 
-// reserveNode 在 run 树里登记一个子节点，并把上限检查一起做掉。
-//
+// reserveNodeWithMeta 在 run 树里登记一个子节点，并把上限检查一起做掉。
 // 检查与写入必须在同一把锁里：两个子 agent 同时派活时，先查后写会让第 8、9 个
 // 都拿到「还没满」的答案，于是上限变成 9（或更多，取决于运气）。
-func (sc *agentScope) reserveNode(role, task, cwd, model string) (*db.AgentNode, error) {
-	return sc.reserveNodeWithMeta(role, task, cwd, model, 0, "")
-}
-
-// reserveNodeWithMeta 与 reserveNode 相同，但额外记录 DAG 的 stage / depends_on。
+// 额外记录 DAG 的 stage / depends_on。
 func (sc *agentScope) reserveNodeWithMeta(role, task, cwd, model string, stage int, dependsOn string) (*db.AgentNode, error) {
 	runID, parentID, err := sc.ensureRun()
 	if err != nil {

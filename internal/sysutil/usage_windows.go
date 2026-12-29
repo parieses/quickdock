@@ -61,14 +61,8 @@ func SnapshotProcs() ([]ProcStat, error) {
 	return out, nil
 }
 
-// procUsageWin 取单进程的工作集与累计 CPU 时间；无权限时返回 0,0。
-func procUsageWin(pid int) (memBytes int64, cpuSeconds float64) {
-	var pmc processMemoryCounters
-	pmc.Size = uint32(unsafe.Sizeof(pmc))
-	return procUsageWinWith(pid, &pmc)
-}
-
-// procUsageWinWith 与 procUsageWin 相同，但复用调用方给的 pmc 缓冲，省掉逐进程堆分配。
+// procUsageWinWith 取单进程的工作集与累计 CPU 时间；无权限时返回 0,0。
+// 复用调用方给的 pmc 缓冲，省掉逐进程堆分配。
 func procUsageWinWith(pid int, pmc *processMemoryCounters) (memBytes int64, cpuSeconds float64) {
 	h, err := windows.OpenProcess(
 		windows.PROCESS_QUERY_INFORMATION|windows.PROCESS_VM_READ, false, uint32(pid))

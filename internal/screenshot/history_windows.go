@@ -289,10 +289,3 @@ func (o *Overlay) drawTopHint(text string) {
 	procSelectObject.Call(o.hMemDC, old)
 	o.fixAlpha(box)
 }
-
-// dropHistory 丢弃历史缓冲（仅在 overlay 销毁时调用；正常 finish 不调）。
-func (o *Overlay) dropHistory() {
-	o.recent = o.recent[:0]
-	o.reviewIdx = -1
-	o.lastSel = Rect{}
-}

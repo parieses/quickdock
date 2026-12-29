@@ -16,16 +16,6 @@ import (
 	aitools "quickdock/services/ai/tools"
 )
 
-// aiHooksView 一个目录的钩子情况（对应 tools.HooksInfo）。
-type aiHooksView struct {
-	Found         bool     `json:"found"`
-	Path          string   `json:"path"`
-	AfterEdit     []string `json:"afterEdit"`
-	BeforeCommand []string `json:"beforeCommand"`
-	Approved      bool     `json:"approved"`
-	Error         string   `json:"error"`
-}
-
 // AIGetHooks 读一个工作目录的钩子配置与批准状态（bound）。
 func (a *AIService) AIGetHooks(cwd string) *services.ApiResult {
 	if r := a.dbOK(); r != nil {

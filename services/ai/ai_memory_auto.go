@@ -72,8 +72,6 @@ const (
 	memoryNoteToolMaxLines = 18
 	// memoryNoteFilesMax 改动文件最多列几个。
 	memoryNoteFilesMax = 10
-	// memoryNoteLineRune 单行笔记的长度上限。
-	memoryNoteLineRune = 140
 	// memoryNoteEntryRune 单条笔记（含缩进续行的教训）的总长度上限。
 	// 教训内联后一条常常是「事实 + → 教训：现象/根因/修法」两行，按整条裁
 	// 才不会把教训的后半句（修法）切掉。

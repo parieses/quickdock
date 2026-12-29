@@ -43,10 +43,6 @@ const (
 	// 标志时 DuplicateOutput 直接 E_INVALIDARG，会被误判成「不支持」。
 	d3d11CreateBGRA = 0x20
 
-	// DXGI_ERROR_NOT_FOUND 作为 int32 是负数，按位模式存成 uint32 再比，
-	// 免得每处比较都来回转换。
-	dxgiErrorNotFound = uint32(0x887A0002)
-
 	// vtable 下标，均相对 IUnknown 的第 0 项。IDXGIObject 占 3..6，
 	// 各接口自己的方法从 7 开始。
 	idxQueryInterface  = 0

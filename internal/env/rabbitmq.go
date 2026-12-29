@@ -80,12 +80,6 @@ func (r *RabbitMQRuntime) erlangVersion(version string) string {
 	return "27.3.4" // 未知版本默认按 4.x 处理
 }
 
-// erlangMajor 返回该 RabbitMQ 版本所需 Erlang 的主版本号（依据 rabbitMqErlang 映射的精确版本）。
-// 例如 4.3.5 -> 27.3.4 -> 27；3.13.7 -> 26.2.5 -> 26。RabbitMQ 只接受落在官方支持区间内的主版本。
-func (r *RabbitMQRuntime) erlangMajor(version string) int {
-	return parseMajor(r.erlangVersion(version))
-}
-
 // findErlangHomeFor 定位与指定 RabbitMQ 版本「兼容」的 Erlang OTP 根目录。
 // 与 findErlangHome()（只看是否存在）不同，本函数要求版本落在 RabbitMQ 的官方支持区间内——
 // 否则即便找到了 erl.exe 也会在 BOOT 阶段因 feature flags 不兼容而崩溃（如 Erlang 29 跑 RabbitMQ 4.3.5）。

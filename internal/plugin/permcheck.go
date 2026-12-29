@@ -556,11 +556,3 @@ func DescribeAudit(pluginID string, a *PermissionAudit) string {
 	}
 	return sb.String()
 }
-
-// quotePath 便于日志输出路径字面量
-func quotePath(p string) string {
-	if p == "" {
-		return ""
-	}
-	return strconv.Quote(p)
-}

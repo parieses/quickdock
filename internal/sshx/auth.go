@@ -106,13 +106,6 @@ func keyboardInteractive(spec AuthSpec) ssh.AuthMethod {
 	})
 }
 
-// keyboardInteractivePassword 保留旧函数名，等价于 Challenge 为 nil 的
-// keyboardInteractive；给只想用纯密码、不注入回调的调用点使用，也避免破坏
-// 既有测试对该名字的引用。
-func keyboardInteractivePassword(password string) ssh.AuthMethod {
-	return keyboardInteractive(AuthSpec{Password: password})
-}
-
 // loadSigner 读取并解析私钥文件。
 func loadSigner(path, passphrase string) (ssh.Signer, error) {
 	resolved, err := expandHome(path)

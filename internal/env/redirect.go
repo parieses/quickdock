@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 )
 
@@ -60,15 +59,4 @@ func checkRedirectSafety(req *http.Request, via []*http.Request) error {
 		}
 	}
 	return nil
-}
-
-// sanitizeRedirectURL 把重定向目标规整成可安全携带的 URL（清掉 userinfo，防止
-// 凭据被带到第三方 host）。返回空串表示该目标不该跟。
-func sanitizeRedirectURL(u *url.URL) string {
-	if u == nil {
-		return ""
-	}
-	cp := *u
-	cp.User = nil
-	return cp.String()
 }
