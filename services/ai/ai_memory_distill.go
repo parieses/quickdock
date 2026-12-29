@@ -200,9 +200,10 @@ func parseDistillOutput(raw string) []distillBlock {
 		chunk := rest[i+len(distillBlockOpen) : i+end]
 		rest = rest[i+end+len(distillBlockClose):]
 
-		bl, ok := parseDistillChunk(chunk)
-		if !ok {
-			logger.W("[ai] 蒸馏输出块解析失败，整份丢弃：%d 字", utf8.RuneCountInString(raw))
+		bl, reason := parseDistillChunk(chunk)
+		if reason != "" {
+			logger.W("[ai] 蒸馏输出块解析失败（%s），整份丢弃：%d 字\n%s",
+				reason, utf8.RuneCountInString(raw), textutil.TruncateRunes(raw, 1200))
 			return nil
 		}
 		blocks = append(blocks, bl)
@@ -216,26 +217,26 @@ const (
 	distillSep        = " ｜ "
 )
 
-// parseDistillChunk 解析单个主题块。ok=false 表示结构不完整。
-func parseDistillChunk(chunk string) (distillBlock, bool) {
+// parseDistillChunk 解析单个主题块。reason 非空表示结构不完整，内容为失败原因。
+func parseDistillChunk(chunk string) (distillBlock, string) {
 	gt := strings.Index(chunk, `">`)
 	if gt < 0 {
-		return distillBlock{}, false
+		return distillBlock{}, "缺 topic 结束标记"
 	}
 	topic := strings.TrimSpace(chunk[:gt])
 	if utf8.RuneCountInString(topic) < 2 || utf8.RuneCountInString(topic) > 40 {
-		return distillBlock{}, false
+		return distillBlock{}, "topic 长度越界"
 	}
 	body := chunk[gt+2:]
 
 	moveBlock, okMove := extractMarkedBlock(body, "挪")
 	leaveBlock, okLeave := extractMarkedBlock(body, "留")
 	if !okMove || !okLeave {
-		return distillBlock{}, false
+		return distillBlock{}, "缺 <挪> 或 <留> 块"
 	}
 	leave := collapseSpaces(strings.TrimSpace(leaveBlock))
 	if utf8.RuneCountInString(leave) < 4 || utf8.RuneCountInString(leave) > memoryEntryMaxRune {
-		return distillBlock{}, false
+		return distillBlock{}, "<留> 长度越界"
 	}
 	var moves []distillMove
 	for _, line := range strings.Split(moveBlock, "\n") {
@@ -245,12 +246,12 @@ func parseDistillChunk(chunk string) (distillBlock, bool) {
 		}
 		sep := strings.Index(line, distillSep)
 		if sep <= 0 {
-			return distillBlock{}, false // 任何一行不合式，整块作废
+			return distillBlock{}, "<挪> 行缺「 ｜ 」分隔符" // 任何一行不合式，整块作废
 		}
 		ref := strings.TrimSpace(line[:sep])
 		text := collapseSpaces(strings.TrimSpace(line[sep+len(distillSep):]))
 		if utf8.RuneCountInString(ref) < 4 || text == "" {
-			return distillBlock{}, false
+			return distillBlock{}, "<挪> 行引用过短或正文为空"
 		}
 		moves = append(moves, distillMove{
 			Ref:  ref,
@@ -258,9 +259,9 @@ func parseDistillChunk(chunk string) (distillBlock, bool) {
 		})
 	}
 	if len(moves) < memoryDistillMinTopicEntries {
-		return distillBlock{}, false // 模型自己就没凑齐下限，整块作废
+		return distillBlock{}, "<挪> 条目不足下限" // 模型自己就没凑齐下限，整块作废
 	}
-	return distillBlock{Topic: topic, Moves: moves, Leave: leave}, true
+	return distillBlock{Topic: topic, Moves: moves, Leave: leave}, ""
 }
 
 // ---- 落盘 ----
