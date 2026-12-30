@@ -32,6 +32,7 @@ const aiJobsPanelLimit = 50
 // AIJobView 面板的一行。字段名用 camelCase，与其余 AI 绑定返回保持一致。
 type AIJobView struct {
 	ID        string `json:"id"`
+	Label     string `json:"label"`
 	Command   string `json:"command"`
 	Cwd       string `json:"cwd"`
 	Status    string `json:"status"`
@@ -244,6 +245,7 @@ func (a *AIService) AIJobLog(id string) *services.ApiResult {
 func aiJobView(j db.AIJob) AIJobView {
 	v := AIJobView{
 		ID:        j.ID,
+		Label:     j.Label,
 		Command:   j.Command,
 		Cwd:       j.Cwd,
 		Status:    j.Status,

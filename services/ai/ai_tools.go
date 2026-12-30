@@ -1083,6 +1083,9 @@ func (a *AIService) execOneToolCall(ctx context.Context, c aiToolCall, round int
 	// 本次调用的 id 挂到 ctx：写盘前的快照要能与「哪一步改的」对上。
 	// 在参数解析之前就设置——参数写坏也要能对应到卡片上的那条记录。
 	ctx = aitools.WithToolCallID(ctx, c.ID)
+	// 用途短句挂进 ctx：run_command(background=true) 起后台任务时用它写 ai_jobs.label，
+	// 面板就能显示「复核 SA1019 清零」而不是一长串命令。
+	ctx = aitools.WithJobLabel(ctx, rec.Form)
 
 	// 阶段 2：参数准备。
 	prep := prepareToolCall(ctx, c, cwd)

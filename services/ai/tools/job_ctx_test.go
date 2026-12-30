@@ -3,6 +3,8 @@ package aitools
 import (
 	"context"
 	"testing"
+
+	mcpsrv "quickdock/internal/mcp"
 )
 
 // 收集器只认自己登记过的 id，且收完就清空。
@@ -28,4 +30,32 @@ func TestJobCollector(t *testing.T) {
 	// 没有收集器的 ctx 上登记：静默跳过，不能 panic（工具也可能被
 	// 非 agent 路径直接调用，比如外部 MCP 客户端）。
 	recordJob(context.Background(), "job_x")
+}
+
+func TestJobLabelFrom(t *testing.T) {
+	if got := JobLabelFrom(context.Background()); got != "" {
+		t.Fatalf("空 ctx 期望空 label，得 %q", got)
+	}
+	ctx := WithJobLabel(context.Background(), "复核 SA1019 清零")
+	if got := JobLabelFrom(ctx); got != "复核 SA1019 清零" {
+		t.Fatalf("JobLabelFrom = %q", got)
+	}
+	// 空 label 不覆盖已有值，避免并发调用时把别处的短句抹掉。
+	if got := JobLabelFrom(WithJobLabel(ctx, "")); got != "复核 SA1019 清零" {
+		t.Fatalf("空 label 覆盖了已有值: %q", got)
+	}
+}
+
+func TestWithActiveForm(t *testing.T) {
+	props := map[string]any{"command": mcpsrv.Str("命令")}
+	got := withActiveForm(props)
+	if _, ok := got["_activeForm"]; !ok {
+		t.Fatal("工具 schema 必须声明 _activeForm，否则模型不会输出该字段")
+	}
+	if got["command"] == nil {
+		t.Fatal("原有字段不能丢")
+	}
+	if _, ok := props["_activeForm"]; ok {
+		t.Fatal("不应修改原始 props")
+	}
 }

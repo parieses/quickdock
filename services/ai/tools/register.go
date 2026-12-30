@@ -146,7 +146,7 @@ func (r registrar) add(run func(Deps, map[string]any) (any, error), level int, n
 	t := mcpsrv.Tool{
 		Name:        name,
 		Description: desc,
-		InputSchema: mcpsrv.Schema("", required, props),
+		InputSchema: mcpsrv.Schema("", required, withActiveForm(props)),
 		Level:       level,
 		Domain:      r.domain,
 		Handler:     func(args map[string]any) (any, error) { return run(r.d, args) },
@@ -166,7 +166,7 @@ func (r registrar) addCtx(run func(context.Context, Deps, map[string]any) (any, 
 	t := mcpsrv.Tool{
 		Name:        name,
 		Description: desc,
-		InputSchema: mcpsrv.Schema("", required, props),
+		InputSchema: mcpsrv.Schema("", required, withActiveForm(props)),
 		Level:       level,
 		Domain:      r.domain,
 		HandlerCtx:  func(ctx context.Context, args map[string]any) (any, error) { return run(ctx, r.d, args) },
@@ -175,6 +175,20 @@ func (r registrar) addCtx(run func(context.Context, Deps, map[string]any) (any, 
 		o(&t)
 	}
 	mcpsrv.Agent.Add(t)
+}
+
+// withActiveForm 把 _activeForm 用途短句补进工具 schema。
+//
+// 只在系统提示词里讲这个内部键不够：模型按 schema 生成参数时不会输出未声明的字段，
+// 后台任务名称与工具卡标题因此一直回退到命令原文。执行前由 prepareToolCall 剥掉。
+func withActiveForm(props map[string]any) map[string]any {
+	out := make(map[string]any, len(props)+1)
+	for k, v := range props {
+		out[k] = v
+	}
+	out["_activeForm"] = mcpsrv.Str("可选。一句不超过 24 个字的中文短句，说明这一步在做什么；" +
+		"命令类工具写这条命令的用途（如「复核 SA1019 清零」「运行 Go 漏洞扫描」），界面用它作工具卡标题和后台任务名称")
+	return out
 }
 
 // toolOption 给 add / addCtx 附加审批元数据（可变参数：既有注册点零改动）。

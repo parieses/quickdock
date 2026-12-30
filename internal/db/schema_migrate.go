@@ -132,6 +132,8 @@ func (d *Database) migrateColumns() error {
 		// 后台任务归属会话：老库补成空串（未归属），升级后面板按当前会话过滤时
 		// 这些历史行自然不再出现，但行本身与日志都保留，仍由 PurgeAIJobs 到期清理。
 		{"ai_jobs", "conv_id", "TEXT NOT NULL DEFAULT ''"},
+		// 后台任务用途短句：复用模型工具参数里的 _activeForm；老库补成空串，面板回退显示命令。
+		{"ai_jobs", "label", "TEXT NOT NULL DEFAULT ''"},
 		// 邮件中心按文件夹离线正文开关：老库补 0（维持按需拉取）。
 		{"mail_folders", "offline", "INTEGER NOT NULL DEFAULT 0"},
 		{"mail_messages", "message_id", "TEXT NOT NULL DEFAULT ''"},

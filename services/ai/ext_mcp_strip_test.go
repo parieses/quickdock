@@ -1,8 +1,9 @@
 package ai
 
 // A4: 转发给外部 MCP server 前必须剥掉宿主注入的下划线内部键。
-// 这些键（_cwd / _scope / _allow / _activeForm）不在任何工具 schema 里，
-// 是宿主单方面注入的；原样转发等于把工作目录、临时放行目录泄露给第三方进程。
+// 这些键（_cwd / _scope / _allow）不在任何工具 schema 里，是宿主单方面注入的；
+// _activeForm 虽已补进内置 AI 工具 schema，但同样是宿主内部键，也不能转发给外部 MCP。
+// 原样转发等于把工作目录、临时放行目录泄露给第三方进程。
 
 import (
 	"reflect"

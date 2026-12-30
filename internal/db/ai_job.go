@@ -20,7 +20,7 @@ const (
 
 // aiJobCols 所有读取路径共用一列清单：新增 conv_id 时若只改了建表与插入，
 // 漏改任意一条 SELECT 都会在 Scan 时静默错位（值全串到后一个字段上）。
-const aiJobCols = `id, conv_id, command, cwd, status, exit_code, log_path, pid, error, started_at, ended_at`
+const aiJobCols = `id, conv_id, label, command, cwd, status, exit_code, log_path, pid, error, started_at, ended_at`
 
 // AIJob 模型用 run_command(background=true) 起的一次临时进程。
 //
@@ -31,7 +31,9 @@ type AIJob struct {
 	// ConvID 归属会话：后台任务是「某次对话里让 AI 起的」，不该在别的会话面板里出现。
 	// 空 = 升级前的历史行 / 起任务时拿不到会话 id，这类行仍留在库里等清理，
 	// 但按会话过滤时不显示（升级后立刻冒出一堆别处的历史任务更让人困惑）。
-	ConvID  string `json:"conv_id"`
+	ConvID string `json:"conv_id"`
+	// Label 用途短句（来自 run_command 的 _activeForm）；空 = 老行或模型未给，面板回退显示 Command。
+	Label   string `json:"label"`
 	Command string `json:"command"`
 	Cwd     string `json:"cwd"`
 	// Status 见上面 AIJob* 常量。
@@ -62,9 +64,9 @@ func (d *Database) CreateAIJob(j AIJob) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	_, err := d.conn.Exec(
-		`INSERT INTO ai_jobs (id, conv_id, command, cwd, status, exit_code, log_path, pid, error, started_at, ended_at)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-		j.ID, j.ConvID, j.Command, j.Cwd, j.Status, j.ExitCode, j.LogPath, j.PID, j.Error, j.StartedAt, j.EndedAt)
+		`INSERT INTO ai_jobs (id, conv_id, label, command, cwd, status, exit_code, log_path, pid, error, started_at, ended_at)
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		j.ID, j.ConvID, j.Label, j.Command, j.Cwd, j.Status, j.ExitCode, j.LogPath, j.PID, j.Error, j.StartedAt, j.EndedAt)
 	if err != nil {
 		return fmt.Errorf("创建后台任务失败: %w", err)
 	}
@@ -95,7 +97,7 @@ func (d *Database) FinishAIJob(id, status string, exitCode int, errMsg string) e
 // scanAIJob 把一行扫成 AIJob。列顺序必须和 aiJobCols 完全一致。
 func scanAIJob(scanner interface{ Scan(...any) error }) (AIJob, error) {
 	var j AIJob
-	err := scanner.Scan(&j.ID, &j.ConvID, &j.Command, &j.Cwd, &j.Status, &j.ExitCode,
+	err := scanner.Scan(&j.ID, &j.ConvID, &j.Label, &j.Command, &j.Cwd, &j.Status, &j.ExitCode,
 		&j.LogPath, &j.PID, &j.Error, &j.StartedAt, &j.EndedAt)
 	return j, err
 }

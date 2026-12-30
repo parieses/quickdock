@@ -152,3 +152,23 @@ func ConvIDFrom(ctx context.Context) string {
 	s, _ := ctx.Value(jobConvIDKey{}).(string)
 	return s
 }
+
+type jobLabelKey struct{}
+
+// WithJobLabel 把工具调用的 _activeForm 用途短句挂到 ctx 上，
+// 供后台任务落库时写入 ai_jobs.label。与 WithConvID 同款，由 services/ai 注入。
+func WithJobLabel(ctx context.Context, label string) context.Context {
+	if ctx == nil || label == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, jobLabelKey{}, label)
+}
+
+// JobLabelFrom 取当前 ctx 的后台任务用途短句；没挂返回空串。
+func JobLabelFrom(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	s, _ := ctx.Value(jobLabelKey{}).(string)
+	return s
+}

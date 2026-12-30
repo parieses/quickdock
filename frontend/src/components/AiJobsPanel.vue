@@ -21,6 +21,7 @@ import { usePollScheduler } from '../composables/usePollScheduler'
 /** 后端返回的一行（services/ai/ai_jobs.go 的 AIJobView）。 */
 interface AIJobView {
   id: string
+  label: string
   command: string
   cwd: string
   status: string
@@ -304,7 +305,10 @@ onUnmounted(stopPoll)
         <div class="ai-job-main">
           <span class="ai-job-dot" />
           <div class="ai-job-info">
-            <div class="ai-job-cmd" :title="j.command">{{ j.command }}</div>
+            <div class="ai-job-cmd" :class="{ 'is-label': !!j.label }" :title="j.label || j.command">
+              {{ j.label || j.command }}
+            </div>
+            <div v-if="j.label" class="ai-job-sub" :title="j.command">{{ j.command }}</div>
             <div class="ai-job-meta">
               <span class="ai-job-status">{{ STATUS_LABEL[j.status] || j.status }}</span>
               <span class="ai-job-time">{{ fmtDur(j.durationMs) }}</span>
@@ -520,6 +524,15 @@ onUnmounted(stopPoll)
   font-size: var(--text-sm);
   line-height: 1.5;
   color: var(--color-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-job-cmd.is-label { font-family: inherit; font-weight: 600; }
+.ai-job-sub {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--color-text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

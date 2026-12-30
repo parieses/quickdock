@@ -548,6 +548,7 @@ var baseTables = []string{
 	`CREATE TABLE IF NOT EXISTS ai_jobs (
 		id TEXT PRIMARY KEY,
 		conv_id TEXT NOT NULL DEFAULT '',
+		label TEXT NOT NULL DEFAULT '',
 		command TEXT NOT NULL DEFAULT '',
 		cwd TEXT NOT NULL DEFAULT '',
 		status TEXT NOT NULL DEFAULT 'running',
