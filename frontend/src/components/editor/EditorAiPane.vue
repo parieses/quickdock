@@ -876,7 +876,7 @@ function attachActive() {
   font-size: var(--text-sm);
   line-height: 1.5;
 }
-.aip-input:focus { outline: none; border-color: var(--color-accent); }
+.aip-input:focus { outline: none; border-color: var(--color-border-focus-soft); }
 .aip-input::placeholder { color: var(--color-text-muted); }
 
 .aip-send {

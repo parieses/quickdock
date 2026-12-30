@@ -273,7 +273,7 @@ async function saveNote() {
   color: var(--color-text-primary); background: var(--color-bg-tertiary);
   border: 1px solid var(--color-border); border-radius: var(--radius-sm);
 }
-.rv-text:focus { outline: none; border-color: var(--color-accent-ink); }
+.rv-text:focus { outline: none; border-color: var(--color-border-focus-soft); }
 .rv-foot-hint { margin-top: var(--space-3); font-size: var(--text-caption); color: var(--color-text-caption); }
 
 .rv-act { display: inline-flex; align-items: center; gap: 5px; }

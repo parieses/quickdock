@@ -2023,7 +2023,7 @@ watch(() => props.visible, (v) => {
   background: none;
   cursor: pointer;
   font-size: var(--text-caption);
-  color: var(--color-accent-text);
+  color: var(--color-text-secondary);
 }
-.usage-approval-adjust:hover { text-decoration: underline; }
+.usage-approval-adjust:hover { color: var(--color-text-primary); text-decoration: underline; }
 </style>

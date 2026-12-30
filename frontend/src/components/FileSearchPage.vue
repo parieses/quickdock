@@ -787,11 +787,10 @@ function onKeydown(e: KeyboardEvent) {
   font-size: var(--text-md);
 }
 .fs-input-wrap .qd-input.fs-input:hover:not(:disabled) { border-color: var(--color-border-focus-soft); }
-/* 聚焦：主题蓝描边 + 一圈极淡光晕。以前只换 border-color-soft，深色下几乎看不出来。 */
+/* 聚焦：中性 focus 边，与全局表单一致，不加蓝光晕。 */
 .fs-input-wrap .qd-input.fs-input:focus {
-  border-color: var(--color-accent);
+  border-color: var(--color-border-focus-soft);
   background: var(--color-bg-primary);
-  box-shadow: 0 0 0 3px var(--color-accent-bg);
 }
 .fs-inline-btn {
   position: absolute;

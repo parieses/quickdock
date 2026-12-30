@@ -415,8 +415,7 @@ onUnmounted(() => {
 }
 
 .lock-input:focus {
-  border-color: var(--color-border-focus);
-  box-shadow: 0 0 0 3px var(--color-accent-bg);
+  border-color: var(--color-border-focus-soft);
 }
 
 .lock-input:disabled {

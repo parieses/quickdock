@@ -1253,7 +1253,7 @@ watch(() => props.status, () => {
   font-family: inherit;
   font-size: var(--text-sm);
 }
-.sc-nb-input:focus { outline: none; border-color: var(--color-accent); }
+.sc-nb-input:focus { outline: none; border-color: var(--color-border-focus-soft); }
 
 .sc-nb-btn {
   flex: none;
@@ -1385,7 +1385,7 @@ watch(() => props.status, () => {
   font-size: var(--text-sm);
   line-height: 1.5;
 }
-.sc-cmsg:focus { outline: none; border-color: var(--color-accent); }
+.sc-cmsg:focus { outline: none; border-color: var(--color-border-focus-soft); }
 .sc-cmsg::placeholder { color: var(--color-text-muted); }
 
 .sc-cbtns {
@@ -1461,7 +1461,7 @@ watch(() => props.status, () => {
   font-size: var(--text-xs);
   outline: none;
 }
-.sc-filter-input:focus { border-color: var(--color-accent); }
+.sc-filter-input:focus { border-color: var(--color-border-focus-soft); }
 .sc-filter-input::placeholder { color: var(--color-text-muted); }
 .sc-filter-clear {
   display: inline-flex;

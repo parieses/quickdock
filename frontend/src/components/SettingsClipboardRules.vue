@@ -459,7 +459,7 @@ function matchLabel(r: ClipboardRule): string {
   border: 1px solid var(--card-border-color);
   border-radius: var(--radius-lg);
 }
-.cr-global.on { border-color: var(--color-accent-border); background: var(--color-accent-bg); }
+.cr-global.on { border-color: var(--color-border-light); background: var(--color-select-bg); }
 .cr-global-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
 .cr-global-title { font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary); }
 .cr-global-hint { font-size: var(--text-sm); color: var(--color-text-muted); line-height: 1.5; }

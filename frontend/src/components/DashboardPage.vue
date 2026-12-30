@@ -6133,7 +6133,7 @@ onUnmounted(() => {
   color: var(--color-text-primary);
   font-size: var(--text-caption); font-family: inherit;
 }
-.shelf-group-input:focus { outline: none; border-color: var(--color-accent); }
+.shelf-group-input:focus { outline: none; border-color: var(--color-border-focus-soft); }
 .shelf-row { cursor: grab; }
 .shelf-row.dragging { opacity: .45; }
 .qc-body { padding: 0 var(--space-5) var(--space-3); min-height: 106px; }
@@ -6298,7 +6298,7 @@ onUnmounted(() => {
   border: 1px solid var(--color-border); border-radius: var(--radius-sm);
   font-size: var(--text-base); outline: none;
 }
-.dash-inline-input:focus { border-color: var(--color-accent); }
+.dash-inline-input:focus { border-color: var(--color-border-focus-soft); }
 .inline-cancel {
   display: flex; align-items: center; justify-content: center;
   width: 24px; height: 24px; border: none; border-radius: var(--radius-sm);
@@ -6737,7 +6737,7 @@ onUnmounted(() => {
   color: var(--color-text-primary); background: var(--color-bg-tertiary);
   border: 1px solid var(--color-border); border-radius: var(--radius-md); outline: none;
 }
-.scene-input:focus { border-color: var(--color-accent); }
+.scene-input:focus { border-color: var(--color-border-focus-soft); }
 .scene-tpls { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .scene-list { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--color-border); padding-top: 8px; }
 .scene-row { display: flex; align-items: center; gap: 6px; min-height: 30px; }
@@ -8081,7 +8081,7 @@ onUnmounted(() => {
   transition: border-color .12s, box-shadow .12s;
 }
 .input::placeholder { color: var(--color-text-muted); }
-.input:focus, .select:focus { border-color: var(--color-accent); box-shadow: 0 0 0 3px var(--color-accent-flash); }
+.input:focus, .select:focus { border-color: var(--color-border-focus-soft); }
 .select {
   appearance: none; padding-right: 26px;
   background-image: linear-gradient(45deg, transparent 50%, var(--color-text-disabled) 50%), linear-gradient(135deg, var(--color-text-disabled) 50%, transparent 50%);

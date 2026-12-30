@@ -2608,8 +2608,8 @@ onUnmounted(() => {
   border-radius: var(--radius-md);
   transition: border-color var(--transition-fast), background-color var(--transition-fast), box-shadow var(--transition-fast);
 }
-.quick-add:hover { border-color: var(--color-border-focus); }
-.quick-add:focus-within { border-color: var(--color-accent); box-shadow: 0 0 0 3px var(--color-accent-bg); }
+.quick-add:hover { border-color: var(--color-border-focus-soft); }
+.quick-add:focus-within { border-color: var(--color-border-focus-soft); }
 .quick-add-icon { color: var(--color-text-muted); flex-shrink: 0; }
 .quick-add-input {
   flex: 1; min-width: 0;
@@ -2623,7 +2623,7 @@ onUnmounted(() => {
   font-family: inherit; font-size: var(--text-caption); color: var(--color-text-caption);
   transition: color var(--transition-fast), border-color var(--transition-fast);
 }
-.quick-add:focus-within .quick-add-kbd { color: var(--color-text-muted); border-color: var(--color-accent-border); }
+.quick-add:focus-within .quick-add-kbd { color: var(--color-text-muted); border-color: var(--color-hairline); }
 
 /* 多选批量条：勾选框/批量按钮共用一行，常态不占位 */
 .todo-batch-bar { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; padding: 6px 10px; border: 1px solid var(--color-accent-border); border-radius: var(--radius-sm); background: var(--color-accent-bg); }

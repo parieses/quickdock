@@ -437,9 +437,9 @@ defineExpose({
   transition: border-color var(--transition-fast);
 }
 
-/* 与落地页 hero 输入框同一套聚焦反馈：整圈换成强调蓝，不加外环。 */
+/* 与落地页 hero 输入框同一套聚焦反馈：中性 focus 边，不加蓝光晕。 */
 .ai-input-area:focus-within {
-  border-color: var(--color-accent);
+  border-color: var(--color-border-focus-soft);
 }
 
 .ai-input-bar {

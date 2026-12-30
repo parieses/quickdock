@@ -530,14 +530,14 @@ defineExpose({ capturing, confirmDiscard, navigateTo: (tab: string) => { activeT
 }
 .hk-row + .hk-row { border-top: 1px solid var(--color-border); }
 .hk-row:hover { background: var(--color-bg-hover); }
-.hk-row.capturing { background: var(--color-accent-bg); }
+.hk-row.capturing { background: var(--color-select-bg); }
 .hk-row.is-fixed { opacity: 0.78; }
 
 .hk-icon { display: inline-flex; align-items: center; justify-content: center; color: var(--color-text-muted); }
-.hk-row.capturing .hk-icon { color: var(--color-accent-ink); }
+.hk-row.capturing .hk-icon { color: var(--color-text-primary); }
 .hk-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .hk-name { font-size: var(--text-md); font-weight: 500; color: var(--color-text-primary); }
-.hk-row.capturing .hk-name { color: var(--color-accent-ink); }
+.hk-row.capturing .hk-name { color: var(--color-text-primary); }
 .hk-desc { font-size: var(--text-sm); color: var(--color-text-muted); }
 
 /* 15 个布局动作两列紧凑排列，复用同一套行和键帽 */
@@ -572,11 +572,11 @@ defineExpose({ capturing, confirmDiscard, navigateTo: (tab: string) => { activeT
 .hk-kbd-static { cursor: default; opacity: 0.85; }
 .hk-kbd:hover:not(.hk-kbd-static) { border-color: var(--color-border-focus); background: var(--color-bg-hover); }
 .hk-kbd.capturing {
-  border-color: var(--color-accent);
-  border-bottom-color: var(--color-accent);
-  background: var(--color-accent-bg);
-  color: var(--color-accent-ink);
-  box-shadow: 0 0 0 2px var(--color-accent-border);
+  border-color: var(--color-border-light);
+  border-bottom-color: var(--color-border-light);
+  background: var(--color-select-bg);
+  color: var(--color-text-primary);
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
   animation: hk-pulse 1.1s ease-in-out infinite;
 }
 @keyframes hk-pulse { 0%, 100% { opacity: 1 } 50% { opacity: 0.6 } }
@@ -602,7 +602,7 @@ defineExpose({ capturing, confirmDiscard, navigateTo: (tab: string) => { activeT
 
 .wm-ratio { display: flex; align-items: center; gap: var(--space-5); margin-bottom: var(--space-3); }
 .wm-slider { flex: 1; accent-color: var(--color-accent); }
-.wm-ratio-val { font-size: var(--text-md); font-weight: 600; color: var(--color-accent-ink); min-width: 44px; text-align: right; }
+.wm-ratio-val { font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary); min-width: 44px; text-align: right; }
 
 .hk-actions { display: flex; align-items: center; gap: var(--space-4); margin-top: var(--space-5); }
 .hk-msg { margin: 0; font-size: var(--text-sm); color: var(--color-success-ink); }

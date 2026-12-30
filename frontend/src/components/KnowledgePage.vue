@@ -2660,8 +2660,7 @@ onScopeDispose(() => {
 }
 
 .kb-ov-ask:focus-within {
-  border-color: var(--color-accent);
-  box-shadow: 0 0 0 3px var(--color-accent-bg);
+  border-color: var(--color-border-focus-soft);
 }
 
 .kb-ov-ask-icon {

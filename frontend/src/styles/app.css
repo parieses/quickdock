@@ -408,13 +408,9 @@
 }
 .qd-input::placeholder { color: var(--color-text-muted); }
 .qd-input:hover:not(:disabled) { border-color: var(--color-border-light); }
-/* 聚焦＝accent 边 + 一圈同色柔光（与 ui.md §3.3「focus 转 accent 边」一致）。
-   原来只换 --color-border-focus-soft（浅色 #a8b2c0、深色灰蓝），在浅色面板上
-   和白底几乎分不开，键盘用户落点全靠猜；页面里各处自己写的 accent+ring 也
-   终于和全局统一，不再一半蓝一半灰。 */
+/* 聚焦＝中性 focus 边，无蓝色光晕；与 style.css 的表单统一口径一致。 */
 .qd-input:focus {
-  border-color: var(--color-accent);
-  box-shadow: 0 0 0 3px var(--color-accent-border);
+  border-color: var(--color-border-focus-soft);
 }
 /* 禁用态比面板更「沉」一档：浅色下 bg-tertiary 和白面板只差 3%，看着像可输入；
    深色下 bg-primary 也比 bg-tertiary 更暗，两个主题都读得出「这块不能动」。 */

@@ -2977,7 +2977,7 @@ onUnmounted(() => {
   border: 1px solid var(--color-border); border-radius: var(--radius-sm);
   font-size: var(--text-sm); font-family: inherit;
 }
-.ph-input:focus { outline: none; border-color: var(--color-accent-border); }
+.ph-input:focus { outline: none; border-color: var(--color-border-focus-soft); }
 .ph-textarea { resize: vertical; min-height: 96px; line-height: 1.5; }
 </style>
 

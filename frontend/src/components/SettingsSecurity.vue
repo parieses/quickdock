@@ -297,7 +297,7 @@ function dismissRecovery() {
   color: var(--color-text-muted);
 }
 .sec-state.is-on {
-  color: var(--color-accent-ink);
+  color: var(--color-text-primary);
 }
 
 .sec-recovery-title {
@@ -307,7 +307,7 @@ function dismissRecovery() {
   margin: 0;
   font-size: var(--text-md);
   font-weight: 600;
-  color: var(--color-accent-ink);
+  color: var(--color-text-primary);
 }
 .sec-recovery-code {
   display: block;
@@ -373,7 +373,7 @@ function dismissRecovery() {
   color: var(--color-danger-ink);
 }
 .sec-msg.is-ok {
-  color: var(--color-accent-ink);
+  color: var(--color-text-secondary);
 }
 
 .sec-note {

@@ -68,13 +68,13 @@
 .settings-item-hit {
   padding: 2px var(--space-3);
   font-size: var(--text-xs);
-  color: var(--color-accent-text);
-  background: var(--color-accent-bg);
-  border: 1px solid var(--color-accent-border);
+  color: var(--color-text-primary);
+  background: var(--color-select-bg);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-xs);
   cursor: pointer;
 }
-.settings-item-hit:hover { background: var(--color-accent-fill-hover); }
+.settings-item-hit:hover { background: var(--color-bg-hover); }
 
 /* 跳到具体设置项后的短暂高亮：1800ms 后由 gotoSettingItem 摘掉。
    用 outline 而非 box-shadow，避免叠加卡片自身阴影。 */
@@ -236,18 +236,19 @@
 }
 .content-empty .empty-text { font-size: var(--text-base); }
 
-/* 关于 */
+/* 关于：与设置弹窗其余段落一致，裸铺 + 发丝线分隔，不做独立大卡；
+   否则顶部一大块浮卡、下面「检查更新 / 反馈问题」裸铺，层级会断。 */
 .about-hero {
-  padding: 18px 18px var(--space-6);
-  border: 1px solid var(--card-border-color);
-  border-radius: var(--radius-lg);
-  background: var(--color-card-bg);
+  padding: 0 0 var(--space-8);
+  border-bottom: 1px solid var(--color-border);
 }
 .about-hero-main { display: flex; align-items: center; gap: var(--space-5); margin-bottom: 10px; }
 .about-name { margin: 0; font-size: var(--text-xl); font-weight: 600; color: var(--color-text-primary); }
+/* 版本徽章跟全站选中态同口径：中性淡底 + hairline，不再用旧实心蓝胶囊 */
 .about-badge {
-  font-size: var(--text-sm); font-weight: 600; padding: var(--space-1) 9px; border-radius: var(--radius-full);
-  background: var(--color-accent-fill); color: var(--color-accent-text);
+  font-size: var(--text-sm); font-weight: 500; padding: var(--space-1) 9px; border-radius: var(--radius-full);
+  background: var(--color-select-bg); color: var(--color-text-primary);
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
 }
 .about-desc { font-size: var(--text-base); color: var(--color-text-muted); margin: 0 0 var(--space-2); }
 .about-tech { font-size: var(--text-sm); color: var(--color-text-muted); margin: 0 0 var(--space-7); }
@@ -258,11 +259,11 @@
   align-items: center;
   gap: var(--space-3);
   font-size: var(--text-sm);
-  color: var(--color-accent-ink);
+  color: var(--color-text-secondary);
   text-decoration: none;
-  transition: opacity 150ms;
+  transition: color 150ms;
 }
-.about-link:hover { opacity: 0.8; text-decoration: underline; }
+.about-link:hover { color: var(--color-text-primary); text-decoration: underline; }
 .about-link svg { flex-shrink: 0; opacity: 0.7; }
 .about-link-tag {
   padding: 1px var(--space-3);
@@ -273,9 +274,7 @@
 }
 .about-copy { font-size: var(--text-caption); color: var(--color-text-caption); margin: 0; }
 
-/* 更新按钮 */
-.update-restart-btn { background: var(--color-accent-fill); color: var(--color-accent-text); font-weight: 500; }
-.update-restart-btn:hover { opacity: 0.9; }
+/* 更新按钮：走 .btn-primary 中性口径，不再单独覆写实心蓝 */
 .update-dl-bar {
   height: 4px; margin-top: 10px; border-radius: var(--radius-xs); overflow: hidden;
   background: var(--color-bg-tertiary);
@@ -451,8 +450,8 @@
   background: transparent; color: var(--color-text-muted); font-size: var(--text-md); cursor: pointer;
   font-family: inherit; transition: background-color 0.12s, color 0.12s, border-color 0.12s, opacity 0.12s;
 }
-.locale-btn:hover { border-color: var(--color-accent); color: var(--color-text-primary); }
-.locale-btn.active { border-color: var(--color-accent); background: var(--color-accent-bg); color: var(--color-accent-ink); }
+.locale-btn:hover { border-color: var(--color-border-light); color: var(--color-text-primary); }
+.locale-btn.active { border-color: var(--color-border-light); background: var(--color-select-bg); color: var(--color-text-primary); }
 
 /* 普通设置页：一列内容，水平居中。
  * 原来是「贴左侧 + 600px 上限」——最大化时整块挤在左半边、右边一片空白，
@@ -532,7 +531,7 @@
    统一定义一次）。这里不再重复声明盒模型 —— 历史调用点太多，类名保留，
    但「同一种按钮有两套值」这件事到此为止。 */
 .action-row { margin-top: var(--space-5); }
-.result-hint { font-size: var(--text-sm); color: var(--color-accent-ink); margin: var(--space-4) 0 0; }
+.result-hint { font-size: var(--text-sm); color: var(--color-text-caption); margin: var(--space-4) 0 0; }
 
 /* 弹窗内部元素 / 表单输入（统一，供各组件复用，避免每处重复定义）
    .modal h3 / .modal label 两条规则已删：全站没有裸 class="modal" 的使用，
@@ -597,7 +596,7 @@
   cursor: pointer; background: var(--color-bg-tertiary); transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-fast), box-shadow var(--transition-fast);
 }
 .ai-profile-item:hover { border-color: var(--color-border-light); }
-.ai-profile-item.active { border-color: var(--color-accent); background: var(--color-accent-bg); }
+.ai-profile-item.active { border-color: var(--color-border-light); background: var(--color-select-bg); }
 .ai-profile-info { flex: 1; cursor: pointer; min-width: 0; }
 .ai-profile-actions { display: flex; gap: var(--space-1); align-items: center; flex-shrink: 0; }
 .ai-profile-edit {
@@ -605,7 +604,7 @@
   display: flex; align-items: center; justify-content: center; width: 22px; height: 22px;
   border-radius: var(--radius-sm); flex-shrink: 0;
 }
-.ai-profile-edit:hover { color: var(--color-accent-ink); background: var(--color-accent-bg); }
+.ai-profile-edit:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
 .ai-profile-name { flex: 1; font-size: var(--text-md); color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-profile-model { font-size: var(--text-caption); color: var(--color-text-caption); }
 .ai-profile-del {
@@ -620,7 +619,7 @@
   color: var(--color-text-secondary); border-radius: var(--radius-md); cursor: pointer;
   font-family: inherit; font-size: var(--text-sm); transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-fast), box-shadow var(--transition-fast);
 }
-.ai-profile-add:hover { color: var(--color-accent-ink); border-color: var(--color-accent); }
+.ai-profile-add:hover { color: var(--color-text-primary); border-color: var(--color-border-light); }
 
 /* 一次性问答的模型选择（SSH / 剪贴板 / 笔记 / 插件 host.ai.ask）。
    跟档案列表同属「模型」页，但只有一个下拉，用一行紧凑表单而不是再占
@@ -641,7 +640,7 @@
   border: 1px solid var(--color-border); border-radius: var(--radius-sm);
   cursor: pointer;
 }
-.ai-ask-profile-select:focus { outline: none; border-color: var(--color-accent); }
+.ai-ask-profile-select:focus { outline: none; border-color: var(--color-border-focus-soft); }
 
 /* 通用内容页标题 / 描述 */
 
@@ -711,7 +710,7 @@
   font-family: inherit; cursor: pointer; transition: background 0.15s, color 0.15s;
 }
 .usage-range:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
-.usage-range.on { background: var(--color-accent-bg); color: var(--color-accent-ink); }
+.usage-range.on { background: var(--color-select-bg); color: var(--color-text-primary); box-shadow: inset 0 0 0 1px var(--color-hairline); }
 
 .usage-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-3); }
 .usage-tile {
@@ -745,8 +744,8 @@
    一直亮黄会变成噪音 —— 它要的是「别把数字当账单」，不是「出事了」 */
 .usage-note { margin: var(--space-4) 0 0; font-size: var(--text-xs); line-height: 1.5; color: var(--color-text-secondary); }
 
-/* 缓存命中率高是好事，语气与告警相反：用强调色，不用黄 */
-.usage-cache { margin: 10px 0 0; font-size: var(--text-xs); line-height: 1.5; color: var(--color-accent-ink); }
+/* 缓存命中率高是好事，语气与告警相反：比说明文字亮一档，不用告警色 */
+.usage-cache { margin: 10px 0 0; font-size: var(--text-xs); line-height: 1.5; color: var(--color-text-primary); }
 
 /* 来源 chip：一眼看出「钱花在对话还是面板/插件」 */
 .usage-sources { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: 10px; }
@@ -797,13 +796,13 @@
   background: var(--color-warning-bg); color: var(--color-warning-ink);
   font-size: var(--text-2xs); line-height: 16px; display: inline-block;
 }
-/* 「仅内置 AI」不是风险提示，用强调色：它是「外部客户端看不到」这种中性事实。 */
-.approval-risk-tag.is-plat { background: var(--color-accent-bg); color: var(--color-accent-ink); }
+/* 「仅内置 AI」不是风险提示，用中性芯片：它是「外部客户端看不到」这种中性事实。 */
+.approval-risk-tag.is-plat { background: var(--color-select-bg); color: var(--color-text-secondary); box-shadow: inset 0 0 0 1px var(--color-hairline); }
 .approval-reset {
   display: block; margin: var(--space-1) 0 0 auto; padding: 0; border: none;
   background: none; cursor: pointer; font-size: var(--text-caption); color: var(--color-text-caption);
 }
-.approval-reset:hover { color: var(--color-accent-ink); }
+.approval-reset:hover { color: var(--color-text-primary); }
 
 /* 只读工具那一段：恒放行，只是展示。 */
 /* 折叠头做成一行文字而不是按钮块：它解释的是「下面还有一段」，
@@ -813,15 +812,16 @@
   margin: 10px 0 0; padding: 0; border: none; background: none;
   cursor: pointer; font-size: var(--text-caption); color: var(--color-text-caption);
 }
-.approval-ro-toggle:hover { color: var(--color-accent-ink); }
+.approval-ro-toggle:hover { color: var(--color-text-primary); }
 .approval-ro-arrow { font-size: var(--text-2xs); }
 /* 外部 MCP 服务器（阶段 D）：状态点 + JSON 编辑框。
    .ai-hook-ok / .ai-hook-no 与 AIPage 的钩子批准条同名——两处都是
    「一份需要签字的授权」的确认/放弃，样式一致是有意为之。 */
 .ai-hook-ok {
   padding: 3px var(--space-5); font-size: var(--text-xs); border-radius: var(--radius-xs); cursor: pointer;
-  border: 1px solid var(--color-accent-fill); background: var(--color-accent-fill); color: var(--color-accent-text);
+  border: 1px solid var(--color-border-light); background: var(--color-bg-tertiary); color: var(--color-text-primary);
 }
+.ai-hook-ok:hover:not(:disabled) { background: var(--color-bg-hover); }
 .ai-hook-ok:disabled { color: var(--color-text-disabled); cursor: default; }
 .ai-hook-no {
   padding: 3px var(--space-5); font-size: var(--text-xs); border-radius: var(--radius-xs); cursor: pointer;
@@ -842,9 +842,9 @@
 /* ── 外部 MCP：表单式添加（原来是一整份 JSON 文本框） ── */
 .ai-ext-add {
   padding: 0; border: none; background: none; cursor: pointer;
-  color: var(--color-accent-ink); font-family: inherit; font-size: var(--text-sm);
+  color: var(--color-text-secondary); font-family: inherit; font-size: var(--text-sm);
 }
-.ai-ext-add:hover { text-decoration: underline; }
+.ai-ext-add:hover { color: var(--color-text-primary); text-decoration: underline; }
 /* 标题行两个入口（编辑 JSON / 添加服务器）并排，别被 space-between 拆散 */
 .ai-ext-head-ops { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-2) 10px; flex-shrink: 0; }
 
@@ -871,7 +871,7 @@
   background: transparent; color: var(--color-text-secondary);
   font-family: inherit; font-size: var(--text-sm); cursor: pointer;
 }
-.ai-ext-seg button.active { background: var(--color-accent-fill); color: var(--color-accent-text); }
+.ai-ext-seg button.active { background: var(--color-select-bg); color: var(--color-text-primary); box-shadow: inset 0 0 0 1px var(--color-hairline); }
 
 /* 参数 / 环境变量逐行输入：等宽字体 + 允许拉高，长参数列表才看得清 */
 .ai-ext-ta {
@@ -916,7 +916,7 @@
 .ai-ext-import { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-4); }
 
 .ext-status { margin-left: var(--space-4); font-size: var(--text-xs); }
-.ext-status.ok { color: var(--color-accent-ink); }
+.ext-status.ok { color: var(--color-text-secondary); }
 .ext-status.disabled { color: var(--color-text-disabled); }
 .ext-status.error { color: var(--color-danger-ink); }
 
@@ -998,9 +998,9 @@
   cursor: pointer; transition: background-color 0.12s, color 0.12s, border-color 0.12s, opacity 0.12s;
 }
 .snapshot-item-actions .action-btn:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
-.snapshot-item-actions .restore-btn:hover { color: var(--color-accent-ink); }
+.snapshot-item-actions .restore-btn:hover { color: var(--color-text-primary); }
 .snapshot-item-actions .action-btn.danger:hover { color: var(--color-danger-ink); background: var(--color-danger-bg); }
-.snapshot-item-actions .action-btn.enabled-btn { color: var(--color-accent-ink); }
+.snapshot-item-actions .action-btn.enabled-btn { color: var(--color-text-primary); }
 
 /* 占位 */
 .placeholder-title { font-size: var(--text-lg); color: var(--color-text-primary); margin: 0 0 var(--space-4); }

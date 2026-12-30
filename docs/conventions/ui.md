@@ -507,7 +507,7 @@ color: var(--color-text-caption); /* = text-secondary，随主题跟随 */
 
 ### 3.3 输入框
 
-- 独立输入：`.qd-input`（28px，`bg-tertiary` 底，focus 转 accent 边）。
+- 独立输入：`.qd-input`（28px，`bg-tertiary` 底，focus 转 `--color-border-focus-soft` 中性边，无蓝光晕；所有输入框 / 组合输入容器的 `:focus` / `:focus-within` 同口径）。
 - 带图标：`.qd-input-wrap > svg + .qd-input`（图标绝对定位，输入框左内边距 28）。
 - 三栏过滤行：`.qd-panel-search` + `.qd-search-input`（**`max-width: 380px`**，否则项目栏会把搜索框拉满上千像素）。
 

@@ -2124,11 +2124,11 @@ async function toggleAutoStart() {
 .feedback-text {
   width: 100%; max-width: var(--settings-max); resize: vertical; min-height: 88px;
   padding: var(--space-4);
-  background: var(--color-bg-tertiary); border: 1px solid var(--card-border-color);
+  background: var(--color-bg-secondary); border: 1px solid var(--card-border-color);
   border-radius: var(--radius-md); color: var(--color-text-primary);
   font: inherit; line-height: 1.6;
 }
-.feedback-text:focus { outline: none; border-color: var(--color-accent); }
+.feedback-text:focus { outline: none; border-color: var(--color-border-focus-soft); }
 .feedback-check {
   display: inline-flex; align-items: center; gap: var(--space-3);
   margin-top: var(--space-3); color: var(--color-text-secondary);

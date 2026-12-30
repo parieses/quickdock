@@ -1284,7 +1284,7 @@ onUnmounted(() => {
 }
 
 .cred-search .qd-input:focus {
-  border-color: var(--color-accent);
+  border-color: var(--color-border-focus-soft);
 }
 
 .cred-eye {
@@ -1481,8 +1481,7 @@ onUnmounted(() => {
 }
 
 .cred-form .qd-input:focus {
-  border-color: var(--color-accent);
-  box-shadow: 0 0 0 3px var(--color-accent-border);
+  border-color: var(--color-border-focus-soft);
 }
 
 .cred-form .qd-input:disabled {

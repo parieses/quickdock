@@ -562,8 +562,8 @@ function usageAgo(ts: number): string {
   border-color: var(--color-border-light);
 }
 .tool-item.is-default {
-  border-color: var(--color-accent);
-  background: var(--color-accent-bg);
+  border-color: var(--color-border-light);
+  background: var(--color-select-bg);
 }
 .tool-item-main {
   display: flex;
@@ -592,8 +592,9 @@ function usageAgo(ts: number): string {
   font-size: var(--text-xs);
   padding: 1px var(--space-4);
   border-radius: var(--radius-md);
-  background: var(--color-accent-fill);
-  color: var(--color-accent-text);
+  background: var(--color-select-bg);
+  color: var(--color-text-secondary);
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
   flex-shrink: 0;
 }
 .tool-item-meta {

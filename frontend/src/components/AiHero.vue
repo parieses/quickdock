@@ -539,10 +539,9 @@ onBeforeUnmount(() => {
 .ai-hero-plus:hover,
 .ai-hero-plus.is-open { background: var(--color-bg-active); color: var(--color-text-primary); }
 
-/* 聚焦时整圈换成强调蓝：输入框是这一页唯一的主操作，边框是它最强的一处提示。
-   只换 1px 边框色、不加外环——这么大一个盒子加 glow 会盖住页面里其他强调元素。 */
+/* 聚焦时整圈换成中性 focus 边：与全局表单聚焦口径一致，不加蓝光晕。 */
 .ai-hero-box:focus-within {
-  border-color: var(--color-accent);
+  border-color: var(--color-border-focus-soft);
 }
 
 /* 富输入框（AiRichInput）在落地页用大一号的字，与原来那个 textarea 一致 */
