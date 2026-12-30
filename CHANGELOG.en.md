@@ -4,6 +4,17 @@
 >
 > Release convention: add a `## vX.Y.Z` section per release (heading exactly matches the tag), optional `YYYY-MM-DD` date line, then `- ` bullets written as user-facing feature descriptions. Historical sections are append-only.
 
+## v0.0.79
+
+2026-12-30
+
+- Modern minimalist visual refresh across the app: neutral graphite palette, unified 12px spacing and card / button / tab treatment, top-centered symmetric ambient glow with softer card highlights, and better dark / light theme and title-bar coordination
+- Tuned dark backdrop contrast: control surfaces, placeholders, secondary text and badges are now legible on bright wallpapers; removed solid blue-purple buttons from the plugin marketplace and unified all selection states to a neutral style
+- Workspace three-column layout follows the new design, and an item's open count updates immediately on launch; notification center actions stay right-aligned
+- Dashboard wooden fish feels responsive: "+1" and ripple fire on pointer down, rapid taps each float independently, and click feedback remains even with Windows animation effects disabled
+- Simplified crash rows in the log viewer with raw-text copying, refined SSH toolbar and tab bar, and moved the file search bar and AI progress bar to cleaner positions
+- Website and browser extension adopt the matching desktop palette; design conventions and docs updated
+
 ## v0.0.78
 
 2026-12-28
