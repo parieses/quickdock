@@ -117,6 +117,8 @@ function isQuicklink(item: CollectionItem) {
 async function launch(item: CollectionItem, value?: string) {
   try {
     await store.openItem(value === undefined ? item : { ...item, value })
+    // 后端 OpenItem 成功后才累加 usage_count；这里同步本地徽标，避免要切集合才看到 +1
+    item.usageCount = (item.usageCount || 0) + 1
     toast.success(t('itemLaunched') + ': ' + item.name)
   } catch (e) {
     toast.error(t('itemLaunchFailed') + ': ' + item.name + ' — ' + getErrorMessage(e))
