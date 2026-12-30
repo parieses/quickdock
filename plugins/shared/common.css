@@ -9,11 +9,15 @@
  * **不注入任何 CSS 变量**。所以在插件里套用宿主令牌（color-bg-primary 这一族）
  * 会拿到空值、整条声明静默失效，而且没有任何报错 —— tools/check_plugins.py
  * 的「CSS 变量未定义且无兜底值」就是在拦这一类。插件必须自带令牌，
- * 本文件即插件侧的"影子令牌"（与宿主 style.css 逐项同值，
- * 对照表见 quickdock 仓库 docs/conventions/ui.md 的插件章节）。
+ * 本文件即插件侧的"影子令牌"（与宿主 style.css 逐项同值）。
  *
- * 同步约定：宿主改色阶/圆角/控件尺寸时，先改本文件再同步；
- * 反过来也一样 —— 两边不一致时以 docs/conventions/ui.md 的数值表为准。 */
+ * 令牌口径（2026-12 宿主改版对齐）：
+ *   --accent / --success / --danger / --warning = 文字、图标、描边档
+ *   --*-solid  = 实心填充档（白字按钮 / 圆点 / 进度条）
+ *   --*-soft   = 实色柔底档（不随材质漂移）
+ *   --*-border = 语义描边档
+ *   --hairline / --card-bg / --select-bg / --card-highlight = 面层分层
+ * 圆角/控件高度沿用插件既有刻度，配色与材质阶梯与宿主严格同值。 */
 
 :root {
   /* 必须显式声明：color-scheme 只会经 iframe 元素「继承」进插件文档，
@@ -21,45 +25,60 @@
      body 是透明的 → 深色主题大面积白底）。显式写出后画布保持透明、
      原生控件（下拉/滚动条/日期）也按主题着色。 */
   color-scheme: dark;
-  /* ===== 表面（暗色，与 --color-bg-* 同值） ===== */
+  /* ===== 表面（深色，与 --color-bg-* 同值） ===== */
   --bg-primary: #0d0d0f;
-  --bg-secondary: #151517;
-  --bg-tertiary: #1d1d21;
-  --bg-hover: #232327;
-  --bg-active: #2d2d32;
+  --bg-secondary: #111319;
+  --bg-tertiary: #1d212c;
+  --bg-hover: rgba(255, 255, 255, 0.055);
+  --bg-active: rgba(255, 255, 255, 0.10);
+  /* 独立内容卡 / 选中行底：中性高亮，不用彩色底 + 左竖条 */
+  --card-bg: #161922;
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --select-bg: rgba(255, 255, 255, 0.10);
 
-  /* ===== 文字 ===== */
-  --text-primary: #e8ecf4;
-  --text-secondary: #a3acbb;
-  --text-muted: #74808f;
-  --text-disabled: #59616e;
-  --text-placeholder: #59616e; /* 宿主无独立 placeholder 令牌，与 disabled 同值 */
+  /* ===== 文字（对应宿主 --color-text-*） ===== */
+  --text-primary: #f2f3f7;
+  --text-secondary: #c2c8d4;
+  --text-muted: #9aa2b2;
+  --text-disabled: #7c8492;
+  --text-placeholder: #9aa2b2; /* 宿主 .qd-input::placeholder 取 text-muted */
 
   /* ===== 描边 ===== */
-  --border: #26262b;
-  --border-strong: #35353b;
-  /* 输入框聚焦边框：中性冷灰，与宿主 --color-border-focus-soft 同值。
-     聚焦只换 1px 边框色，不画外扩光环；亮蓝 --accent 留给键盘 outline 与主按钮。 */
+  --border: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.13);
+  --hairline: rgba(255, 255, 255, 0.075);
+  /* 输入框聚焦边框与柔光环，与宿主 .qd-input:focus 同值 */
   --focus-border: #4c4f57;
+  --accent-ring: rgba(108, 124, 230, 0.20);
 
-  /* ===== 品牌 / 状态 ===== */
-  --accent: #5b8cff;
-  --accent-hover: #4a7af0;
-  --accent-soft: rgba(91, 140, 255, 0.085);
-  --accent-line: rgba(91, 140, 255, 0.45); /* 对应宿主 --color-accent-border-strong */
-  --success: #22c55e;
-  --success-soft: rgba(34, 197, 94, 0.12);
-  --danger: #ef4444;
-  --danger-soft: rgba(239, 68, 68, 0.12);
-  --warning: #f59e0b;
-  --warning-soft: rgba(245, 158, 11, 0.12);
+  /* ===== 品牌 / 状态（文字档 + 实心档 + 柔底 + 描边） ===== */
+  --accent: #6c7ce6;
+  --accent-ink: #a6b2ff;
+  --accent-hover: #5a6ad8;
+  --accent-solid: #5b6ad8;
+  --accent-solid-hover: #4e5cc8;
+  --accent-soft: #1d2030;
+  --accent-line: rgba(108, 124, 230, 0.45);
+  --success: #6fd99b;
+  --success-solid: #22c55e;
+  --success-soft: #1e3a2b;
+  --success-border: rgba(111, 217, 155, 0.4);
+  --danger: #f28b82;
+  --danger-solid: #ef4444;
+  --danger-hover: #cf3b3b;
+  --danger-soft: #45272a;
+  --danger-border: rgba(242, 139, 130, 0.4);
+  --warning: #f2b544;
+  --warning-solid: #f59e0b;
+  --warning-soft: #3f3220;
+  --warning-border: rgba(242, 181, 68, 0.4);
 
-  /* ===== 圆角刻度（与 --radius-xs/sm/md/lg 一一对应） ===== */
+  /* ===== 圆角刻度（与宿主 --radius-xs/sm/md/lg 一一对应） ===== */
   --radius-xs: 4px;
   --radius-sm: 7px;
-  --radius: 7px;        /* 历史别名，值等于 --radius-sm */
-  --radius-md: 10px;    /* 中间档：卡片内的小块容器，与宿主同值 */
-  --radius-lg: 12px;
+  --radius: 7px;        /* 历史别名，值等于 --radius-sm（宿主无此别名） */
+  --radius-md: 10px;    /* 卡片档，与宿主 --radius-md 同值 */
+  --radius-lg: 12px;    /* 浮层档，与宿主 --radius-lg 同值 */
   --radius-xl: 14px;
   --radius-pill: 999px;
 
@@ -84,17 +103,18 @@
 
   /* ===== 字体 ===== */
   --font: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC', 'Helvetica Neue', Arial, sans-serif;
-  --font-mono: 'Cascadia Code', 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+  --font-mono: 'SF Mono', 'Fira Code', 'Fira Mono', 'Roboto Mono', 'JetBrains Mono', Consolas, 'Cascadia Mono', monospace;
 
-  /* ===== 动效 / 阴影 ===== */
-  --hairline: rgba(255, 255, 255, 0.055);
-  --shadow-card: inset 0 1px 0 var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.35);
+  /* ===== 动效 / 阴影 / 滚动条 ===== */
+  --shadow-card: var(--card-highlight);
   --transition-fast: 110ms cubic-bezier(.32,.72,0,1);
   --transition-base: 160ms cubic-bezier(.32,.72,0,1);
   --transition-slow: 220ms cubic-bezier(.32,.72,0,1);
   --transition: var(--transition-base);
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-2: 0 16px 40px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.4);
+  --scrollbar-thumb: #3d3f46;
+  --scrollbar-hover: #54575f;
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -116,10 +136,28 @@ body {
 html[data-backdrop] body,
 html[data-backdrop] #app { background: transparent; }
 
-::-webkit-scrollbar { width: 6px; height: 6px; }
+/* 材质档面层阶梯与宿主 html.qd-backdrop 一致：亮壁纸下不出现黑洞控件 */
+html[data-backdrop]:not([data-theme="light"]) {
+  --bg-primary: #32363f;
+  --bg-secondary: #383c48;
+  --bg-tertiary: #404553;
+  --accent-soft: #41475a;
+  --card-bg: rgba(255, 255, 255, 0.06);
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --hairline: rgba(255, 255, 255, 0.09);
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+}
+html[data-backdrop][data-theme="light"] {
+  --card-bg: rgba(255, 255, 255, 0.48);
+  --hairline: rgba(20, 28, 48, 0.10);
+  --border: rgba(20, 28, 48, 0.10);
+}
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: var(--radius-pill); }
-::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border: 3px solid transparent; background-clip: padding-box; border-radius: var(--radius-pill); }
+::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-hover); background-clip: padding-box; }
 
 /* ============================================================
  * 布局骨架
@@ -129,20 +167,23 @@ html[data-backdrop] #app { background: transparent; }
 .p-body-col { flex: 1; display: flex; flex-direction: column; overflow: auto; }
 
 /* 标题栏（统一插件页头：标题 + 操作区） */
-.p-head { display: flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-4); height: 44px; background: var(--bg-secondary); border-bottom: 1px solid var(--border); box-shadow: inset 0 1px 0 var(--hairline); flex-shrink: 0; }
+.p-head { display: flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-4); height: 44px; background: var(--bg-secondary); border-bottom: 1px solid var(--hairline); box-shadow: inset 0 1px 0 var(--hairline); flex-shrink: 0; }
 .p-head-title { font-size: var(--fs-lg); font-weight: var(--fw-semibold); color: var(--text-primary); letter-spacing: 0.2px; }
 .p-head-actions { display: flex; align-items: center; gap: var(--sp-2); margin-left: auto; }
 
 /* 内容容器（统一内边距与滚动） */
-.p-content { flex: 1; display: flex; flex-direction: column; padding: var(--sp-4); gap: var(--sp-4); overflow-y: auto; }
+/* margin-right 8px：外层窗口有 5px 透明缩放手柄盖在内容上（宿主 PluginPage 的 .pw-rs-*），
+   滚动条若贴着窗口右缘就整条落在手柄下——鼠标会变成「调整窗口大小」，滚不动。
+   必须用 margin（padding 在滚动条内侧，推不开它）。 */
+.p-content { flex: 1; display: flex; flex-direction: column; padding: var(--sp-4); gap: var(--sp-4); overflow-y: auto; margin-right: 8px; }
 
-/* 分区卡片：label 行 + 内容，现代简约的主力容器 */
-.p-section { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-secondary); box-shadow: var(--shadow-card); }
+/* 分区卡片：label 行 + 内容，与宿主 .qd-card 同一套分层（实色底 + 极细描边 + 顶光） */
+.p-section { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); border: 1px solid var(--hairline); border-radius: var(--radius-md); background: var(--card-bg); box-shadow: var(--card-highlight); }
 .p-section-label { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.6px; }
 .p-section-label .p-spacer { flex: 1; }
 
 /* 大号预览区（Hero） */
-.p-hero { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--bg-secondary); box-shadow: var(--shadow-card); }
+.p-hero { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-4); border: 1px solid var(--hairline); border-radius: var(--radius-xl); background: var(--card-bg); box-shadow: var(--card-highlight); }
 
 /* 字段行：label + 控件 */
 .p-field { display: flex; align-items: center; gap: var(--sp-3); }
@@ -151,58 +192,57 @@ html[data-backdrop] #app { background: transparent; }
 /* ============================================================
  * 工具栏 / 面板（保留旧类名，兼容既有页面）
  * ========================================================== */
-.p-toolbar { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); background: var(--bg-secondary); border-bottom: 1px solid var(--border); flex-shrink: 0; flex-wrap: wrap; }
+.p-toolbar { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); background: var(--bg-secondary); border-bottom: 1px solid var(--hairline); flex-shrink: 0; flex-wrap: wrap; }
 .p-pane { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--bg-secondary); }
-.p-pane-header { display: flex; align-items: center; justify-content: space-between; padding: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); color: var(--text-muted); background: var(--bg-secondary); border-bottom: 1px solid var(--border); flex-shrink: 0; text-transform: uppercase; letter-spacing: 0.5px; }
-.p-statusbar { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); color: var(--text-muted); background: var(--bg-secondary); border-top: 1px solid var(--border); flex-shrink: 0; min-height: 26px; }
+.p-pane-header { display: flex; align-items: center; justify-content: space-between; padding: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); color: var(--text-muted); background: var(--bg-secondary); border-bottom: 1px solid var(--hairline); flex-shrink: 0; text-transform: uppercase; letter-spacing: 0.5px; }
+.p-statusbar { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); color: var(--text-muted); background: var(--bg-secondary); border-top: 1px solid var(--hairline); flex-shrink: 0; min-height: 26px; }
 
 /* ============================================================
- * 按钮
+ * 按钮（全站中性口径，与宿主 .qd-btn 同源：控件底 + 极细描边 + 500 字重）
  * ========================================================== */
-/* 按钮盒子与宿主 .qd-btn 同尺寸：28px 高 / 1px 边 / 透明底（hover 才浮出底色）。
-   早前这里 30px、components.css 的 .btn 约 32px、宿主 28px —— 三套按钮三种身高。 */
-.p-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; padding: 0 11px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: none; color: var(--text-secondary); font-family: inherit; font-size: var(--fs-sm); line-height: 1; cursor: pointer; white-space: nowrap; transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast); }
+.p-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; padding: 0 11px; border: 1px solid var(--hairline); border-radius: var(--radius-sm); background: var(--bg-tertiary); color: var(--text-secondary); font-family: inherit; font-size: var(--fs-sm); font-weight: var(--fw-medium); line-height: 1; cursor: pointer; white-space: nowrap; transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast); }
 .p-btn:hover { background: var(--bg-hover); border-color: var(--border-strong); color: var(--text-primary); }
 .p-btn:active { background: var(--bg-active); }
 .p-btn:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
-.p-btn-primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: var(--fw-medium); }
-.p-btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: #fff; }
+/* 主按钮不再用靛蓝/白色实心块：主次靠底 brightness 与描边，与宿主 CTA 同口径 */
+.p-btn-primary { background: var(--bg-tertiary); color: var(--text-primary); border-color: var(--border-strong); font-weight: var(--fw-medium); }
+.p-btn-primary:hover { background: var(--bg-hover); border-color: var(--border-strong); color: var(--text-primary); }
 .p-btn-ghost { background: none; border-color: transparent; }
 .p-btn-ghost:hover { background: var(--bg-hover); border-color: transparent; }
-.p-btn-danger { background: var(--danger-soft); color: var(--danger); border-color: var(--danger); }
-.p-btn-danger:hover { background: var(--danger); color: #fff; border-color: var(--danger); }
-/* 开关型已选中（视图切换 / 分组筛选），与宿主 .qd-btn.is-on 同一套 */
-.p-btn.is-on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-line); }
+.p-btn-danger { background: var(--danger-soft); color: var(--danger); border-color: var(--danger-border); }
+.p-btn-danger:hover { background: var(--danger-solid); color: #fff; border-color: var(--danger-solid); }
+/* 开关型已选中（视图切换 / 分组筛选）：中性高亮 + 细描边，与宿主 .qd-btn.is-on 同款 */
+.p-btn.is-on { background: var(--select-bg); color: var(--text-primary); border-color: var(--hairline); box-shadow: inset 0 0 0 1px var(--hairline); }
 .p-btn-sm { height: 24px; padding: 0 8px; font-size: var(--fs-xs); }
 /* 禁用不用 opacity（叠在 muted 上对比度只剩 ~1.6:1，等于按钮消失）：文字下沉、底色不动 */
 .p-btn:disabled, .p-btn[disabled] { background: none; color: var(--text-disabled); border-color: var(--border); cursor: not-allowed; }
-.p-btn.p-btn-primary:disabled, .p-btn.p-btn-primary[disabled] { background: var(--accent); border-color: var(--accent); color: #fff; opacity: 0.45; }
+.p-btn.p-btn-primary:disabled, .p-btn.p-btn-primary[disabled] { background: none; border-color: var(--border); color: var(--text-disabled); opacity: 1; }
 
 .p-btn-group { display: inline-flex; gap: 1px; }
 .p-btn-group .p-btn { border-radius: 0; }
 .p-btn-group .p-btn:first-child { border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
 .p-btn-group .p-btn:last-child { border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
-.p-btn-group .p-btn.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-line); }
+.p-btn-group .p-btn.active { background: var(--select-bg); color: var(--text-primary); border-color: var(--hairline); box-shadow: inset 0 0 0 1px var(--hairline); }
 
 /* 复制按钮（统一小图标按钮，与宿主 .qd-icon-btn 同尺寸 24） */
-.p-copy { display: inline-flex; align-items: center; justify-content: center; height: 24px; min-width: 24px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: none; color: var(--text-secondary); font-size: var(--fs-xs); cursor: pointer; transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast); }
-.p-copy:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.p-copy { display: inline-flex; align-items: center; justify-content: center; height: 24px; min-width: 24px; padding: 0 8px; border: 1px solid var(--hairline); border-radius: var(--radius-sm); background: var(--bg-tertiary); color: var(--text-secondary); font-size: var(--fs-xs); cursor: pointer; transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast); }
+.p-copy:hover { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); }
 
 /* ============================================================
- * 输入控件
+ * 输入控件（聚焦与宿主 .qd-input:focus 同款：accent 边 + 3px 柔光环）
  * ========================================================== */
-.p-input { height: 28px; padding: 0 9px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-tertiary); color: var(--text-primary); font-family: inherit; font-size: var(--fs-sm); outline: none; transition: border-color var(--transition-fast); }
+.p-input { height: 28px; padding: 0 9px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-tertiary); color: var(--text-primary); font-family: inherit; font-size: var(--fs-sm); outline: none; transition: border-color var(--transition-fast), box-shadow var(--transition-fast); }
 .p-input:hover { border-color: var(--border-strong); }
-.p-input:focus { outline: none; border-color: var(--focus-border); }
+.p-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
 .p-input::placeholder { color: var(--text-placeholder); }
 .p-input-mono { font-family: var(--font-mono); }
 
-.p-select { height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-tertiary); color: var(--text-primary); font-family: inherit; font-size: var(--fs-sm); outline: none; cursor: pointer; transition: border-color var(--transition-fast); }
+.p-select { height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-tertiary); color: var(--text-primary); font-family: inherit; font-size: var(--fs-sm); outline: none; cursor: pointer; transition: border-color var(--transition-fast), box-shadow var(--transition-fast); }
 .p-select:hover { border-color: var(--border-strong); }
-.p-select:focus { outline: none; border-color: var(--focus-border); }
+.p-select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
 
 .p-textarea { flex: 1; resize: none; padding: 12px; border: 1px solid transparent; outline: none; background: var(--bg-primary); color: var(--text-primary); font-family: var(--font-mono); font-size: var(--fs-md); line-height: 1.6; tab-size: 2; }
-.p-textarea:focus { border-color: var(--focus-border); }
+.p-textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
 .p-textarea::placeholder { color: var(--text-placeholder); }
 
 /* 输出区域 */
@@ -222,11 +262,10 @@ html[data-backdrop] #app { background: transparent; }
 /* ============================================================
  * 标签栏（统一 .p-tab，兼容 qrcode 等）
  * ========================================================== */
-.p-tabs { display: flex; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); background: var(--bg-secondary); border-bottom: 1px solid var(--border); flex-shrink: 0; }
-.p-tab { height: 28px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: none; color: var(--text-secondary); font-family: inherit; font-size: var(--fs-sm); cursor: pointer; white-space: nowrap; transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast); }
+.p-tabs { display: flex; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); background: var(--bg-secondary); border-bottom: 1px solid var(--hairline); flex-shrink: 0; }
+.p-tab { height: 28px; padding: 0 12px; border: 1px solid var(--hairline); border-radius: var(--radius-sm); background: var(--bg-tertiary); color: var(--text-secondary); font-family: inherit; font-size: var(--fs-sm); font-weight: var(--fw-medium); cursor: pointer; white-space: nowrap; transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast); }
 .p-tab:hover { color: var(--text-primary); background: var(--bg-hover); }
-/* 选中态与宿主 .qd-btn.is-on 一致：淡蓝底 + 强调色文字。实底在一屏多个页签时太抢眼 */
-.p-tab.active, .p-tab-active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-line); }
+.p-tab.active, .p-tab-active { background: var(--select-bg); color: var(--text-primary); border-color: var(--hairline); box-shadow: inset 0 0 0 1px var(--hairline); }
 
 /* ============================================================
  * 文本 / 列表 / 卡片
@@ -234,7 +273,7 @@ html[data-backdrop] #app { background: transparent; }
 .p-label { font-size: var(--fs-sm); color: var(--text-secondary); white-space: nowrap; }
 .p-muted { color: var(--text-muted); font-size: var(--fs-sm); }
 .p-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; flex: 1; gap: var(--sp-2); padding: var(--sp-5) var(--sp-4); color: var(--text-muted); font-size: var(--fs-md); text-align: center; }
-.p-empty-icon { display: inline-flex; align-items: center; justify-content: center; padding: 10px; box-sizing: content-box; background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: var(--radius-md); color: var(--text-muted); }
+.p-empty-icon { display: inline-flex; align-items: center; justify-content: center; padding: 10px; box-sizing: content-box; background: var(--bg-tertiary); border: 1px solid var(--hairline); border-radius: var(--radius-md); color: var(--text-muted); }
 .p-empty-title { font-size: var(--fs-md); font-weight: var(--fw-semibold); color: var(--text-secondary); }
 .p-empty-hint { font-size: var(--fs-sm); color: var(--text-muted); max-width: 34em; line-height: 1.6; }
 
@@ -242,77 +281,88 @@ html[data-backdrop] #app { background: transparent; }
 .p-sep { width: 1px; height: 20px; background: var(--border); flex-shrink: 0; margin: 0 4px; }
 
 .p-list { flex: 1; overflow: auto; }
-.p-item { display: flex; align-items: center; gap: var(--sp-2); padding: 8px 12px; border-bottom: 1px solid var(--border); min-height: 34px; cursor: pointer; transition: background var(--transition-fast); }
+.p-item { display: flex; align-items: center; gap: var(--sp-2); padding: 8px 12px; border-bottom: 1px solid var(--hairline); min-height: 34px; cursor: pointer; transition: background var(--transition-fast); }
 .p-item:hover { background: var(--bg-hover); }
-.p-item.selected { background: var(--accent-soft); }
+.p-item.selected { background: var(--select-bg); }
 .p-item-label { flex: 1; font-size: var(--fs-md); color: var(--text-primary); }
 .p-item-desc { font-size: var(--fs-xs); color: var(--text-muted); }
 
-.p-card { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--sp-3); background: var(--bg-secondary); box-shadow: var(--shadow-card); cursor: pointer; transition: border-color var(--transition-fast), background var(--transition-fast), box-shadow var(--transition-fast); }
-.p-card:hover { background: var(--bg-hover); border-color: var(--border-strong); box-shadow: var(--shadow-card); }
-
-/* 选中态统一的左缘竖条：列表行 14px，页签与按钮 16px */
-.p-item.selected, .p-tab.active, .p-tab-active, .p-btn.is-on, .p-btn-group .p-btn.active { position: relative; }
-.p-item.selected::before, .p-tab.active::before, .p-tab-active::before, .p-btn.is-on::before, .p-btn-group .p-btn.active::before { content: ''; position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 2px; height: 16px; border-radius: var(--radius-pill); background: var(--accent); }
-.p-item.selected::before { height: 14px; }
+.p-card { border: 1px solid var(--hairline); border-radius: var(--radius-md); padding: var(--sp-3); background: var(--card-bg); box-shadow: var(--card-highlight); cursor: pointer; transition: border-color var(--transition-fast), background var(--transition-fast), box-shadow var(--transition-fast); }
+.p-card:hover { background: var(--bg-hover); border-color: var(--border-strong); box-shadow: var(--card-highlight); }
 
 /* ============================================================
- * 提示 / 状态
+ * 提示 / 状态（语义色统一 ink / soft / border 三档）
  * ========================================================== */
-.p-error { display: flex; align-items: center; gap: 6px; padding: var(--sp-2) var(--sp-3); color: var(--danger); font-size: var(--fs-sm); background: var(--danger-soft); border-top: 1px solid var(--border); flex-shrink: 0; }
+.p-error { display: flex; align-items: center; gap: 6px; padding: var(--sp-2) var(--sp-3); color: var(--danger); font-size: var(--fs-sm); background: var(--danger-soft); border-top: 1px solid var(--danger-border); flex-shrink: 0; }
+/* ① 本文件的 .p-error 用 display:flex，特异性高于 hidden 属性自带的 display:none，
+     导致 <div class="p-error" hidden> 仍然显示成一条空的红条（JSON 工具箱就这样翻车）。
+     ② 内容为空的错误条没有任何信息量，统一不占位。 */
+.p-error[hidden], .p-error[hidden]:not([hidden="false"]) { display: none !important; }
+.p-error:empty { display: none; }
 .p-toast { position: fixed; top: 12px; right: 12px; padding: 8px 14px; border-radius: var(--radius-sm); font-size: var(--fs-sm); z-index: 999; box-shadow: var(--shadow-2); }
-.p-toast-success { background: var(--success); color: #fff; }
-.p-toast-error { background: var(--danger); color: #fff; }
+.p-toast-success { background: var(--success-solid); color: #fff; }
+.p-toast-error { background: var(--danger-solid); color: #fff; }
 
 /* 状态标签 */
 .p-tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: var(--radius-pill); font-size: var(--fs-xs); }
-.p-tag-ok { background: var(--success-soft); color: var(--success); }
-.p-tag-warn { background: var(--danger-soft); color: var(--danger); }
-.p-tag-info { background: var(--accent-soft); color: var(--accent); }
-.p-tag-neutral { background: var(--bg-tertiary); color: var(--text-secondary); }
+.p-tag-ok { background: var(--success-soft); color: var(--success); border: 1px solid var(--success-border); }
+.p-tag-warn { background: var(--danger-soft); color: var(--danger); border: 1px solid var(--danger-border); }
+.p-tag-info { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-line); }
+.p-tag-neutral { background: var(--bg-tertiary); color: var(--text-secondary); border: 1px solid var(--hairline); }
 
 /* ============================================================
  * 浅色主题适配 — 由父窗口通过 data-theme 控制
- * 层级更干净（白 / 极浅灰 / 浅灰），描边更轻，强调色加深以保证对比度。
+ * 与宿主 style.css 的 [data-theme="light"] 逐值对齐。
  * ========================================================== */
 html[data-theme="light"] {
   color-scheme: light;
-  --bg-primary: #f6f7f9;
-  --bg-secondary: #ffffff;
-  --bg-tertiary: #eef0f4;
-  --bg-hover: #eceff4;
-  --bg-active: #e0e5ed;
+  --bg-primary: #f4f6fa;
+  --bg-secondary: #f8f9fc;
+  --bg-tertiary: #ffffff;
+  --bg-hover: rgba(20, 28, 48, 0.04);
+  --bg-active: rgba(20, 28, 48, 0.08);
+  --card-bg: #ffffff;
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 2px rgba(16, 24, 40, 0.06);
+  --select-bg: rgba(20, 28, 48, 0.08);
 
-  --text-primary: #1a1f27;
-  --text-secondary: #525b68;
-  --text-muted: #6e7683;
+  --text-primary: #161922;
+  --text-secondary: #525a6c;
+  --text-muted: #7e8698;
   --text-disabled: #9aa2ae;
-  --text-placeholder: #9aa2ae;
+  --text-placeholder: #7e8698;
 
-  --border: #dde1e8;
-  --border-strong: #c9cfd9;
-  /* 浅色下聚焦边框：中性灰蓝，比 --border-strong 深一档，仍不跳到强调蓝 */
+  --border: rgba(20, 28, 48, 0.085);
+  --border-strong: rgba(20, 28, 48, 0.14);
+  --hairline: rgba(20, 28, 48, 0.085);
   --focus-border: #a8b2c0;
+  --accent-ring: rgba(79, 99, 214, 0.20);
 
-  --accent: #5b8cff;
-  --accent-hover: #4a7af0;
-  --accent-soft: rgba(91, 140, 255, 0.075);
-  --accent-line: rgba(91, 140, 255, 0.5);
-  --success: #22c55e;
-  --success-soft: rgba(34, 197, 94, 0.12);
-  --danger: #ef4444;
-  --danger-soft: rgba(239, 68, 68, 0.10);
-  --warning: #f59e0b;
-  --warning-soft: rgba(245, 158, 11, 0.14);
+  --accent: #4f63d6;
+  --accent-ink: #3b4ec0;
+  --accent-hover: #3e50bd;
+  --accent-solid: #4f63d6;
+  --accent-solid-hover: #3e50bd;
+  --accent-soft: #eef0fb;
+  --accent-line: rgba(79, 99, 214, 0.5);
+  --success: #137a37;
+  --success-solid: #22c55e;
+  --success-soft: #e4f6ec;
+  --success-border: rgba(34, 197, 94, 0.45);
+  --danger: #c62828;
+  --danger-solid: #ef4444;
+  --danger-hover: #d92d20;
+  --danger-soft: #fbe9e9;
+  --danger-border: rgba(239, 68, 68, 0.45);
+  --warning: #a94e08;
+  --warning-solid: #f59e0b;
+  --warning-soft: #fbf0df;
+  --warning-border: rgba(217, 119, 6, 0.45);
 
-  --hairline: rgba(255, 255, 255, 0.9);
-  --shadow-card: inset 0 1px 0 var(--hairline), 0 1px 2px rgba(16, 24, 40, 0.06);
-  --transition-fast: 110ms cubic-bezier(.32,.72,0,1);
-  --transition-base: 160ms cubic-bezier(.32,.72,0,1);
-  --transition-slow: 220ms cubic-bezier(.32,.72,0,1);
-  --transition: var(--transition-base);
+  --shadow-card: var(--card-highlight);
   --shadow-1: 0 1px 2px rgba(16, 24, 40, 0.07);
   --shadow-2: 0 16px 40px rgba(16, 24, 40, 0.16), 0 2px 8px rgba(16, 24, 40, 0.08);
+  --scrollbar-thumb: #c3c9d2;
+  --scrollbar-hover: #b5bbc4;
 }
 
 /* ============================================================
