@@ -3721,9 +3721,9 @@ onUnmounted(() => {
                   @click="openWidgetCenter()">
             <Blocks :size="13" />{{ t('dashAddWidget') }}
           </button>
-          <button class="qd-icon-btn" :title="t('dash_refresh')" :aria-label="t('dash_refresh')"
+          <button class="qd-btn" :title="t('dash_refresh')"
                   :disabled="loading" @click="refreshAll()">
-            <RefreshCw :size="14" :class="{ spin: loading }" />
+            <RefreshCw :size="14" :class="{ spin: loading }" />{{ t('dash_refresh') }}
           </button>
           <QdMoreMenu :title="t('moreActions')">
             <button class="qd-more-item" @click="quickNewNote">
@@ -5649,7 +5649,7 @@ onUnmounted(() => {
             <button class="link" type="button" @click="lpSettingsOpen = false; navigate('bookmarks')">{{ t('dashwLpGoBookmarks') }}</button>
           </div>
           <template #footer>
-            <button class="qd-btn qd-btn-primary" type="button" @click="lpSettingsOpen = false">{{ t('dashwDone') }}</button>
+            <button class="qd-btn" type="button" @click="lpSettingsOpen = false">{{ t('dashwDone') }}</button>
           </template>
         </QdModal>
 
@@ -5674,7 +5674,7 @@ onUnmounted(() => {
           </template>
           <div v-else class="empty">{{ t('dashwLpAllEmpty') }}</div>
           <template #footer>
-            <button class="qd-btn qd-btn-primary" type="button" @click="lpAllOpen = false">{{ t('dashwDone') }}</button>
+            <button class="qd-btn" type="button" @click="lpAllOpen = false">{{ t('dashwDone') }}</button>
           </template>
         </QdModal>
 
@@ -5751,7 +5751,7 @@ onUnmounted(() => {
           <div class="fnote">{{ t('dashwEatsCount', { n: wState.eats.items.length }) }}</div>
           <template #footer>
             <button class="qd-btn" type="button" @click="resetEatsMenu()">{{ t('dashwEatsReset') }}</button>
-            <button class="qd-btn qd-btn-primary" type="button" @click="eatsModalOpen = false">{{ t('dashwDone') }}</button>
+            <button class="qd-btn" type="button" @click="eatsModalOpen = false">{{ t('dashwDone') }}</button>
           </template>
         </QdModal>
 
@@ -5776,7 +5776,7 @@ onUnmounted(() => {
           </div>
           <div class="fnote">{{ t('dashwAnnivNote') }}</div>
           <template #footer>
-            <button class="qd-btn qd-btn-primary" type="button" @click="annivModalOpen = false">{{ t('dashwDone') }}</button>
+            <button class="qd-btn" type="button" @click="annivModalOpen = false">{{ t('dashwDone') }}</button>
           </template>
         </QdModal>
 
@@ -5803,7 +5803,7 @@ onUnmounted(() => {
           </div>
           <div class="fnote">{{ t('dashwHabitNote') }}</div>
           <template #footer>
-            <button class="qd-btn qd-btn-primary" type="button" @click="habitModalOpen = false">{{ t('dashwDone') }}</button>
+            <button class="qd-btn" type="button" @click="habitModalOpen = false">{{ t('dashwDone') }}</button>
           </template>
         </QdModal>
       </div>
@@ -6716,7 +6716,7 @@ onUnmounted(() => {
   position: relative; z-index: 1;
   display: grid; grid-template-columns: repeat(12, minmax(0, 1fr));
   grid-auto-rows: 80px; grid-auto-flow: row dense;
-  gap: var(--space-5);
+  gap: var(--space-3);
 }
 /* 拖到空白网格上松手会插入到该位置：整块网格给一圈虚线提示 */
 .grid.drop-empty { outline: 2px dashed var(--color-accent); outline-offset: 4px; border-radius: var(--radius-lg); }
@@ -6768,7 +6768,7 @@ onUnmounted(() => {
   grid-column: span var(--w); grid-row: span var(--h);
   background: var(--color-card-bg); border: 1px solid var(--dash-card-border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--dash-shadow-card);
+  box-shadow: var(--card-highlight), var(--dash-shadow-card);
   transition: box-shadow .15s ease, border-color .15s ease, transform .15s ease, opacity .12s ease;
 }
 .w .head {

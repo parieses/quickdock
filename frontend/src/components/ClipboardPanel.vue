@@ -1995,7 +1995,7 @@ onUnmounted(() => {
         <span class="ph-foot-fill" />
         <span v-if="phraseMulti && phraseSel.length" class="ph-sel-count">{{ t('cbPhSelected', { n: phraseSel.length }) }}</span>
         <button
-          class="qd-btn qd-btn-sm qd-btn-primary"
+          class="qd-btn qd-btn-sm"
           :disabled="!phraseMulti || !phraseSel.length"
           @click="copySelectedPhrases"
         >
@@ -2494,7 +2494,7 @@ onUnmounted(() => {
   flex: 1; overflow-y: auto; padding: var(--space-4) var(--page-gutter);
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: var(--space-4);
+  gap: var(--space-3);
   align-content: start;
 }
 

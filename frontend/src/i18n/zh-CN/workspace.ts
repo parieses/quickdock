@@ -123,6 +123,8 @@ export default {
   groupTool: '开发工具',
   groupSpecial: '内置工具',
   wsSubtitle: '把常用条目按场景分组，一键唤出与固定',
+  wsSceneSummary: '{n} 个场景 · 当前：{name}',
+  wsColumnTools: '列工具（搜索 / 排序 / 更多操作）',
 
   // 剪贴板智能分类
   tagAll: '全部',

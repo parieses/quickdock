@@ -577,7 +577,7 @@ function exportSnapshot() {
 .qd-btn.st-retry { height: 22px; padding: 0 var(--space-2); font-size: var(--text-xs); }
 
 .st-group-title { margin: var(--space-2) 0 var(--space-3); font-size: var(--text-md); font-weight: 600; color: var(--color-text-secondary); }
-.st-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--space-4); }
+.st-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--space-3); }
 .st-card {
   padding: var(--space-4); border-radius: var(--radius-md);
   border: 1px solid var(--card-border-color); background: var(--color-card-bg);

@@ -3,7 +3,7 @@ import { copyToClipboard } from '../utils/clipboard'
 import { ref, inject, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useWorkspaceStore } from '../stores/workspace'
-import { Plus, Pencil, Trash2, Play, Link, ArrowLeft, CheckSquare, ScanSearch } from '@lucide/vue'
+import { Plus, Pencil, Trash2, Play, Link, ArrowLeft, CheckSquare, ScanSearch, SlidersHorizontal } from '@lucide/vue'
 import TypeIcon from './TypeIcon.vue'
 import QdSearchBox from './QdSearchBox.vue'
 import ItemEditor from './ItemEditor.vue'
@@ -34,6 +34,7 @@ const toast = inject<ToastAPI>('toast')!
 // 与 CollectionList 同构：全局搜索跨集合，这里只在当前集合内按 名称+值 过滤
 // （支持拼音），大集合里定位单条不用翻屏。过滤态禁用拖拽排序。
 const localQuery = ref('')
+const toolsOpen = ref(false)
 const filtering = computed(() => localQuery.value.trim().length > 0)
 
 // 类型筛选 chips：只对当前集合实际出现的类型展示，单类型时不占一行
@@ -550,82 +551,93 @@ async function flashItemById(id: string): Promise<boolean> {
   window.setTimeout(() => row.classList.remove('qd-link-flash'), 1800)
   return true
 }
-defineExpose({ flashItemById })
+defineExpose({ flashItemById, handleAddItem })
 </script>
 
 <template>
   <section class="item-list qd-panel">
     <!-- 键盘重排的状态播报：视觉隐藏，读屏会念出移动结果 -->
     <span class="qd-sr-only" aria-live="polite">{{ itemMoveMsg }}</span>
-    <div class="qd-panel-header">
+    <div class="qd-panel-header qd-panel-tools">
       <span class="qd-panel-title">{{ t('items') }}</span>
       <span v-if="store.activeCollection" class="qd-panel-chip">{{ store.activeCollection.name }}</span>
+      <!-- 局部过滤常驻列头内（demo 口径）；多类型筛选与低频动作收进弹出 -->
+      <QdSearchBox
+        class="qd-panel-inline-search"
+        v-model="localQuery"
+        :placeholder="t('filterItemsPh')"
+        :disabled="!store.activeCollectionId || store.hasSearch"
+        esc-to-clear
+        :clear-title="t('clear')"
+      />
       <div class="qd-panel-actions">
         <button
-          class="qd-btn qd-btn-sm qd-select-toggle"
-          :class="{ 'is-on': multiSelect }"
-          :aria-pressed="multiSelect"
-          :title="t('wsMultiSelect')"
-          @click="toggleMultiSelect"
-        >
-          <CheckSquare :size="12" /><span>{{ t('wsMultiSelect') }}</span>
-        </button>
-        <button
           class="qd-icon-btn"
-          :disabled="!pathItemCount || checkingPaths"
-          @click="checkPaths"
-          :title="checkingPaths ? t('wsPathChecking') : t('wsCheckPaths')"
+          :class="{ 'is-active': toolsOpen || multiSelect || filtering || !!typeFilter }"
+          :title="t('wsColumnTools')"
+          @click="toolsOpen = !toolsOpen"
         >
-          <ScanSearch :size="14" />
-        </button>
-        <button
-          class="qd-icon-btn"
-          :disabled="!store.activeCollectionId || !visibleItems.length || store.hasSearch || filtering"
-          @click="handleOpenAll"
-          :title="t('openAll')"
-        >
-          <Play :size="14" />
-        </button>
-        <button
-          class="qd-icon-btn"
-          :disabled="!store.activeCollectionId || store.hasSearch"
-          @click="handleAddItem"
-          :title="store.activeCollectionId && !store.hasSearch ? t('addItem') : t('selectCollectionFirst')"
-        >
-          <Plus :size="14" />
+          <SlidersHorizontal :size="14" />
         </button>
       </div>
-    </div>
-    <!-- 局部过滤：只搜当前集合内的条目；ESC 清空。
-         与场景/集合栏同位置同高度（无集合时保留输入框但禁用，避免整行消失） -->
-    <QdSearchBox
-      class="qd-panel-search"
-      v-model="localQuery"
-      :placeholder="t('filterItemsPh')"
-      :disabled="!store.activeCollectionId || store.hasSearch"
-      esc-to-clear
-      :clear-title="t('clear')"
-    />
-    <div v-if="itemTypesInList.length > 1" class="item-type-chips" :title="t('wsTypeFilter')">
-      <button
-        type="button"
-        class="type-chip"
-        :class="{ active: !typeFilter }"
-        @click="typeFilter = ''"
-      >{{ t('tagAll') }}</button>
-      <button
-        v-for="ty in itemTypesInList"
-        :key="ty"
-        type="button"
-        class="type-chip"
-        :class="{ active: typeFilter === ty }"
-        @click="typeFilter = typeFilter === ty ? '' : ty"
-      >{{ typeLabel(ty) }}</button>
+      <div v-if="toolsOpen" class="qd-panel-tools-pop">
+        <div class="qd-panel-actions">
+          <button
+            class="qd-btn qd-btn-sm qd-select-toggle"
+            :class="{ 'is-on': multiSelect }"
+            :aria-pressed="multiSelect"
+            :title="t('wsMultiSelect')"
+            @click="toggleMultiSelect"
+          >
+            <CheckSquare :size="12" /><span>{{ t('wsMultiSelect') }}</span>
+          </button>
+          <button
+            class="qd-icon-btn"
+            :disabled="!pathItemCount || checkingPaths"
+            @click="checkPaths"
+            :title="checkingPaths ? t('wsPathChecking') : t('wsCheckPaths')"
+          >
+            <ScanSearch :size="14" />
+          </button>
+          <button
+            class="qd-icon-btn"
+            :disabled="!store.activeCollectionId || !visibleItems.length || store.hasSearch || filtering"
+            @click="handleOpenAll"
+            :title="t('openAll')"
+          >
+            <Play :size="14" />
+          </button>
+          <button
+            class="qd-icon-btn"
+            :disabled="!store.activeCollectionId || store.hasSearch"
+            @click="handleAddItem"
+            :title="store.activeCollectionId && !store.hasSearch ? t('addItem') : t('selectCollectionFirst')"
+          >
+            <Plus :size="14" />
+          </button>
+        </div>
+        <div v-if="itemTypesInList.length > 1" class="item-type-chips" :title="t('wsTypeFilter')">
+          <button
+            type="button"
+            class="type-chip"
+            :class="{ active: !typeFilter }"
+            @click="typeFilter = ''"
+          >{{ t('tagAll') }}</button>
+          <button
+            v-for="ty in itemTypesInList"
+            :key="ty"
+            type="button"
+            class="type-chip"
+            :class="{ active: typeFilter === ty }"
+            @click="typeFilter = typeFilter === ty ? '' : ty"
+          >{{ typeLabel(ty) }}</button>
+        </div>
+      </div>
     </div>
     <div v-if="missingIds.size" class="item-notice">
       <span>{{ t('wsPathCheckDone', { n: missingIds.size }) }}</span>
       <button class="qd-btn qd-btn-sm" @click="cleanMissingPaths">{{ t('delete') }}</button>
-      <button class="qd-btn qd-btn-ghost qd-btn-sm" @click="missingIds = new Set()">{{ t('clear') }}</button>
+      <button class="qd-btn qd-btn-sm" @click="missingIds = new Set()">{{ t('clear') }}</button>
     </div>
     <div v-if="undoIds.length" class="item-notice">
       <span>{{ t('wsUndoDelete', { n: undoIds.length }) }}</span>
@@ -649,7 +661,7 @@ defineExpose({ flashItemById })
       </div>
       <button class="qd-btn qd-btn-sm qd-btn-danger" :disabled="batchBusy" @click="batchDelete">{{ t('delete') }}</button>
       <button class="qd-btn qd-btn-sm" :disabled="allSel" @click="selectAllPage">{{ t('wsSelAll') }}</button>
-      <button class="qd-btn qd-btn-ghost qd-btn-sm" @click="clearSel">{{ t('cancel') }}</button>
+      <button class="qd-btn qd-btn-sm" @click="clearSel">{{ t('cancel') }}</button>
     </div>
     <div class="qd-panel-body" ref="scrollEl" @scroll.passive="onScroll">
       <div v-if="useVirtual" class="item-vlist">
@@ -838,8 +850,10 @@ defineExpose({ flashItemById })
 .item-list {
   flex: 1;
   min-width: 0;
-  background: var(--color-bg-primary);
+  background: transparent;
 }
+.qd-panel-chip { margin-right: 0; }
+.qd-panel-inline-search { margin-left: auto; }
 
 /* 应用图标是位图，不能跟着文字色走，尺寸也固定 */
 .item-app-icon-img {
@@ -891,16 +905,20 @@ defineExpose({ flashItemById })
 
 .item-type-chips {
   display: flex; align-items: center; gap: var(--space-2);
-  padding: 0 var(--space-3) var(--space-2);
+  padding: 0;
   flex-wrap: wrap;
 }
 .type-chip {
-  padding: 2px var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-full);
-  background: var(--color-bg-tertiary); color: var(--color-text-muted);
+  padding: 3px 8px; border: 1px solid var(--color-hairline); border-radius: var(--radius-sm);
+  background: transparent; color: var(--color-text-muted);
   font-size: var(--text-caption); font-family: inherit; cursor: pointer;
 }
 .type-chip:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
-.type-chip.active { color: var(--color-accent-ink); border-color: var(--color-accent-border); background: var(--color-accent-bg); }
+.type-chip.active {
+  color: var(--color-text-primary);
+  background: var(--color-select-bg);
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
+}
 .item-notice {
   display: flex; align-items: center; gap: var(--space-3);
   padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--color-border);

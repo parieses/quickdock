@@ -270,14 +270,15 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 .fd-btn--primary {
-  color: var(--color-accent-text);
-  background: var(--color-accent-fill);
-  border-color: var(--color-accent-fill);
+  color: var(--color-text-secondary);
+  background: var(--color-bg-tertiary);
+  border-color: var(--color-hairline);
 }
 
 .fd-btn--primary:hover {
-  color: var(--color-accent-text);
-  background: var(--color-accent-fill-hover);
+  color: var(--color-text-primary);
+  background: var(--color-bg-hover);
+  border-color: var(--color-border-light);
 }
 
 .fd-enter-active {

@@ -37,7 +37,7 @@
   /* 左右留白与 .qd-page-header 同读 --page-gutter：
      标题和正文第一张卡片的左边缘必须是一条线，切页时最明显。
      原来写死 16px，与待办（20）和三栏页（0）各差一档。 */
-  padding: 18px var(--page-gutter) var(--space-8);
+  padding: var(--page-gutter);
 }
 
 /* ---- 一级页头 ---- */
@@ -48,12 +48,12 @@
 .qd-page-header {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-shrink: 0;
-  min-height: 46px;
+  min-height: 60px;
   padding: 0 var(--page-gutter);
-  background: var(--color-bg-secondary);
-  border-bottom: 1px solid var(--color-border);
+  background: var(--color-window-bg);
+  border-bottom: 1px solid var(--color-hairline);
 }
 
 /* 三栏/面板型页的页头：左右跟内容区一起收到 12（.is-tight）。
@@ -77,10 +77,10 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-1) var(--space-6);
+  padding: var(--space-1) var(--page-gutter);
   flex-shrink: 0;
-  background: var(--color-bg-secondary);
-  border-bottom: 1px solid var(--color-border);
+  background: transparent;
+  border-bottom: 1px solid var(--color-hairline);
 }
 .qd-viewtabs .qt-btn {
   display: flex;
@@ -99,9 +99,10 @@
 }
 .qd-viewtabs .qt-btn:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .qd-viewtabs .qt-btn.active {
-  color: var(--color-accent-ink);
-  background: var(--color-accent-bg);
-  border-color: var(--color-accent-border);
+  color: var(--color-text-primary);
+  background: var(--color-select-bg);
+  border-color: var(--color-hairline);
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
 }
 /* tab 上的计数（活动监控的条数）：中性小胶囊，不抢选中态 */
 .qd-viewtabs .qt-count {
@@ -133,14 +134,12 @@
   }
 }
 
-/* 标题块：主标题 + 可选副标题。也允许只有标题（多数页面）。
-   不写 —— 负字距是给西文大字"收紧字间空气"用的，
-   中文字面本身占满字身框，再收紧只会让笔画挨在一起（"环 境 服 务"变成一坨）。
-   中文标题的紧凑感靠字重和字号档位表达，不靠字距。 */
+/* 标题块：主标题 + 可选副标题同行（baseline 对齐，demo 页头口径）。
+   不写负字距：中文字面本身占满字身框，收紧只会让笔画挨在一起。 */
 .qd-page-titles {
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  align-items: baseline;
+  gap: 10px;
   min-width: 0;
   flex-shrink: 0;
 }
@@ -150,7 +149,7 @@
   align-items: center;
   gap: 7px;
   margin: 0;
-  font-size: var(--text-lg);
+  font-size: var(--text-page-title);
   font-weight: 600;
   line-height: 1.35;
   color: var(--color-text-primary);
@@ -163,6 +162,9 @@
   font-size: var(--text-sm);
   line-height: 1.4;
   color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 标题后说明（统计、状态）：一律以 .qd-page-sub 占标题块第二行。
@@ -182,7 +184,7 @@
 .qd-page-actions {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: 7px;
   flex-shrink: 0;
   margin-left: auto;
 }
@@ -266,14 +268,19 @@
 /* 底色给到 bg-tertiary 而不是透明：桌面工具里按钮必须是"能按下去的东西"，
    透明底 + 细边在深色主题下常被当成一段加了框的文字。内高光负责给出厚度，
    :active 下沉半像素给按下反馈（transform 不参与布局，不会引起重排）。 */
-.qd-btn, .btn {
+/* 全站按钮只有一套视觉口径，对齐总览页头「新建待办」：
+   中性底 + 细描边 + 常规字重，hover 才提亮。primary / soft 只是语义标记，
+   不再各自换底色或字重——多套实心按钮同屏时会被读成好几套设计语言。 */
+.qd-btn, .btn,
+.qd-btn-primary, .btn-primary,
+.qd-btn-soft, .btn-soft {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  height: 28px;
-  padding: 0 11px;
-  border: 1px solid var(--color-border);
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-sm);
   background: var(--color-bg-tertiary);
   color: var(--color-text-secondary);
@@ -283,55 +290,32 @@
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
-  box-shadow: inset 0 1px 0 var(--color-hairline);
   transition: background-color var(--transition-fast), color var(--transition-fast),
     border-color var(--transition-fast), box-shadow var(--transition-fast),
     transform var(--transition-fast);
 }
-.qd-btn:hover, .btn:hover {
+.qd-btn:hover, .btn:hover,
+.qd-btn-primary:hover, .btn-primary:hover,
+.qd-btn-soft:hover, .btn-soft:hover {
   background: var(--color-bg-hover);
   border-color: var(--color-border-light);
   color: var(--color-text-primary);
 }
-.qd-btn:active:not(:disabled), .btn:active:not(:disabled) {
+.qd-btn:active:not(:disabled), .btn:active:not(:disabled),
+.qd-btn-primary:active:not(:disabled), .btn-primary:active:not(:disabled),
+.qd-btn-soft:active:not(:disabled), .btn-soft:active:not(:disabled) {
   background: var(--color-bg-active);
   box-shadow: none;
   transform: translateY(0.5px) scale(.97);
 }
-.qd-btn:disabled, .btn:disabled {
+.qd-btn:disabled, .btn:disabled,
+.qd-btn-primary:disabled, .btn-primary:disabled,
+.qd-btn-soft:disabled, .btn-soft:disabled {
   color: var(--color-text-disabled);
   border-color: var(--color-border);
   background: none;
   box-shadow: none;
   cursor: not-allowed;
-}
-
-.qd-btn-primary, .btn-primary {
-  /* 实心填充走 -fill 而不是 --color-accent：白字压 #5b8cff 只有 3.16:1，
-     -fill #4f6be6 是 4.59:1（AA）；描边/圆点/文字仍用 --color-accent 保持品牌色相 */
-  background: var(--color-accent-fill);
-  border-color: transparent;
-  color: var(--color-accent-text);
-  font-weight: 600;
-  box-shadow: inset 0 1px 0 var(--color-hairline), 0 1px 2px var(--color-accent-border);
-}
-.qd-btn-primary:hover, .btn-primary:hover {
-  background: var(--color-accent-fill-hover);
-  border-color: transparent;
-  color: var(--color-accent-text);
-}
-.qd-btn-primary:active:not(:disabled), .btn-primary:active:not(:disabled) {
-  transform: translateY(0.5px) scale(.97);
-}
-/* 禁用态不再沿用 accent（半透明蓝）——那看起来仍是「可以点的蓝按钮」，
-   只是淡了一点。禁用的语义必须是「现在按不了」，所以整块退回中性表面 +
-   disabled 文字色，和 .qd-btn:disabled 保持同一档视觉。 */
-.qd-btn-primary:disabled, .btn-primary:disabled {
-  background: var(--color-bg-tertiary);
-  border-color: var(--color-border);
-  color: var(--color-text-disabled);
-  box-shadow: none;
-  opacity: 1;
 }
 
 /* 无边框：用于页头里成组的心理"次要动作"，hover 才浮出底色。
@@ -360,14 +344,14 @@
 
 /* 开关型按钮的"已选中"态（如插件页的「市场 / 本地」切换、分组筛选 chip） */
 .qd-btn.is-on, .btn.is-on {
-  color: var(--color-accent-ink);
-  border-color: var(--color-accent-border-strong);
-  background: var(--color-accent-bg);
+  color: var(--color-text-primary);
+  border-color: var(--color-hairline);
+  background: var(--color-select-bg);
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
 }
 .qd-btn.is-on:hover, .btn.is-on:hover {
-  color: var(--color-accent-ink);
-  border-color: var(--color-accent);
-  background: var(--color-accent-bg);
+  color: var(--color-text-primary);
+  background: var(--color-bg-active);
 }
 
 /* 按钮四档：lg 32 / md 28（默认）/ sm 24 / chip 22。
@@ -464,8 +448,8 @@
 .qd-card {
   background: var(--color-card-bg);
   border: 1px solid var(--card-border-color);
-  border-radius: var(--radius-md);
-  box-shadow: var(--card-highlight), var(--shadow-card);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--card-highlight);
 }
 
 /* ---- 内容工具栏（页头之下的一排筛选/操作） ---- */
@@ -942,3 +926,17 @@
 
 /* 空态基干：EnvCoreDialogs / EnvironmentPage 两份逐字重复 */
 .empty-state { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); padding: 26px 0; }
+
+/* === 分栏页统一骨架（对应 style-refresh demo 的 .split）===
+   一整块 surface 卡片 + 1px hairline 分列，外圈留 20px 窗口底色间隔。
+   各页子面板不再各自铺实底，栏间只留 1px 分隔线；与工作空间 .ws-body 同口径。 */
+.notes-body, .todo-body, .scr-body, .fs-body, .kb-body, .env-body,
+.git-body, .cred-body, .mail-columns {
+  margin: var(--page-gutter-tight);
+  background: var(--color-card-bg);
+  border: 1px solid var(--card-border-color);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--card-highlight);
+  overflow: hidden;
+}
+

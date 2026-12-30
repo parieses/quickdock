@@ -1128,7 +1128,7 @@ onScopeDispose(() => {
           {{ t('kbStop') }}
         </button>
         <div class="qd-action-group">
-          <button class="qd-btn qd-btn-ghost" :disabled="status?.running" @click="addFolder">
+          <button class="qd-btn" :disabled="status?.running" @click="addFolder">
             <FolderPlus :size="13" />
             {{ t('kbAddFolder') }}
           </button>
@@ -1507,7 +1507,7 @@ onScopeDispose(() => {
                 :placeholder="t('kbAskPlaceholder')"
                 @keydown.enter.exact.prevent="sendQuestion"
               ></textarea>
-              <button class="qd-btn qd-btn-primary kb-ask-send" :disabled="asking || !question.trim()" @click="sendQuestion">
+              <button class="qd-btn qd-btn-soft kb-ask-send" :disabled="asking || !question.trim()" @click="sendQuestion">
                 <Loader2 v-if="asking" :size="14" class="kb-spin" />
                 <Send v-else :size="14" />
               </button>
@@ -1716,7 +1716,7 @@ onScopeDispose(() => {
 .kb-body {
   position: relative;
   display: flex;
-  padding: 0 var(--page-gutter-tight) var(--page-gutter-tight);
+  margin: var(--page-gutter-tight);
   overflow: hidden;
 }
 
@@ -1777,7 +1777,6 @@ onScopeDispose(() => {
   width: 272px;
   flex-shrink: 0;
   border-right: 1px solid var(--color-border);
-  background: var(--color-bg-secondary);
 }
 
 /* 库切换：单行横向滚动。左栏只有 272px，换行会把文档列表挤掉半屏；

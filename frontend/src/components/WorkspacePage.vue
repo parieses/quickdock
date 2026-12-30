@@ -128,8 +128,8 @@ function loadWidth(key: string, fallback: number, [min, max]: readonly [number, 
   } catch { /* 读不到就用默认值 */ }
   return fallback
 }
-const sceneWidth = ref(loadWidth(SCENE_KEY, 200, SCENE_RANGE))
-const collectionWidth = ref(loadWidth(COLLECTION_KEY, 240, COLLECTION_RANGE))
+const sceneWidth = ref(loadWidth(SCENE_KEY, 150, SCENE_RANGE))
+const collectionWidth = ref(loadWidth(COLLECTION_KEY, 210, COLLECTION_RANGE))
 // 运行时计算值经 CSS 变量下发给子栏，属于 R7 例外（无需内联每条样式）
 const wsWidthStyle = computed(() => ({
   '--ws-scene-width': sceneWidth.value + 'px',
@@ -166,6 +166,14 @@ function startResize(which: 'scene' | 'collection', e: PointerEvent) {
 
 // 项目列表实例：wiki 深链定位走它暴露的 flashItemById（虚拟滚动需按 id 先滚再找 DOM）
 const itemListRef = ref<InstanceType<typeof ItemList> | null>(null)
+// 场景栏实例：页头「导入」按钮复用它的 openImport，避免两份导入链路
+const sceneRailRef = ref<InstanceType<typeof SceneRail> | null>(null)
+// 页头副标题对齐 demo：「N 个场景 · 当前：X」
+const headerSubtitle = computed(() =>
+  store.activeScene
+    ? t('wsSceneSummary', { n: store.scenes.length, name: store.activeScene.name })
+    : t('wsSubtitle'),
+)
 
 // ---- 命令面板深链定位（scene / collection / item）----
 // target 形如 "scene:<id>" / "collection:<id>" / "item:<id>"；workspaceId / sceneId
@@ -297,7 +305,7 @@ watch([() => store.loading, () => store.scenesLoading], () => { void tryApply() 
     <PageHeader class="is-tight">
       <template #titles>
         <h2 class="qd-page-title">{{ t('navWorkspace') }}</h2>
-        <span class="qd-page-sub">{{ t('wsSubtitle') }}</span>
+        <span class="qd-page-sub" :title="headerSubtitle">{{ headerSubtitle }}</span>
       </template>
       <SceneTags v-if="showSceneTabs" />
       <div v-if="showHeaderActions" class="qd-page-actions">
@@ -312,6 +320,18 @@ watch([() => store.loading, () => store.scenesLoading], () => { void tryApply() 
         >
           <component :is="collectionDrawerOpen ? PanelLeftClose : PanelLeft" :size="16" />
         </button>
+        <button
+          type="button"
+          class="qd-btn"
+          :disabled="store.hasSearch"
+          @click="sceneRailRef?.openImport()"
+        >{{ t('sceneImport') }}</button>
+        <button
+          type="button"
+          class="qd-btn qd-btn-primary"
+          :disabled="!store.activeCollectionId || store.hasSearch"
+          @click="itemListRef?.handleAddItem()"
+        >+ {{ t('addItem') }}</button>
       </div>
     </PageHeader>
 
@@ -320,7 +340,7 @@ watch([() => store.loading, () => store.scenesLoading], () => { void tryApply() 
       <div class="ws-load-error-inner">
         <p class="ws-load-error-title">{{ t('loadFailed') }}</p>
         <p class="ws-load-error-msg">{{ store.error }}</p>
-        <button class="qd-btn qd-btn-primary" :disabled="store.loading" @click="store.initialize()">
+        <button class="qd-btn" :disabled="store.loading" @click="store.initialize()">
           {{ t('retry') }}
         </button>
       </div>
@@ -340,7 +360,7 @@ watch([() => store.loading, () => store.scenesLoading], () => { void tryApply() 
       <div class="ws-body" :class="{ 'is-guide': showCollectionsGuide }">
         <!-- 三栏起点：场景 → 集合 → 项目，共用同一条顶部基线。
              标签已移入页头，这里直接从页头下缘开始，不再多占一行 -->
-        <SceneRail />
+        <SceneRail ref="sceneRailRef" />
         <div v-if="!showCollectionsGuide" class="ws-resizer ws-resizer-scene"
              role="separator" aria-orientation="vertical"
              @pointerdown="startResize('scene', $event)" />
@@ -382,13 +402,22 @@ watch([() => store.loading, () => store.scenesLoading], () => { void tryApply() 
 /* 集合栏折叠按钮：≥900px 集合栏恒显示，按钮隐藏 */
 .ws-collection-toggle { display: none; }
 
-/* 场景 → 集合 → 项目 同一行，共用一条顶部基线 */
+/* 场景 → 集合 → 项目：一整块 surface 切三列，栏间仅 hairline（demo .split 口径）。
+   外层 20px 用 margin 而不是 padding：padding 会把空白包进卡片底色里，
+   让卡片贴着页头/侧栏/窗口边缘，红框那种「间隔没了」就是这么来的。
+   margin 留的是窗口底色间隔，卡片从间隔边缘直接起，与 demo .page-body+.split 一致。 */
 .ws-body {
   flex: 1;
   min-height: 0;
   display: flex;
   overflow: hidden;
-  padding: 0 var(--page-gutter-tight) var(--page-gutter-tight);
+  margin: var(--page-gutter-tight);
+}
+.ws-body:not(.is-guide) {
+  background: var(--color-card-bg);
+  border: 1px solid var(--card-border-color);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--card-highlight);
 }
 
 .ws-collections { flex-shrink: 0; }

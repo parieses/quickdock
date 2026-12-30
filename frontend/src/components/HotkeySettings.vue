@@ -374,7 +374,7 @@ defineExpose({ capturing, confirmDiscard, navigateTo: (tab: string) => { activeT
   <div class="hotkey-page">
     <header class="hk-header">
       <QdTabs v-model="activeTab" :tabs="tabItems" :aria-label="t('hotkeySettings')" />
-      <button class="qd-btn qd-btn-ghost" @click="showCheatSheet = true">
+      <button class="qd-btn" @click="showCheatSheet = true">
         <Keyboard :size="13" />
         <span>{{ t('cheatSheet') }}</span>
       </button>
@@ -476,7 +476,7 @@ defineExpose({ capturing, confirmDiscard, navigateTo: (tab: string) => { activeT
 
     <div class="hk-actions">
       <button class="qd-btn qd-btn-primary" @click="saveAll">{{ t('saveAll') }}</button>
-      <button class="qd-btn qd-btn-ghost" @click="resetCurrentTab">
+      <button class="qd-btn" @click="resetCurrentTab">
         <RotateCcw :size="13" />{{ t('hotkeyResetCurrent') }}
       </button>
       <p v-if="message" class="hk-msg" :class="{ 'is-error': msgTone === 'err' }">{{ message }}</p>

@@ -920,7 +920,7 @@ watch(() => props.visible, (v) => {
         </div>
         <div class="ai-ext-item-ops">
           <button
-            class="qd-btn qd-btn-ghost qd-btn-sm ai-ext-expand"
+            class="qd-btn qd-btn-sm ai-ext-expand"
             :class="{ 'is-open': extExpanded === s.name }"
             :disabled="extSaving || s.status === 'disabled'"
             :title="extExpanded === s.name ? t('aiExtToolsHide') : t('aiExtToolsShow')"

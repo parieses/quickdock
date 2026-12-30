@@ -438,7 +438,7 @@ const hiddenHasActivity = computed(() => hiddenItems.value.some((it) => !!it.dot
   cursor: pointer;
   font-family: inherit;
   border-radius: var(--radius-sm);
-  transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-fast), box-shadow var(--transition-fast);
+  transition: background-color var(--transition-base), color var(--transition-base), border-color var(--transition-base), opacity var(--transition-base), box-shadow var(--transition-base);
   text-align: left;
 }
 .nav-item:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
@@ -451,18 +451,12 @@ const hiddenHasActivity = computed(() => hiddenItems.value.some((it) => !!it.dot
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-/* 选中态与工作空间三栏的 .qd-row.active 同一套语言：底色 + 左缘竖条。 */
-.nav-item.active { background: var(--color-select-bg); color: var(--color-text-primary); font-weight: 500; }
-.nav-item.active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 3px;
-  height: 16px;
-  border-radius: var(--radius-full);
-  background: var(--color-accent);
+/* 选中态按现代简约档：中性高亮 + 极淡内描边，不用彩色底与左竖条。 */
+.nav-item.active {
+  background: var(--color-select-bg);
+  color: var(--color-text-primary);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
 }
 .nav-badge {
   margin-left: auto; min-width: 16px; height: 16px; padding: 0 var(--space-2); border-radius: var(--radius-md);

@@ -1445,14 +1445,15 @@ onBeforeUnmount(() => {
 }
 
 .batch-run {
-  color: var(--color-accent-text);
-  background: var(--color-accent-fill);
-  border-color: var(--color-accent-fill);
+  color: var(--color-text-secondary);
+  background: var(--color-bg-tertiary);
+  border-color: var(--color-hairline);
 }
 
 .batch-run:hover:not(:disabled) {
-  background: var(--color-accent-fill-hover);
-  border-color: var(--color-accent-fill-hover);
+  color: var(--color-text-primary);
+  background: var(--color-bg-hover);
+  border-color: var(--color-border-light);
 }
 
 .batch-run.danger {

@@ -210,7 +210,7 @@ function attSize(a: MailAttachmentInput): string {
             <textarea v-model="snippetText" class="qd-input mail-snippet-text" :placeholder="t('mailSnippetBody')" />
             <div class="mail-snippet-add-actions">
               <button class="qd-btn qd-btn-sm" @click="addingSnippet = false">{{ t('mailClose') }}</button>
-              <button class="qd-btn qd-btn-sm qd-btn-primary" @click="saveSnippet()">{{ t('mailSave') }}</button>
+              <button class="qd-btn qd-btn-sm" @click="saveSnippet()">{{ t('mailSave') }}</button>
             </div>
           </div>
           <button v-else type="button" class="mail-snippet-option" @click="addingSnippet = true">
@@ -244,7 +244,7 @@ function attSize(a: MailAttachmentInput): string {
     <template #footer>
       <span class="mail-compose-hint">{{ t('mailSignatureHint') }}</span>
       <button class="qd-btn qd-btn-sm" @click="signatureOpen = false">{{ t('mailClose') }}</button>
-      <button class="qd-btn qd-btn-sm qd-btn-primary" @click="saveSignature()">{{ t('mailSave') }}</button>
+      <button class="qd-btn qd-btn-sm" @click="saveSignature()">{{ t('mailSave') }}</button>
     </template>
   </QdModal>
 </template>

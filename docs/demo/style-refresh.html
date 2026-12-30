@@ -1,0 +1,852 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-material="on" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>QuickDock · 现代简约桌面工作台</title>
+<style>
+/* ===================================================================
+   设计语言：Raycast 命令中心 × Linear 表面阶梯 × macOS 原生质感
+   - 4 级 surface ladder 建立层级，不用整圈亮边与满屏卡片
+   - 单一强调色稀缺使用；深色主 CTA 用白色（Raycast 签名）
+   - 玻璃只作用于窗口与浮层；材质关时同款明度阶梯实色成立
+   - 19 页 DOM 保持 frontend/src/pages/registry.ts 真实骨架
+   =================================================================== */
+:root {
+  --font: 'Inter', system-ui, -apple-system, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+  --mono: 'SF Mono', 'Cascadia Mono', Consolas, monospace;
+  --danger: #f07880; --success: #5fc992; --warn: #e8b956;
+  --radius: 12px; --radius-sm: 8px; --gutter: 20px; --gap: 12px; --pad: 16px;
+  --blur: 36px;
+  --scrollbar-w: 10px;
+  --glass-edge: inset 0 1px 0 rgba(255,255,255,.14);
+  --glass-card: inset 0 1px 0 rgba(255,255,255,.07);
+  --text-1: var(--ink); --text-2: var(--ink-2); --text-3: var(--ink-3);
+  --popover-bg: var(--surface-3);
+  --shadow-window: 0 32px 90px rgba(0,0,0,.52), 0 2px 8px rgba(0,0,0,.28);
+  --shadow-float: 0 20px 50px rgba(0,0,0,.42), 0 1px 3px rgba(0,0,0,.28);
+}
+/* ---------- 深色 · 材质开 ---------- */
+html[data-theme="dark"] {
+  --wall: radial-gradient(820px 620px at 28% 26%, rgba(76,108,230,.20), transparent 62%),
+          radial-gradient(760px 560px at 82% 22%, rgba(158,86,196,.17), transparent 60%),
+          radial-gradient(880px 620px at 58% 92%, rgba(42,148,170,.16), transparent 62%), #08090d;
+  --surface-0: rgba(9,10,15,.52);
+  --surface-1: rgba(14,16,24,.62);
+  --surface-2: rgba(255,255,255,.06);
+  --surface-3: rgba(52,56,70,.90);
+  --hairline: rgba(255,255,255,.075);
+  --hairline-strong: rgba(255,255,255,.13);
+  --ink: #f2f3f7; --ink-2: #a9afbd; --ink-3: #717888;
+  --accent: #6c7ce6; --accent-soft: rgba(108,124,230,.15); --accent-ink: #a6b2ff;
+  --cta-bg: #f4f5f8; --cta-ink: #101218;
+  --hover: rgba(255,255,255,.055);
+  --active-bg: rgba(255,255,255,.10);
+  --scrollbar-thumb: rgba(255,255,255,.18); --scrollbar-hover: rgba(255,255,255,.30);
+}
+/* ---------- 浅色 · 材质开 ---------- */
+html[data-theme="light"] {
+  --wall: radial-gradient(820px 620px at 28% 26%, rgba(132,166,255,.24), transparent 62%),
+          radial-gradient(760px 560px at 82% 22%, rgba(208,160,236,.20), transparent 60%),
+          radial-gradient(880px 620px at 58% 92%, rgba(138,214,208,.18), transparent 62%), #e9edf5;
+  --surface-0: rgba(255,255,255,.58);
+  --surface-1: rgba(248,249,253,.70);
+  --surface-2: rgba(255,255,255,.48);
+  --surface-3: rgba(255,255,255,.90);
+  --glass-edge: inset 0 1px 0 rgba(255,255,255,.85);
+  --glass-card: inset 0 1px 0 rgba(255,255,255,.65);
+  --hairline: rgba(20,28,48,.085);
+  --hairline-strong: rgba(20,28,48,.14);
+  --ink: #161922; --ink-2: #525a6c; --ink-3: #7e8698;
+  --accent: #4f63d6; --accent-soft: rgba(79,99,214,.11); --accent-ink: #3b4ec0;
+  --cta-bg: #4f63d6; --cta-ink: #ffffff;
+  --hover: rgba(20,28,48,.04);
+  --active-bg: rgba(20,28,48,.08);
+  --scrollbar-thumb: rgba(20,28,48,.20); --scrollbar-hover: rgba(20,28,48,.34);
+  --shadow-window: 0 28px 80px rgba(48,64,120,.16), 0 2px 8px rgba(48,64,120,.06);
+  --shadow-float: 0 18px 46px rgba(48,64,120,.14), 0 1px 3px rgba(48,64,120,.06);
+}
+/* ---------- 材质关：去壁纸与模糊，surface ladder 转实色 ---------- */
+html[data-material="off"] { --blur:0px; --glass-edge:none; --glass-card:none; }
+html[data-material="off"][data-theme="dark"] {
+  --wall:#08090d;
+  --surface-0:#0b0c10; --surface-1:#111319; --surface-2:#161922; --surface-3:#1d212c;
+}
+html[data-material="off"][data-theme="light"] {
+  --wall:#e4e7ef;
+  --surface-0:#f4f6fa; --surface-1:#f8f9fc; --surface-2:#ffffff; --surface-3:#ffffff;
+}
+* { box-sizing:border-box; scrollbar-width:thin; scrollbar-color:var(--scrollbar-thumb) transparent; }
+::-webkit-scrollbar { width:var(--scrollbar-w); height:var(--scrollbar-w); }
+::-webkit-scrollbar-track { background:transparent; }
+::-webkit-scrollbar-thumb { background:var(--scrollbar-thumb); border:3px solid transparent; background-clip:padding-box; border-radius:99px; }
+::-webkit-scrollbar-thumb:hover { background:var(--scrollbar-hover); }
+::-webkit-scrollbar-corner { background:transparent; }
+body { margin:0; font-family:var(--font); font-size:13px; line-height:1.55; color:var(--ink); background:#08090d; -webkit-font-smoothing:antialiased; }
+svg { stroke:currentColor; fill:none; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
+
+/* ---------- 顶部预览控制条 ---------- */
+.toolbar { position:sticky; top:0; z-index:50; display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; padding:9px 18px; background:#0c0d11; border-bottom:1px solid #212228; color:#d4d5dc; font-size:12px; }
+.toolbar strong { font-size:13px; color:#f2f2f5; }
+.toolbar .lbl { color:#686a76; font-size:11px; margin-left:6px; }
+.seg { display:inline-flex; padding:2px; background:#17181e; border:1px solid #25262e; border-radius:8px; }
+.seg button { border:0; background:transparent; color:#8c8d99; padding:5px 11px; border-radius:6px; font:inherit; cursor:pointer; }
+.seg button.on { background:#2b2d38; color:#fff; }
+.toolbar .note { margin-left:auto; color:#7c7d8a; font-size:11px; }
+
+/* ---------- 窗口：一块连续玻璃，侧栏以明度阶梯区分 ---------- */
+.stage { height:calc(100vh - 50px); min-height:620px; padding:20px; background:var(--wall); display:flex; justify-content:center; transition:background .25s; }
+.window { width:min(1360px,100%); display:flex; overflow:hidden; border-radius:16px; background:var(--surface-0); backdrop-filter:blur(var(--blur)) saturate(160%); -webkit-backdrop-filter:blur(var(--blur)) saturate(160%); border:1px solid var(--hairline-strong); box-shadow:var(--glass-edge), var(--shadow-window); }
+.sidebar { width:208px; flex:0 0 208px; padding:14px 10px 12px; background:var(--surface-1); border-right:1px solid var(--hairline); display:flex; flex-direction:column; gap:2px; overflow:auto; }
+.brand { display:flex; align-items:center; gap:10px; padding:4px 10px 18px; font-size:15px; font-weight:600; letter-spacing:-.01em; }
+.brand .mark { width:24px; height:24px; border-radius:8px; background:var(--accent); display:grid; place-items:center; color:#fff; font-size:12px; font-weight:700; }
+.nav-item { display:flex; align-items:center; gap:10px; height:32px; padding:0 11px; border:0; border-radius:8px; background:transparent; color:var(--ink-2); font:inherit; font-size:13px; text-align:left; width:100%; cursor:pointer; transition:.15s; }
+.nav-item svg { width:15px; height:15px; flex:0 0 15px; color:var(--ink-3); }
+.nav-item:hover { background:var(--hover); color:var(--ink); }
+.nav-item.active { background:var(--active-bg); color:var(--ink); box-shadow:inset 0 0 0 1px var(--hairline); font-weight:550; }
+.nav-item.active svg { color:var(--ink); }
+.nav-item .ext { margin-left:auto; font-size:10px; color:var(--ink-3); }
+.sidebar-foot { margin-top:auto; padding-top:10px; border-top:1px solid var(--hairline); }
+.main { flex:1; min-width:0; display:flex; flex-direction:column; }
+
+/* ---------- 页头：单行、克制 ---------- */
+.page-head { min-height:60px; padding:0 var(--gutter); display:flex; align-items:center; gap:12px; border-bottom:1px solid var(--hairline); }
+.page-head > div:first-child { display:flex; align-items:baseline; gap:10px; }
+.page-head h1 { margin:0; font-size:19px; font-weight:600; letter-spacing:-.02em; }
+.page-head p { margin:0; font-size:12px; color:var(--ink-3); }
+.page-head .acts { margin-left:auto; display:flex; align-items:center; gap:7px; }
+.sub-row { display:none; }
+.page-body { flex:1; min-height:0; overflow:auto; padding:var(--gutter); display:flex; flex-direction:column; gap:var(--gap); }
+.page { display:none; flex:1; min-height:0; flex-direction:column; }
+.page.on { display:flex; }
+
+/* ---------- 控件：8px 圆角、无多余投影 ---------- */
+.btn { height:30px; padding:0 12px; border:1px solid var(--hairline); border-radius:var(--radius-sm); background:var(--hover); color:var(--ink-2); font:inherit; font-size:12.5px; cursor:pointer; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; transition:.15s; }
+.btn:hover { color:var(--ink); background:var(--surface-3); }
+.btn.primary { background:var(--cta-bg); color:var(--cta-ink); border-color:transparent; font-weight:600; }
+.btn.sm { height:26px; padding:0 9px; font-size:11.5px; }
+.search { height:30px; min-width:150px; padding:0 11px; border-radius:var(--radius-sm); border:1px solid var(--hairline); background:var(--hover); color:var(--ink-3); font-size:12.5px; display:inline-flex; align-items:center; gap:6px; }
+.pills { display:flex; gap:2px; align-items:center; }
+.pill { padding:5px 11px; border-radius:var(--radius-sm); font-size:12px; color:var(--ink-3); cursor:pointer; }
+.pill.on { color:var(--ink); background:var(--surface-3); box-shadow:inset 0 0 0 1px var(--hairline); font-weight:500; }
+.viewtabs { display:flex; gap:2px; padding:0 var(--gutter); border-bottom:1px solid var(--hairline); }
+.viewtabs button { border:0; background:transparent; color:var(--ink-3); padding:10px 12px; font:inherit; font-size:12.5px; cursor:pointer; border-bottom:2px solid transparent; }
+.viewtabs button.on { color:var(--ink); border-bottom-color:var(--accent); }
+
+/* ---------- 去卡片化：分组用淡 surface + hairline，不叠阴影 ---------- */
+.card { background:var(--surface-2); border:1px solid var(--hairline); border-radius:var(--radius); padding:var(--pad); box-shadow:var(--glass-card); }
+.card-title { font-size:13px; font-weight:600; margin:0 0 10px; display:flex; align-items:center; gap:8px; }
+.card-title .more { margin-left:auto; font-size:11.5px; color:var(--ink-3); font-weight:400; }
+.grid { display:grid; gap:var(--gap); }
+.g2 { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.g3 { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.g4 { grid-template-columns:repeat(4,minmax(0,1fr)); }
+/* 列表行：行级元素 + hairline 分割，不是独立卡片 */
+.row { display:flex; align-items:center; gap:10px; min-height:44px; padding:8px 12px; border-radius:0; background:transparent; border-bottom:1px solid var(--hairline); transition:.15s; }
+.row:last-child { border-bottom:0; }
+.row:hover { background:var(--hover); }
+.row .ico { width:28px; height:28px; border-radius:var(--radius-sm); flex:0 0 28px; display:grid; place-items:center; color:var(--ink-2); background:var(--surface-3); border:1px solid var(--hairline); font-size:11px; font-weight:600; }
+.row .ico.color, .logo { background:var(--surface-3); color:var(--ink-2); border:1px solid var(--hairline); }
+.row .body { min-width:0; flex:1; }
+.row .t { font-size:13px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.row .s { font-size:11.5px; color:var(--ink-3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:1px; }
+.row .meta { font-size:11.5px; color:var(--ink-3); flex-shrink:0; font-variant-numeric:tabular-nums; }
+.row .acts { display:flex; gap:3px; opacity:0; }
+.row:hover .acts { opacity:1; }
+.mb { width:25px; height:25px; border:0; border-radius:6px; background:transparent; color:var(--ink-3); cursor:pointer; display:grid; place-items:center; font-size:11px; }
+.mb:hover { background:var(--hover); color:var(--ink); }
+.switch { width:30px; height:17px; border-radius:999px; background:var(--hairline-strong); position:relative; flex:0 0 30px; cursor:pointer; }
+.switch::after { content:''; position:absolute; top:2px; left:2px; width:13px; height:13px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.22); }
+.switch.on { background:var(--accent); } .switch.on::after { left:15px; }
+.tag { font-size:11px; padding:2px 7px; border-radius:6px; background:var(--hover); color:var(--ink-2); white-space:nowrap; }
+.tag.ok { color:var(--success); background:rgba(95,201,146,.13); }
+.tag.err { color:var(--danger); background:rgba(240,120,128,.13); }
+.tag.warn { color:var(--warn); background:rgba(232,185,86,.13); }
+.dot { width:6px; height:6px; border-radius:50%; display:inline-block; flex-shrink:0; }
+.stat-label { font-size:12px; color:var(--ink-3); }
+.stat-num { font-size:28px; font-weight:600; letter-spacing:-.03em; margin-top:2px; font-variant-numeric:tabular-nums; }
+.stat-delta { font-size:11.5px; color:var(--ink-3); }
+.up { color:var(--success); } .down { color:var(--danger); }
+.banner { padding:8px 12px; border-radius:var(--radius-sm); font-size:11.5px; display:flex; align-items:center; gap:8px; }
+.banner.warn { color:var(--warn); background:rgba(232,185,86,.10); }
+.banner.err { color:var(--danger); background:rgba(240,120,128,.10); }
+.toolbar-row { display:flex; align-items:center; gap:9px; flex-wrap:wrap; }
+.toolbar-row .grow { flex:1; }
+.resizer { width:1px; background:var(--hairline); flex:0 0 1px; }
+/* 多栏工作区：一整块 surface，栏间仅 hairline */
+.split { display:flex; min-height:0; flex:1; gap:0; border-radius:var(--radius); overflow:hidden; background:var(--surface-2); border:1px solid var(--hairline); }
+.pane { min-width:0; display:flex; flex-direction:column; }
+.pane-head { padding:11px 14px; border-bottom:1px solid var(--hairline); font-size:12px; color:var(--ink-2); display:flex; align-items:center; gap:8px; }
+.pane-head b { font-size:13px; color:var(--ink); font-weight:600; }
+.pane-body { flex:1; overflow:auto; padding:10px; }
+/* 唯一重阴影主角：浮起的抽屉/预览面板（Raycast cushiony shadow） */
+.split > .pane[style*="popover-bg"] {
+  margin:10px; border-radius:var(--radius); border:1px solid var(--hairline-strong);
+  box-shadow:var(--shadow-float); overflow:hidden;
+}
+.muted-empty { flex:1; display:grid; place-items:center; color:var(--ink-3); font-size:12px; text-align:center; padding:16px; }
+.bars { display:flex; align-items:flex-end; gap:4px; height:28px; }
+.bars i { flex:1; background:var(--accent); opacity:.5; border-radius:3px 3px 0 0; display:block; }
+.bars i.hi { opacity:.95; }
+.crumb { font-size:11.5px; color:var(--ink-3); display:flex; align-items:center; gap:6px; }
+.crumb b { color:var(--ink); font-weight:500; }
+.lines { font-family:var(--mono); font-size:11.5px; color:var(--ink-2); line-height:1.8; }
+.lines .k { color:var(--accent-ink); }
+
+/* ---------- 设置模态：唯一浮层主角 ---------- */
+.settings-mask { position:fixed; inset:0; z-index:100; display:none; align-items:center; justify-content:center; padding:26px; background:rgba(0,0,0,.52); backdrop-filter:blur(5px); }
+.settings-mask.on { display:flex; }
+.settings-panel { width:min(1060px,100%); height:min(680px,100%); display:flex; overflow:hidden; border-radius:16px; background:var(--surface-3); backdrop-filter:blur(calc(var(--blur) + 14px)) saturate(180%); -webkit-backdrop-filter:blur(calc(var(--blur) + 14px)) saturate(180%); border:1px solid var(--hairline-strong); box-shadow:var(--glass-edge), var(--shadow-float); }
+html[data-material="off"] .settings-panel { backdrop-filter:none; -webkit-backdrop-filter:none; }
+.set-nav { width:252px; flex:0 0 252px; padding:14px 10px; background:var(--surface-1); border-right:1px solid var(--hairline); display:flex; flex-direction:column; overflow:auto; }
+.set-nav-head { display:flex; align-items:center; padding:2px 10px 12px; font-size:14px; font-weight:600; }
+.set-nav-head .mb { margin-left:auto; }
+.set-search { height:30px; margin:0 4px 12px; padding:0 10px; border-radius:var(--radius-sm); border:1px solid var(--hairline); background:var(--hover); color:var(--ink-3); font-size:12px; display:flex; align-items:center; }
+.set-group { font-size:11px; color:var(--ink-3); padding:10px 10px 5px; }
+.set-row { display:flex; align-items:center; gap:10px; width:100%; padding:7px 10px; border:0; border-radius:8px; background:transparent; color:var(--ink-2); font:inherit; text-align:left; cursor:pointer; }
+.set-row:hover { background:var(--hover); color:var(--ink); }
+.set-row.active { background:var(--active-bg); box-shadow:inset 0 0 0 1px var(--hairline); color:var(--ink); }
+.set-row svg { width:15px; height:15px; flex:0 0 15px; color:var(--ink-3); }
+.set-row.active svg { color:var(--ink); }
+.set-row .txt { min-width:0; }
+.set-row .lb { font-size:12.5px; font-weight:500; }
+.set-row .ds { font-size:10.5px; color:var(--ink-3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:1px; }
+.set-foot { margin-top:auto; padding-top:10px; border-top:1px solid var(--hairline); }
+.set-content { flex:1; min-width:0; overflow:auto; padding:22px 28px 36px; }
+.set-head { display:flex; align-items:center; gap:12px; padding-bottom:18px; border-bottom:1px solid var(--hairline); margin-bottom:22px; }
+.set-head .ic { width:36px; height:36px; border-radius:10px; background:var(--surface-2); border:1px solid var(--hairline); display:grid; place-items:center; color:var(--ink-2); }
+.set-head h2 { margin:0; font-size:18px; font-weight:600; letter-spacing:-.02em; }
+.set-head p { margin:2px 0 0; font-size:12px; color:var(--ink-3); }
+.set-sec { padding-bottom:20px; margin-bottom:20px; border-bottom:1px solid var(--hairline); }
+.set-sec:last-child { border-bottom:0; }
+.set-sec h3 { margin:0 0 3px; font-size:14px; font-weight:600; }
+.set-sec .desc { margin:0 0 12px; font-size:11.5px; color:var(--ink-3); }
+.set-line { display:flex; align-items:center; gap:14px; min-height:42px; padding:5px 0; }
+.set-line .lb { font-size:12.5px; color:var(--ink); min-width:112px; }
+.set-line .ctl { display:flex; align-items:center; gap:10px; margin-left:auto; }
+.set-line .hint { font-size:11.5px; color:var(--ink-3); }
+.segctl { display:inline-flex; padding:2px; border-radius:9px; background:var(--hover); border:1px solid var(--hairline); }
+.segctl button { border:0; background:transparent; color:var(--ink-3); padding:5px 13px; border-radius:7px; font:inherit; font-size:12px; cursor:pointer; }
+.segctl button.on { background:var(--surface-3); color:var(--ink); box-shadow:inset 0 0 0 1px var(--hairline); font-weight:500; }
+.set-tip { font-size:11px; color:var(--ink-3); margin-top:8px; }
+.set-tip .warn { color:var(--warn); }
+.set-item { display:flex; align-items:center; gap:10px; min-height:38px; padding:6px 8px; border-bottom:1px solid var(--hairline); font-size:12.5px; }
+.set-item .grip { color:var(--ink-3); }
+.set-item .right { margin-left:auto; display:flex; align-items:center; gap:10px; color:var(--ink-3); font-size:11px; }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <strong>QuickDock · 现代简约桌面工作台</strong>
+  <span class="lbl">材质</span>
+  <div class="seg" id="materialSeg"><button data-material="on" class="on">开启</button><button data-material="off">关闭</button></div>
+  <span class="lbl">主题</span>
+  <div class="seg" id="themeSeg"><button data-theme="dark" class="on">深色</button><button data-theme="light">浅色</button></div>
+  <span class="note">19 页真实布局 · 点侧栏「设置」查看设置页 Demo</span>
+</div>
+
+<div class="stage">
+<div class="window">
+  <aside class="sidebar">
+    <div class="brand"><span class="mark">Q</span> 快启坞</div>
+    <button class="nav-item active" data-page="dashboard"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>总览</button>
+    <button class="nav-item" data-page="workspace"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>工作空间</button>
+    <button class="nav-item" data-page="notes"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>笔记</button>
+    <button class="nav-item" data-page="todo"><svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>待办</button>
+    <button class="nav-item" data-page="schedule"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></svg>定时任务</button>
+    <button class="nav-item" data-page="script"><svg viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-3"/><path d="M9 9l3 3-3 3"/></svg>脚本任务</button>
+    <button class="nav-item" data-page="monitor"><svg viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>网站监控</button>
+    <button class="nav-item" data-page="clipboard"><svg viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="20" rx="4"/><path d="M12 18h.01"/></svg>剪贴板</button>
+    <button class="nav-item" data-page="filesearch"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>文件搜索</button>
+    <button class="nav-item" data-page="knowledge"><svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>知识库</button>
+    <button class="nav-item" data-page="mail"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 7l10 6 10-6"/></svg>邮件中心</button>
+    <button class="nav-item" data-page="bookmarks"><svg viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>书签</button>
+    <button class="nav-item" data-page="environments"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/></svg>环境</button>
+    <button class="nav-item" data-page="download"><svg viewBox="0 0 24 24"><path d="M12 3v12m-4-4l4 4 4-4M4 19h16"/></svg>下载器</button>
+    <button class="nav-item" data-page="netdisk"><svg viewBox="0 0 24 24"><path d="M18 10h-1.3A7 7 0 1 0 5 15h13a4 4 0 0 0 0-8z"/></svg>网盘</button>
+    <button class="nav-item" data-page="git"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 8v8M6 12h10"/></svg>Git</button>
+    <button class="nav-item" data-page="credentials"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9 2 2-2 2 2 2-3 3-2-2-2 2"/></svg>密码库</button>
+    <button class="nav-item" data-page="ai"><svg viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 13h.01M15 13h.01"/></svg>AI</button>
+    <button class="nav-item" data-page="plugins"><svg viewBox="0 0 24 24"><path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8"/></svg>插件</button>
+    <div class="sidebar-foot">
+      <button class="nav-item"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 9l3 3-3 3M12 15h5"/></svg>SSH<span class="ext">↗</span></button>
+      <button class="nav-item"><svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-4 12.7V18h8v-3.3A7 7 0 0 0 12 2zM9 22h6"/></svg>DSH<span class="ext">↗</span></button>
+      <button class="nav-item" data-open-settings><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3"/></svg>设置</button>
+    </div>
+  </aside>
+
+  <div class="main">
+  <div class="view-pages" style="display:flex;flex-direction:column;flex:1;min-height:0">
+
+  <!-- 1 总览：真实为 12 列自定义网格仪表盘 -->
+  <section class="page on" id="page-dashboard">
+    <div class="page-head">
+      <div><h1>总览</h1><p class="sub-inline">今日待办 3 · 服务正常 8/9 · 端口占用 4</p></div>
+      <div class="acts"><div class="search">搜索…</div><button class="btn">新建待办</button><button class="btn">添加组件</button><button class="btn">⋯</button><button class="btn primary">↻</button></div>
+      <div class="sub-row">按 12 列网格排布，卡片可拖拽换序与跨格（dashPrefs）</div>
+    </div>
+    <div class="page-body">
+      <div class="toolbar-row"><span class="muted-empty" style="padding:0;font-size:11px">12 列网格 · dense 回填</span><span class="grow"></span><button class="btn sm">场景：默认</button><button class="btn sm">编辑布局</button></div>
+      <div class="grid g4">
+        <div class="card"><div class="stat-label">今日待办</div><div class="stat-num">3</div><div class="stat-delta"><span class="up">2 项高优</span></div></div>
+        <div class="card"><div class="stat-label">服务健康</div><div class="stat-num">8 / 9</div><div class="stat-delta"><span class="down">1 项异常</span></div></div>
+        <div class="card"><div class="stat-label">验证码</div><div class="stat-num">482 913</div><div class="stat-delta">2 分钟前</div></div>
+        <div class="card"><div class="stat-label">番茄钟</div><div class="stat-num">25:00</div><div class="stat-delta">专注中</div></div>
+      </div>
+      <div class="grid g2">
+        <div class="card"><div class="card-title">常驻环境 <span class="more">管理 →</span></div>
+          <div class="row"><span class="ico color">N</span><div class="body"><div class="t">Node.js 22</div><div class="s">nvm · 常驻</div></div><span class="tag ok">运行中</span></div>
+          <div class="row"><span class="ico color">P</span><div class="body"><div class="t">PostgreSQL 16</div><div class="s">5432</div></div><span class="tag ok">运行中</span></div>
+          <div class="row"><span class="ico color">R</span><div class="body"><div class="t">Redis</div><div class="s">6379</div></div><span class="tag warn">未启动</span></div>
+        </div>
+        <div class="card"><div class="card-title">端口占用 <span class="more">刷新</span></div>
+          <div class="row"><span class="meta" style="width:52px">:3000</span><div class="body"><div class="t">node.exe</div><div class="s">前端开发</div></div><span class="tag">LISTEN</span></div>
+          <div class="row"><span class="meta" style="width:52px">:8080</span><div class="body"><div class="t">java.exe</div><div class="s">后端服务</div></div><span class="tag">LISTEN</span></div>
+          <div class="row"><span class="meta" style="width:52px">:5432</span><div class="body"><div class="t">postgres.exe</div><div class="s">数据库</div></div><span class="tag">LISTEN</span></div>
+        </div>
+      </div>
+      <div class="grid g2">
+        <div class="card"><div class="card-title">最近日志 <span class="more">全部 →</span></div><div class="lines"><span class="k">10:18</span>  env.node started<br><span class="k">10:14</span>  backup ok (12s)<br><span class="k">09:52</span>  monitor: 2 down</div></div>
+        <div class="card"><div class="card-title">AI 用量 <span class="more">设置 →</span></div><div class="bars"><i style="height:35%"></i><i style="height:60%"></i><i style="height:45%"></i><i class="hi" style="height:90%"></i><i style="height:70%"></i><i style="height:50%"></i><i style="height:80%"></i></div><div class="stat-delta" style="margin-top:8px">今日 42 次请求 · 18.4 万 tokens</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2 工作空间：ws-body 三栏（场景/集合/条目） -->
+  <section class="page" id="page-workspace">
+    <div class="page-head"><div><h1>工作空间</h1><p class="sub-inline">3 个场景 · 当前：开发</p></div><div class="acts"><button class="btn">导入</button><button class="btn primary">+ 新建条目</button></div><div class="sub-row">场景轨 / 集合栏 / 条目列表，中间带可拖拽 resizer</div></div>
+    <div class="page-body">
+      <div class="split">
+        <div class="pane" style="width:150px"><div class="pane-head"><b>场景</b></div><div class="pane-body">
+          <div class="row" style="background:var(--accent-soft)"><div class="body"><div class="t">开发</div></div><span class="meta">4</span></div>
+          <div class="row"><div class="body"><div class="t">运维</div></div><span class="meta">2</span></div>
+          <div class="row"><div class="body"><div class="t">个人</div></div><span class="meta">3</span></div>
+        </div></div>
+        <div class="resizer"></div>
+        <div class="pane" style="width:210px"><div class="pane-head"><b>集合</b><span class="grow"></span><button class="mb">+</button></div><div class="pane-body">
+          <div class="row" style="background:var(--accent-soft)"><div class="body"><div class="t">常用项目</div><div class="s">打开策略：单次</div></div></div>
+          <div class="row"><div class="body"><div class="t">前端</div><div class="s">6 条</div></div></div>
+          <div class="row"><div class="body"><div class="t">后端</div><div class="s">4 条</div></div></div>
+        </div></div>
+        <div class="resizer"></div>
+        <div class="pane" style="flex:1"><div class="pane-head"><b>常用项目</b><span class="grow"></span><div class="search" style="height:24px">筛选…</div></div><div class="pane-body" style="padding:6px">
+          <div class="row"><span class="ico color">▶</span><div class="body"><div class="t">前端开发服务器</div><div class="s">npm run dev</div></div><span class="meta">42</span><span class="acts"><button class="mb">▶</button><button class="mb">✎</button></span></div>
+          <div class="row"><span class="ico color">W</span><div class="body"><div class="t">API 文档</div><div class="s">https://docs.example.com</div></div><span class="meta">31</span><span class="acts"><button class="mb">▶</button><button class="mb">✎</button></span></div>
+          <div class="row"><span class="ico">&gt;_</span><div class="body"><div class="t">项目终端</div><div class="s">PowerShell</div></div><span class="meta">19</span><span class="acts"><button class="mb">▶</button><button class="mb">✎</button></span></div>
+          <div class="row"><span class="ico color">G</span><div class="body"><div class="t">Git 工作树</div><div class="s">quickdock-v3</div></div><span class="meta">12</span><span class="acts"><button class="mb">▶</button><button class="mb">✎</button></span></div>
+        </div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3 笔记：notes-tree + splitter + notes-editor + 修订历史覆盖层 -->
+  <section class="page" id="page-notes">
+    <div class="page-head"><div><h1>笔记</h1><p class="sub-inline">28 篇 · 标签 6</p></div><div class="acts"><div class="pills"><span class="pill on">全部</span><span class="pill">置顶</span></div><button class="btn">导出</button><button class="btn primary">+ 新建笔记</button></div><div class="sub-row">左目录树 / 中编辑器 / 右修订历史覆盖层</div></div>
+    <div class="page-body">
+      <div class="split">
+        <div class="pane" style="width:210px"><div class="pane-head"><b>目录</b><span class="grow"></span><button class="mb">+</button></div><div class="pane-body" style="padding:6px">
+          <div class="row" style="background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)"><div class="body"><div class="t">架构决策记录</div><div class="s">今天 10:24</div></div></div>
+          <div class="row"><div class="body"><div class="t">接口联调备忘</div><div class="s">昨天 17:05</div></div></div>
+          <div class="row"><div class="body"><div class="t">发布清单 v3.8</div><div class="s">12-28</div></div></div>
+          <div class="row"><div class="body"><div class="t">周会要点</div><div class="s">12-26</div></div></div>
+        </div></div>
+        <div class="resizer"></div>
+        <div class="pane" style="flex:1"><div class="pane-head"><b>架构决策记录</b><span class="grow"></span><span class="tag">已保存</span><button class="btn sm">修订历史</button></div><div class="pane-body" style="padding:20px 24px">
+          <h2 style="margin:0 0 12px;font-size:18px">架构决策记录</h2>
+          <p style="color:var(--text-2);line-height:1.9;margin:0 0 12px">服务层只做参数校验与编排，业务规则下沉到 internal。所有 Wails 暴露方法统一返回 *services.ApiResult。</p>
+          <p style="color:var(--text-2);line-height:1.9;margin:0">面层分层靠「留白 + 微差底色」，而不是整圈描边。</p>
+        </div></div>
+        <div class="resizer"></div>
+        <div class="pane" style="width:270px;background:var(--popover-bg)"><div class="pane-head"><b>修订历史</b><span class="grow"></span><span class="meta">5 个版本</span></div><div class="pane-body" style="padding:6px">
+          <div class="row" style="background:var(--accent-soft)"><div class="body"><div class="t">当前版本</div><div class="s">今天 10:24</div></div></div>
+          <div class="row"><div class="body"><div class="t">调整分层描述</div><div class="s">今天 09:48</div></div></div>
+          <div class="row"><div class="body"><div class="t">补充服务层约束</div><div class="s">昨天 21:10</div></div></div>
+        </div><div class="muted-empty">选择左侧一条版本以预览全文</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4 待办：cal-card + todo-panel -->
+  <section class="page" id="page-todo">
+    <div class="page-head"><div><h1>待办</h1><p class="sub-inline">今日 3 项 · 专注累计 2h 15m</p></div><div class="acts"><div class="pills"><span class="pill on">今天</span><span class="pill">本周</span><span class="pill">全部</span></div><button class="btn">专注统计</button><button class="btn primary">+ 新建</button></div><div class="sub-row">左日历卡 / 右待办面板（快速添加 + 标签筛选）</div></div>
+    <div class="page-body">
+      <div class="split">
+        <div class="pane" style="width:250px"><div class="pane-head"><b>2026 年 12 月</b><span class="grow"></span><button class="mb">‹</button><button class="mb">›</button></div><div class="pane-body">
+          <div class="grid g4" style="gap:4px;text-align:center;font-size:11px;color:var(--text-3)"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+          <div class="grid g4" style="gap:4px;text-align:center;font-size:11px;margin-top:6px">
+            <span>28</span><span>29</span><span>30</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span><span>11</span><span>12</span><span>13</span><span>14</span><span>15</span><span>16</span><span>17</span><span>18</span><span>19</span><span>20</span><span>21</span><span>22</span><span>23</span><span>24</span><span>25</span><span>26</span><span>27</span><span style="background:var(--accent-soft);border-radius:6px;color:var(--text-1);font-weight:600">30</span><span>31</span>
+          </div>
+        </div></div>
+        <div class="resizer"></div>
+        <div class="pane" style="flex:1"><div class="pane-head"><b>今日待办</b><span class="grow"></span><span class="pill on">全部</span><span class="pill">工作</span><span class="pill">个人</span></div>
+          <div style="padding:8px 12px;border-bottom:1px solid var(--hairline)"><div class="search" style="width:100%">＋ 快速添加待办…</div></div>
+          <div class="pane-body" style="padding:6px">
+            <div class="row"><span class="tag ok">✓</span><div class="body"><div class="t" style="text-decoration:line-through;color:var(--text-3)">合并样式 token 表</div></div><span class="tag">工作</span></div>
+            <div class="row"><span class="tag warn">○</span><div class="body"><div class="t">核对深色材质覆盖层</div><div class="s">今天 18:00</div></div><span class="tag err">高优</span></div>
+            <div class="row"><span class="tag warn">○</span><div class="body"><div class="t">整理发布清单</div></div><span class="tag">工作</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5 定时任务：toolbar + stats + list + console -->
+  <section class="page" id="page-schedule">
+    <div class="page-head"><div><h1>定时任务</h1><p class="sub-inline">12 个任务 · 3 个运行中</p></div><div class="acts"><div class="pills"><span class="pill on">全部</span><span class="pill">运行中</span><span class="pill">已暂停</span></div><button class="btn primary">+ 新建任务</button></div><div class="sub-row">统计条 + 任务列表 + 可折叠运行控制台</div></div>
+    <div class="page-body">
+      <div class="toolbar-row"><div class="search">搜索任务…</div><span class="grow"></span><button class="btn sm">立即执行全部</button><button class="btn sm">运行日志</button></div>
+      <div class="grid g4">
+        <div class="card"><div class="stat-label">总任务</div><div class="stat-num">12</div></div>
+        <div class="card"><div class="stat-label">运行中</div><div class="stat-num">9</div></div>
+        <div class="card"><div class="stat-label">今日执行</div><div class="stat-num">18</div></div>
+        <div class="card"><div class="stat-label">失败</div><div class="stat-num down">1</div></div>
+      </div>
+      <div class="card" style="padding:6px">
+        <div class="row"><span class="switch on"></span><div class="body"><div class="t">数据库每日备份</div><div class="s">每天 08:30 · 上次成功 12s</div></div><span class="tag">脚本</span><span class="meta">下次 明天 08:30</span><span class="acts"><button class="mb">▶</button><button class="mb">⋯</button></span></div>
+        <div class="row"><span class="switch on"></span><div class="body"><div class="t">站点可用性巡检</div><div class="s">每 30 分钟 · 上次 2 项异常</div></div><span class="tag err">失败</span><span class="meta">下次 11:30</span><span class="acts"><button class="mb">▶</button><button class="mb">⋯</button></span></div>
+        <div class="row"><span class="switch"></span><div class="body"><div class="t">清理构建产物</div><div class="s">每月 1 日 03:00 · 已暂停</div></div><span class="tag">脚本</span><span class="meta">已暂停</span><span class="acts"><button class="mb">▶</button><button class="mb">⋯</button></span></div>
+      </div>
+      <div class="card"><div class="card-title">运行控制台 <span class="more">展开</span></div><div class="lines"><span class="k">[08:30:02]</span> backup: connected<br><span class="k">[08:30:14]</span> backup: 1.2GB dumped, ok</div></div>
+    </div>
+  </section>
+
+  <!-- 6 脚本任务：scr-list + scr-main -->
+  <section class="page" id="page-script">
+    <div class="page-head"><div><h1>脚本任务 (8)</h1><p class="sub-inline">维护脚本与快捷命令</p></div><div class="acts"><button class="btn">导入</button><button class="btn primary">+ 新建脚本</button></div><div class="sub-row">左脚本列表 / 右编辑器与运行输出</div></div>
+    <div class="page-body">
+      <div class="split">
+        <div class="pane" style="width:230px"><div class="pane-head"><b>脚本列表</b><span class="grow"></span><div class="search" style="height:24px;min-width:0">筛选</div></div><div class="pane-body" style="padding:6px">
+          <div class="row" style="background:var(--accent-soft)"><span class="ico color">S</span><div class="body"><div class="t">build-release.py</div><div class="s">Python · 2 天前</div></div></div>
+          <div class="row"><span class="ico color">B</span><div class="body"><div class="t">clean-cache.sh</div><div class="s">Bash · 5 天前</div></div></div>
+          <div class="row"><span class="ico color">P</span><div class="body"><div class="t">sync-assets.ps1</div><div class="s">PowerShell · 12-20</div></div></div>
+        </div></div>
+        <div class="resizer"></div>
+        <div class="pane" style="flex:1"><div class="pane-head"><b>build-release.py</b><span class="grow"></span><button class="btn sm">保存</button><button class="btn sm primary">运行</button></div>
+          <div class="pane-body"><div class="banner warn">运行前确认输出目录：D:/release/v3.8</div>
+            <div class="lines" style="margin-top:10px"><span class="k">import</span> os, shutil<br><span class="k">def</span> build(target):<br>&nbsp;&nbsp;shutil.rmtree(target, ignore_errors=<span class="k">True</span>)<br>&nbsp;&nbsp;<span class="k">return</span> run("wails3 build")</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7 网站监控：summary + filter + tools + list -->
+  <section class="page" id="page-monitor">
+    <div class="page-head"><div><h1>网站监控</h1><p class="sub-inline">11 个站点 · 9 正常 · 2 异常</p></div><div class="acts"><button class="btn">↻ 刷新</button><button class="btn primary">+ 添加站点</button></div><div class="sub-row">summary 指标行 / 分组筛选 / 分组列表</div></div>
+    <div class="page-body">
+      <div class="toolbar-row"><div class="pills"><span class="pill on">全部</span><span class="pill up">正常 9</span><span class="pill down">异常 2</span></div><span class="grow"></span><div class="search">搜索站点…</div><button class="btn sm">分组管理</button></div>
+      <div class="grid g4">
+        <div class="card"><div class="stat-label">监控总数</div><div class="stat-num">11</div></div>
+        <div class="card"><div class="stat-label">正常</div><div class="stat-num up">9</div></div>
+        <div class="card"><div class="stat-label">异常</div><div class="stat-num down">2</div></div>
+        <div class="card"><div class="stat-label">平均延迟</div><div class="stat-num">184ms</div></div>
+      </div>
+      <div class="card" style="padding:6px">
+        <div style="padding:6px 10px;font-size:11px;color:var(--text-3)">生产环境</div>
+        <div class="row"><span class="dot" style="background:var(--success)"></span><div class="body"><div class="t">https://quickdock.cn</div></div><span class="tag ok">200</span><span class="meta">96ms</span></div>
+        <div class="row"><span class="dot" style="background:var(--danger)"></span><div class="body"><div class="t">https://staging.example.com</div><div class="s">连续 2 次超时</div></div><span class="tag err">超时</span><span class="meta">—</span></div>
+        <div class="row"><span class="dot" style="background:var(--success)"></span><div class="body"><div class="t">https://api.example.com</div></div><span class="tag ok">200</span><span class="meta">142ms</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 8 剪贴板：cb-filters + 卡片网格 + clip-ai -->
+  <section class="page" id="page-clipboard">
+    <div class="page-head"><div><h1>剪贴板 <span class="tag">248</span></h1><p class="sub-inline">本地监听 · 自动分类</p></div><div class="acts"><div class="pills"><span class="pill on">文本</span><span class="pill">图片</span><span class="pill">文件</span></div><button class="btn">清空</button><button class="btn primary">AI 整理</button></div><div class="sub-row">筛选栏 + 220px 自适应卡片网格 + 右侧 AI 面板</div></div>
+    <div class="page-body">
+      <div class="toolbar-row"><div class="search">搜索剪贴板…</div><span class="grow"></span><span class="pill on">全部来源</span><span class="pill">今天</span><button class="btn sm">批量选择</button></div>
+      <div class="split">
+        <div class="pane" style="flex:1"><div class="pane-body">
+          <div class="grid g3">
+            <div class="card"><div class="card-title"><span class="tag">文本</span><span class="more">10:18</span></div><div class="s" style="color:var(--text-2)">func OpenItem(id, query string) (*CollectionItem, error) …</div></div>
+            <div class="card"><div class="card-title"><span class="tag">链接</span><span class="more">10:12</span></div><div class="s" style="color:var(--text-2)">https://github.com/parieses/quickdock</div></div>
+            <div class="card"><div class="card-title"><span class="tag">代码</span><span class="more">09:55</span></div><div class="s" style="color:var(--text-2)">UPDATE items SET usage_count = usage_count + 1 …</div></div>
+            <div class="card"><div class="card-title"><span class="tag">文本</span><span class="more">09:40</span></div><div class="s" style="color:var(--text-2)">样式重构方案：面层阶梯 + 页头收敛</div></div>
+            <div class="card"><div class="card-title"><span class="tag">图片</span><span class="more">09:20</span></div><div class="s" style="color:var(--text-2)">截图 · 1280 × 720 · 214 KB</div></div>
+            <div class="card"><div class="card-title"><span class="tag">文本</span><span class="more">08:58</span></div><div class="s" style="color:var(--text-2)">482 913</div></div>
+          </div>
+        </div></div>
+        <div class="resizer"></div>
+        <div class="pane" style="width:250px;background:var(--popover-bg);padding:12px"><div class="card-title">AI 面板</div><div class="muted-empty">选中一条内容后<br>摘要 / 改写 / 翻译 / 提问</div><div class="search" style="width:100%">向 AI 提问…</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 9 文件搜索：fs-toolbar + fs-list + 预览 -->
+  <section class="page" id="page-filesearch">
+    <div class="page-head"><div><h1>文件搜索</h1><p class="sub-inline">Everything 索引 · 本地秒搜</p></div><div class="acts"><button class="btn">索引设置</button></div><div class="sub-row">查询栏 + 高级筛选 + 结果列表 / 预览分栏</div></div>
+    <div class="page-body">
+      <div class="card" style="padding:10px"><div class="toolbar-row"><div class="search" style="flex:1">搜索文件名…</div><span class="pill">ext:go</span><span class="pill">path:quickdock</span><button class="btn sm">高级</button></div></div>
+      <div class="split">
+        <div class="pane" style="flex:1"><div class="pane-head"><b>结果 · 128</b><span class="grow"></span><span class="meta">按修改时间</span></div><div class="pane-body" style="padding:6px">
+          <div class="row" style="background:var(--accent-soft)"><span class="ico color">Go</span><div class="body"><div class="t">item.go</div><div class="s">D:/project/quickdock-v3/internal/db/item.go</div></div><span class="meta">11:02</span></div>
+          <div class="row"><span class="ico color">Ts</span><div class="body"><div class="t">workspace.ts</div><div class="s">D:/project/quickdock-v3/frontend/src/stores/workspace.ts</div></div><span class="meta">10:56</span></div>
+          <div class="row"><span class="ico color">Vue</span><div class="body"><div class="t">ItemList.vue</div><div class="s">D:/project/quickdock-v3/frontend/src/components/ItemList.vue</div></div><span class="meta">10:48</span></div>
+        </div></div>
+        <div class="resizer"></div>
+        <div class="pane" style="width:320px"><div class="pane-head"><b>预览</b><span class="grow"></span><button class="btn sm">打开</button></div><div class="pane-body"><div class="lines"><span class="k">func</span> (d *Database) OpenItem(id, query string)<br>&nbsp;&nbsp;row, err := d.QueryOne(...)<br>&nbsp;&nbsp;<span class="k">if</span> err := execOpen(&amp;item, tool); err != nil { ... }<br>&nbsp;&nbsp;d.ExecuteParams("UPDATE items SET usage_count...")</div></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 10 知识库：kb-side + kb-main -->
+  <section class="page" id="page-knowledge">
+    <div class="page-head"><div><h1>知识库</h1><p class="sub-inline">2 个库 · 86 篇文档 · 已索引</p></div><div class="acts"><button class="btn">设置</button><button class="btn primary">+ 导入文档</button></div><div class="sub-row">左库/文档列表 + 右问答与索引页</div></div>
+    <div class="page-body">
+      <div class="split">
+        <div class="pane" style="width:230px"><div class="pane-head"><b>知识库</b><span class="grow"></span><button class="mb">+</button></div><div class="pane-body" style="padding:6px">
+          <div class="row" style="background:var(--accent-soft)"><div class="body"><div class="t">项目文档</div><div class="s">52 篇 · 已索引</div></div></div>
+          <div class="row"><div class="body"><div class="t">技术笔记</div><div class="s">34 篇 · 已索引</div></div></div>
+          <div style="padding:8px;font-size:11px;color:var(--text-3)">文档列表</div>
+          <div class="row"><div class="body"><div class="t">AGENTS.md</div></div></div>
+          <div class="row"><div class="body"><div class="t">ui.md</div></div></div>
+        </div></div>
+        <div class="resizer"></div>
+        <div class="pane" style="flex:1"><div class="pane-head"><span class="pill on">文档问答</span><span class="pill">文档列表</span><span class="pill">索引状态</span></div>
+          <div class="muted-empty">导入文档后可直接基于内容提问</div>
+          <div style="padding:10px;border-top:1px solid var(--hairline)"><div class="search" style="width:100%">基于「项目文档」提问…</div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 11 邮件中心：folders + list + read -->
+  <section class="page" id="page-mail">
+    <div class="page-head"><div><h1>邮件中心</h1><p class="sub-inline">verification@example.com · 3 封未读</p></div><div class="acts"><button class="btn">账号管理</button><button class="btn">↻</button></div><div class="sub-row">三栏：文件夹 / 邮件列表 / 正文阅读</div></div>
+    <div class="page-body">
+      <div class="split">
+        <div class="pane" style="width:160px"><div class="pane-head"><b>文件夹</b></div><div class="pane-body" style="padding:6px">
+          <div class="row" style="background:var(--accent-soft)"><div class="body"><div class="t">收件箱</div></div><span class="meta">3</span></div>
+          <div class="row"><div class="body"><div class="t">验证码</div></div><span class="meta">12</span></div>
+          <div class="row"><div class="body"><div class="t">已发送</div></div></div>
+        </div></div>
+        <div class="resizer"></div>
+        <div class="pane" style="width:260px"><div class="pane-head"><b>收件箱</b><span class="grow"></span><div class="search" style="height:22px;min-width:0">筛选</div></div><div class="pane-body" style="padding:6px">
+          <div class="row" style="background:var(--accent-soft)"><div class="body"><div class="t">您的验证码是 482 913</div><div class="s">10:16 · GitHub</div></div><span class="dot" style="background:var(--accent)"></span></div>
+          <div class="row"><div class="body"><div class="t">构建通知：release v3.8</div><div class="s">09:40 · CI</div></div></div>
+          <div class="row"><div class="body"><div class="t">账单已生成</div><div class="s">昨天 · Cloud</div></div></div>
+        </div></div>
+        <div class="resizer"></div>
+        <div class="pane" style="flex:1"><div class="pane-head"><b>您的验证码是 482 913</b><span class="grow"></span><button class="btn sm">复制验证码</button></div><div class="pane-body" style="padding:20px">
+          <div class="meta" style="color:var(--text-3)">发件人：noreply@github.com · 10:16</div>
+          <p style="color:var(--text-2)">您正在登录 QuickDock，验证码为 <b style="color:var(--text-1)">482 913</b>，5 分钟内有效。</p>
+        </div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 12 书签/订阅：viewtabs + body -->
+  <section class="page" id="page-bookmarks">
+    <div class="page-head"><div><h1>书签</h1><p class="sub-inline">36 个书签 · 8 个订阅源</p></div><div class="acts"><button class="btn">导入</button><button class="btn primary">+ 添加书签</button></div><div class="sub-row">页内 viewtabs：书签 / 订阅</div></div>
+    <div class="viewtabs"><button class="on">书签</button><button>订阅</button></div>
+    <div class="page-body">
+      <div class="toolbar-row"><div class="search">搜索书签…</div><span class="grow"></span><span class="pill on">全部</span><span class="pill">开发</span><span class="pill">设计</span></div>
+      <div class="grid g3">
+        <div class="card"><div class="card-title"><span class="logo" style="width:24px;height:24px;font-size:10px;border-radius:6px">V</span>Vercel<span class="more">↗</span></div><div class="s" style="color:var(--text-3)">vercel.com</div></div>
+        <div class="card"><div class="card-title"><span class="logo" style="width:24px;height:24px;font-size:10px;border-radius:6px">L</span>Linear<span class="more">↗</span></div><div class="s" style="color:var(--text-3)">linear.app</div></div>
+        <div class="card"><div class="card-title"><span class="logo" style="width:24px;height:24px;font-size:10px;border-radius:6px">G</span>GitHub<span class="more">↗</span></div><div class="s" style="color:var(--text-3)">github.com</div></div>
+        <div class="card"><div class="card-title"><span class="logo" style="width:24px;height:24px;font-size:10px;border-radius:6px">M</span>MDN<span class="more">↗</span></div><div class="s" style="color:var(--text-3)">developer.mozilla.org</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 13 环境：env-sidebar + env-detail -->
+  <section class="page" id="page-environments">
+    <div class="page-head"><div><h1>环境</h1><p class="sub-inline">12 个运行时 · 8 已启用</p></div><div class="acts"><button class="btn">更新总览</button><button class="btn primary">安装运行时</button></div><div class="sub-row">左环境侧栏 / 右详情（更新总览 + 版本表 + 安装卡）</div></div>
+    <div class="page-body">
+      <div class="split">
+        <div class="pane" style="width:200px"><div class="pane-head"><b>已安装</b></div><div class="pane-body" style="padding:6px">
+          <div class="row" style="background:var(--accent-soft)"><span class="ico color">N</span><div class="body"><div class="t">Node.js</div></div><span class="tag ok">v22</span></div>
+          <div class="row"><span class="ico color">G</span><div class="body"><div class="t">Go</div></div><span class="tag ok">1.26</span></div>
+          <div class="row"><span class="ico color">P</span><div class="body"><div class="t">PostgreSQL</div></div><span class="tag warn">未启</span></div>
+          <div class="row"><span class="ico color">D</span><div class="body"><div class="t">Docker</div></div><span class="tag ok">运行中</span></div>
+        </div></div>
+        <div class="resizer"></div>
+        <div class="pane" style="flex:1"><div class="pane-head"><b>Node.js</b><span class="grow"></span><button class="btn sm">启动</button><button class="btn sm">配置</button></div><div class="pane-body">
+          <div class="card" style="margin-bottom:12px"><div class="card-title">更新总览 <span class="more">9 项可更新</span></div>
+            <div class="row"><div class="body"><div class="t">Node.js</div><div class="s">22.11.0 → 22.14.0</div></div><span class="tag warn">可更新</span></div>
+            <div class="row"><div class="body"><div class="t">Go</div><div class="s">已是最新</div></div><span class="tag ok">最新</span></div>
+          </div>
+          <div class="card"><div class="card-title">版本与路径</div><div class="lines">PATH  D:/.quickdock/runtime/node/22.11.0<br>MODE  <span class="k">portable</span><br>STATUS <span class="k">running</span></div></div>
+        </div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 14 下载器：dl-stats + dl-workspace -->
+  <section class="page" id="page-download">
+    <div class="page-head"><div><h1>下载器</h1><p class="sub-inline">aria2 · 2 个进行中</p></div><div class="acts"><button class="btn">设置</button><button class="btn primary">+ 新建下载</button></div><div class="sub-row">stats 指标网格 + 任务工作区</div></div>
+    <div class="page-body">
+      <div class="grid g4">
+        <div class="card"><div class="stat-label">下载速度</div><div class="stat-num up">12.4 MB/s</div></div>
+        <div class="card"><div class="stat-label">上传速度</div><div class="stat-num">1.2 MB/s</div></div>
+        <div class="card"><div class="stat-label">进行中</div><div class="stat-num">2</div></div>
+        <div class="card"><div class="stat-label">已完成</div><div class="stat-num">37</div><div class="bars" style="margin-top:6px"><i style="height:40%"></i><i style="height:65%"></i><i class="hi" style="height:90%"></i><i style="height:55%"></i><i style="height:70%"></i></div></div>
+      </div>
+      <div class="card" style="padding:6px">
+        <div class="row"><span class="ico color">↓</span><div class="body"><div class="t">quickdock-v3.8.0-installer.exe</div><div class="s">64.2 MB / 92.0 MB · 12.4 MB/s</div></div><span class="tag ok">69%</span><span class="acts"><button class="mb">⏸</button></span></div>
+        <div class="row"><span class="ico color">↓</span><div class="body"><div class="t">node-v22.14.0-win-x64.zip</div><div class="s">18.1 MB / 30.5 MB · 1.8 MB/s</div></div><span class="tag ok">59%</span><span class="acts"><button class="mb">⏸</button></span></div>
+        <div class="row"><span class="ico">✓</span><div class="body"><div class="t">go1.26.windows-amd64.msi</div><div class="s">已完成 · 昨天</div></div><span class="tag">完成</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 15 网盘：nd-bar + nd-list -->
+  <section class="page" id="page-netdisk">
+    <div class="page-head"><div><h1>网盘</h1><p class="sub-inline">OpenList · 本地网关</p></div><div class="acts"><button class="btn">↻</button><button class="btn primary">+ 新建文件夹</button></div><div class="sub-row">面包屑 + 工具栏 + 文件列表（名称/大小/时间/操作）</div></div>
+    <div class="page-body">
+      <div class="toolbar-row"><div class="crumb">我的网盘 <span>›</span> <b>资料</b> <span>›</span> <b>设计稿</b></div><span class="grow"></span><div class="search">搜索当前目录…</div><button class="btn sm">上传</button></div>
+      <div class="card" style="padding:6px">
+        <div class="row" style="min-height:32px;font-size:11px;color:var(--text-3)"><span class="grow">名称</span><span style="width:96px">大小</span><span style="width:132px">修改时间</span></div>
+        <div class="row"><span class="ico color">📁</span><div class="body"><div class="t">2026 发布素材</div></div><span class="meta" style="width:96px">—</span><span class="meta" style="width:132px">今天 09:12</span></div>
+        <div class="row"><span class="ico color">PNG</span><div class="body"><div class="t">dark-material-01.png</div></div><span class="meta" style="width:96px">2.4 MB</span><span class="meta" style="width:132px">昨天 18:22</span></div>
+        <div class="row"><span class="ico color">ZIP</span><div class="body"><div class="t">icons-pack.zip</div></div><span class="meta" style="width:96px">18.6 MB</span><span class="meta" style="width:132px">12-27</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 16 Git：git-bar + git-body（仓库侧栏 / 分支树 / 提交） -->
+  <section class="page" id="page-git">
+    <div class="page-head" style="padding-top:8px;padding-bottom:8px">
+      <div class="crumb"><b>quickdock-v3</b><span>›</span>main<span class="tag warn">+3</span></div>
+      <div class="acts"><button class="btn sm">拉取</button><button class="btn sm">推送</button><button class="btn sm">分支</button><button class="btn sm">提交</button></div>
+      <div class="sub-row">顶栏仓库操作 + 左仓库分组 + 右分支树 / 提交历史 / 改动预览</div>
+    </div>
+    <div class="page-body">
+      <div class="split">
+        <div class="pane" style="width:200px"><div class="pane-head"><b>仓库</b><span class="grow"></span><button class="mb">+</button></div><div class="pane-body" style="padding:6px">
+          <div class="row" style="background:var(--accent-soft)"><div class="body"><div class="t">quickdock-v3</div><div class="s">D:/project/quickdock-v3</div></div><span class="tag warn">3</span></div>
+          <div class="row"><div class="body"><div class="t">hnwf</div><div class="s">D:/project/hnwf</div></div></div>
+        </div></div>
+        <div class="resizer"></div>
+        <div class="pane" style="flex:1"><div class="pane-head"><b>改动</b><span class="grow"></span><span class="tag warn">3 个文件</span></div><div class="pane-body" style="padding:6px">
+          <div class="row"><span class="tag warn">M</span><div class="body"><div class="t">style.css</div></div><span class="meta">+28 −12</span></div>
+          <div class="row"><span class="tag warn">M</span><div class="body"><div class="t">ItemList.vue</div></div><span class="meta">+2</span></div>
+          <div class="row"><span class="tag ok">A</span><div class="body"><div class="t">style-refresh.html</div></div><span class="meta">+563</span></div>
+        </div></div>
+        <div class="resizer"></div>
+        <div class="pane" style="width:280px"><div class="pane-head"><b>提交历史</b></div><div class="pane-body" style="padding:6px">
+          <div class="row"><div class="body"><div class="t">fix(workspace): 打开次数徽标</div><div class="s">537dce06 · 刚刚</div></div></div>
+          <div class="row"><div class="body"><div class="t">style(theme): 面层阶梯</div><div class="s">a6d32964 · 10 分钟前</div></div></div>
+        </div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 17 密码库：cred-list + cred-detail（1.5fr / 1fr） -->
+  <section class="page" id="page-credentials">
+    <div class="page-head"><div><h1>密码库</h1><p class="sub-inline">24 条凭据 · 主密码已解锁</p></div><div class="acts"><button class="btn">锁定</button><button class="btn primary">+ 新建凭据</button></div><div class="sub-row">左列表 / 右两列表单（站点 · 凭据 · 备注）</div></div>
+    <div class="page-body">
+      <div class="split">
+        <div class="pane" style="flex:1.5"><div class="pane-head"><b>凭据</b><span class="grow"></span><div class="search" style="height:24px">搜索…</div></div><div class="pane-body" style="padding:6px">
+          <div class="row" style="background:var(--accent-soft)"><span class="ico color">G</span><div class="body"><div class="t">GitHub</div><div class="s">github.com</div></div></div>
+          <div class="row"><span class="ico color">C</span><div class="body"><div class="t">Cloudflare</div><div class="s">dash.cloudflare.com</div></div></div>
+          <div class="row"><span class="ico color">A</span><div class="body"><div class="t">阿里云</div><div class="s">ecs.console.aliyun.com</div></div></div>
+        </div></div>
+        <div class="resizer"></div>
+        <div class="pane" style="flex:1"><div class="pane-head"><b>编辑凭据</b><span class="grow"></span><button class="btn sm primary">保存</button></div><div class="pane-body">
+          <div class="grid g2" style="margin-bottom:10px"><div><div class="stat-label">站点名称</div><div class="search" style="width:100%;margin-top:4px">GitHub</div></div><div><div class="stat-label">网址</div><div class="search" style="width:100%;margin-top:4px">github.com</div></div></div>
+          <div class="grid g2" style="margin-bottom:10px"><div><div class="stat-label">用户名</div><div class="search" style="width:100%;margin-top:4px">parieses</div></div><div><div class="stat-label">密码</div><div class="search" style="width:100%;margin-top:4px">••••••••••••</div></div></div>
+          <div class="stat-label">备注</div><div class="card" style="margin-top:4px;min-height:60px;color:var(--text-3)">个人开发账号</div>
+        </div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 18 AI：落地页 hero / 对话流 -->
+  <section class="page" id="page-ai">
+    <div class="page-head"><div><h1>AI</h1><p class="sub-inline">新建任务 · 16 个会话</p></div><div class="acts"><button class="btn">模型设置</button><button class="btn primary">+ 新对话</button></div><div class="sub-row">落地页 hero + 居中输入列（ai-column-w）；对话页为消息流 + 底部输入</div></div>
+    <div class="page-body" style="align-items:center;justify-content:center">
+      <div style="width:min(720px,100%);text-align:center">
+        <h2 style="margin:0 0 8px;font-size:26px;font-weight:600;letter-spacing:-.03em">今天想做什么？</h2>
+        <p style="margin:0 0 22px;color:var(--text-3);font-size:12px">基于已配置模型与工具，直接对话或派活</p>
+        <div class="card" style="text-align:left;padding:14px"><div style="color:var(--text-3);font-size:12px">给 AI 发消息…</div></div>
+        <div class="pills" style="justify-content:center;margin-top:12px"><span class="pill">分析日志</span><span class="pill">整理笔记</span><span class="pill">写脚本</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 19 插件：local + categories + grid -->
+  <section class="page" id="page-plugins">
+    <div class="page-head"><div><h1>插件 <span class="tag">16</span></h1><p class="sub-inline">3 个可更新</p></div><div class="acts"><div class="search">搜索插件…</div><button class="btn">已安装</button><button class="btn primary">导入本地插件</button></div><div class="sub-row">本地导入提示 + 分类横条 + auto-fill 210px 卡片网格</div></div>
+    <div class="page-body">
+      <div class="toolbar-row"><div class="pills"><span class="pill on">全部</span><span class="pill">开发工具</span><span class="pill">效率</span><span class="pill">AI</span><span class="pill">媒体</span></div><span class="grow"></span><span class="meta">按使用次数排序</span></div>
+      <div class="grid g3">
+        <div class="card"><div class="card-title"><span class="logo" style="width:30px;height:30px;border-radius:8px">G</span><div><div class="t">Git 工作树</div><div class="s" style="color:var(--text-3);font-size:11px">官方 · v2.4.1</div></div><span class="more">⋯</span></div><div class="s" style="color:var(--text-2);min-height:34px">多仓库分支、提交、变基与冲突处理，支持工作树切换。</div><div class="toolbar-row" style="margin-top:8px"><span class="meta">1.2k 次打开</span><span class="grow"></span><button class="btn sm">已安装</button></div></div>
+        <div class="card"><div class="card-title"><span class="logo" style="width:30px;height:30px;border-radius:8px">D</span><div><div class="t">Docker 面板</div><div class="s" style="color:var(--text-3);font-size:11px">社区 · v1.8.0</div></div><span class="more">⋯</span></div><div class="s" style="color:var(--text-2);min-height:34px">查看容器状态、日志与端口映射，一键启停与清理镜像。</div><div class="toolbar-row" style="margin-top:8px"><span class="meta">860 次打开</span><span class="grow"></span><button class="btn sm primary">安装</button></div></div>
+        <div class="card"><div class="card-title"><span class="logo" style="width:30px;height:30px;border-radius:8px">M</span><div><div class="t">Markdown 预览</div><div class="s" style="color:var(--text-3);font-size:11px">官方 · v3.1.2</div></div><span class="more">⋯</span></div><div class="s" style="color:var(--text-2);min-height:34px">实时预览与导出，支持 Mermaid 图表与代码高亮。</div><div class="toolbar-row" style="margin-top:8px"><span class="meta">2.4k 次打开</span><span class="grow"></span><button class="btn sm">更新</button></div></div>
+        <div class="card"><div class="card-title"><span class="logo" style="width:30px;height:30px;border-radius:8px">J</span><div><div class="t">JSON 格式化</div><div class="s" style="color:var(--text-3);font-size:11px">官方 · v2.0.3</div></div><span class="more">⋯</span></div><div class="s" style="color:var(--text-2);min-height:34px">压缩、缩进、路径查询与差异比对，大文件分片处理。</div><div class="toolbar-row" style="margin-top:8px"><span class="meta">1.8k 次打开</span><span class="grow"></span><button class="btn sm">已安装</button></div></div>
+        <div class="card"><div class="card-title"><span class="logo" style="width:30px;height:30px;border-radius:8px">R</span><div><div class="t">Regex 调试器</div><div class="s" style="color:var(--text-3);font-size:11px">社区 · v1.2.0</div></div><span class="more">⋯</span></div><div class="s" style="color:var(--text-2);min-height:34px">即时匹配高亮、捕获组展示与常用正则片段库。</div><div class="toolbar-row" style="margin-top:8px"><span class="meta">410 次打开</span><span class="grow"></span><button class="btn sm primary">安装</button></div></div>
+        <div class="card"><div class="card-title"><span class="logo" style="width:30px;height:30px;border-radius:8px">H</span><div><div class="t">HTTP 请求台</div><div class="s" style="color:var(--text-3);font-size:11px">社区 · v0.9.7</div></div><span class="more">⋯</span></div><div class="s" style="color:var(--text-2);min-height:34px">轻量接口调试，保存请求集合与环境变量。</div><div class="toolbar-row" style="margin-top:8px"><span class="meta">530 次打开</span><span class="grow"></span><button class="btn sm primary">安装</button></div></div>
+      </div>
+    </div>
+  </section>
+
+  </div><!-- /view-pages -->
+
+  </div><!-- /main -->
+</div>
+</div>
+
+<!-- 设置模态：按 SettingsModal.vue 真实结构（左分组菜单 + 右分段内容） -->
+<div class="settings-mask" id="settingsMask">
+  <div class="settings-panel">
+    <aside class="set-nav">
+      <div class="set-nav-head">设置<button class="mb" id="setClose" title="关闭 (Esc)">✕</button></div>
+      <div class="set-search">搜索设置项…</div>
+      <div class="set-group">通用</div>
+      <button class="set-row active" data-sec="preferences"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3"/></svg><div class="txt"><div class="lb">外观偏好</div><div class="ds">开机自启 / 主题 / 语言 / 材质</div></div></button>
+      <button class="set-row" data-sec="navigation"><svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg><div class="txt"><div class="lb">导航设置</div><div class="ds">侧栏显隐、排序与后台模块</div></div></button>
+      <button class="set-row" data-sec="hotkeys"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M8 16h8"/></svg><div class="txt"><div class="lb">快捷键设置</div><div class="ds">全局热键 / 窗口排版</div></div></button>
+      <button class="set-row" data-sec="security"><svg viewBox="0 0 24 24"><path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z"/></svg><div class="txt"><div class="lb">安全</div><div class="ds">密码库与数据保护</div></div></button>
+      <div class="set-group">数据</div>
+      <button class="set-row" data-sec="clipboard"><svg viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="20" rx="4"/></svg><div class="txt"><div class="lb">剪贴板</div><div class="ds">历史保留 / 规则 / 存储</div></div></button>
+      <button class="set-row" data-sec="backup"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/></svg><div class="txt"><div class="lb">备份同步</div><div class="ds">数据目录 / 本地快照</div></div></button>
+      <button class="set-row" data-sec="history"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg><div class="txt"><div class="lb">历史记录</div><div class="ds">操作日志与回收站</div></div></button>
+      <div class="set-group">服务</div>
+      <button class="set-row" data-sec="tools"><svg viewBox="0 0 24 24"><path d="M14 7a5 5 0 0 0-6 6l-5 5 3 3 5-5a5 5 0 0 0 6-6l-3 3-3-3z"/></svg><div class="txt"><div class="lb">工具</div><div class="ds">外部工具与 MCP 服务</div></div></button>
+      <button class="set-row" data-sec="notify"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8M13 21h-2"/></svg><div class="txt"><div class="lb">通知</div><div class="ds">统一通知与提醒</div></div></button>
+      <button class="set-row" data-sec="ai"><svg viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 13h.01M15 13h.01"/></svg><div class="txt"><div class="lb">AI</div><div class="ds">模型、提示词与用量</div></div></button>
+      <div class="set-foot">
+        <button class="set-row" data-sec="logs"><svg viewBox="0 0 24 24"><path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><div class="txt"><div class="lb">日志</div><div class="ds">查看运行日志</div></div></button>
+        <button class="set-row" data-sec="about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><div class="txt"><div class="lb">关于</div><div class="ds">版本与更新</div></div></button>
+      </div>
+    </aside>
+
+    <div class="set-content" id="setContent">
+      <div class="set-head"><span class="ic"><svg viewBox="0 0 24 24" width="18"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3"/></svg></span><div><h2 id="setTitle">外观偏好</h2><p id="setDesc">开机自启 / 主题 / 语言 / 界面缩放 / 窗口材质</p></div></div>
+
+      <div class="set-page" data-set-page="preferences">
+        <div class="set-sec"><h3>常规</h3><div class="set-line"><span class="lb">开机自启</span><div class="ctl"><span class="hint">随系统登录自动运行</span><span class="switch on"></span></div></div></div>
+        <div class="set-sec"><h3>主题</h3><p class="desc">选择界面配色，切换立即生效。</p><div class="set-line"><span class="lb">配色方案</span><div class="ctl"><div class="segctl" id="setThemeCtl"><button data-theme="dark" class="on">深色</button><button data-theme="light">浅色</button></div></div></div></div>
+        <div class="set-sec"><h3>语言</h3><p class="desc">界面文案语言。</p><div class="set-line"><span class="lb">显示语言</span><div class="ctl"><div class="segctl"><button class="on">简体中文</button><button>English</button></div></div></div></div>
+        <div class="set-sec"><h3>显示缩放</h3><p class="desc">界面缩放与文字大小分开控制；缩放调整后需重启生效。</p>
+          <div class="set-line"><span class="lb">界面缩放</span><div class="ctl"><div class="segctl"><button>90%</button><button class="on">100%</button><button>110%</button><button>125%</button></div></div></div>
+          <div class="set-line"><span class="lb">文字大小</span><div class="ctl"><div class="segctl"><button>90%</button><button class="on">100%</button><button>110%</button></div></div></div>
+        </div>
+        <div class="set-sec"><h3>窗口材质</h3><p class="desc">开启后在支持的 Windows 版本上透出桌面壁纸并应用背景模糊；更改需重启生效。</p>
+          <div class="set-line"><span class="lb">材质模式</span><div class="ctl"><div class="segctl" id="setMatCtl"><button data-material="on" class="on">开启</button><button data-material="off">关闭</button></div></div></div>
+          <p class="set-tip">当前生效：<span id="setMatEffective">开启</span> · <span class="warn">Win11 22621+ 支持</span></p>
+        </div>
+      </div>
+
+      <div class="set-page" data-set-page="navigation" style="display:none">
+        <div class="set-sec"><h3>导航预设</h3><p class="desc">只控制侧栏显隐，不改动排序；手动调整后自动标为自定义。</p><div class="set-line"><span class="lb">预设方案</span><div class="ctl"><div class="segctl"><button class="on">全部</button><button>专注工作</button><button>极简</button></div></div></div></div>
+        <div class="set-sec"><h3>导航项</h3><p class="desc">拖拽排序，Alt + ↑/↓ 键盘微调；至少保留一个可见项。</p>
+          <div class="set-item"><span class="grip">⋮⋮</span><span>总览</span><span class="right">显示</span><span class="switch on"></span></div>
+          <div class="set-item"><span class="grip">⋮⋮</span><span>工作空间</span><span class="right">显示</span><span class="switch on"></span></div>
+          <div class="set-item"><span class="grip">⋮⋮</span><span>笔记</span><span class="right">显示</span><span class="switch on"></span></div>
+          <div class="set-item"><span class="grip">⋮⋮</span><span>邮件中心</span><span class="right">已隐藏</span><span class="switch"></span></div>
+        </div>
+        <div class="set-sec"><h3>后台模块总闸</h3><p class="desc">停用将真正停止对应后台循环，不只是隐藏入口。</p>
+          <div class="set-line"><span class="lb">剪贴板监听</span><div class="ctl"><span class="hint">运行中</span><span class="switch on"></span></div></div>
+          <div class="set-line"><span class="lb">网站监控</span><div class="ctl"><span class="hint">运行中</span><span class="switch on"></span></div></div>
+          <div class="set-line"><span class="lb">定时调度</span><div class="ctl"><span class="hint">已停用</span><span class="switch"></span></div></div>
+        </div>
+      </div>
+
+      <div class="set-page" data-set-page="hotkeys" style="display:none">
+        <div class="set-sec"><h3>全局热键</h3><p class="desc">在应用未聚焦时同样生效。</p>
+          <div class="set-line"><span class="lb">唤起主窗口</span><div class="ctl"><span class="tag">Alt + Space</span></div></div>
+          <div class="set-line"><span class="lb">命令面板</span><div class="ctl"><span class="tag">Ctrl + K</span></div></div>
+          <div class="set-line"><span class="lb">剪贴板浮窗</span><div class="ctl"><span class="tag">Ctrl + Shift + V</span></div></div>
+          <div class="set-line"><span class="lb">快速截图</span><div class="ctl"><span class="tag">Ctrl + Alt + S</span></div></div>
+        </div>
+        <div class="set-sec"><h3>窗口排版</h3><p class="desc">浮动窗口拖拽到屏幕边缘时的吸附行为。</p><div class="set-line"><span class="lb">吸附模式</span><div class="ctl"><div class="segctl"><button class="on">边缘吸附</button><button>关闭</button></div></div></div></div>
+      </div>
+
+      <div class="set-page" data-set-page="generic" style="display:none"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const root = document.documentElement
+function bindSeg(id, attr) {
+  const seg = document.getElementById(id)
+  seg.addEventListener('click', (e) => {
+    const btn = e.target.closest('button')
+    if (!btn) return
+    seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === btn))
+    root.setAttribute('data-' + attr, btn.dataset[attr])
+  })
+}
+bindSeg('materialSeg', 'material')
+bindSeg('themeSeg', 'theme')
+const pages = ['dashboard','workspace','notes','todo','schedule','script','monitor','clipboard','filesearch','knowledge','mail','bookmarks','environments','download','netdisk','git','credentials','ai','plugins']
+function showPage(id) {
+  pages.forEach(p => {
+    const el = document.getElementById('page-' + p)
+    if (el) el.classList.toggle('on', p === id)
+  })
+  document.querySelectorAll('.sidebar .nav-item[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === id))
+}
+document.querySelector('.sidebar').addEventListener('click', (e) => {
+  const b = e.target.closest('.nav-item[data-page]')
+  if (b) showPage(b.dataset.page)
+})
+document.querySelectorAll('.pill, .switch').forEach(el => el.addEventListener('click', () => {
+  if (el.classList.contains('pill')) {
+    el.parentElement.querySelectorAll('.pill').forEach(x => x.classList.remove('on'))
+    el.classList.add('on')
+  } else el.classList.toggle('on')
+}))
+
+/* ---------- 设置模态 ---------- */
+const settingsMask = document.getElementById('settingsMask')
+const setContent = document.getElementById('setContent')
+const setPages = setContent.querySelectorAll('.set-page')
+const GENERIC = {
+  security: ['安全', '密码库加密、自动锁定与数据保护', [['自动锁定', '空闲 5 分钟'], ['主密码校验', '启用'], ['敏感操作确认', '启用']]],
+  clipboard: ['剪贴板', '历史保留、分类规则与存储用量', [['历史保留天数', '30 天'], ['当前占用', '18.4 MB'], ['自动分类', '启用']]],
+  backup: ['备份同步', '数据目录、本地快照与迁移', [['数据目录', 'C:\\Users\\...\\QuickDock'], ['自动快照', '每周'], ['立即备份', '操作']]],
+  history: ['历史记录', '操作日志与回收站', [['日志保留', '90 天'], ['回收站保留', '30 天'], ['清理过期记录', '操作']]],
+  tools: ['工具', '外部工具与 MCP 服务配置', [['MCP 服务端口', '9230'], ['工具就绪门', '启用'], ['外部工具目录', '浏览…']]],
+  notify: ['通知', '统一通知与提醒策略', [['系统通知', '启用'], ['任务失败提醒', '启用'], ['免打扰时段', '关闭']]],
+  ai: ['AI', '模型档案、提示词与用量统计', [['默认模型档案', 'ai_ask_profile'], ['上下文轮数', '20'], ['用量归集', '启用']]],
+  logs: ['日志', '运行日志与崩溃记录', [['日志级别', 'Info'], ['打开日志目录', '操作'], ['清空日志', '操作']]],
+  about: ['关于', '版本信息、更新与反馈', [['当前版本', 'v3.2.0'], ['自动更新', '启用'], ['检查更新', '操作']]]
+}
+function openSettings() { settingsMask.classList.add('on') }
+function closeSettings() { settingsMask.classList.remove('on') }
+document.querySelector('[data-open-settings]').addEventListener('click', openSettings)
+document.getElementById('setClose').addEventListener('click', closeSettings)
+settingsMask.addEventListener('mousedown', (e) => { if (e.target === settingsMask) closeSettings() })
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSettings() })
+
+document.querySelectorAll('.set-row[data-sec]').forEach(row => row.addEventListener('click', () => {
+  document.querySelectorAll('.set-row[data-sec]').forEach(r => r.classList.toggle('active', r === row))
+  const sec = row.dataset.sec
+  const g = GENERIC[sec]
+  document.getElementById('setTitle').textContent = g ? g[0] : row.querySelector('.lb').textContent
+  document.getElementById('setDesc').textContent = g ? g[1] : row.querySelector('.ds').textContent
+  setPages.forEach(p => {
+    if (p.dataset.setPage === 'generic') return
+    p.style.display = p.dataset.setPage === sec ? '' : 'none'
+  })
+  const generic = setContent.querySelector('[data-set-page="generic"]')
+  if (g) {
+    generic.innerHTML = '<div class="set-sec"><h3>' + g[0] + '</h3><p class="desc">' + g[1] + '</p>' +
+      g[2].map(x => '<div class="set-line"><span class="lb">' + x[0] + '</span><div class="ctl"><span class="hint">' + x[1] + '</span></div></div>').join('') + '</div>'
+    generic.style.display = ''
+  } else generic.style.display = 'none'
+  setContent.scrollTop = 0
+}))
+
+settingsMask.addEventListener('click', (e) => {
+  const btn = e.target.closest('.segctl button')
+  if (!btn) return
+  const ctl = btn.parentElement
+  ctl.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === btn))
+  if (ctl.id === 'setThemeCtl' || ctl.id === 'setMatCtl') {
+    const attr = ctl.id === 'setThemeCtl' ? 'theme' : 'material'
+    root.setAttribute('data-' + attr, btn.dataset[attr])
+    document.querySelectorAll('#' + (attr === 'theme' ? 'themeSeg' : 'materialSeg') + ' button')
+      .forEach(b => b.classList.toggle('on', b.dataset[attr] === btn.dataset[attr]))
+    if (attr === 'material') document.getElementById('setMatEffective').textContent = btn.dataset.material === 'on' ? '开启' : '关闭'
+  }
+})
+</script>
+</body>
+</html>

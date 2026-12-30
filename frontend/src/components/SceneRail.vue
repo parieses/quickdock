@@ -13,7 +13,7 @@ import { sortWorkspaceRows, type WsSortMode } from '../utils/workspaceSort'
 import { writeStored } from '../utils/storage'
 import type { Scene, ToastAPI } from '../types'
 import {
-  Plus, Pencil, Trash2, ChevronRight, FileUp, Star,
+  Plus, Pencil, Trash2, ChevronRight, FileUp, Star, SlidersHorizontal,
 } from '@lucide/vue'
 import QdSearchBox from './QdSearchBox.vue'
 import { reportError } from '../utils/reportError'
@@ -23,6 +23,8 @@ import { ListCollections } from '../../bindings/quickdock/services/collection/co
 const store = useWorkspaceStore()
 const { t } = useI18n()
 const toast = inject<ToastAPI>('toast')!
+const toolsOpen = ref(false)
+defineExpose({ openImport, openCreate })
 
 const SORT_KEY = 'quickdock.ws.sceneSort'
 const sortMode = ref<WsSortMode>(loadSortMode())
@@ -223,40 +225,44 @@ async function onDropSceneCol(e: DragEvent, sceneId: string) {
   <aside class="scene-rail qd-panel">
     <!-- 键盘重排的状态播报：视觉隐藏，读屏会念出移动结果 -->
     <span class="qd-sr-only" aria-live="polite">{{ a11yMoveMsg }}</span>
-    <!-- 面板头：标题 + 新建（三栏同高同内边距，样式见 styles/panels.css） -->
-    <div class="qd-panel-header">
+    <!-- 面板头：常驻只留标题与工具入口，搜索/排序/新建/导入收进弹出（demo 口径） -->
+    <div class="qd-panel-header qd-panel-tools">
       <span class="qd-panel-title">{{ t('scenes') }}</span>
       <div class="qd-panel-actions">
-        <button class="qd-icon-btn" @click="openCreate" :title="t('addScene')">
-          <Plus :size="14" />
-        </button>
-        <button class="qd-icon-btn" @click="openImport" :title="t('sceneImport')">
-          <FileUp :size="14" />
+        <button
+          class="qd-icon-btn"
+          :class="{ 'is-active': toolsOpen || store.hasSearch || sortMode !== 'default' }"
+          :title="t('wsColumnTools')"
+          @click="toolsOpen = !toolsOpen"
+        >
+          <SlidersHorizontal :size="14" />
         </button>
       </div>
-    </div>
-
-    <!-- 搜索栏：与集合/项目同位置同高度（此前三栏各写一套，位置还不一样） -->
-    <QdSearchBox
-      class="qd-panel-search"
-      v-model="searchText"
-      :placeholder="t('search')"
-      :clear-title="t('clear')"
-      @update:model-value="handleInput"
-    />
-
-    <div class="ws-sort-row" :class="{ 'is-disabled': store.hasSearch }">
-      <span class="ws-sort-label">{{ t('wsSortMode') }}</span>
-      <select class="ws-sort-select" :value="sortMode" :disabled="store.hasSearch" @change="setSortMode(($event.target as HTMLSelectElement).value as WsSortMode)">
-        <option value="default">{{ t('wsSortDefault') }}</option>
-        <option value="favorite">{{ t('wsSortFavorite') }}</option>
-        <option value="recent">{{ t('wsSortRecent') }}</option>
-        <option value="mostUsed">{{ t('wsSortMostUsed') }}</option>
-      </select>
-    </div>
-    <!-- 搜索结果提示 -->
-    <div v-if="store.hasSearch && store.searchResults" class="qd-search-hint">
-      {{ t('searchResults') }} {{ store.searchResults.scenes.length }} {{ t('count') }}
+      <div v-if="toolsOpen" class="qd-panel-tools-pop">
+        <div class="qd-panel-actions">
+          <button class="qd-btn qd-btn-sm" @click="openCreate"><Plus :size="12" />{{ t('addScene') }}</button>
+          <button class="qd-btn qd-btn-sm" @click="openImport"><FileUp :size="12" />{{ t('sceneImport') }}</button>
+        </div>
+        <QdSearchBox
+          class="qd-panel-search"
+          v-model="searchText"
+          :placeholder="t('search')"
+          :clear-title="t('clear')"
+          @update:model-value="handleInput"
+        />
+        <div class="ws-sort-row" :class="{ 'is-disabled': store.hasSearch }">
+          <span class="ws-sort-label">{{ t('wsSortMode') }}</span>
+          <select class="ws-sort-select" :value="sortMode" :disabled="store.hasSearch" @change="setSortMode(($event.target as HTMLSelectElement).value as WsSortMode)">
+            <option value="default">{{ t('wsSortDefault') }}</option>
+            <option value="favorite">{{ t('wsSortFavorite') }}</option>
+            <option value="recent">{{ t('wsSortRecent') }}</option>
+            <option value="mostUsed">{{ t('wsSortMostUsed') }}</option>
+          </select>
+        </div>
+        <div v-if="store.hasSearch && store.searchResults" class="qd-search-hint">
+          {{ t('searchResults') }} {{ store.searchResults.scenes.length }} {{ t('count') }}
+        </div>
+      </div>
     </div>
 
     <!-- 场景列表：按 groupName 分组折叠；无分组时退化为单层列表（仍可拖拽排序） -->
@@ -342,10 +348,10 @@ async function onDropSceneCol(e: DragEvent, sceneId: string) {
   /* 行尾只剩「编辑 / 删除」两个按钮，200px 足够显示 5~6 个汉字的场景名。
      背景与集合/项目栏统一为 bg-primary：三栏是同一张工作台切出来的三列，
      靠 1px 分隔线区分即可；场景栏单独用 bg-secondary 会让人以为它是"另一个导航区"。 */
-  width: var(--ws-scene-width, 200px);
-  min-width: var(--ws-scene-width, 200px);
+  width: var(--ws-scene-width, 150px);
+  min-width: var(--ws-scene-width, 150px);
   flex-shrink: 0;
-  background: var(--color-bg-primary);
+  background: transparent;
 }
 
 /* <900px：三栏 210+200+240 在 800 宽窗口里会把项目栏挤到只剩省略号。
@@ -387,7 +393,7 @@ async function onDropSceneCol(e: DragEvent, sceneId: string) {
 .ws-fav-star { color: var(--color-accent-ink); }
 .ws-sort-row {
   display: flex; align-items: center; gap: var(--space-2);
-  padding: 0 var(--space-3) var(--space-2);
+  padding: 0;
 }
 .ws-sort-label { flex-shrink: 0; font-size: var(--text-caption); color: var(--color-text-caption); }
 .ws-sort-select {

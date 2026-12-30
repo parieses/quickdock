@@ -248,21 +248,21 @@ function fmtDate(ms = 0): string {
         </div>
       </div>
       <template #actions>
-        <button class="qd-btn qd-btn-ghost" :title="t('mailRules')" @click="rulesOpen = true">
+        <button class="qd-btn" :title="t('mailRules')" @click="rulesOpen = true">
           <SlidersHorizontal :size="14" />
         </button>
         <button
-          class="qd-btn qd-btn-ghost"
+          class="qd-btn"
           :title="mc.notifyEnabled.value ? t('mailNotifyOn') : t('mailNotifyOff')"
           @click="mc.toggleNotify()"
         >
           <Bell v-if="mc.notifyEnabled.value" :size="14" />
           <BellOff v-else :size="14" />
         </button>
-        <button class="qd-btn qd-btn-ghost" :disabled="!mc.accountId.value" @click="mc.openCompose()">
+        <button class="qd-btn" :disabled="!mc.accountId.value" @click="mc.openCompose()">
           <PenSquare :size="14" /> {{ t('mailCompose') }}
         </button>
-        <button class="qd-btn qd-btn-ghost" :disabled="!mc.accountId.value || mc.syncing.value" @click="mc.sync()">
+        <button class="qd-btn" :disabled="!mc.accountId.value || mc.syncing.value" @click="mc.sync()">
           <RefreshCw :size="14" :class="{ 'is-spin': mc.syncing.value }" />
           {{ mc.syncing.value ? t('mailSyncing') : t('mailSync') }}
         </button>
@@ -637,14 +637,12 @@ function fmtDate(ms = 0): string {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--color-bg-secondary);
 }
 .mail-resizer {
   width: 6px;
   cursor: col-resize;
-  background: var(--color-bg-secondary);
   border-right: 1px solid var(--color-border);
-  transition: background var(--transition-fast), border-color var(--transition-fast);
+  transition: border-color var(--transition-fast);
 }
 .mail-resizer:hover, .mail-resizer.dragging {
   border-right-color: var(--color-accent-border-strong);

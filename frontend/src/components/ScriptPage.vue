@@ -2149,9 +2149,8 @@ onBeforeUnmount(() => {
    原来宽度是靠内部 input 的 width 撑开的，改组件后 input 是 flex:1，
    所以宽度必须落在盒子上，否则会在 flex 行里塌成 0。 */
 .scr-search { width: 150px; }
-.scr-btn { display: inline-flex; align-items: center; gap: var(--space-2); height: 28px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: var(--text-sm); font-family: inherit; cursor: pointer; }
+.scr-btn { display: inline-flex; align-items: center; gap: var(--space-2); height: 30px; padding: 0 12px; border: 1px solid var(--color-hairline); border-radius: var(--radius-sm); background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: var(--text-sm); font-family: inherit; cursor: pointer; }
 .scr-btn:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
-.scr-btn.primary { background: var(--color-accent-bg); border-color: var(--color-accent-border); color: var(--color-accent-ink); }
 .scr-btn.on { color: var(--color-accent-ink); border-color: var(--color-accent-border); }
 .scr-btn.danger { color: var(--color-danger-ink); }
 .scr-btn.sm { height: 26px; font-size: var(--text-xs); padding: 0 var(--space-2); }
@@ -2194,7 +2193,7 @@ onBeforeUnmount(() => {
 .scr-next { display: inline-flex; align-items: center; gap: 2px; color: var(--color-accent-ink); }
 .scr-spark { width: 86px; height: 18px; flex-shrink: 0; opacity: .85; }
 
-.scr-body { display: flex; flex: 1 1 auto; min-height: 0; padding: 0 var(--page-gutter-tight) var(--page-gutter-tight); }
+.scr-body { display: flex; flex: 1 1 auto; min-height: 0; margin: var(--page-gutter-tight); }
 .scr-boot { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--color-text-muted); }
 /* 列表拉取失败：占满内容区，和「首次使用」引导页明确区分开 */
 .scr-list-fail {
@@ -2211,7 +2210,6 @@ onBeforeUnmount(() => {
 /* 列表栏给一档更亮的底色 + 深一档的分割线：深色下只靠 1px 边框分不开两块区域 */
 .scr-list {
   width: 250px; flex-shrink: 0; border-right: 1px solid var(--color-border-light);
-  background: var(--color-bg-secondary);
   overflow-y: auto; padding: var(--space-2); display: flex; flex-direction: column; gap: 2px;
 }
 .scr-list-empty { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); padding: var(--space-8) var(--space-4); color: var(--color-text-secondary); font-size: var(--text-sm); text-align: center; }

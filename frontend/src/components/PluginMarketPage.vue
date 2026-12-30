@@ -355,7 +355,7 @@ const autoPoller = usePollScheduler(() => { loadMarket(true) }, { interval: 5 * 
         <!-- 这里只放市场自己的操作（一键更新 / 刷新）。「安装本地 zip」属于本地视图，
              入口在父页（插件管理）的页头 —— 那个页头在市场视图下依然常驻，
              再在这里放一个就是同屏两个「安装插件」。 -->
-        <button v-if="updatableCount > 0" class="qd-btn qd-btn-primary" :disabled="updatingAll" @click="updateAll">
+        <button v-if="updatableCount > 0" class="qd-btn qd-btn-soft" :disabled="updatingAll" @click="updateAll">
           <RefreshCw v-if="updatingAll" :size="13" class="spin" />
           <ArrowUpCircle v-else :size="13" />
           <span>{{ updatingAll ? t('pluginUpdateAllProgress', { done: updateAllDone, total: updateAllTotal }) : t('pluginUpdateAll') }}</span>

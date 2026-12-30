@@ -91,7 +91,7 @@ function remove(i: number) {
       <span class="qd-page-fill" />
       <button class="qd-btn qd-btn-sm" @click="emit('update:open', false)">{{ t('mailClose') }}</button>
       <button
-        class="qd-btn qd-btn-sm qd-btn-primary"
+        class="qd-btn qd-btn-sm"
         :disabled="!keyword.trim() || (action === 'move' && !target)"
         @click="add()"
       >

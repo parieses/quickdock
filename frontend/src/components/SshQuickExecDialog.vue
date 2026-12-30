@@ -714,14 +714,14 @@ onBeforeUnmount(() => {
   padding: 5px 14px;
   font-size: var(--text-sm);
   font-family: inherit;
-  color: var(--color-accent-text);
-  background: var(--color-accent-fill);
-  border: 1px solid var(--color-accent-fill);
-  border-radius: var(--radius-xs);
+  color: var(--color-text-secondary);
+  background: var(--color-bg-tertiary);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-sm);
   cursor: pointer;
   transition: background var(--transition-fast), border-color var(--transition-fast);
 }
-.qex-run:hover:not(:disabled) { background: var(--color-accent-fill-hover); border-color: var(--color-accent-fill-hover); }
+.qex-run:hover:not(:disabled) { color: var(--color-text-primary); background: var(--color-bg-hover); border-color: var(--color-border-light); }
 .qex-run.danger {
   color: var(--color-danger-text);
   background: var(--color-danger-bg);

@@ -198,7 +198,7 @@ function onClickAway() {
   padding: 0 10px;
   min-width: 80px;
   max-width: 180px;
-  background: var(--color-bg-tertiary);
+  background: transparent;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   color: var(--color-text-muted);
@@ -221,14 +221,12 @@ function onClickAway() {
 /* 键盘 Tab 到关闭按钮时也得看得见，不能只靠行 hover */
 .tab-close:focus-visible { opacity: 1 !important; }
 
-/* 选中态复用 QdTabs chip 的口径（accent 底 + accent 字 + 描边），不再用
-   bg-primary 实心块：那是「选中标签与下方内容连成一片」的旧做法，标签搬进
-   页头后下方没有内容可连，实色块压在 bg-secondary 上反而像挖了个洞。 */
+/* 选中态：中性高亮 + 1px 内描边（demo .pill.on 口径） */
 .tab.active {
-  background: var(--color-accent-bg);
-  color: var(--color-accent-ink);
+  background: var(--color-select-bg);
+  color: var(--color-text-primary);
   font-weight: 500;
-  border-color: var(--color-accent-border-strong);
+  border-color: var(--color-hairline);
   z-index: 1;
 }
 

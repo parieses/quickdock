@@ -243,7 +243,27 @@
   // ---------------- 建议条 ----------------
 
   const BUBBLE_CSS = `
-    :host { pointer-events: none; }
+    :host {
+      pointer-events: none;
+      --surface: rgba(22, 25, 34, 0.92);
+      --surface-2: rgba(255, 255, 255, 0.10);
+      --hairline: rgba(255, 255, 255, 0.10);
+      --text: #f2f3f7;
+      --text-2: #a9afbd;
+      --muted: #717888;
+      --accent: #6c7ce6;
+    }
+    @media (prefers-color-scheme: light) {
+      :host {
+        --surface: rgba(255, 255, 255, 0.94);
+        --surface-2: rgba(20, 28, 48, 0.06);
+        --hairline: rgba(20, 28, 48, 0.10);
+        --text: #161922;
+        --text-2: #525a6c;
+        --muted: #7e8698;
+        --accent: #4f63d6;
+      }
+    }
     .bubble {
       /* fixed 而不是 absolute：宿主是 0×0 的锚点（见 LAYER_STYLE），
          absolute 会相对宿主那个零尺寸盒子算坐标。fixed 相对视口，
@@ -252,25 +272,27 @@
       pointer-events: auto;
       z-index: 2147483647;
       max-width: 360px;
-      padding: 6px;
-      background: #1e1e21;
-      border: 1px solid #2f3745;
-      border-radius: 8px;
+      padding: 8px;
+      background: var(--surface);
+      -webkit-backdrop-filter: blur(36px) saturate(1.15);
+      backdrop-filter: blur(36px) saturate(1.15);
+      border: 1px solid var(--hairline);
+      border-radius: 10px;
       box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
       font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
       font-size: 13px;
-      color: #e6eaf2;
+      color: var(--text);
       user-select: none;
     }
     .head {
       display: flex;
       align-items: center;
       gap: 6px;
-      padding: 2px 6px 6px;
+      padding: 2px 6px 8px;
       font-size: 11px;
-      color: #8b95a8;
+      color: var(--text-2);
     }
-    .dot { width: 6px; height: 6px; border-radius: 50%; background: #4a9eff; }
+    .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
     .item {
       display: flex;
       flex-direction: column;
@@ -278,16 +300,16 @@
       padding: 6px 8px;
       background: none;
       border: none;
-      border-radius: 5px;
+      border-radius: 7px;
       color: inherit;
       font: inherit;
       text-align: left;
       cursor: pointer;
     }
-    .item:hover, .item:focus { background: #2a3140; outline: none; }
+    .item:hover, .item:focus { background: var(--surface-2); outline: none; }
     .name { font-size: 13px; }
-    .user { font-size: 11px; color: #8b95a8; }
-    .empty { padding: 6px 8px; font-size: 12px; color: #6f7a8c; }
+    .user { font-size: 11px; color: var(--muted); }
+    .empty { padding: 6px 8px; font-size: 12px; color: var(--muted); }
   `
 
   /**
@@ -547,7 +569,29 @@
   // ---------------- 保存提示 ----------------
 
   const SAVE_CSS = `
-    :host { pointer-events: none; }
+    :host {
+      pointer-events: none;
+      --surface: rgba(22, 25, 34, 0.92);
+      --surface-2: #1d212c;
+      --hairline: rgba(255, 255, 255, 0.10);
+      --hover: rgba(255, 255, 255, 0.055);
+      --text: #f2f3f7;
+      --text-2: #a9afbd;
+      --muted: #717888;
+      --accent: #6c7ce6;
+    }
+    @media (prefers-color-scheme: light) {
+      :host {
+        --surface: rgba(255, 255, 255, 0.94);
+        --surface-2: #f8f9fc;
+        --hairline: rgba(20, 28, 48, 0.10);
+        --hover: rgba(20, 28, 48, 0.04);
+        --text: #161922;
+        --text-2: #525a6c;
+        --muted: #7e8698;
+        --accent: #4f63d6;
+      }
+    }
     .card {
       /* fixed 而不是 absolute：宿主是 0×0 的锚点（见 LAYER_STYLE），
          absolute 会相对宿主那个零尺寸盒子算坐标，right/bottom 会直接失效。
@@ -559,34 +603,36 @@
       z-index: 2147483647;
       width: 300px;
       padding: 14px;
-      background: #1e1e21;
-      border: 1px solid #2f3745;
+      background: var(--surface);
+      -webkit-backdrop-filter: blur(36px) saturate(1.15);
+      backdrop-filter: blur(36px) saturate(1.15);
+      border: 1px solid var(--hairline);
       border-radius: 10px;
       box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
       font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-      color: #e6eaf2;
+      color: var(--text);
     }
     .title { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
-    .desc { font-size: 12px; line-height: 1.5; color: #8b95a8; margin-bottom: 12px; word-break: break-all; }
+    .desc { font-size: 12px; line-height: 1.5; color: var(--text-2); margin-bottom: 12px; word-break: break-all; }
     /* 与 desc 同一段说明，只是更弱一档：上负下正，视觉上贴着上一行、离按钮留白 */
     .hint {
-      font-size: 11.5px; line-height: 1.5; color: #7a8496;
+      font-size: 11.5px; line-height: 1.5; color: var(--muted);
       margin: -6px 0 12px; word-break: break-all;
     }
     .row { display: flex; gap: 8px; justify-content: flex-end; }
     button {
-      height: 28px; padding: 0 12px; border-radius: 6px; border: none;
-      font: inherit; font-size: 12px; cursor: pointer;
+      height: 30px; padding: 0 12px; border-radius: 7px;
+      border: 1px solid var(--hairline); background: var(--surface-2);
+      font: inherit; font-size: 12px; font-weight: 500; color: var(--text-2); cursor: pointer;
     }
-    .ghost { background: #2a3140; color: #b7c0d0; }
-    .ghost:hover { background: #333c4d; }
-    .primary { background: #4a9eff; color: #08121f; font-weight: 600; }
-    .primary:hover { background: #6bb0ff; }
+    button:hover { background: var(--hover); color: var(--text); }
+    .ghost, .primary { background: var(--surface-2); color: var(--text-2); font-weight: 500; }
+    .ghost:hover, .primary:hover { background: var(--hover); color: var(--text); }
     .check {
       display: flex; align-items: center; gap: 6px;
-      margin-top: 10px; font-size: 11.5px; color: #8b95a8; cursor: pointer;
+      margin-top: 10px; font-size: 11.5px; color: var(--text-2); cursor: pointer;
     }
-    .check input { margin: 0; cursor: pointer; accent-color: #4a9eff; }
+    .check input { margin: 0; cursor: pointer; accent-color: var(--accent); }
   `
 
   /**

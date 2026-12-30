@@ -331,7 +331,7 @@ watch(() => props.visible, (v) => {
             autocomplete="off"
             spellcheck="false"
           />
-          <button type="button" class="qd-btn qd-btn-ghost qd-btn-sm" @click="toggleUrlVisible(ch.id)">
+          <button type="button" class="qd-btn qd-btn-sm" @click="toggleUrlVisible(ch.id)">
             {{ isUrlVisible(ch.id) ? t('mcpTokenHide') : t('mcpTokenShow') }}
           </button>
         </div>
@@ -349,7 +349,7 @@ watch(() => props.visible, (v) => {
         <button class="qd-btn" :disabled="extraChannels.length >= EXTRA_MAX" @click="addExtra">
           {{ t('notifyExtraAdd') }}
         </button>
-        <button class="qd-btn qd-btn-primary" :disabled="extraSaving || extraLoading" @click="saveExtra">
+        <button class="qd-btn qd-btn-soft" :disabled="extraSaving || extraLoading" @click="saveExtra">
           {{ extraSaving ? t('saving') : t('save') }}
         </button>
       </div>
@@ -373,7 +373,7 @@ watch(() => props.visible, (v) => {
       <textarea v-model="sendBody" class="qd-input nt-send-body" :placeholder="t('notifySendBodyPh')" rows="3"></textarea>
 
       <div class="nt-actions">
-        <button class="qd-btn qd-btn-primary" :disabled="sending" @click="send">
+        <button class="qd-btn qd-btn-soft" :disabled="sending" @click="send">
           {{ sending ? t('notifySending') : t('notifySendButton') }}
         </button>
       </div>

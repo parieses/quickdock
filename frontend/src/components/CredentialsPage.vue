@@ -746,7 +746,7 @@ onUnmounted(() => {
         <!-- 这一屏的主按钮是详情底部的「保存」：页头的「新建」只是把右栏切回空白
              表单（等同重置），两个实心蓝并排会让人分不清哪个才是当下的动作。
              保留描边样式：位置、图标、文字都没变，只是不再抢焦点。 -->
-        <button class="qd-btn cred-new-btn" @click="createNew">
+        <button class="qd-btn qd-btn-primary cred-new-btn" @click="createNew">
           <Plus :size="13" />{{ t('credNew') }}
         </button>
       </div>
@@ -801,7 +801,7 @@ onUnmounted(() => {
           :placeholder="t('credTransferPasswordHint')"
           @keydown.enter.stop="runTransfer"
         />
-        <button class="qd-btn qd-btn-primary qd-btn-sm" :disabled="transferBusy" @click="runTransfer">
+        <button class="qd-btn qd-btn-sm" :disabled="transferBusy" @click="runTransfer">
           {{ transferMode === 'export' ? t('credTransferRunExport') : t('credTransferRunImport') }}
         </button>
         <button class="qd-btn qd-btn-sm" @click="closeTransfer">{{ t('cancel') }}</button>
@@ -1257,7 +1257,7 @@ onUnmounted(() => {
   display: flex;
   flex: 1;
   min-height: 0;
-  padding: 0 var(--page-gutter-tight) var(--page-gutter-tight);
+  margin: var(--page-gutter-tight);
 }
 
 .cred-list {

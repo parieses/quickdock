@@ -40,16 +40,16 @@ usePollScheduler(tick, { interval: 200 }).start()
 
 <style scoped>
 /* 本轮实时用时状态条：贴在消息区顶部，复刻「已处理 54s」那种实时计时感。
-   左侧一个呼吸圆点表示「进行中」，右侧等宽数字跳动，避免宽度乱晃。 */
+   左侧一个呼吸圆点表示「进行中」，右侧等宽数字跳动，避免宽度乱晃。
+   透明底 + 与消息正文同一左缘，不另起一条通栏实色带。 */
 .ai-round-bar {
   display: flex;
   align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-3) var(--space-6);
+  gap: var(--space-3);
+  padding: var(--space-3) max(var(--space-6), calc((100% - var(--ai-column-max)) / 2));
   font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-  background: var(--color-bg-secondary);
-  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  background: transparent;
   flex-shrink: 0;
 }
 .ai-round-dot {

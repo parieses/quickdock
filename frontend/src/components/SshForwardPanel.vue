@@ -580,7 +580,7 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-xs); cursor: pointer;
 }
 .sfp-icon:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
-.sfp-icon.is-on { color: var(--color-accent-ink); background: var(--color-accent-bg); }
+.sfp-icon.is-on { color: var(--color-text-primary); background: var(--color-select-bg); box-shadow: inset 0 0 0 1px var(--color-hairline); }
 
 /* 填写示例块：占满抽屉宽度，内容多时自身滚动，不把列表挤没 */
 .sfp-help {
@@ -694,8 +694,8 @@ onBeforeUnmount(() => {
   border: 1px solid var(--color-border); border-radius: var(--radius-sm); cursor: pointer;
 }
 .sfp-btn:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
-.sfp-btn--primary { color: var(--color-accent-text); background: var(--color-accent-fill); border-color: var(--color-accent-fill); }
-.sfp-btn--primary:hover { color: var(--color-accent-text); background: var(--color-accent-fill-hover); }
+.sfp-btn--primary { color: var(--color-text-secondary); background: var(--color-bg-tertiary); border-color: var(--color-hairline); }
+.sfp-btn--primary:hover { color: var(--color-text-primary); background: var(--color-bg-hover); border-color: var(--color-border-light); }
 .sfp-btn--primary:disabled { background: var(--color-bg-tertiary); color: var(--color-text-disabled); border-color: var(--color-border); cursor: default; }
 .sfp-btn--danger { color: var(--color-danger-text); background: var(--color-danger); border-color: var(--color-danger); }
 </style>

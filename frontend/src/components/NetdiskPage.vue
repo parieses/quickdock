@@ -1108,6 +1108,9 @@ function shortTime(s: string): string {
         <button v-if="ready || needSetup" class="qd-btn" :disabled="loading" @click="() => refreshStatus()">
           <RefreshCw :size="13" />{{ t('netdiskRefresh') }}
         </button>
+        <button v-if="ready" class="qd-btn qd-btn-primary" @click="openMkdir">
+          <FolderPlus :size="13" />{{ t('netdiskNewFolder') }}
+        </button>
       </div>
     </PageHeader>
 
@@ -1126,7 +1129,7 @@ function shortTime(s: string): string {
       <span class="nd-hero"><Cloud :size="20" /></span>
       <p class="nd-empty-title">{{ t('netdiskInstallTitle') }}</p>
       <p class="nd-empty-desc">{{ t('netdiskInstallDesc') }}</p>
-      <button class="qd-btn qd-btn-primary nd-cta" :disabled="busy === 'install'" @click="installGateway">
+      <button class="qd-btn qd-btn-soft nd-cta" :disabled="busy === 'install'" @click="installGateway">
         <Download :size="13" />{{ busy === 'install' ? installText || t('netdiskInstalling') : t('netdiskInstall') }}
       </button>
       <!-- 安装是几十 MB 的下载：只改按钮文案，用户判断不了「在动」还是「卡住」 -->
@@ -1152,10 +1155,10 @@ function shortTime(s: string): string {
       <p class="nd-empty-title">{{ gw.external ? t('netdiskExternalOffTitle') : (installDone ? t('netdiskInstallDoneTitle') : t('netdiskStopped')) }}</p>
       <p class="nd-empty-desc">{{ gw.external ? t('netdiskExternalOffDesc', { host: hostOf(gw.externalEndpoint) }) : (installDone ? t('netdiskInstallDoneHint') : t('netdiskStoppedHint')) }}</p>
       <div class="nd-empty-acts">
-        <button v-if="!gw.external" class="qd-btn qd-btn-primary" :disabled="busy === 'start'" @click="startGateway">
+        <button v-if="!gw.external" class="qd-btn qd-btn-soft" :disabled="busy === 'start'" @click="startGateway">
           {{ busy === 'start' ? t('netdiskStarting') : t('netdiskStart') }}
         </button>
-        <button v-else class="qd-btn qd-btn-primary" @click="externalDlg = true">
+        <button v-else class="qd-btn qd-btn-soft" @click="externalDlg = true">
           <PlugZap :size="13" />{{ t('netdiskExternalManage') }}
         </button>
         <button class="qd-btn" :disabled="loading" @click="() => refreshStatus()">
@@ -1174,7 +1177,7 @@ function shortTime(s: string): string {
       <p class="nd-empty-title">{{ t('netdiskNoStorageTitle') }}</p>
       <p class="nd-empty-desc">{{ t('netdiskNoStorageDesc') }}</p>
       <div class="nd-empty-acts">
-        <button class="qd-btn qd-btn-primary" @click="openAdmin">
+        <button class="qd-btn qd-btn-soft" @click="openAdmin">
           <Settings2 :size="13" />{{ t('netdiskOpenAdmin') }}
         </button>
         <button class="qd-btn" @click="() => refreshStatus()">
@@ -1223,13 +1226,10 @@ function shortTime(s: string): string {
               </button>
             </template>
           </QdSearchBox>
-          <button class="qd-btn qd-btn-sm qd-btn-ghost nd-tool" :title="t('netdiskNewFolder')" @click="openMkdir">
-            <FolderPlus :size="12" /><span class="nd-tool-text">{{ t('netdiskNewFolder') }}</span>
-          </button>
-          <button class="qd-btn qd-btn-sm qd-btn-ghost nd-tool" :title="t('netdiskUpload')" @click="uploadFiles">
+          <button class="qd-btn qd-btn-sm nd-tool" :title="t('netdiskUpload')" @click="uploadFiles">
             <Upload :size="12" /><span class="nd-tool-text">{{ t('netdiskUpload') }}</span>
           </button>
-          <button class="qd-btn qd-btn-sm qd-btn-ghost nd-tool" :title="t('netdiskRefresh')" :disabled="loading" @click="refreshAfterChange">
+          <button class="qd-btn qd-btn-sm nd-tool" :title="t('netdiskRefresh')" :disabled="loading" @click="refreshAfterChange">
             <RefreshCw :size="12" />
           </button>
         </div>
@@ -1245,16 +1245,16 @@ function shortTime(s: string): string {
       <!-- 批量操作条：只有选中东西时才出现，避免常驻一排灰按钮 -->
       <div v-if="selected.length" class="nd-bulk">
         <span class="nd-bulk-count">{{ t('netdiskSelectedCount', { count: selected.length }) }}</span>
-        <button class="qd-btn qd-btn-sm qd-btn-ghost nd-tool" @click="downloadSelected">
+        <button class="qd-btn qd-btn-sm nd-tool" @click="downloadSelected">
           <Download :size="12" />{{ t('netdiskDownloadSelected') }}
         </button>
-        <button class="qd-btn qd-btn-sm qd-btn-ghost nd-tool" @click="sendToDownloader(selectedEntries)">
+        <button class="qd-btn qd-btn-sm nd-tool" @click="sendToDownloader(selectedEntries)">
           <Send :size="12" />{{ t('netdiskToDownloader') }}
         </button>
-        <button class="qd-btn qd-btn-sm qd-btn-ghost nd-tool" @click="openMove">
+        <button class="qd-btn qd-btn-sm nd-tool" @click="openMove">
           <FolderInput :size="12" />{{ t('netdiskMoveTo') }}
         </button>
-        <button class="qd-btn qd-btn-sm qd-btn-ghost nd-tool is-danger" @click="openDelete(selectedEntries)">
+        <button class="qd-btn qd-btn-sm nd-tool is-danger" @click="openDelete(selectedEntries)">
           <Trash2 :size="12" />{{ t('netdiskDelete') }}
         </button>
         <button class="nd-crumb nd-bulk-clear" @click="selected = []">{{ t('netdiskClearSelection') }}</button>
@@ -1750,9 +1750,9 @@ function shortTime(s: string): string {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-secondary);
+  border: 1px solid var(--card-border-color);
+  border-radius: var(--radius-lg);
+  background: var(--color-card-bg);
 }
 .nd-row {
   display: grid;

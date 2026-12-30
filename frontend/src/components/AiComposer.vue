@@ -251,7 +251,7 @@ defineExpose({
         <!-- 无 Key（含失效）：输入框和发送键全灰，这里给一条和落地页同款的自救入口 -->
         <button
           v-if="!props.hasKey"
-          class="qd-btn qd-btn-sm qd-btn-primary"
+          class="qd-btn qd-btn-sm"
           @click="openAiSettings"
         >{{ t('aiGoSettings') }}</button>
         <!-- 运行中只收文字：技能要跟着一条新消息一起做上下文组装，图片要过闸门

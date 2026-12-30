@@ -988,6 +988,9 @@ onMounted(() => {
       </div>
     </PageHeader>
 
+    <!-- 宿主阅读页的「书签 / RSS 订阅」切换插在页头正下方；单独打开本页时为空 -->
+    <slot name="viewtabs" />
+
     <div class="qd-toolbar bm-toolbar">
       <QdSearchBox
         v-model="keyword"
@@ -1029,7 +1032,7 @@ onMounted(() => {
 
       <!-- 排序：替代原来的「全部展开 / 全部收起」——网格里没有折叠，六百条一次铺开也不会卡 -->
       <div class="bm-sort">
-        <button class="qd-btn qd-btn-ghost qd-btn-sm" :aria-expanded="sortOpen" @click="sortOpen = !sortOpen">
+        <button class="qd-btn qd-btn-sm" :aria-expanded="sortOpen" @click="sortOpen = !sortOpen">
           <ArrowUpDown :size="12" /><span class="bm-sort-label">{{ sortLabel }}</span>
         </button>
         <template v-if="sortOpen">
@@ -1111,7 +1114,7 @@ onMounted(() => {
       <!-- 详情：一个文件夹（或一个站点）里的全部书签 -->
       <template v-else-if="openCard">
         <div class="bm-detail-head">
-          <button class="qd-btn qd-btn-ghost qd-btn-sm" @click="openKey = ''">
+          <button class="qd-btn qd-btn-sm" @click="openKey = ''">
             <ArrowLeft :size="12" />{{ viewMode === 'folder' ? t('bmAllFolders') : t('bmAllDomains') }}
           </button>
           <span class="bm-detail-sep"></span>
@@ -1305,7 +1308,7 @@ onMounted(() => {
             <span class="bm-src-title">{{ t('bmSrcTitle') }}</span>
             <span class="bm-src-hint">{{ t('bmSrcHint') }}</span>
           </div>
-          <button class="qd-btn qd-btn-ghost qd-btn-sm" :disabled="sourcesLoading" @click="loadSources">
+          <button class="qd-btn qd-btn-sm" :disabled="sourcesLoading" @click="loadSources">
             <Loader2 v-if="sourcesLoading" :size="12" class="spin" />
             <RefreshCw v-else :size="12" />
             {{ t('bmRefresh') }}
@@ -1362,7 +1365,7 @@ onMounted(() => {
         <div class="bm-preview-head">
           <span class="bm-preview-src" :title="preview.path">{{ previewSourceLabel }}</span>
           <span class="qd-page-fill" />
-          <button class="qd-btn qd-btn-ghost qd-btn-sm" @click="preview = null">{{ t('bmBack') }}</button>
+          <button class="qd-btn qd-btn-sm" @click="preview = null">{{ t('bmBack') }}</button>
         </div>
 
         <div class="bm-stat-grid">
@@ -1588,7 +1591,7 @@ onMounted(() => {
 .bm-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(272px, 1fr));
-  gap: var(--space-4);
+  gap: var(--space-3);
   align-content: start;
 }
 .bm-card {

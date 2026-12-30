@@ -18,14 +18,10 @@
   --space-11: 48px;
 
   /* 页面留白两档（只这两档，不许再写裸 16/20px）：
-       --page-gutter        普通一级页：标题、卡片、表格的左缘都从这条线开始（24）
-       --page-gutter-tight  三栏/面板密集页（Git/环境/笔记/凭据/文件搜索…）：12
-     存量里 16（qd-page-body）、20（todo-body）、0（三栏贴边）三套并存，
-     切页时内容左缘会横跳 8~24px。两档的判据是「这页有没有常驻侧栏」——
-     有侧栏的页内容已经被切碎，外层再留 24 会把中间栏压到 400px 以下。 */
-  --page-gutter: var(--space-8);
-  /* 三栏/面板密集页同样收到 16：原先 12 与一级页 24 并列，切页时内容左缘横跳 12px。 */
-  --page-gutter-tight: var(--space-6);
+     一级页与三栏/面板密集页统一收窄到 12，与卡片间 gap 同档；
+     所有 .qd-page-body / .qd-page-header / 分栏壳 margin 同读，切页不横跳。 */
+  --page-gutter: var(--space-5);
+  --page-gutter-tight: var(--space-5);
 
   /* 卡片内边距两档：内容卡 16，密集列表卡 12（一行一项，密度优先）。
      两者只差在「一屏要看多少条」，与卡片层级无关，故不叫 --card-pad-*。 */
@@ -126,6 +122,8 @@
   --text-base: calc(14px * var(--font-scale));
   --text-lg: calc(15px * var(--font-scale));
   --text-xl: calc(18px * var(--font-scale));
+  /* 一级页标题：对齐现代简约 demo 的 19px（不复用 --text-xl=18 以免牵动 30 处统计数字） */
+  --text-page-title: calc(19px * var(--font-scale));
   --text-2xl: calc(24px * var(--font-scale));
   /* 展示档：空状态图标 / 大数字读数。它们不参与正文阶梯，但同样是「一档一个用途」，
      不能留成散落在组件里的 28 / 34 / 48 字面量。 */
@@ -190,8 +188,8 @@
      2026-12 去蓝：色相由冷蓝（蓝相 -8°）改为中性石墨，只留 2~3 点蓝防死灰，
      把色相让给强调蓝与语义色；明度阶梯与 2026-11 完全一致，层级不变。 */
   --color-bg-primary: #0d0d0f;
-  --color-bg-secondary: #151517;
-  --color-bg-tertiary: #1d1d21;
+  --color-bg-secondary: #111319;
+  --color-bg-tertiary: #1d212c;
   /* 窗口铺底专用的一层。关材质时它们只是上面三个 token 的别名（值逐像素相同）；
      只有 html.qd-backdrop 下才被换成 rgba。把「窗口底」和「控件底色」拆成两组
      变量是关键：bg-* 被 90 多个组件当作输入框 / 表格行 / 代码块的底色用，
@@ -205,22 +203,20 @@
   --color-editor-bg: var(--color-bg-secondary);
   --color-acrylic-bg: var(--color-bg-primary);
   --color-settings-bg: var(--color-bg-primary);
-  --color-bg-hover: #232327;
-  --color-bg-active: #2d2d32;
+  --color-bg-hover: rgba(255, 255, 255, 0.055);
+  --color-bg-active: rgba(255, 255, 255, 0.10);
   --color-bg-overlay: rgba(0, 0, 0, 0.58);
   --color-bg-overlay-deep: rgba(0, 0, 0, 0.8); /* 图片全屏查看器等需要深遮罩的场景 */
-  --color-surface: #151517;
-  --color-surface-elevated: #1d1d21;
-  --color-text-primary: #e8ecf4;
-  /* 次级文字整体提亮一档：原来 #a3acbb / #74808f / #59616e 在 #151517 上
-     分别只有 7.4 / 4.4 / 2.9 的对比度，路径、命令、日历里的小字读起来很吃力。
-     现在 muted 提到 6.6:1（超过 WCAG AA 的 4.5:1），disabled 仍是全阶最暗、
-     只用于占位符与禁用态，不会和可点文字混淆。
-     再提一档：副标题、时间戳、未选中项大量使用 muted/disabled，6.6:1 在 100% 缩放的
-     深色屏上仍然费眼；四档之间的相对层级保持不变，只整体上移。 */
-  --color-text-secondary: #bfc9d6;
-  --color-text-muted: #a5b0c1;
-  --color-text-disabled: #8b95a4;
+  --color-settings-overlay: var(--color-bg-overlay);
+  --color-settings-panel: var(--color-modal-bg);
+  --settings-overlay-blur: 6px;
+  --color-surface: #111319;
+  --color-surface-elevated: #161922;
+  /* 文字三档对齐 demo ink/ink-2/ink-3；disabled 随 muted 下移，保持全阶最暗。 */
+  --color-text-primary: #f2f3f7;
+  --color-text-secondary: #a9afbd;
+  --color-text-muted: #717888;
+  --color-text-disabled: #59616e;
   /* 说明性小字专用色：**只降字号、不再降色**（= secondary）。
      以前各页写 font-size:11px + color:muted，两重弱化叠加后笔画糊成一片：
      11px 的汉字在小字号下本来就更细，再乘一个更暗的色，等于同一段话被压两次。
@@ -228,30 +224,35 @@
      需要更强的存在感就升回 --color-text-secondary，需要更弱就说明它其实该删。
      引用 secondary 而不是写死色值：浅色主题覆盖 --color-text-secondary 时会自动跟随。 */
   --color-text-caption: var(--color-text-secondary);
-  --color-border: #26262b;
-  --color-border-light: #35353b;
-  /* hairline：1px 内高光/极细分隔。深色下"白 4%"能勾出边缘又不显线 */
-  --color-hairline: rgba(255, 255, 255, 0.055);
-  --color-border-focus: #5b8cff;
+  --color-border: rgba(255, 255, 255, 0.075);
+  --color-border-light: rgba(255, 255, 255, 0.13);
+  /* hairline：1px 内高光/极细分隔。深色下"白 7.5%"能勾出边缘又不显线 */
+  --color-hairline: rgba(255, 255, 255, 0.075);
+  --color-border-focus: #6c7ce6;
   /* 输入框聚焦边框：中性冷灰，比 hover 明显一档，不用强调蓝、也不外扩光环。
      --color-border-focus 只留给键盘导航的 outline（无障碍需要够显眼）。 */
   --color-border-focus-soft: #4c4f57;
-  --color-accent: #5b8cff;
+  --color-accent: #6c7ce6;
   /* hover 色在深卡片上原为 4.38:1，提到 4.72:1；仍比 base 暗一档，保持「hover 压暗」语义 */
-  --color-accent-hover: #4f80f5;
+  --color-accent-hover: #5a6ad8;
   --color-accent-text: #fff;
-  /* 实心强调色填充专用档：白字压 --color-accent(#5b8cff) 只有 3.16:1，不达 AA。
-     #4f6be6 与基地同色相、压深一档，白字 4.59:1；只给白字的实心按钮/徽章用，
-     描边、圆点、进度条、浅色文字仍走 --color-accent，色相观感不变。 */
-  --color-accent-fill: #4f6be6;
-  --color-accent-fill-hover: #4260d8;
+  /* 实心强调色填充专用档：白字压 --color-accent(#6c7ce6) 对比度不足 AA，
+     #5b6ad8 压深一档，白字 4.6:1；只给白字的实心徽章/开关用。
+     主按钮不再用白色实心：全站主按钮分布密（页头、弹窗、空态、错误页），
+     白色实心在深色面层上像一块贴上去的白纸，一屏多个时尤其突兀。
+     改走与选中态同档的中性高亮 + 细描边，仍比普通按钮亮一档，主次保留。 */
+  --color-accent-fill: #5b6ad8;
+  --color-accent-fill-hover: #4e5cc8;
+  --color-cta-bg: var(--color-select-bg);
+  --color-cta-hover: var(--color-bg-active);
+  --color-cta-ink: var(--color-text-primary);
   /* 语义色分两层：实心档是原色，文字/图标档是去霓虹的 pastel。
      深色底上原色本就够亮，但饱和度高得发荧光；状态字改用低饱和的 pastel
      （绿 #6fd99b / 红 #f28b82 / 黄 #f2b544，对底 7.3~11.1:1），
      柔底同时由 12% 透明色改为不透明实色，玻璃/壁纸上不再随底色漂移、发脏。
      浅色档 ink 压深、柔底换浅实色（见浅色主题块）。
      实心按钮/圆点/进度条/边框仍用 --color-xxx 原色，品牌观感不变。 */
-  --color-accent-ink: #5b8cff;
+  --color-accent-ink: #a6b2ff;
   --color-danger: #ef4444;
   --color-danger-ink: #f28b82;
   --color-danger-bg: #45272a;
@@ -272,8 +273,8 @@
      故与主题一起成对定义。 */
   --color-danger-hover: #cf3b3b;
   /* AI 空间跳转定位的「闪一下」动画 0% 档；60% 复用 --color-accent-bg。 */
-  --color-accent-flash: rgba(91, 140, 255, 0.28);
-  --color-accent-border-strong: rgba(91, 140, 255, 0.45);
+  --color-accent-flash: rgba(108, 124, 230, 0.28);
+  --color-accent-border-strong: rgba(108, 124, 230, 0.45);
   /* 日志级别色：I/W/E 三档此前在 LogViewer 里散写，W 档可直接复用 warning */
   --color-log-info: #3b9eff;
   --color-log-error: #ff5c5c;
@@ -295,10 +296,10 @@
   --color-scrollbar-track: transparent;
   /* 软底一律实色：#1b2236 / #eef1fe 等不随壁纸色漂移，玻璃/材质开或关都成立。
      以前是 8.5% / 7.5% 透明蓝，叠在壁纸上会混成脏蓝。 */
-  --color-accent-bg: #1b2236;
-  --color-accent-border: rgba(91, 140, 255, 0.24);
-  --color-accent-muted: rgba(91, 140, 255, 0.5);
-  --color-accent-light: #7ea6ff;
+  --color-accent-bg: #1d2030;
+  --color-accent-border: rgba(108, 124, 230, 0.20);
+  --color-accent-muted: rgba(108, 124, 230, 0.5);
+  --color-accent-light: #98a6ff;
   /* 文本选中底色：与 --color-select-bg（列表/行选中）是两回事——
      后者只要"这行被选中"的弱信号，前者要压住正文文字还能读清。
      旧版借了 --color-accent-muted（50% 蓝），文字直接被糊住，且失去焦点
@@ -359,22 +360,21 @@
      --color-select-bg：原选中态用 accent-bg（8.5% 蓝），压在深底上几乎看不出，
      于是又叠了竖条 + 图标变色去凑信号，三个指示器各自都很弱。现在把底色做实，
      竖条只负责"定位在左边缘"，图标不再变色——两个信号，都做足。 */
-  /* 关材质档卡片比 bg-secondary(#151517) 亮约一档（等效 #1d1d20），
-     靠亮度分层而不是描边；材质档另有更透的专档，见文件末。 */
-  --color-card-bg: rgba(32, 32, 36, 0.80);
+  /* 关材质档卡片对齐 demo 实色阶梯 surface-2(#161922)：此前用
+     rgba(28,32,46,.72) 叠窗口底 #0d0d0f 会合成 #181B25，比 demo 亮/蓝一档。
+     材质档另有更透的专档，见文件末。 */
+  --color-card-bg: #161922;
   --card-border-color: var(--color-hairline);
   /* 卡片顶光：与 .qd-btn 同一套内高光语言。卡片靠亮度分层后，
      顶光负责给出「浮在底上」的那 1px 厚度，替代过亮的整圈描边。 */
-  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  /* 玻璃强度：卡片与浮层各一档。恒开（方案 A），关材质时背后是实色窗口底，
-     模糊不可见也不会出错；开材质后透出壁纸，才是完整效果。 */
-  --glass-blur: 24px;
-  --glass-sat: 135%;
-  --glass-popover-blur: 30px;
-  /* 选中行底：一律实色（深 #1e283d / 浅 #e4eaf9），不再用 14% 透明蓝——
-     半透明蓝叠在壁纸或玻璃卡上会混成脏蓝，且开/关材质两种观感不一致。
-     材质档不再另设专档覆盖（原先 :root 透明、qd-backdrop 才换实色）。 */
-  --color-select-bg: #1e283d;
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  /* 玻璃强度：按现代简约档统一，卡片轻模糊、浮层重模糊。 */
+  --glass-blur: 36px;
+  --glass-sat: 180%;
+  --glass-popover-blur: 50px;
+  /* 选中行底：中性高亮（深白 10% / 浅墨 8%），不用彩色底 + 左竖条；
+     强调色只留给品牌、焦点与极少数状态指示。 */
+  --color-select-bg: rgba(255, 255, 255, 0.10);
   /* 编辑器活动行底色。必须是半透明：CM 的选区层画在内容层之下，
      不透明的活动行背景会把光标所在行的选区高亮整行盖掉（表现为
      「选中时漏一行」，漏的永远是光标那一行，11-12 事故）。 */
@@ -387,9 +387,9 @@
   --color-check-bg: #101012;
   --color-check-border: #3d3f46;
   /* --color-popover-bg：真正"离开文档流"的那一层（下拉/右键菜单/浮层卡片）。
-     卡片半透后，浮层如果也半透同样多，它盖住的卡片内容就会从底下透上来——
-     像两层界面叠在一起。所以浮层比卡片实一档（0.88 vs 0.62），并且模糊更重。 */
-  --color-popover-bg: rgba(32, 32, 36, 0.88);
+     实色档对齐 demo surface-3(#1d212c)，与 @supports 回退档同值；
+     材质档另有 .86 半透专档，见文件末，浮层比卡片实一档且模糊更重。 */
+  --color-popover-bg: #1d212c;
   /* --color-modal-bg：模态框（二级弹框）比浮层再亮一档，是面层的第四级。
      浮层的参照物是卡片——只差一档，用户还看得见「下面压着什么」；
      模态的参照物是**遮罩**（黑 58% 压过整页），同样的 popover 色叠上去
@@ -479,8 +479,8 @@
   --dash-tint-10: rgba(232, 236, 244, 0.10);
   --dash-tint-16: rgba(255, 255, 255, 0.16);
   --dash-tint-25: rgba(255, 255, 255, 0.25);
-  --dash-card-border: rgba(232, 236, 244, 0.06);
-  --dash-shadow-card: 0 8px 24px rgba(0, 0, 0, 0.20);
+  --dash-card-border: var(--card-border-color);
+  --dash-shadow-card: 0 0 0 rgba(0, 0, 0, 0);
   --dash-shadow-pop: 0 10px 28px rgba(0, 0, 0, 0.42);
   --dash-shadow-drag: 0 20px 48px rgba(0, 0, 0, 0.55);
   --dash-ghost-bg: var(--color-bg-tertiary);
@@ -571,39 +571,45 @@
   color-scheme: light;
   /* 浅色同阶：底色留一点灰、面板给到纯白 —— 浅色主题的纵深应该反向读
      （深色靠"提亮"，浅色靠"更白"），以前面板灰得比底还沉，看起来像压了一层脏膜。 */
-  --color-bg-primary: #eef0f3;
-  --color-bg-secondary: #fafbfc;
-  --color-bg-tertiary: #e9ecf1;
-  --color-bg-hover: #e6eaf0;
-  --color-bg-active: #dde3ec;
+  --color-bg-primary: #f4f6fa;
+  /* 浅色面层与深色同向：窗口底 #f4f6fa < 侧栏 #f8f9fc < 卡片 #ffffff。
+     此前侧栏 #edf0f6 比窗口底更暗，像凹进去一块，与深色「侧栏浮在底上」不协调。 */
+  --color-bg-secondary: #f8f9fc;
+  --color-bg-tertiary: #ffffff;
+  --color-bg-hover: rgba(20, 28, 48, 0.04);
+  --color-bg-active: rgba(20, 28, 48, 0.08);
   --color-bg-overlay: rgba(15, 18, 24, 0.16);
   --color-bg-overlay-deep: rgba(15, 18, 24, 0.64); /* 与暗色主题同名 token，一一对应 */
-  --color-surface: #fafbfc;
-  --color-surface-elevated: #f2f4f7;
+  --color-settings-overlay: var(--color-bg-overlay);
+  --color-settings-panel: var(--color-modal-bg);
+  --settings-overlay-blur: 6px;
+  --color-surface: #f8f9fc;
+  --color-surface-elevated: #ffffff;
   /* 与深色档一一对应：浮层窗口（qd-backdrop）用 bg-primary 实色底，
      浅色下少了这个别名会静默变透明，透出被盖住的主窗口。 */
   --color-settings-bg: var(--color-bg-primary);
-  --color-text-primary: #232933;
-  --color-text-secondary: #5b6472;
-  /* 次级文字：浅卡 4.99 / 浅底 4.53，全过 4.5；原 #717a86 只有 4.20/3.81，长句发虚 */
-  --color-text-muted: #656e7a;
+  /* 文字三档对齐 demo ink/ink-2/ink-3；浅色 ink-3 比 ink-2 更浅，disabled 再浅一档。 */
+  --color-text-primary: #161922;
+  --color-text-secondary: #525a6c;
+  --color-text-muted: #7e8698;
   --color-text-disabled: #9aa2ae;
-  --color-border: #dde1e8;
-  --color-border-light: #c9cfd9;
-  /* 浅色下的 hairline 是「更白的高光」：压在卡片上边缘，白卡片才立得起来 */
-  --color-hairline: rgba(255, 255, 255, 0.9);
-  --color-border-focus: #5b8cff;
+  --color-border: rgba(20, 28, 48, 0.085);
+  --color-border-light: rgba(20, 28, 48, 0.14);
+  /* 浅色 hairline 用墨 6%：白卡片压在浅灰底上靠细线而非亮边分层 */
+  --color-hairline: rgba(20, 28, 48, 0.085);
+  --color-border-focus: #4f63d6;
   --color-border-focus-soft: #a8b2c0;
-  --color-accent: #5b8cff;
+  --color-accent: #4f63d6;
   /* hover 色原为 3.45:1（浅底），压到 4.67:1；仍比 base 暗一档 */
-  --color-accent-hover: #3a65cf;
+  --color-accent-hover: #3e50bd;
   --color-accent-text: #fff;
-  /* 实心强调色填充：白字压 #5b8cff 只有 3.16:1，改 #4f6be6（4.59:1）；与深色档同值 */
-  --color-accent-fill: #4f6be6;
-  --color-accent-fill-hover: #4260d8;
-  /* 浅色底上 --color-accent 当文字只有 2.95:1，选中态看不清；压深到 5.18:1。
-     实心按钮/焦点环仍用 --color-accent，品牌色不变。 */
-  --color-accent-ink: #3563c9;
+  /* 与深色档同名同口径：中性高亮 + 细描边，不再用靛蓝/白色实心块 */
+  --color-accent-fill: #4f63d6;
+  --color-accent-fill-hover: #3e50bd;
+  --color-cta-bg: var(--color-select-bg);
+  --color-cta-hover: var(--color-bg-active);
+  --color-cta-ink: var(--color-text-primary);
+  --color-accent-ink: #3b4ec0;
   --color-danger: #ef4444;
   /* ink 档压深到 4.5:1 以上（浅卡 5.43 / 浅底 4.92）；原色留给实心按钮、边框、光晕 */
   --color-danger-ink: #c62828;
@@ -622,8 +628,8 @@
   --color-success-border: rgba(34, 197, 94, 0.45);
   /* 与深色档一一对应：浅底上 danger hover 要压深一档才够对比度 */
   --color-danger-hover: #d92d20;
-  --color-accent-flash: rgba(91, 140, 255, 0.22);
-  --color-accent-border-strong: rgba(91, 140, 255, 0.5);
+  --color-accent-flash: rgba(79, 99, 214, 0.22);
+  --color-accent-border-strong: rgba(79, 99, 214, 0.5);
   /* 浅色底上要压深一档才够对比度（浅卡/浅底均 >=4.5） */
   --color-log-info: #1a63c4;
   --color-log-error: #c8281c;
@@ -641,16 +647,16 @@
   --color-scrollbar-thumb: #c3c9d2;
   --color-scrollbar-hover: #b5bbc4;
   --color-scrollbar-track: transparent;
-  --color-accent-bg: #eef1fe;
-  --color-accent-border: rgba(91, 140, 255, 0.2);
-  --color-accent-muted: rgba(91, 140, 255, 0.5);
+  --color-accent-bg: #eef0fb;
+  --color-accent-border: rgba(79, 99, 214, 0.2);
+  --color-accent-muted: rgba(79, 99, 214, 0.5);
   /* 原来 light 沿用了深色档的 #7ea6ff，压在白卡片上只有 2.31:1。
      它唯一的用途就是 hover 时的文字色（AiMessageList 的 tool target），
      语义与 accent-ink 完全一致，直接复用其压深值（浅卡 5.36 / 浅底 4.87）。 */
   --color-accent-light: var(--color-accent-ink);
   /* 浅色下 28% 蓝会把正文压灰，降到 22%；失焦更淡一档。 */
-  --color-text-selection: rgba(91, 140, 255, 0.22);
-  --color-text-selection-dim: rgba(91, 140, 255, 0.1);
+  --color-text-selection: rgba(79, 99, 214, 0.22);
+  --color-text-selection-dim: rgba(79, 99, 214, 0.1);
   --color-code-bg: #f4f6f9;
   --color-code-bar-bg: #e9ecf1;
   --color-code-inline-bg: #e4e7ec;
@@ -688,25 +694,24 @@
   --color-terminal-search-match: #ffe9a8;
   --color-terminal-search-active: #ffc94d;
 
-  /* 与深色同名 token 一一对应：浅色卡片是半透白压 --color-bg-primary，
+  /* 与深色同名 token 一一对应：实色档对齐 demo 浅色 surface-2(#ffffff)，
      白压白没有边界，所以必须保留 1px 描边（用 --color-border），
-     顶光用 --card-highlight 与深色档对齐。
-     浅色的透光比深色更狠：0.86 的白叠在浅灰壁纸上会"发灰"，所以 blur 收小
-     一档、saturation 提一档，让底下的颜色被抹平而不是被平均掉。 */
-  --color-card-bg: rgba(255, 255, 255, 0.86);
-  --card-border-color: var(--color-border);
-  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --glass-blur: 20px;
-  --glass-sat: 150%;
-  --glass-popover-blur: 28px;
-  --color-select-bg: #e4eaf9;
+     顶光用 --card-highlight 与深色档对齐。材质档另有半透专档，见文件末。 */
+  --color-card-bg: #ffffff;
+  --card-border-color: var(--color-hairline);
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --glass-blur: 36px;
+  --glass-sat: 180%;
+  --glass-popover-blur: 50px;
+  --color-select-bg: rgba(20, 28, 48, 0.08);
   --color-active-line: rgba(15, 18, 24, 0.045);
   /* 浅色未选框是白底 + 灰边：和白卡片同色时才不会像一块脏印子，
      边界靠 --color-check-border 表达（见上：深色是"凹"，浅色是"框"）。 */
   --color-check-bg: #ffffff;
   --color-check-border: #c2c9d4;
-  /* 浅色浮层：半透白 + 更重的模糊，压在卡片上时底下的文字不会透上来。 */
-  --color-popover-bg: rgba(255, 255, 255, 0.94);
+  /* 浅色浮层：实色档对齐 demo surface-3(#ffffff)，与 @supports 回退档同值；
+     材质档另有 .90 半透专档，见文件末。 */
+  --color-popover-bg: #ffffff;
   /* 浅色模态：白已经到顶，只能靠「更接近纯白 + 更实的白」与卡片区分。
      .98 与 .94 肉眼看不出差，但叠上页脚/输入框的浅灰底之后边界会清楚一档。 */
   --color-modal-bg: rgba(255, 255, 255, 0.98);
@@ -758,8 +763,8 @@
   --dash-tint-10: rgba(15, 18, 24, 0.08);
   --dash-tint-16: rgba(15, 18, 24, 0.10);
   --dash-tint-25: rgba(15, 18, 24, 0.12);
-  --dash-card-border: var(--color-border);
-  --dash-shadow-card: 0 1px 2px rgba(16, 24, 40, 0.06);
+  --dash-card-border: var(--card-border-color);
+  --dash-shadow-card: 0 0 0 rgba(0, 0, 0, 0);
   --dash-shadow-pop: 0 8px 24px rgba(16, 24, 40, 0.14);
   --dash-shadow-drag: 0 16px 40px rgba(16, 24, 40, 0.22);
   --dash-ghost-bg: var(--color-bg-tertiary);
@@ -965,7 +970,7 @@ body.is-col-resizing, body.is-col-resizing * {
    （2026-12 起卡片也是半透的，见文件末尾「全量毛玻璃」一节）。
    html / body 自身必须透明，否则 WebView2 的透明底被盖住，DWM 材质根本看不到。
 
-   alpha：深色窗口底 0.62 / 侧栏 0.68，浅色 0.88 / 0.92。
+   alpha：现代简约档深色窗口底 0.52 / 侧栏 0.62 / 卡片 0.44，浅色 0.58 / 0.70 / 0.48。
    演变：2026-11 从 0.50/0.58、0.72/0.80 上调到 0.68/0.74、0.88/0.92，原因是旧值在
    高饱和橙/蓝/绿壁纸上色相直接压过中性深灰 UI，留白多的页面整片透出壁纸，和实色
    卡片页像两套皮肤。2026-12 又下调一档：卡片改成半透之后，「窗口底不透」成了瓶颈 ——
@@ -981,38 +986,44 @@ html.qd-backdrop body {
 }
 
 html.qd-backdrop {
-  --color-window-bg: rgba(13, 13, 15, 0.62);
-  --color-window-bg-2: rgba(21, 21, 24, 0.68);
-  --color-editor-bg: rgba(23, 23, 27, 0.70);
-  --color-acrylic-bg: rgba(13, 13, 15, 0.90);
+  --color-window-bg: rgba(9, 10, 15, 0.52);
+  --color-window-bg-2: rgba(14, 16, 24, 0.62);
+  --color-editor-bg: rgba(20, 23, 32, 0.76);
+  --color-acrylic-bg: rgba(31, 35, 48, 0.86);
   /* 命令面板专档。0.90 是「技术上在透、感知上没透」：实测 0.90 深底合成后与实色
      (13,13,15) 肉眼无法区分（2026-12-09 用户反馈「材质不生效」
      的真因——链路本身没断）。0.72 时材质占 28%，玻璃感可见；白字压在最亮壁纸
      （240）合成约 (80,83,86) 仍可读。插件窗口 iframe 内容不可控，保持 0.90。 */
-  --color-palette-bg: rgba(13, 13, 15, 0.72);
-  /* 设置面板刻意**不**在这里改半透明：它是 inset:0 的全屏覆盖层，
-     试过 0.92，结果会隐约透出底下被盖住的 Dashboard 卡片轮廓（不只是壁纸），
-     像两层界面叠在一起。保持 :root 那个实性别名；命令面板那档才是"中间值"。 */
+  --color-palette-bg: rgba(31, 35, 48, 0.86);
+  /* 设置面板/遮罩与主页面同档材质：遮罩把模糊提到 24px 抹平底页卡片轮廓，
+     黑度降到 .30，面板再用 --color-popover-bg(.86) 让内建光斑透出 ——
+     避免「底页轮廓透上来」的同时，设置页不再比主页面平一截。 */
   /* 文本选中在材质档要更实一点：半透明蓝压在亮壁纸上会被冲淡到看不出选区。 */
   --color-text-selection: rgba(91, 140, 255, 0.44);
   --color-text-selection-dim: rgba(91, 140, 255, 0.22);
   /* 终端比内容区更实一档：文字多、要压住亮壁纸。与窗口底同 alpha，叠两层后
      终端区材质透过约 10%，长文不会压在高饱和壁纸上读不清；.ssh-side 同样叠两层，
      左右对齐。 */
-  --color-terminal-bg: rgba(17, 17, 19, 0.62);
+  --color-terminal-bg: rgba(14, 16, 24, 0.72);
+  --color-settings-overlay: rgba(0, 0, 0, 0.30);
+  --color-settings-panel: var(--color-popover-bg);
+  --settings-overlay-blur: 24px;
 }
 
 html.qd-backdrop[data-theme="light"] {
-  --color-window-bg: rgba(246, 247, 249, 0.88);
-  --color-window-bg-2: rgba(255, 255, 255, 0.92);
+  --color-window-bg: rgba(255, 255, 255, 0.58);
+  --color-window-bg-2: rgba(248, 249, 253, 0.70);
   --color-editor-bg: rgba(255, 255, 255, 0.90);
-  --color-acrylic-bg: rgba(246, 247, 249, 0.97);
+  --color-acrylic-bg: rgba(255, 255, 255, 0.90);
   /* 浅色容错更小（深色文字压亮底），面板档比深色侧再实一档。 */
   --color-palette-bg: rgba(246, 247, 249, 0.92);
   --color-text-selection: rgba(91, 140, 255, 0.34);
   --color-text-selection-dim: rgba(91, 140, 255, 0.16);
   /* 与深色档同 alpha，压住亮壁纸上的长文；浅色容错更小，不再单独降低。 */
   --color-terminal-bg: rgba(255, 255, 255, 0.85);
+  --color-settings-overlay: rgba(15, 18, 24, 0.10);
+  --color-settings-panel: var(--color-popover-bg);
+  --settings-overlay-blur: 24px;
 }
 
 /* 铺底只留一层，位置很关键。
@@ -1025,6 +1036,50 @@ html.qd-backdrop .ssh-standalone,
 html.qd-backdrop .clipboard-standalone,
 html.qd-backdrop .winmgr-standalone,
 html.qd-backdrop .plugin-standalone {
+  background: transparent;
+}
+
+/* 材质档内建光斑底衬（对齐 style-refresh demo 的 --wall）：
+   DWM 材质透的是用户桌面壁纸，纯色/暗壁纸下玻璃感几乎看不出来。
+   在最外层外壳只铺低强度半透明光斑、不铺实色底，让壁纸主导色相；
+   上面唯一一层窗口底（.52）与卡片（.44）再半透叠上去，光斑与壁纸一起
+   从留白与卡片里透出。alpha 由 .62/.52/.48 降到 .20/.17/.16（浅色同理），
+   避免高饱和光斑把壁纸变化盖住、看起来像写死的贴图。
+   材质关时 .qd-backdrop 不存在，仍是实色阶梯。 */
+html.qd-backdrop .app-container {
+  background-image:
+    radial-gradient(820px 620px at 28% 26%, rgba(76, 108, 230, 0.20), transparent 62%),
+    radial-gradient(760px 560px at 82% 22%, rgba(158, 86, 196, 0.17), transparent 60%),
+    radial-gradient(880px 620px at 58% 92%, rgba(42, 148, 170, 0.16), transparent 62%);
+}
+html.qd-backdrop[data-theme="light"] .app-container {
+  background-image:
+    radial-gradient(820px 620px at 28% 26%, rgba(132, 166, 255, 0.24), transparent 62%),
+    radial-gradient(760px 560px at 82% 22%, rgba(208, 160, 236, 0.20), transparent 60%),
+    radial-gradient(880px 620px at 58% 92%, rgba(138, 214, 208, 0.18), transparent 62%);
+}
+/* SSH 独立窗口与主窗口同档光斑：之前只让外壳 transparent，纯色/暗壁纸上
+   材质感为零，和主页面明显不是一套。只铺 background-image，不铺实色底。 */
+html.qd-backdrop .ssh-standalone {
+  background-image:
+    radial-gradient(820px 620px at 28% 26%, rgba(76, 108, 230, 0.20), transparent 62%),
+    radial-gradient(760px 560px at 82% 22%, rgba(158, 86, 196, 0.17), transparent 60%),
+    radial-gradient(880px 620px at 58% 92%, rgba(42, 148, 170, 0.16), transparent 62%);
+}
+html.qd-backdrop[data-theme="light"] .ssh-standalone {
+  background-image:
+    radial-gradient(820px 620px at 28% 26%, rgba(132, 166, 255, 0.24), transparent 62%),
+    radial-gradient(760px 560px at 82% 22%, rgba(208, 160, 236, 0.20), transparent 60%),
+    radial-gradient(880px 620px at 58% 92%, rgba(138, 214, 208, 0.18), transparent 62%);
+}
+/* SSH 的条带原本铺 --color-bg-primary/secondary 实色，材质档下会把
+   .ssh-page 的光斑整条盖住，形成硬色带。与栏体同底，只留 hairline 分层。 */
+html.qd-backdrop .ssh-standalone .ssh-toolbar,
+html.qd-backdrop .ssh-standalone .ssh-broadcast-bar,
+html.qd-backdrop .ssh-standalone .tabs,
+html.qd-backdrop .ssh-standalone .sess-head,
+html.qd-backdrop .ssh-standalone .sess-status,
+html.qd-backdrop .ssh-standalone .sess-auto {
   background: transparent;
 }
 
@@ -1169,8 +1224,8 @@ html.qd-backdrop .app-content .dl-empty:not(.is-over) {
    那层窗口底切断，在表单下面成一块近墨的死黑板（截图里最显眼的色块）。
    和上面几项一样让开；但它是 sticky 会盖住滚动内容，得靠模糊兜住文字。 */
 html.qd-backdrop .app-content .cred-actions {
-  background: transparent;
-  backdrop-filter: blur(12px);
+  background: var(--color-bg-tertiary);
+  border-top-color: var(--color-hairline);
 }
 
 /* 网盘预览是带阴影的浮层，底下压着文件列表：不能跟内容区一样全透明，
@@ -1251,22 +1306,10 @@ html.qd-backdrop .app-content .ai-input-area {
   border-color: var(--card-border-color);
 }
 
-/* 剪贴板选中项：材质档的 --color-select-bg 是实色深蓝，在透壁纸的列表里
-   像贴了一块黑板（截图里最突兀的那条）。改成左侧蓝竖条 + 一圈内描边标识选中，
-   不再铺整条色块；左侧 3px 竖条由 :selected::before 提供，保留。 */
-html.qd-backdrop .app-content .clipboard-item.selected {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--color-accent-border);
-}
-
-/* 设置面板保持**实色**。
-   它是 position:fixed; inset:0 的全屏覆盖层，尝试过"取中间值"给它 0.92：
-   实机截图里除了透出壁纸，还会隐约透出被它盖住的主窗口卡片轮廓，
-   像两层界面叠在一起，比纯实色更难读。这里没有"边缘留白"可以只透材质，
-   所以维持实色，由面板外的主窗口继续提供材质感。
-   反转 token 后不必再就地重定义 bg-* 了 —— 它们本来就是实色。 */
+/* 设置面板：遮罩先 blur(6px) 抹平底页卡片轮廓，面板再铺 modal 玻璃档，
+   与 demo 的「唯一浮层主角」一致，不会透出两层界面。 */
 html.qd-backdrop .settings-panel {
-  background-color: var(--color-settings-bg);
+  background-color: var(--color-modal-bg);
 }
 
 /* ==================== 滚动条 ==================== */
@@ -1520,7 +1563,6 @@ svg[stroke='currentColor'] { stroke-width: 1.75; }
 .kanban-col,
 .quadrant-cell,
 .todo-item,
-.cal-card,
 .quick-add,
 .mon-item,
 .sum-item,
@@ -1546,7 +1588,6 @@ svg[stroke='currentColor'] { stroke-width: 1.75; }
 .fs-mock,
 .fsp,
 .ple-card,
-.pl-card,
 .sess-card,
 .wm-card,
 .wm-tpl,
@@ -1652,28 +1693,36 @@ svg[stroke='currentColor'] { stroke-width: 1.75; }
   backdrop-filter: blur(var(--glass-popover-blur)) saturate(var(--glass-sat));
 }
 
-/* 材质档的亮度阶梯：窗口底(0.62) < 侧栏(0.68) < 卡片(0.58 叠在 0.62 上)。
-   卡片刻意比侧栏更实一档——此前追求「卡片与侧栏同透」，三层叠壁纸后亮度几乎
-   相同，全靠一圈 0.11 白描边勾轮廓，整页呈线框灰块。现在卡片靠亮度 + 顶光浮起，
-   描边降到 0.07，深色壁纸透出约 16%，玻璃感仍在，层次与可读性恢复。
-   浮层仍比卡片实一档：它要盖住下面卡片上的字。 */
+/* 材质档的四级表面阶梯（按现代简约 demo 迁移）：
+   窗口 .52 < 侧栏 .62 < 卡片（中性提亮 6% 白，叠窗口后比窗口底亮一档）
+   < 浮层 .90 / 模态 .96。
+   窗口底 .52 透出壁纸后合成约 #343741（灰紫）；此前卡片用暗蓝 rgba(28,32,46,.44)
+   比合成底还暗，叠加 bg-* / accent-bg 仍是实色档 #0d0d0f / #1d212c / #1d2030，
+   结果搜索条、日历列、选中 tab、版本行、底部操作栏全成了黑洞。
+   这组提亮值只给深色材质档：写完勿用裸 html.qd-backdrop，否则浅色材质档的
+   bg-* / accent-bg 也会被染成深灰（按钮、chip、输入框全变黑块）。 */
 html.qd-backdrop {
-  --glass-blur: 28px;
-  --glass-popover-blur: 34px;
-  --color-card-bg: rgba(34, 34, 38, 0.58);
-  --card-border-color: rgba(255, 255, 255, 0.07);
-  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.09);
-  --color-popover-bg: rgba(32, 32, 36, 0.90);
-  /* 模态在材质档下不跟着浮层降到 0.90：它要整块盖住遮罩后的页面，
-     透太多会让底下的字从弹框里浮上来。比浮层亮一档但略实（0.92）。 */
-  --color-modal-bg: rgba(46, 46, 51, 0.92);
+  --glass-blur: 36px;
+  --glass-popover-blur: 50px;
+}
+
+html.qd-backdrop:not([data-theme="light"]) {
+  --color-bg-primary: #262933;
+  --color-bg-secondary: #2e313c;
+  --color-bg-tertiary: #3b3f4c;
+  --color-accent-bg: #3b4058;
+  --color-card-bg: rgba(255, 255, 255, 0.06);
+  --card-border-color: rgba(255, 255, 255, 0.09);
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --color-popover-bg: rgba(52, 56, 70, 0.90);
+  --color-modal-bg: rgba(52, 56, 70, 0.96);
 }
 
 html.qd-backdrop[data-theme="light"] {
-  --color-card-bg: rgba(255, 255, 255, 0.62);
-  --card-border-color: rgba(0, 0, 0, 0.06);
-  --color-popover-bg: rgba(255, 255, 255, 0.96);
-  --color-modal-bg: rgba(255, 255, 255, 0.97);
+  --color-card-bg: rgba(255, 255, 255, 0.48);
+  --card-border-color: rgba(20, 28, 48, 0.10);
+  --color-popover-bg: rgba(255, 255, 255, 0.90);
+  --color-modal-bg: rgba(255, 255, 255, 0.96);
 }
 
 /* 覆盖层与浮层抽屉：与上面几批「让开」不同，它们必须盖住底下的正文/卡片，
@@ -1702,17 +1751,6 @@ html.qd-backdrop .app-content .sfp {
   background: var(--color-popover-bg);
   border-color: var(--popover-border-color);
 }
-/* 笔记页选中项：与剪贴板同口径（透明底 + 内描边 + 左 3px 竖条），
-   避免实色深蓝块压在半透灰列表里像贴了一块黑板。 */
-html.qd-backdrop .app-content .notes-page .sel-on,
-html.qd-backdrop .app-content .notes-page .sel-on:hover,
-html.qd-backdrop .app-content .notes-page .qd-row.active,
-html.qd-backdrop .app-content .notes-page .qd-row.active:hover,
-html.qd-backdrop .app-content .notes-page .nh-item.active {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--color-accent-border);
-}
-
 /* 不支持 backdrop-filter 的引擎（旧 WebView2 / 远程桌面软件渲染）：半透卡片
    没有模糊垫底，文字会直接压在壁纸上。退回实色，宁可丢玻璃也不能丢可读性。
    ⚠️ 必须带上 html.qd-backdrop 前缀：材质档那两块的优先级是 0,1,1，
@@ -1721,10 +1759,10 @@ html.qd-backdrop .app-content .notes-page .nh-item.active {
   :root,
   [data-theme="dark"],
   html.qd-backdrop {
-    --color-card-bg: #17171a;
-    --color-popover-bg: #1e1e21;
-    --color-modal-bg: #2c2c31;
-    --card-border-color: transparent;
+    --color-card-bg: #161922;
+    --color-popover-bg: #1d212c;
+    --color-modal-bg: #252a38;
+    --card-border-color: var(--color-hairline);
   }
   [data-theme="light"],
   html.qd-backdrop[data-theme="light"] {

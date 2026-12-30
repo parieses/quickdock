@@ -283,6 +283,9 @@ onActivated(() => { void load() })
       </div>
     </PageHeader>
 
+    <!-- 宿主阅读页的「书签 / RSS 订阅」切换插在页头正下方；单独打开本页时为空 -->
+    <slot name="viewtabs" />
+
     <p v-if="error" class="feed-error">{{ error }}</p>
 
     <div class="feed-body">

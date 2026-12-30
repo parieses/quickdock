@@ -69,7 +69,7 @@ function lineCount(full: string, lines: string): string {
         <pre class="ai-paste-body">{{ preview.full }}</pre>
       </div>
       <template #footer>
-        <button class="qd-btn qd-btn-sm qd-btn-primary" @click="copyPreview">
+        <button class="qd-btn qd-btn-sm" @click="copyPreview">
           <Check v-if="copied" :size="12" />
           <Copy v-else :size="12" />
           <span>{{ copied ? t('copied') : t('copy') }}</span>

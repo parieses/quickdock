@@ -304,49 +304,9 @@ function parseLine(raw: string): LogRow {
   return { raw, ts: '', level: levelOf(raw), msg: raw, html: '' }
 }
 
-// 崩溃文件不是「带时间戳的日志流」，而是「一次现场」：首部 time/kind/label/message
-// 头块 + 其后一堆堆栈/详情行。这些行本身没有时间戳，直接套用日志的三段栅格会整列空着、
-// 级别也落不到（stack 里没有 [E]/[W]），看起来就像坏了。
-//
-// 处置：把头块抽成 meta，整段详情共用「现场时间」与「按 kind 定的级别」
-// （js→W、panic→E），这样崩溃记录也按日志的格式对齐，时间一眼可见。
-interface CrashMeta { time: string; kind: string; label: string; message: string }
-
-const crashMeta = computed<CrashMeta | null>(() => {
-  if (!isCrash.value) return null
-  const m: CrashMeta = { time: '', kind: '', label: '', message: '' }
-  for (const l of rawLines.value) {
-    let x: RegExpMatchArray | null
-    if ((x = l.match(/^time:\s*(.+)$/))) m.time = x[1].trim()
-    else if ((x = l.match(/^kind:\s*(.+)$/))) m.kind = x[1].trim()
-    else if ((x = l.match(/^label:\s*(.+)$/))) m.label = x[1].trim()
-    else if ((x = l.match(/^message:\s*(.+)$/))) m.message = x[1].trim()
-    else if (l.trim() === '') break
-  }
-  return m
-})
-
-function crashLevel(kind: string): string {
-  return kind.toLowerCase() === 'js' ? 'W' : 'E'
-}
-
-const crashDisplayLines = computed<LogRow[]>(() => {
-  const meta = crashMeta.value
-  if (!meta) return []
-  const lvl = crashLevel(meta.kind)
-  if (!levels.value[lvl]) return []
-  const kw = keyword.value.trim().toLowerCase()
-  // 头块（time/kind/label/message + 空行）之后才是堆栈/详情
-  const blank = rawLines.value.findIndex((l) => l.trim() === '')
-  const detail = blank >= 0 ? rawLines.value.slice(blank + 1) : rawLines.value
-  return detail
-    .filter((l) => !kw || l.toLowerCase().includes(kw))
-    .map((l) => ({ raw: l, ts: meta.time, level: lvl, msg: l, html: '' }))
-})
-
-const displayLines = computed<LogRow[]>(() =>
-  isCrash.value ? crashDisplayLines.value : filteredRows.value,
-)
+// 崩溃记录与日志共用同一条渲染管线：time/kind/label/message 头块按普通行显示，
+// 不再抽成单独卡片，原生选区和「复制」都能直接带走全部内容。
+const displayLines = computed<LogRow[]>(() => filteredRows.value)
 
 // 渲染上限：静态日志 / 崩溃日志可能几十万行，一次性建 DOM 会卡死。
 // tail 模式已由 TAIL_MAX_LINES 截断；这里约束非 tail 的渲染输出，复制也只复制可见部分。
@@ -959,7 +919,6 @@ onUnmounted(() => {
           <ScrollText v-else :size="14" class="log-context-icon" />
           <span class="log-context-name" :title="currentSourceLabel">{{ currentSourceLabel }}</span>
           <span class="log-context-kind">{{ currentSourceKind }}</span>
-          <span v-if="isCrash && crashMeta" class="crash-badge" :data-kind="crashMeta.kind">{{ crashMeta.kind }}</span>
         </div>
         <div class="log-context-stats">
           <button
@@ -1038,7 +997,7 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div ref="bodyEl" class="log-body" @scroll.passive="onBodyScroll">
+      <div ref="bodyEl" class="log-body" :class="{ 'is-crash-body': isCrash }" @scroll.passive="onBodyScroll">
         <p v-if="tailError" class="log-empty tail-error">{{ tailError }}</p>
         <button
           v-if="canLoadEarlier"
@@ -1048,14 +1007,6 @@ onUnmounted(() => {
         >
           {{ t('logLoadEarlier', { n: LOG_MORE_STEP }) }}
         </button>
-        <div v-if="isCrash && crashMeta" class="crash-meta" :data-kind="crashMeta.kind">
-          <div class="crash-meta-head">
-            <span class="crash-badge" :data-kind="crashMeta.kind">{{ crashMeta.kind }}</span>
-            <span class="crash-meta-time">{{ crashMeta.time }}</span>
-            <span class="crash-meta-label">{{ crashMeta.label }}</span>
-          </div>
-          <div class="crash-meta-msg">{{ crashMeta.message }}</div>
-        </div>
         <div
           v-for="(row, i) in renderedLines"
           :key="i"
@@ -1503,32 +1454,13 @@ onUnmounted(() => {
    错误行整段染红是刻意的——它就是要打断阅读。 */
 .lv-E .log-line { color: var(--color-log-error); }
 
-.log-empty-body { padding: var(--space-11) 0; text-align: center; font-size: var(--text-md); }
+/* 崩溃记录的 time/kind/label/message 是普通文本行，没有日志的时间戳与级别列；
+   继续套三列栅格会在正文左侧空出 200px，因此收成单列贴左。 */
+.is-crash-body .log-line-row { grid-template-columns: minmax(0, 1fr); }
+.is-crash-body .log-ts,
+.is-crash-body .log-lv { display: none; }
 
-/* 崩溃现场头块：把 time/kind/label/message 从「正文堆」里拎出来做成卡片，
-   下方堆栈每行才有统一的现场时间与级别上色。否则这些头字段会和堆栈混在一块，
-   时间列要么空着要么在「time: ...」这种伪行上重复。 */
-.crash-meta {
-  margin: var(--space-3) var(--space-5) 10px; padding: 9px var(--space-5);
-  border: 1px solid var(--card-border-color);
-  border-left: 3px solid var(--color-log-error);
-  border-radius: var(--radius-sm);
-  background: var(--color-card-bg);
-}
-.crash-meta[data-kind='js'] { border-left-color: var(--color-warning); }
-.crash-meta-head { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
-.crash-meta-time {
-  font-family: var(--font-mono); font-size: var(--text-caption); color: var(--color-text-caption);
-  font-variant-numeric: tabular-nums;
-}
-.crash-meta-label {
-  font-size: var(--text-sm); color: var(--color-text-secondary); font-weight: 600;
-}
-.crash-meta-msg {
-  margin-top: 5px;
-  font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.5;
-  color: var(--color-text-primary); white-space: pre-wrap; overflow-wrap: anywhere;
-}
+.log-empty-body { padding: var(--space-11) 0; text-align: center; font-size: var(--text-md); }
 
 .log-line :deep(mark) {
   background: var(--color-mark-bg); color: var(--color-mark-text);

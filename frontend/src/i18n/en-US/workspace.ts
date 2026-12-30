@@ -123,6 +123,8 @@ export default {
   groupTool: 'Dev Tools',
   groupSpecial: 'Built-in',
   wsSubtitle: 'Group frequently used items by scene, summon and pin with one click',
+  wsSceneSummary: '{n} scenes · current: {name}',
+  wsColumnTools: 'Column tools (search / sort / more actions)',
 
   // Clipboard Smart Tags
   tagAll: 'All',

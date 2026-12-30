@@ -916,14 +916,14 @@ onUnmounted(() => {
            用户看不出先点哪个。 -->
       <div class="qd-page-actions">
         <div class="qd-action-group">
-          <button :class="['qd-btn', 'qd-btn-ghost', { 'is-on': activeView === 'market' }]" @click="activeView = activeView === 'local' ? 'market' : 'local'" :title="t('pluginMarket')">
+          <button :class="['qd-btn', { 'is-on': activeView === 'market' }]" @click="activeView = activeView === 'local' ? 'market' : 'local'" :title="t('pluginMarket')">
             <Globe :size="14" />
             <span>{{ t('pluginMarket') }}</span>
           </button>
-          <button v-if="activeView === 'market'" class="qd-btn qd-btn-ghost" @click="openSourcesDialog">
+          <button v-if="activeView === 'market'" class="qd-btn" @click="openSourcesDialog">
             <span>{{ t('pluginMarketSources') }}</span>
           </button>
-          <button class="qd-btn qd-btn-ghost" :disabled="checkingUpdates" @click="checkUpdates" :title="t('pluginCheckUpdates')">
+          <button class="qd-btn" :disabled="checkingUpdates" @click="checkUpdates" :title="t('pluginCheckUpdates')">
             <Loader2 v-if="checkingUpdates" :size="13" class="spin" />
             <DownloadCloud v-else :size="13" />
             <span>{{ checkingUpdates ? t('checking') : t('pluginCheckUpdates') }}</span>
@@ -995,7 +995,7 @@ onUnmounted(() => {
       @action="selectAndInstall"
     >
       <template #actions>
-        <button class="qd-btn qd-btn-ghost qd-btn-sm" @click="activeView = 'market'">
+        <button class="qd-btn qd-btn-sm" @click="activeView = 'market'">
           {{ t('pluginMarket') }}
         </button>
       </template>
@@ -1304,7 +1304,7 @@ onUnmounted(() => {
           </div>
         </div>
       <template #footer>
-        <button class="qd-btn qd-btn-ghost" @click="addSource" :disabled="savingSources"><span>{{ t('add') }}</span></button>
+        <button class="qd-btn" @click="addSource" :disabled="savingSources"><span>{{ t('add') }}</span></button>
         <button class="qd-btn" @click="closeSourcesDialog" :disabled="savingSources"><span>{{ t('cancel') }}</span></button>
         <button class="qd-btn" @click="saveSources" :disabled="savingSources"><span>{{ t('save') }}</span></button>
       </template>
@@ -1321,7 +1321,7 @@ onUnmounted(() => {
           <small>{{ t('pluginPermDesc_' + c) }}</small>
         </div>
         <button class="qd-btn qd-btn-sm" :disabled="permBusy === c"
-          :class="permPanel.revoked.includes(c) ? 'qd-btn-primary' : ''"
+          :class="permPanel.revoked.includes(c) ? 'qd-btn-soft' : ''"
           @click="togglePerm(c, permPanel.revoked.includes(c))">
           {{ permPanel.revoked.includes(c) ? t('pluginPermRestore') : t('pluginPermRevoke') }}
         </button>
@@ -1407,7 +1407,7 @@ onUnmounted(() => {
   min-height: 0; /* 同上：允许网格收缩到可视高度，超出才滚动 */
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-  gap: var(--space-4);
+  gap: var(--space-3);
   align-content: start;
   padding: var(--space-1) 0;
 }

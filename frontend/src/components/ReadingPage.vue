@@ -11,9 +11,9 @@
  * 页头动作（死链检查 / 去重 / 洞察 / 导入导出）全揉在里面，为了一行 tab 去改它的
  * 模板与布局不划算，出问题是整页级。这层容器只做两件事：画 tab、决定渲染谁。
  *
- * 代价（明确接受）：两个子页的 PageHeader 保留着，所以是「顶部 tab 行 + 子页自己的
- * 页头」。要消掉这层重复，得让宿主页拥有页头、把子页的动作按钮提上来，那就是上面
- * 说的整页改造；在 tab 只有两个的时候不值得。
+ * 布局：tab 行通过子页的 #viewtabs 插槽插在 PageHeader 正下方，与定时任务 /
+ * 网站监控的 .qd-viewtabs 同一位置（页头 → 视图切换 → 内容），子页页头与动作
+ * 按钮仍各自保留，不动 BookmarkPage 的业务模板。
  */
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -51,24 +51,23 @@ watch(() => props.initialTab, (v) => {
 
 <template>
   <div class="reading-page">
-    <!-- 顶部通栏 tab：与 MonitorPage 的「活动 / 状态」同一种视觉，走公共 .qd-viewtabs。
-         它比子页页头更靠上，见组件注释里的「代价」一段。 -->
-    <div class="qd-viewtabs">
-      <button
-        :class="['qt-btn', { active: tab === 'bookmarks' }]"
-        @click="tab = 'bookmarks'"
-      >{{ t('navBookmarks') }}</button>
-      <button
-        :class="['qt-btn', { active: tab === 'feed' }]"
-        @click="tab = 'feed'"
-      >{{ t('navFeed') }}</button>
-    </div>
-
     <div class="reading-body">
       <!-- 两个子页都静态引入：本页本身就是懒加载的 chunk，进来之后再按 tab 拆一次
            只会多一次白屏，省不下多少体积。 -->
-      <BookmarkPage v-if="tab === 'bookmarks'" />
-      <FeedPage v-else />
+      <component :is="tab === 'bookmarks' ? BookmarkPage : FeedPage">
+        <template #viewtabs>
+          <div class="qd-viewtabs">
+            <button
+              :class="['qt-btn', { active: tab === 'bookmarks' }]"
+              @click="tab = 'bookmarks'"
+            >{{ t('navBookmarks') }}</button>
+            <button
+              :class="['qt-btn', { active: tab === 'feed' }]"
+              @click="tab = 'feed'"
+            >{{ t('navFeed') }}</button>
+          </div>
+        </template>
+      </component>
     </div>
   </div>
 </template>

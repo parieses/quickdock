@@ -1610,7 +1610,7 @@ onUnmounted(() => {
           <button class="qd-icon-btn" @click="prevMonth" :title="t('prevMonth')"><ChevronLeft :size="14" /></button>
           <span class="cal-month">{{ monthLabel }}</span>
           <button class="qd-icon-btn" @click="nextMonth" :title="t('nextMonth')"><ChevronRight :size="14" /></button>
-          <button v-if="!atToday" class="qd-btn qd-btn-ghost" @click="goToday">{{ t('todoToday') }}</button>
+          <button v-if="!atToday" class="qd-btn" @click="goToday">{{ t('todoToday') }}</button>
         </div>
       </div>
       <div class="qd-page-actions">
@@ -1673,6 +1673,9 @@ onUnmounted(() => {
             <FocusStatsPanel :refresh-token="focusStatsRefresh" />
           </div>
         </div>
+        <button class="qd-btn qd-btn-primary" :title="t('todoAdd')" @click="openCreate">
+          <Plus :size="13" />{{ t('todoAdd') }}
+        </button>
       </div>
     </PageHeader>
 
@@ -2354,25 +2357,18 @@ onUnmounted(() => {
 .spin { animation: todo-spin 900ms linear infinite; }
 @keyframes todo-spin { to { transform: rotate(360deg); } }
 
-.todo-body { display: flex; gap: var(--space-6); flex: 1; min-height: 0; padding: 14px var(--page-gutter) var(--space-6); }
+.todo-body { display: flex; gap: 0; flex: 1; min-height: 0; margin: var(--page-gutter-tight); }
 
-/* 日历卡片 */
-/* 日历是页面里唯一的大卡片：圆角与全站统一到 md，并给它一道内高光——
-   不给阴影是因为它下面还有整列待办，卡片"浮起"会抢走列表的注意力。 */
+/* 日历列：与右侧待办面板同属一块 .split 卡片，栏间只留 1px hairline */
 .cal-card {
   width: 332px; flex-shrink: 0; display: flex; flex-direction: column;
-  background: var(--color-card-bg);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--card-border-color);
-  box-shadow: var(--shadow-card);
-  padding: var(--space-4);
-  align-self: flex-start;
+  padding: 14px;
+  border-right: 1px solid var(--color-border);
 }
 .cal-weekdays { display: grid; grid-template-columns: repeat(7, 1fr); margin-bottom: var(--space-1); }
 .cal-weekday { text-align: center; font-size: var(--text-caption); color: var(--color-text-caption); font-weight: 500; padding-bottom: var(--space-1); }
 /* 日期格高度钉死在 46：原来用 1fr 且卡片被 flex 拉伸，空月份时日历会撑到
-   500px 高，六行数字之间各空出一大段，整块看起来像没加载完。
-   日历高度跟着内容走（日历卡自身 align-self: flex-start），右侧列表该占多高占多高。 */
+   500px 高，六行数字之间各空出一大段，整块看起来像没加载完。 */
 .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); grid-auto-rows: minmax(46px, auto); gap: var(--space-1); }
 .cal-cell {
   position: relative;
@@ -2785,7 +2781,7 @@ onUnmounted(() => {
 /* 窄窗口 / 高 DPI 缩放适配：800px 窗口主区仅约 590 CSS px，332px 日历 +
    右栏工具条会把新建按钮挤出 overflow:hidden。与全局页头 900px 断点对齐。 */
 @media (max-width: 900px) {
-  .todo-body { gap: var(--space-4); padding: var(--space-3) var(--page-gutter-tight); }
+  .todo-body { gap: 0; }
   .cal-card { width: 240px; padding: var(--space-3); }
   .panel-head { flex-wrap: wrap; row-gap: var(--space-2); }
   .panel-head-right { flex-wrap: wrap; }

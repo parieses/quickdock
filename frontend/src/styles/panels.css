@@ -22,7 +22,6 @@
   display: flex;
   flex-direction: column;
   height: 100%;
-  overflow: hidden;
 }
 
 /* ---- 面板头：三栏同高、同内边距、同分隔线 ---- */
@@ -32,13 +31,11 @@
   justify-content: space-between;
   gap: var(--space-4);
   flex-shrink: 0;
-  height: 38px;
-  padding: 0 var(--space-4) 0 var(--space-5);
-  /* 一档更亮的底色：三栏并排时，栏头连成一条横向的"带子"，
-     视线沿它扫一遍就知道自己在哪一栏，而不是三块同样发灰的区域。
-     与一级页头同一套：纯色块 + 一条下缘线，不再叠 inset 内高光。 */
-  background: var(--color-bg-secondary);
-  border-bottom: 1px solid var(--color-border);
+  height: 40px;
+  padding: 0 14px;
+  /* 栏头与栏体同底：三栏是同一块 surface 切出来的，只靠一根 hairline 分层 */
+  background: transparent;
+  border-bottom: 1px solid var(--color-hairline);
 }
 
 /* 分区名（场景 / 集合 / 项目）。项目栏也用它，当前集合名改为标题后的胶囊，
@@ -53,9 +50,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-caption);
+  font-size: var(--text-md);
   font-weight: 600;
-  color: var(--color-text-caption);
+  color: var(--color-text-primary);
   user-select: none;
 }
 
@@ -85,6 +82,35 @@
   gap: var(--space-1);
   flex-shrink: 0;
 }
+
+/* 列头工具弹出：搜索/排序/低频动作收进列头，常驻只留标题与核心操作（demo 口径） */
+.qd-panel-tools { position: relative; }
+.qd-panel-tools-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  width: 220px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  background: var(--color-popover-bg);
+  box-shadow: var(--shadow-lg);
+}
+.qd-panel-tools-pop .qd-panel-search { max-width: none; margin: 0; }
+.qd-panel-tools-pop .qd-search-hint { padding: 0; background: none; }
+.qd-panel-inline-search {
+  height: 24px;
+  width: 140px;
+  margin: 0;
+  padding: 0 8px;
+  background: var(--color-bg-hover);
+  border: 1px solid var(--color-hairline);
+}
+.qd-icon-btn.is-active { color: var(--color-text-primary); background: var(--color-bg-active); }
 
 /* 头部方按钮与行内按钮共用 app.css 的 .qd-icon-btn 定义，
    这里不再重复一套（重复就必然和页头分叉）。 */
@@ -173,34 +199,23 @@
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: var(--space-4);
-  min-height: 34px;
-  margin-bottom: var(--space-1);
-  padding: 5px var(--space-3) 5px var(--space-4);
-  border-radius: var(--radius-sm);
-  color: var(--color-text-secondary);
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 0;
+  border-bottom: 1px solid var(--color-hairline);
+  color: var(--color-text-primary);
   font-size: var(--text-md);
   cursor: pointer;
   transition: background-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast);
 }
+.qd-row:last-child { border-bottom: 0; }
 .qd-row:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
-/* 选中态：底色 + 左缘竖条，两个信号，都做足。
-   以前是三个信号同时上但每个都弱——accent-bg 只有 8.5% 蓝（几乎看不出）、
-   竖条 2px、图标再转蓝。三个"微微"叠起来仍然读不出"这行被选中"。
-   现在底色提到 --color-select-bg（14%），竖条加粗到 3px 只负责"定位在左边缘"，
-   图标保持中性色 —— 颜色只用来表达一件事（当前项），不再兼任装饰。 */
-.qd-row { position: relative; }
-.qd-row.active { background: var(--color-select-bg); color: var(--color-text-primary); }
-.qd-row.active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 3px;
-  height: 16px;
-  border-radius: var(--radius-full);
-  background: var(--color-accent);
+/* 选中态：中性高亮 + 1px 内描边，无左竖条、无彩色底（demo 口径） */
+.qd-row.active {
+  background: var(--color-select-bg);
+  color: var(--color-text-primary);
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
 }
 .qd-row.dragging { opacity: 0.4; }
 .qd-row[draggable="true"] { cursor: grab; }
@@ -244,8 +259,11 @@
   display: flex;
   gap: var(--space-1);
   flex-shrink: 0;
-  opacity: 1;
+  opacity: 0;
+  transition: opacity var(--transition-fast);
 }
+.qd-row:hover .qd-row-actions,
+.qd-row:focus-within .qd-row-actions { opacity: 1; }
 
 /* 行内小按钮。padding: 0 必须写死：settings.css 里有同名全局 .action-btn
    （padding 7px 14px + border 1px），box-sizing: border-box 下会把 22px 宽
@@ -328,20 +346,20 @@
   gap: var(--space-2);
   margin-top: 14px;
   padding: var(--space-3) 13px;
-  border: 1px solid var(--color-accent-border);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-sm);
-  background: var(--color-accent-bg);
-  color: var(--color-accent-ink);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-secondary);
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: 500;
   font-family: inherit;
   cursor: pointer;
   transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
 .qd-empty-cta:hover {
-  background: var(--color-accent-fill);
-  border-color: var(--color-accent-fill);
-  color: var(--color-accent-text);
+  background: var(--color-bg-hover);
+  border-color: var(--color-border-light);
+  color: var(--color-text-primary);
 }
 .qd-empty-cta:disabled {
   opacity: var(--opacity-disabled);

@@ -1651,7 +1651,7 @@ async function openTaskFromCalendar(id: string) {
   margin: var(--space-2) 0 0; font-size: var(--text-caption); line-height: 1.5; color: var(--color-text-caption);
 }
 
-.sched-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); padding: 14px var(--page-gutter) var(--space-6); }
+.sched-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); padding: 10px var(--page-gutter) var(--space-6); }
 /* 空态 flex:1 撑高后，其余行是 flex 子项，默认 shrink:1 会把长列表压扁。 */
 .sched-list > * { flex-shrink: 0; }
 /* 空态在整页高度里落到上 1/3 处：贴着页头会显得"这块是空的"，沉到底部又找不到 */
@@ -1711,7 +1711,7 @@ async function openTaskFromCalendar(id: string) {
 }
 
 .sched-item {
-  display: flex; align-items: center; gap: var(--space-3); padding: var(--space-5) 14px;
+  display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4) 12px;
   background: var(--color-card-bg); border: 1px solid var(--card-border-color);
   border-radius: var(--radius-md); transition: background var(--transition-fast);
 }
@@ -1767,11 +1767,11 @@ async function openTaskFromCalendar(id: string) {
    单行截断 + title 兜全量，行高不被长命令撑开。 */
 .item-target {
   font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-secondary);
-  margin-top: 3px; line-height: 1.5;
+  margin-top: 2px; line-height: 1.35;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
 }
 .item-meta {
-  font-size: var(--text-caption); color: var(--color-text-caption); margin-top: var(--space-2);
+  font-size: var(--text-caption); color: var(--color-text-caption); margin-top: var(--space-1);
   display: flex; align-items: center; gap: var(--space-3); min-width: 0;
 }
 .meta-left-group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }

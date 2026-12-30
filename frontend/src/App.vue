@@ -870,14 +870,15 @@ body {
   user-select: none;
 }
 
-/* 切换导航的过渡：淡出→淡入（out-in）。
+/* 切换导航的过渡：纯净淡入 + 轻收敛（out-in）。
    不用「同时过渡」是因为那需要两页绝对定位叠在一起，而各页容器结构不同
    （有的是 .page-shell display:contents、有的要撑满），一叠就错位。
-   离场比入场快：切换的手感由「旧页消失得干脆」决定。 */
-.page-enter-active { transition: opacity var(--transition-base), transform var(--transition-base); }
-.page-leave-active { transition: opacity var(--transition-fast), transform var(--transition-fast); }
-.page-enter-from { opacity: 0; transform: translateY(6px); }
-.page-leave-to { opacity: 0; transform: translateY(-4px); }
+   现代简约档去掉上下位移：玻璃卡片是静态浮层语言，页面滑入像抽屉；
+   0.994 的收敛肉眼几乎看不出，提到 0.985 + 180ms 缓出，切换才读得出层次。 */
+.page-enter-active { transition: opacity 180ms cubic-bezier(0.16, 1, 0.3, 1), transform 180ms cubic-bezier(0.16, 1, 0.3, 1); }
+.page-leave-active { transition: opacity 110ms ease-in; }
+.page-enter-from { opacity: 0; transform: scale(0.985); }
+.page-leave-to { opacity: 0; }
 
 </style>
 

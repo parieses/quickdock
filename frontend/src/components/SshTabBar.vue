@@ -11,7 +11,7 @@
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { HardDrive, Monitor, Plus, SquareTerminal, X, ZoomIn, ZoomOut } from '@lucide/vue'
+import { HardDrive, MapPin, Monitor, Plus, SquareTerminal, X, ZoomIn, ZoomOut } from '@lucide/vue'
 import { sshEnvClass, type SshHost } from '../utils/ssh'
 import type { LocalTab, SshTab } from '../utils/sshTabs'
 import { sshFontSize, setSshFontSize, SSH_FONT_MIN, SSH_FONT_MAX } from '../composables/useSshFont'
@@ -25,6 +25,8 @@ const props = defineProps<{
   activeId: string
   /** 当前标签的文件面板是否已打开（用于按钮的激活态） */
   filesOpen: boolean
+  followCwd: boolean
+  shellIntegration: boolean
 }>()
 
 // emits 统一用元组式（docs/conventions/frontend.md §3）；新增 reorder 时一并把
@@ -41,6 +43,8 @@ const emit = defineEmits<{
   localDuplicate: []
   /** 切换当前标签的文件面板 */
   files: []
+  toggleFollowCwd: []
+  toggleShellIntegration: []
   /** 复制该标签的会话到新标签（同主机第二个独立会话） */
   duplicate: [tabId: string]
   /** 标签拖拽重排：只交下标，由父组件 reorderSshTabs 后回传新数组 */
@@ -140,6 +144,21 @@ function clearDrag() {
   dragFrom.value = null
   dragOver.value = null
 }
+
+// ---- 开关按钮的悬浮说明：原生 title 是系统黑条，换成跟随主题的浮层 ----
+const tip = ref<{ name: string; hint: string; left: number; top: number } | null>(null)
+function showTip(ev: Event, name: string, hint: string) {
+  const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect()
+  tip.value = {
+    name,
+    hint,
+    left: Math.max(8, Math.min(rect.left, window.innerWidth - 296)),
+    top: rect.bottom + 8,
+  }
+}
+function hideTip() {
+  tip.value = null
+}
 </script>
 
 <template>
@@ -156,11 +175,11 @@ function clearDrag() {
         @click="emit('localSelect', lt.id)"
         @dblclick="emit('localDuplicate')"
       >
-        <SquareTerminal :size="13" />
+        <SquareTerminal :size="14" />
         <span class="tab-name">{{ t('sshLocalTerminal') }}</span>
         <sup v-if="localTabs.length > 1" class="tab-ord">{{ i + 1 }}</sup>
         <span class="tab-x" :title="t('sshCloseTab')" @click.stop="emit('localClose', lt.id)">
-          <X :size="13" />
+          <X :size="14" />
         </span>
       </button>
 
@@ -198,16 +217,16 @@ function clearDrag() {
           :title="t('sshCloseTab')"
           @click.stop="emit('close', tab.id)"
         >
-          <X :size="13" />
+          <X :size="14" />
         </span>
       </button>
 
       <button class="tab tab-new" :title="t('sshNewTab')" @click="emit('new')">
-        <Plus :size="13" />
+        <Plus :size="14" />
       </button>
       <!-- 本机入口常驻在「+」旁：纯图标不占标签位，避免与已打开的「本机」标签重名 -->
       <button class="tab tab-local-open" :title="t('sshLocalNewTab')" @click="emit('localOpen')">
-        <Monitor :size="13" />
+        <Monitor :size="14" />
       </button>
 
       <div class="tabs-actions">
@@ -220,7 +239,7 @@ function clearDrag() {
             :title="t('sshCtxFontSmaller')"
             @click="setSshFontSize(sshFontSize - 1)"
           >
-            <ZoomOut :size="13" />
+            <ZoomOut :size="14" />
           </button>
           <span class="tabs-font-val">{{ sshFontSize }}</span>
           <button
@@ -229,7 +248,35 @@ function clearDrag() {
             :title="t('sshCtxFontLarger')"
             @click="setSshFontSize(sshFontSize + 1)"
           >
-            <ZoomIn :size="13" />
+            <ZoomIn :size="14" />
+          </button>
+        </div>
+        <div class="tabs-switches">
+          <button
+            class="tabs-act"
+            :class="{ 'is-on': followCwd }"
+            :disabled="!sshActive"
+            :aria-label="t('sshFollowCwd')"
+            @mouseenter="showTip($event, t('sshFollowCwd'), t('sshFollowCwdHint'))"
+            @mouseleave="hideTip"
+            @focus="showTip($event, t('sshFollowCwd'), t('sshFollowCwdHint'))"
+            @blur="hideTip"
+            @click="emit('toggleFollowCwd')"
+          >
+            <MapPin :size="14" />
+          </button>
+          <button
+            class="tabs-act"
+            :class="{ 'is-on': shellIntegration }"
+            :disabled="!sshActive"
+            :aria-label="t('sshShellInteg')"
+            @mouseenter="showTip($event, t('sshShellInteg'), t('sshShellIntegHint'))"
+            @mouseleave="hideTip"
+            @focus="showTip($event, t('sshShellInteg'), t('sshShellIntegHint'))"
+            @blur="hideTip"
+            @click="emit('toggleShellIntegration')"
+          >
+            <SquareTerminal :size="14" />
           </button>
         </div>
         <button
@@ -239,7 +286,7 @@ function clearDrag() {
           :title="t('sshFiles')"
           @click="emit('files')"
         >
-          <HardDrive :size="13" />
+          <HardDrive :size="14" />
         </button>
       </div>
     </div>
@@ -252,14 +299,27 @@ function clearDrag() {
         </button>
       </div>
     </div>
+
+    <!-- 开关按钮的悬浮说明：Teleport 到 body 避开 .tabs-strip 的 overflow 裁剪 -->
+    <Teleport to="body">
+      <div
+        v-if="tip"
+        class="tabs-tip"
+        role="tooltip"
+        :style="{ left: tip.left + 'px', top: tip.top + 'px' }"
+      >
+        <strong>{{ tip.name }}</strong>
+        <span>{{ tip.hint }}</span>
+      </div>
+    </Teleport>
   </div>
 </template>
 
 <style scoped>
 .tabs {
   flex: 0 0 auto;
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-bg-primary);
+  border-bottom: 1px solid var(--color-hairline);
+  background: transparent;
 }
 
 .tabs-strip {
@@ -279,8 +339,8 @@ function clearDrag() {
   flex: 0 0 auto;
   max-width: 190px;
   padding: 0 var(--space-3) 0 var(--space-4);
-  height: 30px;
-  font-size: var(--text-sm);
+  height: 36px;
+  font-size: var(--text-md);
   font-family: inherit;
   color: var(--color-text-secondary);
   background: transparent;
@@ -297,10 +357,9 @@ function clearDrag() {
 
 .tab.is-active {
   color: var(--color-text-primary);
-  background: var(--color-bg-tertiary);
-  /* 顶部一条实线标示当前标签，比背景色更明确——
-     终端区本身就是深色，背景色的差别在深色主题下几乎看不出来。 */
-  box-shadow: inset 0 2px 0 var(--color-accent);
+  background: var(--color-select-bg);
+  /* 选中态对齐公共口径：中性高亮 + 1px 内描边，去掉原来的蓝色顶线 */
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
 }
 
 /* 生产标签：整条 tab 用危险色描边，多标签并排时最醒目 */
@@ -435,7 +494,12 @@ function clearDrag() {
 
 .tabs-act {
   display: flex;
-  padding: var(--space-2);
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  padding: 0;
   color: var(--color-text-muted);
   background: none;
   border: none;
@@ -449,8 +513,9 @@ function clearDrag() {
 }
 
 .tabs-act.is-on {
-  color: var(--color-accent-ink);
-  background: var(--color-accent-bg);
+  color: var(--color-text-primary);
+  background: var(--color-select-bg);
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
 }
 
 .tabs-act:disabled {
@@ -465,8 +530,6 @@ function clearDrag() {
   align-items: center;
   gap: 1px;
   margin-right: var(--space-2);
-  padding-right: var(--space-2);
-  border-right: 1px solid var(--color-border);
 }
 
 .tabs-font-val {
@@ -476,6 +539,16 @@ function clearDrag() {
   font-variant-numeric: tabular-nums;
   color: var(--color-text-caption);
   user-select: none;
+}
+
+/* 字号后的两个页面级开关（跟随目录 / shell 集成），与文件面板按钮之间只留一条分隔线 */
+.tabs-switches {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  margin-right: var(--space-2);
+  padding-right: var(--space-2);
+  border-right: 1px solid var(--color-border);
 }
 
 /* 同一主机的多个标签：右上角小序号，便于区分「哪个是跑更新的、哪个是看日志的」 */
@@ -498,8 +571,8 @@ function clearDrag() {
   z-index: calc(var(--z-ctx-backdrop) + 1);
   min-width: 168px;
   padding: var(--space-1);
-  background: var(--color-bg-primary);
-  border: 1px solid var(--color-border);
+  background: var(--color-popover-bg);
+  border: 1px solid var(--color-border-light);
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-lg);
 }
@@ -520,5 +593,29 @@ function clearDrag() {
 
 .tab-menu-item:hover {
   background: var(--color-bg-hover);
+}
+
+/* 跟随主题的悬浮说明卡：口径同 .tab-menu，固定宽度 + 名称/作用两行 */
+.tabs-tip {
+  position: fixed;
+  z-index: calc(var(--z-ctx-backdrop) + 2);
+  width: 280px;
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  color: var(--color-text-secondary);
+  background: var(--color-popover-bg);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-lg);
+  pointer-events: none;
+}
+
+.tabs-tip strong {
+  display: block;
+  margin-bottom: var(--space-1);
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--color-text-primary);
 }
 </style>

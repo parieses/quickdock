@@ -2,7 +2,7 @@
 import { ref, inject, computed, watch, reactive, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useWorkspaceStore } from '../stores/workspace'
-import { Plus, Pencil, Trash2, Play, ChevronRight, Star } from '@lucide/vue'
+import { Plus, Pencil, Trash2, Play, ChevronRight, Star, SlidersHorizontal } from '@lucide/vue'
 import TypeIcon from './TypeIcon.vue'
 import QdSearchBox from './QdSearchBox.vue'
 import CreateDialog from './CreateDialog.vue'
@@ -19,6 +19,7 @@ import type { Collection, ToastAPI } from '../types'
 const store = useWorkspaceStore()
 const { t } = useI18n()
 const toast = inject<ToastAPI>('toast')!
+const toolsOpen = ref(false)
 // 窄屏下集合栏是覆盖式抽屉：选中集合后要通知父页收起，让用户直接看到项目列表，
 // 否则抽屉一直盖在上面，还得再点一次页头按钮才能关。宽屏下父页忽略此状态即可。
 const emit = defineEmits<{ (e: 'select-collection'): void }>()
@@ -246,7 +247,7 @@ async function onDropCol(e: DragEvent, targetId: string) {
 
 <template>
   <section class="collection-list qd-panel">
-    <div class="qd-panel-header">
+    <div class="qd-panel-header qd-panel-tools">
       <span class="qd-panel-title">{{ t('collections') }}</span>
       <div class="qd-panel-actions">
         <button
@@ -257,26 +258,34 @@ async function onDropCol(e: DragEvent, targetId: string) {
         >
           <Plus :size="14" />
         </button>
+        <button
+          class="qd-icon-btn"
+          :class="{ 'is-active': toolsOpen || filtering || sortMode !== 'default' }"
+          :title="t('wsColumnTools')"
+          @click="toolsOpen = !toolsOpen"
+        >
+          <SlidersHorizontal :size="14" />
+        </button>
       </div>
-    </div>
-    <!-- 局部过滤：只搜当前场景下的集合；ESC 清空。
-         与场景/项目栏同位置同高度（无场景时保留输入框但禁用，避免整行消失） -->
-    <QdSearchBox
-      class="qd-panel-search"
-      v-model="localQuery"
-      :placeholder="t('filterCollectionsPh')"
-      :disabled="!store.activeSceneId || store.hasSearch"
-      esc-to-clear
-      :clear-title="t('clear')"
-    />
-    <div class="ws-sort-row" :class="{ 'is-disabled': store.hasSearch }">
-      <span class="ws-sort-label">{{ t('wsSortMode') }}</span>
-      <select class="ws-sort-select" :value="sortMode" :disabled="store.hasSearch" @change="setSortMode(($event.target as HTMLSelectElement).value as WsSortMode)">
-        <option value="default">{{ t('wsSortDefault') }}</option>
-        <option value="favorite">{{ t('wsSortFavorite') }}</option>
-        <option value="recent">{{ t('wsSortRecent') }}</option>
-        <option value="mostUsed">{{ t('wsSortMostUsed') }}</option>
-      </select>
+      <div v-if="toolsOpen" class="qd-panel-tools-pop">
+        <QdSearchBox
+          class="qd-panel-search"
+          v-model="localQuery"
+          :placeholder="t('filterCollectionsPh')"
+          :disabled="!store.activeSceneId || store.hasSearch"
+          esc-to-clear
+          :clear-title="t('clear')"
+        />
+        <div class="ws-sort-row" :class="{ 'is-disabled': store.hasSearch }">
+          <span class="ws-sort-label">{{ t('wsSortMode') }}</span>
+          <select class="ws-sort-select" :value="sortMode" :disabled="store.hasSearch" @change="setSortMode(($event.target as HTMLSelectElement).value as WsSortMode)">
+            <option value="default">{{ t('wsSortDefault') }}</option>
+            <option value="favorite">{{ t('wsSortFavorite') }}</option>
+            <option value="recent">{{ t('wsSortRecent') }}</option>
+            <option value="mostUsed">{{ t('wsSortMostUsed') }}</option>
+          </select>
+        </div>
+      </div>
     </div>
     <div class="qd-panel-body">
       <template v-if="visibleCollections.length">
@@ -380,7 +389,7 @@ async function onDropCol(e: DragEvent, targetId: string) {
   width: var(--ws-collection-width, var(--collection-width));
   min-width: var(--ws-collection-width, var(--collection-width));
   flex-shrink: 0;
-  background: var(--color-bg-primary);
+  background: transparent;
 }
 
 /* <900px：集合栏真正折叠成抽屉（DESIGN.md §9），不再只是收窄到 180px。
@@ -429,7 +438,7 @@ async function onDropCol(e: DragEvent, targetId: string) {
 .ws-fav-star { color: var(--color-accent-ink); }
 .ws-sort-row {
   display: flex; align-items: center; gap: var(--space-2);
-  padding: 0 var(--space-3) var(--space-2);
+  padding: 0;
 }
 .ws-sort-label { flex-shrink: 0; font-size: var(--text-caption); color: var(--color-text-caption); }
 .ws-sort-select {

@@ -871,9 +871,9 @@ defineExpose({
   align-items: center;
   gap: var(--space-4);
   flex: 0 0 auto;
-  padding: var(--space-3) var(--space-5);
-  background: var(--color-bg-secondary);
-  border-bottom: 1px solid var(--color-border);
+  padding: var(--space-3) var(--page-gutter-tight);
+  background: transparent;
+  border-bottom: 1px solid var(--color-hairline);
 }
 
 .sess-meta {
@@ -938,17 +938,19 @@ defineExpose({
   }
 }
 
+/* 按钮对齐公共 .qd-btn：中性底 + hairline 描边，仅保留 24px 紧凑高度 */
 .sess-btn {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
   flex: 0 0 auto;
-  height: 24px; padding: 0 var(--space-4);
+  height: 24px; padding: 0 10px;
   font-size: var(--text-xs);
   font-family: inherit;
+  font-weight: 500;
   color: var(--color-text-secondary);
-  background: transparent;
-  border: 1px solid var(--color-border);
+  background: var(--color-bg-tertiary);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-sm);
   cursor: pointer;
   transition: color var(--transition-fast), background var(--transition-fast),
@@ -977,12 +979,12 @@ defineExpose({
   align-items: center;
   gap: var(--space-5);
   flex: 0 0 auto;
-  padding: 3px var(--space-5);
+  padding: 3px var(--page-gutter-tight);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   color: var(--color-text-caption);
-  background: var(--color-bg-secondary);
-  border-bottom: 1px solid var(--color-border);
+  background: transparent;
+  border-bottom: 1px solid var(--color-hairline);
 }
 
 .sess-auto {
@@ -991,11 +993,11 @@ defineExpose({
   justify-content: space-between;
   gap: var(--space-4);
   flex: 0 0 auto;
-  padding: var(--space-2) var(--space-5);
+  padding: var(--space-2) var(--page-gutter-tight);
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
-  background: var(--color-bg-secondary);
-  border-bottom: 1px solid var(--color-border);
+  background: transparent;
+  border-bottom: 1px solid var(--color-hairline);
 }
 
 .sess-auto.is-warn {
@@ -1032,16 +1034,16 @@ defineExpose({
   justify-content: center;
   width: 30px;
   height: 30px;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-light);
   border-radius: var(--radius-md);
-  background: var(--color-bg-secondary);
+  background: var(--color-popover-bg);
   color: var(--color-text-secondary);
   cursor: pointer;
 }
 
 .sess-ai-fab:hover {
   background: var(--color-bg-hover);
-  color: var(--color-accent-ink);
+  color: var(--color-text-primary);
 }
 
 .sess-overlay {
@@ -1065,7 +1067,8 @@ defineExpose({
   padding: var(--space-6);
   background: var(--color-card-bg);
   border: 1px solid var(--card-border-color);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--card-highlight);
 }
 
 .sess-card-title {

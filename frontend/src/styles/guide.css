@@ -66,21 +66,21 @@
   align-items: center;
   gap: 7px;
   padding: var(--space-4) var(--space-7);
-  border: 1px solid var(--color-accent-fill);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-sm);
-  background: var(--color-accent-fill);
-  color: var(--color-accent-text);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-secondary);
   font-size: var(--text-md);
-  font-weight: 600;
+  font-weight: 500;
   font-family: inherit;
   cursor: pointer;
-  transition: background-color var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
   margin-bottom: 22px;
 }
 .qd-guide-cta:hover {
-  background: var(--color-accent-fill-hover);
-  border-color: var(--color-accent-fill-hover);
-  box-shadow: 0 4px 12px var(--color-accent-border-strong);
+  background: var(--color-bg-hover);
+  border-color: var(--color-border-light);
+  color: var(--color-text-primary);
 }
 .qd-guide-cta:disabled { background: var(--color-bg-tertiary); color: var(--color-text-disabled); border-color: var(--color-border); cursor: default; box-shadow: none; }
 

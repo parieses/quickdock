@@ -2067,6 +2067,14 @@ onActivated(() => {
                   @click="activeTag = activeTag === tg ? '' : tg" @contextmenu.prevent="openTagMenu($event, tg)">{{ tg }}</button>
         </div>
       </div>
+      <div class="qd-page-actions">
+        <button class="qd-btn" :title="t('notesExportAll')" @click="exportAll">
+          <Download :size="13" />{{ t('notesExportAll') }}
+        </button>
+        <button class="qd-btn qd-btn-primary" @click="newDocAt('')">
+          <Plus :size="13" />{{ t('notesNewDoc') }}
+        </button>
+      </div>
     </PageHeader>
     <!-- 标签 chip 右键菜单：重命名 / 删除走全库 tags 改写 -->
     <div v-if="tagMenu" class="nt-tag-menu" :style="{ left: tagMenu.x + 'px', top: tagMenu.y + 'px' }" @click.stop>
@@ -2485,7 +2493,7 @@ onActivated(() => {
                详情放 title，正文给一句可操作的提示 + 重试入口。 -->
           <div v-if="editorError" class="ne-load-error" :title="editorError">
             <span>{{ t('notesEditorLoadFailed') }}</span>
-            <button class="qd-btn qd-btn-ghost" @click="mountDocEditor()">{{ t('retry') }}</button>
+            <button class="qd-btn" @click="mountDocEditor()">{{ t('retry') }}</button>
           </div>
         </template>
       </div>
@@ -2523,8 +2531,8 @@ onActivated(() => {
 .nt-tag-menu-item.danger { color: var(--color-danger-ink); }
 .nt-tag-menu-actions { display: flex; gap: var(--space-1); }
 
-.notes-body { flex: 1; display: flex; min-height: 0; padding: 0 var(--page-gutter-tight) var(--page-gutter-tight); }
-.notes-tree { width: 250px; flex-shrink: 0; display: flex; flex-direction: column; background: var(--color-bg-primary); }
+.notes-body { flex: 1; display: flex; min-height: 0; margin: var(--page-gutter-tight); }
+.notes-tree { width: 250px; flex-shrink: 0; display: flex; flex-direction: column; }
 /* 左树不再自己画右边线：那条线交给 .tree-splitter 的 ::after，
    否则线 + 拖拽条会各画一份，收不起也叠不齐。 */
 /* 整组一起换行，单个图标不会散到第二行：树宽是用户可拖的，窄栏下

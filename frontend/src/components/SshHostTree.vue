@@ -14,7 +14,6 @@ import { useI18n } from 'vue-i18n'
 import {
   ChevronDown,
   ChevronRight,
-  Download,
   Folder,
   Info,
   Loader2,
@@ -380,24 +379,16 @@ function onTestTrusted() {
   fpRetryHost.value = null
   if (host) void testHost(host)
 }
+
+/** 供父级列头「+」菜单调用：导入入口在父级，导入逻辑与结果展示仍留在本组件。 */
+defineExpose({ importSshConfig })
 </script>
 
 <template>
   <div class="tree">
-    <!-- 导入工具条：放在树自身的工具条里，不塞进 SshHostDialog 所在的父级页头。
-         整条 sticky，滚动清单时按钮和导入结果都留在顶部。 -->
-    <div class="tree-import-bar">
-      <div class="tree-toolbar">
-        <button class="qd-btn qd-btn-sm qd-btn-ghost tree-import-btn" :disabled="importing" @click="importSshConfig">
-          <Loader2 v-if="importing" :size="12" class="tree-spin" />
-          <Download v-else :size="12" />
-          <span>{{ t('sshImportConfig') }}</span>
-        </button>
-      </div>
-
-      <!-- 导入结果：imported/total 汇总 + 逐条 skipped。
-           skipped 是后端给的可读原因串，属数据不是 UI 文案，直接渲染。 -->
-      <div v-if="importResult" class="tree-import-result">
+    <!-- 导入入口已收进左栏列头「+」菜单；这里只在导入后 sticky 显示结果汇总与跳过原因。 -->
+    <div v-if="importResult" class="tree-import-bar">
+      <div class="tree-import-result">
         <div class="tree-import-head">
           <p class="tree-import-summary">
             {{ t('sshImportSummary', { imported: importResult.imported, total: importResult.total }) }}
@@ -614,30 +605,13 @@ function onTestTrusted() {
   padding: 0 var(--space-3) var(--space-5);
 }
 
-/* 导入工具条 + 结果：整条 sticky 在滚动区顶部，按钮不会随清单滚走。 */
+/* 导入结果：只在导入后显示，整条 sticky 在滚动区顶部，滚动清单时汇总与跳过原因留得住。 */
 .tree-import-bar {
   position: sticky;
   top: 0;
   z-index: 1;
   flex: 0 0 auto;
-  /* 上方不再留白：搜索框自带 --space-3 下外边距，按钮改成轻量 ghost 后
-     再叠一层 padding 会把搜索框和操作行拉成两条互不相关的带。 */
   padding: 0 0 var(--space-2);
-  background: var(--color-bg-primary);
-}
-
-.tree-toolbar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-/* 从 SSH config 导入是一次性的低频操作，别做成撑满左栏的实心横幅：
-   整宽 + 居中 + 描边会在搜索框和主机列表之间形成一条比列表行还重的隔离带。
-   改用 qd-btn-sm + qd-btn-ghost（24px、无底无框、hover 才浮色），靠左对齐，
-   尺寸与页头那排图标工具保持同一档。align-self 只约束自身，容器仍是 flex-start。 */
-.tree-import-btn {
-  align-self: flex-start;
 }
 
 /* 复用本文件已有的 tree-spin 关键帧，不给按钮再起一套动画 */
@@ -720,22 +694,27 @@ function onTestTrusted() {
   text-align: center;
 }
 
+/* 空态按钮对齐公共 .qd-btn：中性底 + hairline 描边 */
 .tree-empty-cta {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-5);
+  height: 30px;
+  padding: 0 12px;
   font-size: var(--text-sm);
   font-family: inherit;
-  color: var(--color-accent-ink);
-  background: var(--color-accent-bg);
-  border: 1px solid var(--color-accent-border);
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  background: var(--color-bg-tertiary);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
 .tree-empty-cta:hover {
+  color: var(--color-text-primary);
   background: var(--color-bg-hover);
+  border-color: var(--color-border-light);
 }
 
 .tree-spinner {
@@ -779,15 +758,15 @@ function onTestTrusted() {
   top: -1px;
 }
 
+/* 行对齐公共 .qd-row：40px 高（树形密度略紧于 44px 平铺行）、hairline 分隔 */
 .tree-row {
   position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  padding-right: var(--space-4);
-  min-height: 34px;
-  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  min-height: 40px;
+  border-bottom: 1px solid var(--color-hairline);
   cursor: pointer;
   transition: background var(--transition-fast);
 }
@@ -801,8 +780,11 @@ function onTestTrusted() {
   outline-offset: -1px;
 }
 
+/* 选中态与公共 .qd-row.active 同口径：中性高亮 + 1px 内描边 */
 .tree-row.is-active {
-  background: var(--color-bg-tertiary);
+  background: var(--color-select-bg);
+  color: var(--color-text-primary);
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
 }
 
 .tree-row.is-folder {

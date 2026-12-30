@@ -51,27 +51,27 @@ onMounted(loadEverything)
       <div class="ev-gate-actions">
         <button
           v-if="disabledBySetting"
-          class="qd-btn qd-btn-primary qd-btn-sm"
+          class="qd-btn qd-btn-soft qd-btn-sm"
           :disabled="evBusy"
           @click="enableSearch"
         >
           <Settings2 :size="12" /> {{ t('evSearchEnabled') }}
         </button>
         <template v-else-if="evStatus?.state === 'not_installed'">
-          <button class="qd-btn qd-btn-primary qd-btn-sm" :disabled="evBusy" @click="evInstall">
+          <button class="qd-btn qd-btn-soft qd-btn-sm" :disabled="evBusy" @click="evInstall">
             <Download :size="12" /> {{ evBusy ? t('evInstalling') : t('evDownload') }}
           </button>
           <button class="qd-btn qd-btn-sm" :disabled="evBusy" @click="evOpenDownload">{{ t('evManualSite') }}</button>
         </template>
         <template v-else-if="evStatus?.state === 'missing_es'">
-          <button class="qd-btn qd-btn-primary qd-btn-sm" :disabled="evBusy" @click="evInstallEs">
+          <button class="qd-btn qd-btn-soft qd-btn-sm" :disabled="evBusy" @click="evInstallEs">
             <Download :size="12" /> {{ evBusy ? t('evInstallingEs') : t('evDownloadCli') }}
           </button>
           <button class="qd-btn qd-btn-sm" :disabled="evBusy" @click="evOpenCliDownload">{{ t('evManualSiteCli') }}</button>
         </template>
         <button
           v-else-if="evStatus?.state === 'stopped'"
-          class="qd-btn qd-btn-primary qd-btn-sm"
+          class="qd-btn qd-btn-soft qd-btn-sm"
           :disabled="evBusy"
           @click="evStart"
         >

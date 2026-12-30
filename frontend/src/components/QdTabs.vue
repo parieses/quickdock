@@ -122,8 +122,9 @@ function onTabKey(e: KeyboardEvent, i: number) {
 }
 .qd-tab:hover:not(:disabled) { color: var(--color-text-primary); }
 .qd-tab[aria-selected='true'] {
-  background: var(--color-accent-bg);
-  color: var(--color-accent-ink);
+  background: var(--color-select-bg);
+  color: var(--color-text-primary);
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
 }
 .qd-tab:disabled { color: var(--color-text-disabled); cursor: default; }
 .qd-tab-badge {
@@ -147,8 +148,8 @@ function onTabKey(e: KeyboardEvent, i: number) {
   color: var(--color-text-primary);
 }
 .qd-tabs.is-chip .qd-tab[aria-selected='true'] {
-  background: var(--color-accent-bg);
-  color: var(--color-accent-ink);
-  border-color: var(--color-accent-border-strong);
+  background: var(--color-select-bg);
+  color: var(--color-text-primary);
+  border-color: var(--color-hairline);
 }
 </style>

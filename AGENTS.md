@@ -29,7 +29,7 @@
   **禁止**再造第二套同类体系（当前 `.modal/.modal-input/.btn-ghost`、`.switch/.knob` 属历史债务，不得新增使用）。
 - **R7** 组件样式一律写在 `<style scoped>`；禁止 `style="..."` / `:style` 内联样式（Canvas 绘图、动态缩进等运行时计算值除外，需就近注释说明）。
 - **R8** UI 文案一律走 i18n（`t('key')`），`zh-CN.ts` 与 `en-US.ts` **必须同步新增**；禁止模板/脚本里硬编码中文。
-- **R9** 调用后端统一模式：`unwrap()` 解包 → `try/catch` → `toast.error(getErrorMessage(e))` + `logErr(scope, e)`。禁止空 `catch {}`。
+- **R9** 调用后端统一模式：`unwrap()` 解包 → `try/catch` → `reportError(e, '文件名.函数名')`（`utils/reportError.ts`，默认 toast + logErr）。禁止空 `catch {}`；只有 `toast` 可能为空的可空守卫处保留 `if (toast?.error)`。
 
 ### 后端
 - **R10** 依赖方向单向：`main` → `services` → `internal`。

@@ -477,81 +477,80 @@ function onKeydown(e: KeyboardEvent) {
         <h2 class="qd-page-title">{{ t('fileSearchTitle') }}</h2>
         <span class="qd-page-sub">{{ t('fileSearchSubtitle') }}</span>
       </template>
+      <!-- 一个输入框承担全部日常操作：输入即搜、回车立即、右侧内嵌语法速查。
+           排序/条数是低频设置，收进「高级」展开，不再和搜索框抢同一排。 -->
+      <div class="qd-toolbar fs-toolbar">
+        <div class="fs-query">
+          <div class="qd-input-wrap fs-input-wrap">
+            <Search :size="14" />
+            <input
+              ref="queryInputRef"
+              v-model="query"
+              class="qd-input fs-input"
+              :placeholder="t('fileSearchPlaceholder')"
+              spellcheck="false"
+              @keydown.enter.prevent="searchNow"
+            />
+            <button
+              v-if="query"
+              class="fs-inline-btn fs-clear"
+              :title="t('clear')"
+              :aria-label="t('clear')"
+              @click="query = ''"
+            >
+              <X :size="12" />
+            </button>
+            <!-- 只悬停问号这一小块才展开：整条搜索框悬停弹卡会遮挡结果，
+                 也太容易误触发。浮层是 zone 的子节点，鼠标移进去不会关。 -->
+            <span class="fs-help-zone" @mouseenter="syntaxHover = true" @mouseleave="syntaxHover = false">
+              <button
+                class="fs-inline-btn fs-help"
+                :class="{ active: syntaxPinned }"
+                :aria-expanded="syntaxOpen"
+                :title="t('fsSyntaxTitle')"
+                :aria-label="t('fsSyntaxTitle')"
+                @click="syntaxPinned = !syntaxPinned"
+              >
+                <HelpCircle :size="13" />
+              </button>
+
+              <!-- 语法速查：悬停 / 点击都开，Esc 或移开收起 -->
+              <div v-if="syntaxOpen" class="fs-syn-pop" role="dialog" :aria-label="t('fsSyntaxTitle')">
+                <div class="fs-syn-title">{{ t('fsSyntaxTitle') }}</div>
+                <dl class="fs-syn-list">
+                  <div><dt>ext:go;ts</dt><dd>{{ t('fsSyntaxExt') }}</dd></div>
+                  <div><dt>path:"D:\code"</dt><dd>{{ t('fsSyntaxPath') }}</dd></div>
+                  <div><dt>size:&gt;10mb</dt><dd>{{ t('fsSyntaxSize') }}</dd></div>
+                  <div><dt>dm:today</dt><dd>{{ t('fsSyntaxDate') }}</dd></div>
+                  <div><dt>*.log</dt><dd>{{ t('fsSyntaxWild') }}</dd></div>
+                  <div><dt>file: / folder:</dt><dd>{{ t('fsSyntaxKind') }}</dd></div>
+                  <div><dt>dupe:</dt><dd>{{ t('fsSyntaxDupe') }}</dd></div>
+                </dl>
+                <p class="fs-syn-note">{{ t('fsSyntaxBool') }}</p>
+                <p class="fs-syn-note">{{ t('fsSyntaxDebounce') }}</p>
+              </div>
+            </span>
+          </div>
+        </div>
+
+        <button
+          class="qd-btn qd-btn-sm fs-adv-btn"
+          :class="{ active: showAdvanced || filtersDirty }"
+          :aria-expanded="showAdvanced"
+          @click="showAdvanced = !showAdvanced"
+        >
+          <SlidersHorizontal :size="12" />
+          {{ t('fsAdvanced') }}
+          <span v-if="filtersDirty" class="fs-adv-dot" :title="t('fsFiltersCustom')" />
+        </button>
+
+        <span class="qd-page-fill" />
+        <span v-if="loading" class="fs-count">{{ t('evSearching') }}</span>
+      </div>
     </PageHeader>
 
     <EverythingGate>
       <template #default="{ redetect, status }">
-        <div class="qd-toolbar fs-toolbar">
-          <!-- 一个输入框承担全部日常操作：输入即搜、回车立即、右侧内嵌语法速查。
-               排序/条数是低频设置，收进「高级」展开，不再和搜索框抢同一排。 -->
-          <div class="fs-query">
-            <div class="qd-input-wrap fs-input-wrap">
-              <Search :size="14" />
-              <input
-                ref="queryInputRef"
-                v-model="query"
-                class="qd-input fs-input"
-                :placeholder="t('fileSearchPlaceholder')"
-                spellcheck="false"
-                @keydown.enter.prevent="searchNow"
-              />
-              <button
-                v-if="query"
-                class="fs-inline-btn fs-clear"
-                :title="t('clear')"
-                :aria-label="t('clear')"
-                @click="query = ''"
-              >
-                <X :size="12" />
-              </button>
-              <!-- 只悬停问号这一小块才展开：整条搜索框悬停弹卡会遮挡结果，
-                   也太容易误触发。浮层是 zone 的子节点，鼠标移进去不会关。 -->
-              <span class="fs-help-zone" @mouseenter="syntaxHover = true" @mouseleave="syntaxHover = false">
-                <button
-                  class="fs-inline-btn fs-help"
-                  :class="{ active: syntaxPinned }"
-                  :aria-expanded="syntaxOpen"
-                  :title="t('fsSyntaxTitle')"
-                  :aria-label="t('fsSyntaxTitle')"
-                  @click="syntaxPinned = !syntaxPinned"
-                >
-                  <HelpCircle :size="13" />
-                </button>
-
-                <!-- 语法速查：悬停 / 点击都开，Esc 或移开收起 -->
-                <div v-if="syntaxOpen" class="fs-syn-pop" role="dialog" :aria-label="t('fsSyntaxTitle')">
-                  <div class="fs-syn-title">{{ t('fsSyntaxTitle') }}</div>
-                  <dl class="fs-syn-list">
-                    <div><dt>ext:go;ts</dt><dd>{{ t('fsSyntaxExt') }}</dd></div>
-                    <div><dt>path:"D:\code"</dt><dd>{{ t('fsSyntaxPath') }}</dd></div>
-                    <div><dt>size:&gt;10mb</dt><dd>{{ t('fsSyntaxSize') }}</dd></div>
-                    <div><dt>dm:today</dt><dd>{{ t('fsSyntaxDate') }}</dd></div>
-                    <div><dt>*.log</dt><dd>{{ t('fsSyntaxWild') }}</dd></div>
-                    <div><dt>file: / folder:</dt><dd>{{ t('fsSyntaxKind') }}</dd></div>
-                    <div><dt>dupe:</dt><dd>{{ t('fsSyntaxDupe') }}</dd></div>
-                  </dl>
-                  <p class="fs-syn-note">{{ t('fsSyntaxBool') }}</p>
-                  <p class="fs-syn-note">{{ t('fsSyntaxDebounce') }}</p>
-                </div>
-              </span>
-            </div>
-          </div>
-
-          <button
-            class="qd-btn qd-btn-sm fs-adv-btn"
-            :class="{ active: showAdvanced || filtersDirty }"
-            :aria-expanded="showAdvanced"
-            @click="showAdvanced = !showAdvanced"
-          >
-            <SlidersHorizontal :size="12" />
-            {{ t('fsAdvanced') }}
-            <span v-if="filtersDirty" class="fs-adv-dot" :title="t('fsFiltersCustom')" />
-          </button>
-
-          <span class="qd-page-fill" />
-          <span v-if="loading" class="fs-count">{{ t('evSearching') }}</span>
-        </div>
-
         <!-- 高级筛选：默认收起，展开后只影响排序与返回条数，不改变 Everything 语法本身 -->
         <div v-if="showAdvanced" class="fs-adv">
           <label class="fs-adv-item">
@@ -767,7 +766,16 @@ function onKeydown(e: KeyboardEvent) {
 
 <style scoped>
 .fs-page { height: 100%; min-height: 0; }
-.fs-toolbar { flex-wrap: wrap; gap: var(--space-4); }
+/* 搜索栏嵌在页头内：去掉 .qd-toolbar 的独立条带底、内边距与下边框，与标题同行 */
+.fs-toolbar {
+  flex: 1;
+  min-width: 0;
+  flex-wrap: nowrap;
+  gap: var(--space-3);
+  padding: 0;
+  background: transparent;
+  border-bottom: none;
+}
 
 /* ---- 搜索框：整页唯一的主操作，给它一档更高的重量 ---- */
 .fs-query { position: relative; flex: 1 1 320px; max-width: 640px; min-width: 200px; }
@@ -926,7 +934,7 @@ function onKeydown(e: KeyboardEvent) {
   background: var(--color-danger-bg);
 }
 
-.fs-body { display: flex; flex: 1; min-height: 0; overflow: hidden; padding: 0 var(--page-gutter-tight) var(--page-gutter-tight); }
+.fs-body { display: flex; flex: 1; min-height: 0; overflow: hidden; margin: var(--page-gutter-tight); }
 /* 预览面板的「放大」是个上提状态：隐藏结果列表，让预览吃掉整块宽度 */
 .fs-body.is-expanded .fs-list { display: none; }
 .fs-body.is-expanded .fs-splitter { display: none; }

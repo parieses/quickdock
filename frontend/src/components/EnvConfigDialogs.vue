@@ -623,9 +623,7 @@ async function confirmDeleteVar(name: string) {
    这里只留组件自己的差异项。 */
 
 
-.op-btn.primary { background: var(--color-accent-fill); color: var(--color-accent-text); border-color: var(--color-accent-fill); }
 
-.op-btn.primary:hover:not(:disabled) { background: var(--color-accent-fill-hover); }
 
 .badge.ok { background: var(--color-success-bg); color: var(--color-success-ink); }
 
@@ -777,9 +775,7 @@ async function confirmDeleteVar(name: string) {
 
 .cfg-btn.ghost:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 
-.cfg-btn.primary { background: var(--color-accent-fill); color: var(--color-accent-text); font-weight: 500; }
 
-.cfg-btn.primary:hover { opacity: 0.9; }
 
 .go-path-box {
   border: 1px solid var(--color-border); background: var(--color-bg-tertiary);

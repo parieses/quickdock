@@ -1901,7 +1901,7 @@ onUnmounted(() => {
 .sum-item.up .sum-num { color: var(--color-success-ink); }
 .sum-item.down .sum-num { color: var(--color-danger-ink); }
 
-.mon-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--page-gutter) var(--space-6); }
+.mon-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); padding: 10px var(--page-gutter) var(--space-6); }
 /* 空态 flex:1 撑高后，其余行是 flex 子项，默认 shrink:1 会把长列表压扁。 */
 .mon-list > * { flex-shrink: 0; }
 
@@ -2005,7 +2005,7 @@ onUnmounted(() => {
 .mon-status-wrap { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--page-gutter) var(--space-6); }
 .mon-state { display: flex; align-items: center; gap: var(--space-4); justify-content: center; padding: var(--space-8); color: var(--color-text-muted); }
 
-.item-head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-5) 14px; cursor: pointer; }
+.item-head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4) 12px; cursor: pointer; }
 
 .status-dot { flex-shrink: 0; width: 10px; height: 10px; border-radius: 50%; background: var(--color-text-disabled); }
 /* 与 DashboardPage .dot 同一克制画法：实色点，down 额外一圈实底环，不用发光 */

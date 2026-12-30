@@ -100,7 +100,7 @@ const { t } = useI18n()
   </div>
   <template #footer>
     <button class="qd-btn" :disabled="!!ctx.subBusy" @click="ctx.subSync">{{ t('git_sub_sync') }}</button>
-    <button class="qd-btn qd-btn-primary" @click="ctx.subOpen = false">{{ t('close') }}</button>
+    <button class="qd-btn" @click="ctx.subOpen = false">{{ t('close') }}</button>
   </template>
 </QdModal>
 

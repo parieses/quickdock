@@ -2700,7 +2700,7 @@ const dialogCtx = reactive({
           </QdMoreMenu>
         </div>
         <span class="qd-action-sep"></span>
-        <button class="qd-btn qd-btn-primary" @click="openMaintenance('check')" :title="t('maintTitle')">
+        <button class="qd-btn" @click="openMaintenance('check')" :title="t('maintTitle')">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0 5 5l-9 9a2.8 2.8 0 0 1-4-4l9-9z"/><path d="M19.7 11.3 21 10a3 3 0 0 0-4-4l-1.3 1.3"/></svg>
           <span>{{ t('maintTitle') }}</span>
         </button>
@@ -3839,7 +3839,7 @@ const dialogCtx = reactive({
 /* 页头已统一到 styles/app.css 的 .qd-page-header（全应用一致），
    标题 + 副标题两行由公共页头负责，本页不再有私有头部件。 */
 
-.env-body { flex: 1; min-height: 0; display: flex; padding: 0 var(--page-gutter-tight) var(--page-gutter-tight); }
+.env-body { flex: 1; min-height: 0; display: flex; margin: var(--page-gutter-tight); }
 
 /* 左侧分类导航 */
 
@@ -4247,8 +4247,6 @@ const dialogCtx = reactive({
 
 .col-ops { position: relative; display: flex; align-items: center; gap: var(--space-3); flex-shrink: 0; }
 /* .op-btn 基干已抽到 styles/app.css，这里只留本页差异项。 */
-.op-btn.primary { background: var(--color-accent-fill); color: var(--color-accent-text); border-color: var(--color-accent-fill); }
-.op-btn.primary:hover:not(:disabled) { background: var(--color-accent-fill-hover); }
 .badge.ok { background: var(--color-success-bg); color: var(--color-success-ink); }
 .badge.warn { background: var(--color-warning-bg); color: var(--color-warning-ink); }
 
@@ -4508,8 +4506,9 @@ const dialogCtx = reactive({
 .link-btn:hover { background: var(--color-accent-bg); }
 .link-btn:disabled { color: var(--color-text-disabled); border-color: var(--color-border); cursor: default; }
 .env-install-btn {
-  flex-shrink: 0; padding: var(--space-4) var(--space-6); border-radius: var(--radius-sm); border: none;
-  background: var(--color-accent-fill); color: var(--color-accent-text); font-size: var(--text-md); font-weight: 500;
+  flex-shrink: 0; padding: var(--space-4) var(--space-6); border-radius: var(--radius-sm);
+  border: 1px solid var(--color-hairline);
+  background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: var(--text-md); font-weight: 500;
   cursor: pointer; font-family: inherit; transition: opacity var(--transition-fast);
 }
 .env-install-btn:hover { opacity: 0.9; }

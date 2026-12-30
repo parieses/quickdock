@@ -1416,7 +1416,7 @@ onUnmounted(() => {
              同级实心蓝按钮都在喊「先点我」。 -->
         <button
           v-else
-          class="qd-btn qd-btn-ghost" :disabled="busy" :title="t('dlStartEngineHint')" @click="enable"
+          class="qd-btn" :disabled="busy" :title="t('dlStartEngineHint')" @click="enable"
         ><Power :size="13" />{{ primaryLabel }}</button>
       </div>
     </PageHeader>
@@ -1430,14 +1430,14 @@ onUnmounted(() => {
         <div class="dl-setup-icon is-loading"><RefreshCw :size="20" /></div>
         <h3>{{ error ? t('dlStatusFailed') : t('dlChecking') }}</h3>
         <p>{{ error || t('dlCheckingHint') }}</p>
-        <button v-if="error" class="qd-btn qd-btn-primary" @click="refreshStatus">{{ t('dlRefresh') }}</button>
+        <button v-if="error" class="qd-btn" @click="refreshStatus">{{ t('dlRefresh') }}</button>
       </div>
 
       <div v-else-if="!status.installed" class="qd-card dl-setup">
         <div class="dl-setup-icon"><Download :size="20" /></div>
         <h3>{{ t('dlNotInstalled') }}</h3>
         <p>{{ t('dlNotInstalledDesc') }}</p>
-        <button class="qd-btn qd-btn-primary" :disabled="busy" @click="goInstall">{{ t('dlGoInstall') }}</button>
+        <button class="qd-btn qd-btn-soft" :disabled="busy" @click="goInstall">{{ t('dlGoInstall') }}</button>
         <p class="dl-license">{{ t('dlLicense') }}</p>
       </div>
 
@@ -1451,7 +1451,7 @@ onUnmounted(() => {
             <p>{{ t('dlNotRunningHint') }}</p>
           </div>
           <span class="dl-grow"></span>
-          <button class="qd-btn qd-btn-primary qd-btn-sm" :disabled="busy" @click="enable">
+          <button class="qd-btn qd-btn-soft qd-btn-sm" :disabled="busy" @click="enable">
             <Power :size="12" />{{ busy ? t('dlEnabling') : t('dlStartNow') }}
           </button>
         </div>
@@ -1714,7 +1714,7 @@ onUnmounted(() => {
                 </div>
               </label>
               <div class="dl-table-tools">
-                <button class="qd-btn qd-btn-primary qd-btn-sm" :disabled="importScanning || !importDir.trim()" @click="runImportScan">
+                <button class="qd-btn qd-btn-sm" :disabled="importScanning || !importDir.trim()" @click="runImportScan">
                   <RefreshCw :size="12" />{{ importScanning ? t('dlImportScanning') : t('dlImportScan') }}
                 </button>
                 <button class="qd-btn qd-btn-sm" :disabled="importScanning" @click="useLocalSession">{{ t('dlImportUseLocalSession') }}</button>
@@ -1779,7 +1779,7 @@ onUnmounted(() => {
     <span class="dl-grow"></span>
     <button class="qd-btn qd-btn-sm" @click="closeImport">{{ t('cancel') }}</button>
     <button
-    class="qd-btn qd-btn-primary qd-btn-sm"
+    class="qd-btn qd-btn-sm"
     :disabled="!status.running || importSubmitting || !importCheckedCount"
     @click="submitImport"
     ><FolderInput :size="12" />{{ t('dlImportSubmit', { count: importCheckedCount }) }}</button>
@@ -1935,7 +1935,7 @@ onUnmounted(() => {
     <span class="dl-grow"></span>
     <button class="qd-btn qd-btn-sm" @click="closeAdd">{{ t('cancel') }}</button>
     <button
-    class="qd-btn qd-btn-primary qd-btn-sm" :disabled="!status.running || submitting"
+    class="qd-btn qd-btn-sm" :disabled="!status.running || submitting"
     :title="status.running ? t('dlAdd') : t('dlEngineNotReady')" @click="submit"
     ><Plus :size="12" />{{ t('dlAdd') }}</button>
   </template>
@@ -2036,7 +2036,7 @@ onUnmounted(() => {
                 <button class="qd-btn qd-btn-sm" @click="toggleAllFiles(true)"><Check :size="12" />{{ t('dlSelectAllFiles') }}</button>
                 <button class="qd-btn qd-btn-sm" @click="toggleAllFiles(false)"><X :size="12" />{{ t('dlDeselectAllFiles') }}</button>
                 <span class="dl-grow"></span>
-                <button class="qd-btn qd-btn-primary qd-btn-sm" @click="saveSelection">{{ t('dlSaveSelection') }}</button>
+                <button class="qd-btn qd-btn-sm" @click="saveSelection">{{ t('dlSaveSelection') }}</button>
               </div>
               <div v-if="!detail.files.length" class="dl-table-empty">{{ t('dlNoFiles') }}</div>
               <table v-else class="dl-table">
@@ -2115,7 +2115,7 @@ onUnmounted(() => {
                 <label class="dl-field"><span>{{ t('dlTaskOptionPeers') }}</span><input v-model="taskOpts.peers" class="qd-input" /></label>
               </div>
               <p class="dl-hint">{{ t('dlTaskOptionHint') }}</p>
-              <div class="dl-card-actions"><button class="qd-btn qd-btn-primary" @click="saveTaskOptions">{{ t('dlSaveTaskOptions') }}</button></div>
+              <div class="dl-card-actions"><button class="qd-btn qd-btn-soft" @click="saveTaskOptions">{{ t('dlSaveTaskOptions') }}</button></div>
               <div class="dl-kv dl-kv-raw">
                 <div v-for="(v, k) in detail.options" :key="k" class="dl-kv-row"><span>{{ k }}</span><b>{{ v || '-' }}</b></div>
               </div>
@@ -2294,7 +2294,7 @@ onUnmounted(() => {
     <button v-if="settingsTab === 'engine'" class="qd-btn qd-btn-sm" @click="loadEngine"><RefreshCw :size="12" />{{ t('dlRefresh') }}</button>
     <span class="dl-grow"></span>
     <button class="qd-btn qd-btn-sm" @click="showSettings = false">{{ t('cancel') }}</button>
-    <button class="qd-btn qd-btn-primary qd-btn-sm" @click="submitSettings">{{ t('dlSave') }}</button>
+    <button class="qd-btn qd-btn-sm" @click="submitSettings">{{ t('dlSave') }}</button>
   </template>
 </QdModal>
   </div>
@@ -2302,7 +2302,7 @@ onUnmounted(() => {
 
 <style scoped>
 .dl-page { position: relative; }
-.dl-page-body { display: flex; flex-direction: column; gap: var(--space-5); }
+.dl-page-body { display: flex; flex-direction: column; gap: var(--space-3); }
 
 .dl-engine {
   display: inline-flex; align-items: center; gap: var(--space-2);
@@ -2370,7 +2370,7 @@ onUnmounted(() => {
 .dl-stat-overall { flex: 1 1 200px; min-width: 180px; }
 .dl-stat-overall .dl-bar { margin-top: var(--space-2); }
 
-.dl-settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: var(--space-4); }
+.dl-settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: var(--space-3); }
 .dl-field { display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-xs); color: var(--color-text-secondary); }
 .dl-field .qd-input { width: 100%; }
 .dl-secret-row { display: flex; align-items: center; gap: var(--space-2); }

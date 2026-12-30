@@ -2702,7 +2702,12 @@ const dialogCtx = reactive({
     <!-- 工具栏 -->
     <header class="git-bar">
       <div class="bar-left">
-        <button class="bar-toggle" :title="t('git_toggle_side')" @click="sideOpen = !sideOpen">
+        <button
+          class="bar-toggle"
+          :class="{ 'is-off': !sideOpen }"
+          :title="t('git_toggle_side')"
+          @click="sideOpen = !sideOpen"
+        >
           <PanelLeft :size="14" />
         </button>
         <FolderGit2 :size="15" class="bar-icon" />
@@ -2740,20 +2745,20 @@ const dialogCtx = reactive({
           <!-- 转圈类挂在按钮上、动画作用到内部 svg：这样在 Download 与 Loader2
                之间切换图标时不用各写一份 class。类名必须避开 .spinning：
                全局 settings.css 有「.spinning { animation: spin }」，用它会连按钮一起转。 -->
-          <button class="qd-btn qd-btn-ghost" :class="{ 'is-spinning': busy === 'fetch' }"
+          <button class="qd-btn" :class="{ 'is-spinning': busy === 'fetch' }"
                   :disabled="!activePath || !!busy" :aria-busy="busy === 'fetch'" @click="doFetch">
             <Loader2 v-if="busy === 'fetch'" :size="13" />
             <Download v-else :size="13" />
             {{ t('git_fetch') }}
           </button>
-          <button class="qd-btn qd-btn-ghost" :class="{ 'is-spinning': busy === 'pull' }"
+          <button class="qd-btn" :class="{ 'is-spinning': busy === 'pull' }"
                   :disabled="!activePath || !!busy" :aria-busy="busy === 'pull'" @click="doPull">
             <Loader2 v-if="busy === 'pull'" :size="13" />
             <ArrowDownToLine v-else :size="13" />
             {{ t('git_pull') }}
             <span v-if="status?.behind" class="btn-badge"><ArrowDown :size="9" />{{ status.behind }}</span>
           </button>
-          <button class="qd-btn qd-btn-ghost" :class="{ 'is-spinning': loading }" :disabled="!activePath || loading"
+          <button class="qd-btn" :class="{ 'is-spinning': loading }" :disabled="!activePath || loading"
                   :title="t('git_history')" @click="loadRepo()">
             <RefreshCw :size="13" />
           </button>
@@ -2794,7 +2799,7 @@ const dialogCtx = reactive({
         <span>{{ t('git_missing_desc') }}</span>
       </div>
       <button class="qd-btn" @click="goEnvInstall">{{ t('git_go_env') }}</button>
-      <button class="qd-btn qd-btn-ghost" :class="{ 'is-spinning': envChecking }"
+      <button class="qd-btn" :class="{ 'is-spinning': envChecking }"
               :disabled="envChecking" @click="checkGitEnv">
         <RefreshCw :size="13" />{{ t('git_recheck') }}
       </button>
@@ -3132,7 +3137,7 @@ const dialogCtx = reactive({
             <strong>{{ t('gitConflictTitle', { op: conflict.opLabel }) }}</strong>
             <span class="cf-count">{{ t('gitConflictCount', { n: conflict.files.length }) }}</span>
             <span class="cf-spacer"></span>
-            <button v-if="conflict.canContinue" class="qd-btn qd-btn-sm qd-btn-primary"
+            <button v-if="conflict.canContinue" class="qd-btn qd-btn-sm"
               :disabled="conflictBusy || conflict.files.length > 0" @click="continueConflict">
               {{ t('gitConflictContinue', { op: conflict.opLabel }) }}
             </button>
@@ -3160,7 +3165,7 @@ const dialogCtx = reactive({
                 @save="resolveOne(f, 'edit')"
               />
               <div class="cf-editor-actions">
-                <button class="qd-btn qd-btn-sm qd-btn-primary" :disabled="conflictBusy" @click="resolveOne(f, 'edit')">{{ t('gitConflictSaveResolved') }}</button>
+                <button class="qd-btn qd-btn-sm" :disabled="conflictBusy" @click="resolveOne(f, 'edit')">{{ t('gitConflictSaveResolved') }}</button>
                 <button class="qd-btn qd-btn-sm" @click="delete conflictEdit[f.path]">{{ t('cancel') }}</button>
               </div>
             </div>
@@ -3457,10 +3462,9 @@ const dialogCtx = reactive({
    与 .git-body 的面板左缘同线。 */
 .git-bar {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-5);
-  /* 与 .qd-page-header 同高、同内边距、同分隔方式：切页时顶部基线不跳。
-     内高光已去掉 —— ui.md §3.1 规定页头靠 1px border-bottom 收口，不叠第三层装饰。 */
-  height: 46px; padding: 0 var(--page-gutter-tight); flex-shrink: 0;
-  border-bottom: 1px solid var(--color-border); background: var(--color-bg-secondary);
+  /* 与 .qd-page-header 同高、同内边距、同分隔方式：切页时顶部基线不跳。 */
+  height: 60px; padding: 0 var(--page-gutter-tight); flex-shrink: 0;
+  border-bottom: 1px solid var(--color-hairline); background: var(--color-window-bg);
 }
 .bar-left { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
 /* 收起左栏：看长 diff 时把 240px 让出来，按钮留在工具栏最左，收了也能立刻展开 */
@@ -3470,6 +3474,13 @@ const dialogCtx = reactive({
   background: none; color: var(--color-text-muted); cursor: pointer;
 }
 .bar-toggle:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
+/* 左栏收起时常驻高亮，与 .nav-item.active 同口径：提示当前处于收起态、点此展开 */
+.bar-toggle.is-off,
+.bar-toggle.is-off:hover {
+  color: var(--color-text-primary);
+  background: var(--color-select-bg);
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
+}
 .bar-icon { color: var(--color-accent-ink); flex-shrink: 0; }
 .bar-repo { font-size: var(--text-sm); font-weight: 600; color: var(--color-text-primary); flex-shrink: 0; }
 .bar-path {
@@ -3503,7 +3514,7 @@ const dialogCtx = reactive({
 .bar-sync-fail:disabled { opacity: 0.5; cursor: default; }
 .bar-actions { display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; }
 /* 按钮高度走 .qd-btn 基准 28px：原来压到 26px，与页头其他 28px 控件不齐 */
-.qd-btn-ghost.on { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.qd-btn.on { background: var(--color-select-bg); color: var(--color-text-primary); box-shadow: inset 0 0 0 1px var(--color-hairline); }
 
 /* ⋯ 菜单（远端 / 子模块 / SSH）已收到公共 QdMoreMenu + app.css 的 .qd-more-*：
    原来这里有一份 .bar-more / .bar-more-menu / .bm-item，与页头下拉重复。 */
@@ -3536,7 +3547,7 @@ const dialogCtx = reactive({
 .git-warn .qd-btn { height: 24px; flex-shrink: 0; }
 
 /* ---- 主体 ---- */
-.git-body { flex: 1; display: flex; min-height: 0; padding: 0 var(--page-gutter-tight) var(--page-gutter-tight); }
+.git-body { flex: 1; display: flex; min-height: 0; margin: var(--page-gutter-tight); }
 
 /* ---- 左栏 ---- */
 .git-side {
@@ -3544,7 +3555,6 @@ const dialogCtx = reactive({
      没拖过时变量为空，回落到这里的默认值（窄屏另有媒体查询）。 */
   width: var(--side-w, 240px); flex-shrink: 0; overflow-y: auto;
   padding: var(--space-2) 0 var(--space-5);
-  background: var(--color-bg-secondary);
 }
 .git-side.collapsed { display: none; }
 .grp + .grp { margin-top: var(--space-3); }

@@ -21,7 +21,7 @@ import { KEEP_ALIVE } from '../pages/keepAlive'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Events } from '@wailsio/runtime'
-import { Download, FolderPlus, ListChecks, MapPin, Network, Plus, Radio, RefreshCw, Send, Server, ShieldCheck, SquareTerminal, Zap } from '@lucide/vue'
+import { Download, FolderPlus, ListChecks, Network, Plus, Radio, RefreshCw, Send, Server, ShieldCheck, Zap } from '@lucide/vue'
 import {
   DeleteHost,
   Disconnect,
@@ -97,6 +97,10 @@ const collapsed = ref<Set<string>>(new Set())
  * 过滤本身是纯函数（utils/sshTree.filterSshTree），这里只负责持有输入。
  */
 const hostKeyword = ref('')
+
+/** 左栏列头「+」菜单：新建主机 / 从 SSH config 导入 */
+const addMenuOpen = ref(false)
+const hostTreeRef = ref<InstanceType<typeof SshHostTree> | null>(null)
 
 const dialogVisible = ref(false)
 const editingHost = ref<SshHost | null>(null)
@@ -888,9 +892,19 @@ defineExpose({
           <button class="ssh-tool" :title="t('sshNewFolder')" @click="createFolder('')">
             <FolderPlus :size="14" />
           </button>
-          <button class="ssh-tool" :title="t('sshNewHost')" @click="openNew('')">
-            <Plus :size="14" />
-          </button>
+          <div class="ssh-add-wrap">
+            <button class="ssh-tool" :title="t('sshNewHost')" @click="addMenuOpen = !addMenuOpen">
+              <Plus :size="14" />
+            </button>
+            <div v-if="addMenuOpen" class="ssh-add-menu" @click.stop>
+              <button class="ssh-add-item" @click="addMenuOpen = false; openNew('')">
+                {{ t('sshNewHost') }}
+              </button>
+              <button class="ssh-add-item" @click="addMenuOpen = false; hostTreeRef?.importSshConfig()">
+                {{ t('sshImportConfig') }}
+              </button>
+            </div>
+          </div>
           <button class="ssh-tool" :disabled="loading" :title="t('refresh')" @click="load">
             <RefreshCw :size="14" :class="{ spinning: loading }" />
           </button>
@@ -956,6 +970,7 @@ defineExpose({
       </QdSearchBox>
 
       <SshHostTree
+        ref="hostTreeRef"
         :tree="tree"
         :loading="loading"
         :load-err="loadErr"
@@ -983,6 +998,8 @@ defineExpose({
         :local-tabs="localTabs"
         :active-id="activeId"
         :files-open="!!activeTab && sftpTabs.has(activeTab.id)"
+        :follow-cwd="followCwd"
+        :shell-integration="shellIntegration"
         @select="(id: string) => (activeId = id)"
         @close="closeTabById"
         @new="onNewTab"
@@ -991,35 +1008,16 @@ defineExpose({
         @local-close="onLocalClose"
         @local-duplicate="onLocalNew"
         @files="toggleSftp(activeId)"
+        @toggle-follow-cwd="toggleFollowCwd"
+        @toggle-shell-integration="toggleShellIntegration"
         @duplicate="duplicateTab"
         @reorder="(from: number, to: number) => (tabs = reorderSshTabs(tabs, from, to))"
       />
 
-      <!-- 标签栏工具条：目录跟随（页面级开关）+ 广播（多标签才出现）。 -->
-      <div class="ssh-toolbar">
-        <button
-          class="ssh-tool"
-          :class="{ 'is-on': followCwd }"
-          :disabled="!activeTab"
-          :title="t('sshFollowCwdHint')"
-          @click="toggleFollowCwd"
-        >
-          <MapPin :size="14" />
-          <span>{{ t('sshFollowCwd') }}</span>
-        </button>
-        <button
-          class="ssh-tool"
-          :class="{ 'is-on': shellIntegration }"
-          :disabled="!activeTab"
-          :title="t('sshShellIntegHint')"
-          @click="toggleShellIntegration"
-        >
-          <SquareTerminal :size="14" />
-          <span>{{ t('sshShellInteg') }}</span>
-        </button>
+      <!-- 标签栏工具条：目录跟随 / shell 集成已并入 SshTabBar 字号后，这里只留多标签广播 -->
+      <div v-if="tabs.length >= 2" class="ssh-toolbar">
         <span class="ssh-toolbar-spacer" />
         <button
-          v-if="tabs.length >= 2"
           class="ssh-tool"
           :class="{ 'is-on': broadcastOpen }"
           :title="t('sshBroadcast')"
@@ -1148,6 +1146,8 @@ defineExpose({
       :tabs="forwardTabOptions"
       @close="forwardVisible = false"
     />
+
+    <div v-if="addMenuOpen" class="ssh-add-backdrop" @click="addMenuOpen = false" />
   </div>
 </template>
 
@@ -1166,17 +1166,22 @@ defineExpose({
   flex-direction: column;
   flex: 0 0 268px;
   min-height: 0;
-  border-right: 1px solid var(--color-border);
+  border-right: 1px solid var(--color-hairline);
   background: var(--color-bg-primary);
 }
 
+/* 列头对齐公共 .qd-panel-header：hairline 分层、12px 内边距。
+   268px 侧栏放不下「SSH 主机」+7 个 26px 图标（需 ~334px），固定 40px 单行高
+   会让折行内容互相压叠；改为标题行 + 工具行两行自然排布，不重叠、不裁切。 */
 .ssh-side-head {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
   flex: 0 0 auto;
-  padding: var(--space-5) var(--space-5) var(--space-4) var(--space-6);
+  padding: var(--space-2) var(--page-gutter-tight);
+  background: transparent;
+  border-bottom: 1px solid var(--color-hairline);
 }
 
 .ssh-side-title {
@@ -1186,6 +1191,7 @@ defineExpose({
   min-width: 0;
   font-size: var(--text-md);
   font-weight: 600;
+  white-space: nowrap;
   color: var(--color-text-primary);
 }
 
@@ -1201,21 +1207,74 @@ defineExpose({
 
 .ssh-side-tools {
   display: flex;
-  /* 7 个图标按钮在英文标题下会超过侧栏一行宽度换行兜底，避免工具区溢出被裁 */
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-2);
+  /* 一行排下 7×26 + 6×4 = 206px，244px 内容宽内不折行 */
+  justify-content: space-between;
+  gap: var(--space-1);
 }
 
+/* 图标按钮对齐公共 .qd-icon-btn：26px、无边框、muted 色；
+   26px 方形只给左栏纯图标工具，工具条带文字的按钮复用 .ssh-tool 时必须能自适应宽度 */
 .ssh-tool {
-  display: flex;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
   padding: var(--space-2);
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
   background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: color var(--transition-fast), background var(--transition-fast);
+}
+
+.ssh-side-tools .ssh-tool {
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+}
+
+/* 「+」下拉菜单：新建主机 / 从 SSH config 导入，口径同 SshTabBar 的 .tab-menu */
+.ssh-add-wrap {
+  position: relative;
+  display: flex;
+}
+
+.ssh-add-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-ctx-backdrop) - 1);
+}
+
+.ssh-add-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: var(--z-ctx-backdrop);
+  min-width: 150px;
+  padding: var(--space-1);
+  background: var(--color-popover-bg);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-lg);
+}
+
+.ssh-add-item {
+  display: block;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  font-family: inherit;
+  text-align: left;
+  color: var(--color-text-primary);
+  background: none;
   border: none;
   border-radius: var(--radius-xs);
   cursor: pointer;
-  transition: color var(--transition-fast), background var(--transition-fast);
+}
+
+.ssh-add-item:hover {
+  background: var(--color-bg-hover);
 }
 
 .ssh-tool:hover:not(:disabled) {
@@ -1252,7 +1311,7 @@ defineExpose({
    （.sm 变体已废弃：全项目搜索框统一 28px。） */
 .ssh-side-search {
   flex: 0 0 auto;
-  margin: 0 var(--space-4) var(--space-3);
+  margin: 0 var(--page-gutter-tight) var(--space-2);
 }
 
 /* 快速连接行右侧的「连接」按钮；结构上仍在 QdSearchBox 里，所以这里只给按钮本身。 */
@@ -1300,7 +1359,7 @@ defineExpose({
   flex: 0 0 40%;
   min-width: 300px;
   max-width: 620px;
-  border-left: 1px solid var(--color-border);
+  border-left: 1px solid var(--color-hairline);
 }
 
 .ssh-welcome {
@@ -1341,26 +1400,34 @@ defineExpose({
   align-items: center;
   gap: var(--space-2);
   flex: 0 0 auto;
-  padding: var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-bg-primary);
+  padding: var(--space-2) var(--page-gutter-tight);
+  border-bottom: 1px solid var(--color-hairline);
+  background: transparent;
 }
 
 .ssh-toolbar-spacer {
   flex: 1 1 auto;
 }
 
-/* 工具条里的 .ssh-tool 多了文字标签，只补间距与字号，其余外观仍完全来自公共类 */
+/* 工具条里的 .ssh-tool 多了文字标签：对齐公共 .qd-btn 口径（中性底 + hairline 描边） */
 .ssh-toolbar .ssh-tool {
+  flex: 0 0 auto;
+  height: 26px;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
+  padding: 0 10px;
   font-size: var(--text-xs);
   font-family: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+  background: var(--color-bg-tertiary);
+  border: 1px solid var(--color-hairline);
 }
 
+/* 选中态与公共 .qd-row.active 同口径：中性高亮 + 1px 内描边，无彩色底 */
 .ssh-tool.is-on {
-  color: var(--color-accent-ink);
-  background: var(--color-accent-bg);
+  color: var(--color-text-primary);
+  background: var(--color-select-bg);
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
 }
 
 /* ---- 广播输入条 ---- */
@@ -1369,9 +1436,9 @@ defineExpose({
   align-items: center;
   gap: var(--space-3);
   flex: 0 0 auto;
-  padding: var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-bg-secondary);
+  padding: var(--space-2) var(--page-gutter-tight);
+  border-bottom: 1px solid var(--color-hairline);
+  background: transparent;
 }
 
 .ssh-broadcast-hint {

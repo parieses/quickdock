@@ -171,7 +171,7 @@ function close() { emit('cancel') }
     <template #footer>
       <div class="modal-actions">
         <button class="qd-btn" @click="back" :disabled="level === 'scene'">{{ t('back') }}</button>
-        <button class="qd-btn qd-btn-primary" @click="close">{{ t('done') }}</button>
+        <button class="qd-btn" @click="close">{{ t('done') }}</button>
       </div>
     </template>
   </QdModal>

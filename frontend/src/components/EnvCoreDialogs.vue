@@ -433,9 +433,7 @@ function noMatchHint(row: ProjectRow): string {
 /* .op-btn / .log-btn 基干已抽到 styles/app.css，这里只留组件自己的差异项。 */
 
 
-.op-btn.primary { background: var(--color-accent-fill); color: var(--color-accent-text); border-color: var(--color-accent-fill); }
 
-.op-btn.primary:hover:not(:disabled) { background: var(--color-accent-fill-hover); }
 
 .cert-root-line .op-btn { margin-left: auto; }
 
@@ -566,7 +564,7 @@ function noMatchHint(row: ProjectRow): string {
 
 .pc-note { margin: var(--space-5) 0 var(--space-2); font-size: var(--text-caption); color: var(--color-text-caption); }
 
-.pd-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--space-4); }
+.pd-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--space-3); }
 
 .pd-card {
   min-width: 0; padding: 9px 10px;
