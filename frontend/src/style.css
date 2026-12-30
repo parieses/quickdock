@@ -24,7 +24,8 @@
      切页时内容左缘会横跳 8~24px。两档的判据是「这页有没有常驻侧栏」——
      有侧栏的页内容已经被切碎，外层再留 24 会把中间栏压到 400px 以下。 */
   --page-gutter: var(--space-8);
-  --page-gutter-tight: var(--space-5);
+  /* 三栏/面板密集页同样收到 16：原先 12 与一级页 24 并列，切页时内容左缘横跳 12px。 */
+  --page-gutter-tight: var(--space-6);
 
   /* 卡片内边距两档：内容卡 16，密集列表卡 12（一行一项，密度优先）。
      两者只差在「一屏要看多少条」，与卡片层级无关，故不叫 --card-pad-*。 */
@@ -358,14 +359,17 @@
      --color-select-bg：原选中态用 accent-bg（8.5% 蓝），压在深底上几乎看不出，
      于是又叠了竖条 + 图标变色去凑信号，三个指示器各自都很弱。现在把底色做实，
      竖条只负责"定位在左边缘"，图标不再变色——两个信号，都做足。 */
-  /* 半透值按「叠在 #0d0d0f 上还原成卡片色 #17171a」反算：0.66 的 rgba(28,28,32)
-     叠出来约 rgb(23,23,26)，与卡片色一致。底色去蓝后卡片同步转中性灰。 */
-  --color-card-bg: rgba(28, 28, 32, 0.66);
+  /* 关材质档卡片比 bg-secondary(#151517) 亮约一档（等效 #1d1d20），
+     靠亮度分层而不是描边；材质档另有更透的专档，见文件末。 */
+  --color-card-bg: rgba(32, 32, 36, 0.80);
   --card-border-color: var(--color-hairline);
+  /* 卡片顶光：与 .qd-btn 同一套内高光语言。卡片靠亮度分层后，
+     顶光负责给出「浮在底上」的那 1px 厚度，替代过亮的整圈描边。 */
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   /* 玻璃强度：卡片与浮层各一档。恒开（方案 A），关材质时背后是实色窗口底，
      模糊不可见也不会出错；开材质后透出壁纸，才是完整效果。 */
-  --glass-blur: 18px;
-  --glass-sat: 140%;
+  --glass-blur: 24px;
+  --glass-sat: 135%;
   --glass-popover-blur: 30px;
   /* 选中行底：一律实色（深 #1e283d / 浅 #e4eaf9），不再用 14% 透明蓝——
      半透明蓝叠在壁纸或玻璃卡上会混成脏蓝，且开/关材质两种观感不一致。
@@ -686,12 +690,13 @@
 
   /* 与深色同名 token 一一对应：浅色卡片是半透白压 --color-bg-primary，
      白压白没有边界，所以必须保留 1px 描边（用 --color-border），
-     投影只留一层极淡的，不再叠内高光。
-     浅色的透光比深色更狠：0.76 的白叠在浅灰壁纸上会"发灰"，所以 blur 收小
-     2px、saturation 提一档，让底下的颜色被抹平而不是被平均掉。 */
-  --color-card-bg: rgba(255, 255, 255, 0.76);
+     顶光用 --card-highlight 与深色档对齐。
+     浅色的透光比深色更狠：0.86 的白叠在浅灰壁纸上会"发灰"，所以 blur 收小
+     一档、saturation 提一档，让底下的颜色被抹平而不是被平均掉。 */
+  --color-card-bg: rgba(255, 255, 255, 0.86);
   --card-border-color: var(--color-border);
-  --glass-blur: 16px;
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --glass-blur: 20px;
   --glass-sat: 150%;
   --glass-popover-blur: 28px;
   --color-select-bg: #e4eaf9;
@@ -960,7 +965,7 @@ body.is-col-resizing, body.is-col-resizing * {
    （2026-12 起卡片也是半透的，见文件末尾「全量毛玻璃」一节）。
    html / body 自身必须透明，否则 WebView2 的透明底被盖住，DWM 材质根本看不到。
 
-   alpha：深色窗口底 0.55 / 侧栏 0.62，浅色 0.82 / 0.88。
+   alpha：深色窗口底 0.62 / 侧栏 0.68，浅色 0.88 / 0.92。
    演变：2026-11 从 0.50/0.58、0.72/0.80 上调到 0.68/0.74、0.88/0.92，原因是旧值在
    高饱和橙/蓝/绿壁纸上色相直接压过中性深灰 UI，留白多的页面整片透出壁纸，和实色
    卡片页像两套皮肤。2026-12 又下调一档：卡片改成半透之后，「窗口底不透」成了瓶颈 ——
@@ -976,8 +981,8 @@ html.qd-backdrop body {
 }
 
 html.qd-backdrop {
-  --color-window-bg: rgba(13, 13, 15, 0.55);
-  --color-window-bg-2: rgba(21, 21, 24, 0.62);
+  --color-window-bg: rgba(13, 13, 15, 0.62);
+  --color-window-bg-2: rgba(21, 21, 24, 0.68);
   --color-editor-bg: rgba(23, 23, 27, 0.70);
   --color-acrylic-bg: rgba(13, 13, 15, 0.90);
   /* 命令面板专档。0.90 是「技术上在透、感知上没透」：实测 0.90 深底合成后与实色
@@ -998,8 +1003,8 @@ html.qd-backdrop {
 }
 
 html.qd-backdrop[data-theme="light"] {
-  --color-window-bg: rgba(246, 247, 249, 0.82);
-  --color-window-bg-2: rgba(255, 255, 255, 0.88);
+  --color-window-bg: rgba(246, 247, 249, 0.88);
+  --color-window-bg-2: rgba(255, 255, 255, 0.92);
   --color-editor-bg: rgba(255, 255, 255, 0.90);
   --color-acrylic-bg: rgba(246, 247, 249, 0.97);
   /* 浅色容错更小（深色文字压亮底），面板档比深色侧再实一档。 */
@@ -1647,21 +1652,17 @@ svg[stroke='currentColor'] { stroke-width: 1.75; }
   backdrop-filter: blur(var(--glass-popover-blur)) saturate(var(--glass-sat));
 }
 
-/* 材质档下卡片的 alpha 是**反算出来的**，不是拍的。
-   卡片永远压在 `html.qd-backdrop .app-content { background: var(--color-window-bg) }`
-   之上，壁纸透出率 = (1-窗口底) × (1-卡片)。侧栏（--color-window-bg-2）只叠一层，
-   深色透出 38%。卡片必须是「透出率不低于侧栏」，否则同屏会出现
-   「侧栏有材质、卡片像实心」的两套皮肤 —— 这就是上一版 0.46 的病根：
-   32% × 54% = 17%，比侧栏的 26% 还实。
-   现在的取值（深 0.55 / 卡 0.32 → 合计 31%；浅 0.82 / 卡 0.45 → 合计 10%）
-   比解析值（深 0.19 / 浅 0.33）保守一档：解析值能让卡片和侧栏完全同透，
-   但深色亮壁纸上的白字和小号 muted 文字会发飘。要更透就继续往解析值靠。
-   浮层不跟着降：它要盖住下面卡片上的字，反而比关材质时更实一档。 */
+/* 材质档的亮度阶梯：窗口底(0.62) < 侧栏(0.68) < 卡片(0.58 叠在 0.62 上)。
+   卡片刻意比侧栏更实一档——此前追求「卡片与侧栏同透」，三层叠壁纸后亮度几乎
+   相同，全靠一圈 0.11 白描边勾轮廓，整页呈线框灰块。现在卡片靠亮度 + 顶光浮起，
+   描边降到 0.07，深色壁纸透出约 16%，玻璃感仍在，层次与可读性恢复。
+   浮层仍比卡片实一档：它要盖住下面卡片上的字。 */
 html.qd-backdrop {
-  --glass-blur: 22px;
+  --glass-blur: 28px;
   --glass-popover-blur: 34px;
-  --color-card-bg: rgba(28, 28, 32, 0.32);
-  --card-border-color: rgba(255, 255, 255, 0.11);
+  --color-card-bg: rgba(34, 34, 38, 0.58);
+  --card-border-color: rgba(255, 255, 255, 0.07);
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.09);
   --color-popover-bg: rgba(32, 32, 36, 0.90);
   /* 模态在材质档下不跟着浮层降到 0.90：它要整块盖住遮罩后的页面，
      透太多会让底下的字从弹框里浮上来。比浮层亮一档但略实（0.92）。 */
@@ -1669,10 +1670,47 @@ html.qd-backdrop {
 }
 
 html.qd-backdrop[data-theme="light"] {
-  --color-card-bg: rgba(255, 255, 255, 0.45);
+  --color-card-bg: rgba(255, 255, 255, 0.62);
   --card-border-color: rgba(0, 0, 0, 0.06);
   --color-popover-bg: rgba(255, 255, 255, 0.96);
   --color-modal-bg: rgba(255, 255, 255, 0.97);
+}
+
+/* 覆盖层与浮层抽屉：与上面几批「让开」不同，它们必须盖住底下的正文/卡片，
+   不能改 transparent（否则被遮住的内容会透上来）。统一升到 acrylic / popover
+   档 + 重模糊，避免同屏出现「左半透灰、右纯黑」两套皮肤。
+   ⚠️ 必须带 .app-content（0,3,0）才能压过组件 scoped（0,2,0）。 */
+html.qd-backdrop .app-content .ne-history-overlay,
+html.qd-backdrop .app-content .ne-graph-overlay,
+html.qd-backdrop .app-content .clip-ai,
+html.qd-backdrop .app-content .mail-preview-overlay,
+html.qd-backdrop .app-content .note-ai {
+  background: var(--color-acrylic-bg);
+  -webkit-backdrop-filter: blur(var(--glass-popover-blur)) saturate(var(--glass-sat));
+  backdrop-filter: blur(var(--glass-popover-blur)) saturate(var(--glass-sat));
+}
+html.qd-backdrop .app-content .nh-head,
+html.qd-backdrop .app-content .nh-list,
+html.qd-backdrop .app-content .nh-preview,
+html.qd-backdrop .app-content .mail-preview-body {
+  background: transparent;
+}
+html.qd-backdrop .app-content .ai-cptl,
+html.qd-backdrop .app-content .ai-digest,
+html.qd-backdrop .app-content .ai-jobs,
+html.qd-backdrop .app-content .sfp {
+  background: var(--color-popover-bg);
+  border-color: var(--popover-border-color);
+}
+/* 笔记页选中项：与剪贴板同口径（透明底 + 内描边 + 左 3px 竖条），
+   避免实色深蓝块压在半透灰列表里像贴了一块黑板。 */
+html.qd-backdrop .app-content .notes-page .sel-on,
+html.qd-backdrop .app-content .notes-page .sel-on:hover,
+html.qd-backdrop .app-content .notes-page .qd-row.active,
+html.qd-backdrop .app-content .notes-page .qd-row.active:hover,
+html.qd-backdrop .app-content .notes-page .nh-item.active {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--color-accent-border);
 }
 
 /* 不支持 backdrop-filter 的引擎（旧 WebView2 / 远程桌面软件渲染）：半透卡片

@@ -42,7 +42,7 @@
 | 控件底 | `--color-bg-tertiary` | `#1d1d21` | `#e9ecf1` |
 | hover | `--color-bg-hover` | `#232327` | `#e6eaf0` |
 | 选中/按下 | `--color-bg-active` | `#2d2d32` | `#dde3ec` |
-| **卡片底** | `--color-card-bg` | `rgba(28,28,32,.66)` | `rgba(255,255,255,.76)` |
+| **卡片底** | `--color-card-bg` | `rgba(32,32,36,.80)` | `rgba(255,255,255,.86)` |
 | **卡片描边** | `--card-border-color` | `var(--color-hairline)` | `var(--color-border)` |
 | **浮层底** | `--color-popover-bg` | `rgba(32,32,36,.88)` | `rgba(255,255,255,.94)` |
 | **浮层描边** | `--popover-border-color` | `rgba(255,255,255,.08)` | `var(--color-border)` |
@@ -78,7 +78,7 @@
   因为深色有亮度差可读、浅色白压白必须描边。写死 `1px solid var(--color-border)` 会让
   深色卡片又长出一圈亮边。
 - `--color-popover-bg` 是**面层最高的一级**：下拉、右键菜单、命令面板、模态。
-  卡片提到 `rgba(28,28,32,.66)`（等效 `#17171a`）后，浮层若还用 `bg-secondary`（`#151517`）会比它盖住的卡片更暗，
+  卡片提到 `rgba(32,32,36,.80)`（等效 `#1d1d20`）后，浮层若还用 `bg-secondary`（`#151517`）会比它盖住的卡片更暗，
   看起来像在卡片上挖了个洞。凡是 `position: absolute/fixed` 且会盖住内容的面层，用它。
 - `--color-select-bg` 只给「列表行 / 导航项当前选中」，`--color-accent-bg` 留给
   chip、开关型按钮（`.qd-btn.is-on`、`.seg-btn.active` 这类）。两者不要混用。
@@ -96,8 +96,8 @@
 
 | token | 深色 | 浅色 | 用在哪 |
 |---|---|---|---|
-| `--color-window-bg` | `rgba(13,13,15,.55)` | `rgba(246,247,249,.82)` | `.app-content`、独立窗口内层根 |
-| `--color-window-bg-2` | `rgba(21,21,24,.62)` | `rgba(255,255,255,.88)` | 主侧栏 `.sidebar` |
+| `--color-window-bg` | `rgba(13,13,15,.62)` | `rgba(246,247,249,.88)` | `.app-content`、独立窗口内层根 |
+| `--color-window-bg-2` | `rgba(21,21,24,.68)` | `rgba(255,255,255,.92)` | 主侧栏 `.sidebar` |
 | `--color-acrylic-bg` | `rgba(13,13,15,.90)` | `rgba(246,247,249,.97)` | 命令面板 / 插件窗口 |
 | `--color-settings-bg` | 实色（= `bg-primary`） | 实色 | 设置面板 |
 

@@ -3003,6 +3003,8 @@ html.qd-backdrop .ne-editor :deep(.cm-gutters) { background-color: transparent; 
   border-right: 1px solid var(--color-border); background: var(--color-bg-secondary);
 }
 .nh-empty { padding: var(--space-6) var(--space-4); color: var(--color-text-caption); font-size: var(--text-caption); }
+/* 右侧预览空态居中收口，不与左侧列表空态共用左上角对齐 */
+.nh-preview > .nh-empty { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; }
 .nh-loading { display: flex; align-items: center; justify-content: center; padding: var(--space-8); }
 .nh-spinner {
   width: 22px; height: 22px; border: 2px solid var(--color-border);
