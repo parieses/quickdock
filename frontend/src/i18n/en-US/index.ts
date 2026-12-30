@@ -19,6 +19,7 @@ import security from './security'
 import plugin from './plugin'
 import ops from './ops'
 import dashboard from './dashboard'
+import mail from './mail'
 
 export default {
   ...common,
@@ -39,4 +40,5 @@ export default {
   ...plugin,
   ...ops,
   ...dashboard,
+  ...mail,
 }

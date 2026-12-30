@@ -132,6 +132,11 @@ func (d *Database) migrateColumns() error {
 		// 后台任务归属会话：老库补成空串（未归属），升级后面板按当前会话过滤时
 		// 这些历史行自然不再出现，但行本身与日志都保留，仍由 PurgeAIJobs 到期清理。
 		{"ai_jobs", "conv_id", "TEXT NOT NULL DEFAULT ''"},
+		// 邮件中心按文件夹离线正文开关：老库补 0（维持按需拉取）。
+		{"mail_folders", "offline", "INTEGER NOT NULL DEFAULT 0"},
+		{"mail_messages", "message_id", "TEXT NOT NULL DEFAULT ''"},
+		{"mail_messages", "in_reply_to", "TEXT NOT NULL DEFAULT ''"},
+		{"mail_messages", "refs", "TEXT NOT NULL DEFAULT ''"},
 		{"ssh_hosts", "jump_host_id", "TEXT NOT NULL DEFAULT ''"},
 		// SSH 增强（2026-11-13）：9 列一次性补齐。默认值全部对齐升级前行为——
 		// MCP 授权默认关、ProxyCommand 默认不启用、保活仍是 45 秒，

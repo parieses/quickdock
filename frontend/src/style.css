@@ -928,6 +928,12 @@ body {
   user-select: none;
 }
 
+/* 三栏分隔条拖拽期间锁住光标与选中，避免划过按钮/文字时闪烁 */
+body.is-col-resizing, body.is-col-resizing * {
+  cursor: col-resize !important;
+  user-select: none;
+}
+
 #app {
   height: 100%;
   width: 100%;
@@ -1128,7 +1134,18 @@ html.qd-backdrop .app-content .kb-preview,
 html.qd-backdrop .app-content .nd-list,
 html.qd-backdrop .app-content .nd-jobs,
 html.qd-backdrop .app-content .detail-files,
-html.qd-backdrop .app-content .fs-preview {
+html.qd-backdrop .app-content .fs-preview,
+html.qd-backdrop .app-content .mail-folders,
+html.qd-backdrop .app-content .mail-list-pane,
+html.qd-backdrop .app-content .mail-read-pane {
+  background: transparent;
+}
+/* 邮件页特例：三栏内容已让开，但面板头与拖拽分隔条仍铺实色 bg-secondary，
+   在半透明窗口底上切出一条更深的黑带 + 两条黑竖条。它们同样不是文字承载区，
+   只透出 .app-content 那一层窗口底，靠 1px 下/右边线做分隔；仅限邮件页。 */
+html.qd-backdrop .app-content .mail-center .qd-panel-header,
+html.qd-backdrop .app-content .mail-center .mail-batch-bar,
+html.qd-backdrop .app-content .mail-resizer {
   background: transparent;
 }
 

@@ -47,6 +47,7 @@ import (
 	kbsvc "quickdock/services/kb"
 	logtailsvc "quickdock/services/logtail"
 	mailboxsvc "quickdock/services/mailbox"
+	mailclientsvc "quickdock/services/mailclient"
 	mcpsvc "quickdock/services/mcp"
 	monitorsvc "quickdock/services/monitor"
 	netactivitysvc "quickdock/services/netactivity"
@@ -804,6 +805,8 @@ func main() {
 	// 邮件验证码与文件置物架：两个常驻/有状态能力都是宿主单例。
 	// 前者持有 IMAP 长连接与唯一快照，后者在窗口拖放事件里被直接调用。
 	mailboxSvc := mailboxsvc.NewMailboxService(appService)
+	mailClientSvc := mailclientsvc.NewService(appService, mailboxSvc)
+	appService.StartMailCheckFn = mailClientSvc.StartBackgroundCheck
 	shelfSvc := shelfsvc.NewShelfService(appService)
 
 	// Git 面板门面：仓库清单/状态/分支/提交历史与 fetch/pull/切分支。
@@ -991,6 +994,7 @@ func main() {
 			application.NewService(weatherSvc),
 			application.NewService(dashfeedSvc),
 			application.NewService(mailboxSvc),
+			application.NewService(mailClientSvc),
 			application.NewService(shelfSvc),
 			application.NewService(gitSvc),
 			application.NewService(kbSvc),

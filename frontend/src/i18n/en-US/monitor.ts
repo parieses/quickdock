@@ -651,6 +651,7 @@ export default {
   ncMailLoginTitle: 'Security alert: signed in on a new device or location',
   ncMailResetTitle: 'Password reset: open the email to view the reset link',
   ncMailBodyFrom: '{from} · {subject}',
+  ncMailCenterTitle: '{count} new emails',
 
   ncScriptFailedTitle: '{name} failed',
   ncScriptTimeoutTitle: '{name} timed out',

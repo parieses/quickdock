@@ -22,7 +22,7 @@ import { defineAsyncComponent, type AsyncComponentLoader, type Component, type R
 import {
   FolderKanban, FileText, ListTodo, AlarmClock, Activity,
 	Clipboard, Server, SquareTerminal, Bot, BrainCircuit, Puzzle, LayoutDashboard, GitBranch, Search, BookOpen, Download,
-	KeyRound, Cloud, FileCode2, Bookmark, Network,
+	KeyRound, Cloud, FileCode2, Bookmark, Network, Mail,
 } from '@lucide/vue'
 // 保活白名单从零依赖模块引（名字常量与组件里 defineOptions 共用同一份）
 import { KEEP_ALIVE_PAGES } from './keepAlive'
@@ -225,6 +225,8 @@ export const navEntries: NavEntry[] = [
   //   缺档案时由页面直接把人送到 AI 设置，否则只有一句「尚未配置」没人知道去哪配。
   { id: 'knowledge', labelKey: 'navKnowledge', icon: BookOpen, component: KnowledgePage,
     listeners: (ctx) => ({ 'open-settings': ctx.openSettings }) },
+  // mail：复用验证码邮箱账号的只读邮件中心，与 Dashboard 验证码卡片双轨隔离。
+  { id: 'mail', labelKey: 'navMail', icon: Mail, component: lazy(() => import('../components/MailCenterPage.vue')) },
   // bookmarks：与 knowledge 相邻——同属「存下来的东西怎么再找回来」，
   // 一个管文档问答、一个管网址收藏。
   //

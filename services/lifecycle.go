@@ -233,6 +233,10 @@ func (a *AppService) ServiceStartup(ctx context.Context, options application.Ser
 	}
 	stage("后台模块")
 
+	if a.StartMailCheckFn != nil && a.schedulerQuit != nil {
+		a.RunInScheduler(func() { a.StartMailCheckFn(a.schedulerQuit) })
+	}
+
 	// dsh web 自动启动：QuickDock 起来后延迟 5s 在后台拉起 dsh 服务（默认开启，
 	// 可在「环境管理 → DeepSeek Harness」用开关关闭）。只起服务不开窗口，用户点侧边栏 dsh
 	// 时 OpenDSHWindow 直接复用。失败静默（如未安装/运行环境未就绪），不打扰 UI。

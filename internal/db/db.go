@@ -90,6 +90,12 @@ var validTables = map[string]bool{
 	"scripts":     true,
 	"script_envs": true,
 	"script_runs": true,
+	// 邮件中心：缓存表参与快照按表遍历与回收站整行恢复；mail_fts 是 FTS5 虚表，不登记。
+	"mail_folders":     true,
+	"mail_messages":    true,
+	"mail_attachments": true,
+	"mail_sync":        true,
+	"mail_drafts":      true,
 }
 
 // 已知列名的白名单（允许在 SQL 拼接中出现的列名，不含反引号/引号）。
@@ -319,6 +325,16 @@ var validColumns = map[string]bool{
 	// file_shelf 独有的列（id / path / name / kind / sort / created_ts 上文已登记）；
 	// 白名单全局共用，漏一个就在快照导入时变成「非法列名」。
 	"last_opened_ts": true,
+	// 邮件中心缓存表：全局白名单不按表分，漏一个会在快照/回收站整行恢复时报「非法列名」。
+	"account_id": true, "folder_name": true, "delimiter": true,
+	"uidvalidity": true, "uidnext": true, "unseen": true, "synced_at": true,
+	"uid": true, "subject": true, "from_name": true, "from_addr": true,
+	"date_ms": true, "flags": true, "body_preview": true, "body_text": true,
+	"body_html": true, "eml_path": true, "body_fetched": true,
+	"message_id": true, "in_reply_to": true, "refs": true,
+	"filename": true, "sha256": true,
+	"last_uid": true, "last_sync_at": true, "last_err": true,
+	"to_addrs": true, "cc_addrs": true, "offline": true,
 }
 
 // validateTable 检查表名是否在白名单中

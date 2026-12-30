@@ -653,6 +653,7 @@ export default {
   ncMailLoginTitle: '安全提醒：账号在新设备或新地点登录',
   ncMailResetTitle: '密码重置：点开邮件查看重置链接',
   ncMailBodyFrom: '{from} · {subject}',
+  ncMailCenterTitle: '收到 {count} 封新邮件',
 
   ncScriptFailedTitle: '{name} 运行失败',
   ncScriptTimeoutTitle: '{name} 运行超时',

@@ -254,6 +254,7 @@ var navigablePages = map[string]bool{
 	"clipboard":  true,
 	"filesearch": true,
 	"knowledge":  true,
+	"mail":       true,
 	"bookmarks":  true,
 	// feed 已并进 bookmarks，命令面板仍会产出这个 id（页内第二个 tab 要直达），
 	// 由前端 PAGE_REDIRECTS 翻译成 bookmarks + 订阅 tab。

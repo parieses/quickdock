@@ -914,6 +914,12 @@ var baseTables = []string{
 		updated_at INTEGER NOT NULL DEFAULT 0,
 		finished_at INTEGER NOT NULL DEFAULT 0
 	)`,
+
+	mailFoldersDDL,
+	mailMessagesDDL,
+	mailAttachmentsDDL,
+	mailSyncDDL,
+	mailDraftsDDL,
 }
 
 // notesFtsDDL 笔记全文索引（trigram 普通内容表）的建表语句。
@@ -1101,6 +1107,7 @@ var ftsTables = []string{
 
 	notesFtsDDL,
 	clipboardFtsDDL,
+	mailFtsDDL,
 }
 
 // ftsTriggers 同步 items ↔ items_fts 的触发器

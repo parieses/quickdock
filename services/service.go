@@ -257,6 +257,10 @@ type AppService struct {
 	// 被无条件重新拉起——那正是这次要修的问题。
 	StartEnabledModulesFn func()
 
+	// StartMailCheckFn 拉起邮件中心后台定时收信（关页也提醒）；
+	// 不进 module 总闸，避免与后台模块开关耦合，仍走调度器退出通道。
+	StartMailCheckFn func(quit <-chan struct{})
+
 	// ClipNoteFn 把浏览器扩展的网页剪藏写进笔记树。
 	// 同 StartCredentialAPIFn 的原因：实现在 services/note 子包，宿主不能反向引用。
 	// HTTP 端点在 services/credentials，笔记服务在 services/note，两边都只认宿主，
