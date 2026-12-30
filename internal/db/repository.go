@@ -27,6 +27,8 @@ type Scene struct {
 	Icon      string `json:"icon"`
 	Color     string `json:"color"`
 	Favorite  int    `json:"favorite"`
+	Recent    int    `json:"recent"`
+	RecentAt  string `json:"recentAt"`
 	Unbound   int    `json:"unbound"`
 	// NoSearch 1 = 该场景不出现在 Ctrl+K 搜索结果里（全局开关之外的单条排除）。
 	NoSearch   int `json:"noSearch"`

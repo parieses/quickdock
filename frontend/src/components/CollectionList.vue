@@ -2,13 +2,18 @@
 import { ref, inject, computed, watch, reactive, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useWorkspaceStore } from '../stores/workspace'
-import { Plus, Pencil, Trash2, Play, ChevronRight } from '@lucide/vue'
+import { Plus, Pencil, Trash2, Play, ChevronRight, Star } from '@lucide/vue'
 import TypeIcon from './TypeIcon.vue'
 import QdSearchBox from './QdSearchBox.vue'
 import CreateDialog from './CreateDialog.vue'
 import { getErrorMessage } from '../utils/error'
+import { unwrap } from '../utils/api'
 import { matchesTextOrPinyin } from '../utils/pinyin'
 import { useCollectionFields } from '../composables/useCollectionFields'
+import { sortWorkspaceRows, type WsSortMode } from '../utils/workspaceSort'
+import { writeStored } from '../utils/storage'
+import { ItemsBatchMove } from '../../bindings/quickdock/services/collection/collectionservice'
+import { reportError } from '../utils/reportError'
 import type { Collection, ToastAPI } from '../types'
 
 const store = useWorkspaceStore()
@@ -25,9 +30,23 @@ const emit = defineEmits<{ (e: 'select-collection'): void }>()
 const localQuery = ref('')
 const filtering = computed(() => localQuery.value.trim().length > 0)
 
+const SORT_KEY = 'quickdock.ws.collectionSort'
+const sortMode = ref<WsSortMode>(loadSortMode())
+function loadSortMode(): WsSortMode {
+  try {
+    const v = localStorage.getItem(SORT_KEY) as WsSortMode
+    if (['default', 'favorite', 'recent', 'mostUsed'].includes(v)) return v
+  } catch { /* 读不到就用默认顺序 */ }
+  return 'default'
+}
+function setSortMode(mode: WsSortMode) {
+  sortMode.value = mode
+  writeStored(SORT_KEY, mode)
+}
+
 const visibleCollections = computed(() => {
   const q = localQuery.value.trim().toLowerCase()
-  const base = store.filteredCollections
+  const base = sortWorkspaceRows(store.filteredCollections, sortMode.value)
   if (!q) return base
   return base.filter(c => matchesTextOrPinyin([c.name, c.type], q, 'c:' + c.id))
 })
@@ -99,7 +118,10 @@ function openStrategyTitle(col: Collection) {
 
 async function handleCreateCollection(values: Record<string, string>) {
   try {
-    await store.addCollection(values.name, values.type, values.openStrategy || 'single')
+    const col = await store.addCollection(values.name, values.type, values.openStrategy || 'single', values.groupName)
+    if (values.favorite === '1') {
+      await store.updateCollectionAction(col.id, { favorite: 1 })
+    }
     showCollectionDialog.value = false
   } catch (e) {
     toast.error(t('createFailed') + ': ' + getErrorMessage(e))
@@ -111,6 +133,7 @@ async function handleEditCollection(values: Record<string, string>) {
   try {
     await store.updateCollectionAction(editingCollection.value.id, {
       name: values.name, type: values.type, openStrategy: values.openStrategy || 'single', groupName: values.groupName,
+      favorite: values.favorite === '1' ? 1 : 0,
       noSearch: values.noSearch === '1' ? 1 : 0,
     })
     showEditDialog.value = false
@@ -173,6 +196,7 @@ const dragColId = ref<string | null>(null)
 function onDragStartCol(e: DragEvent, colId: string) {
   dragColId.value = colId
   e.dataTransfer?.setData('text/plain', colId)
+  e.dataTransfer?.setData('application/x-qd-drag', 'col:' + colId)
   if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
 }
 function onDragEndCol() {
@@ -181,9 +205,28 @@ function onDragEndCol() {
 function onDragOverCol(e: DragEvent) {
   e.preventDefault()
 }
-function onDropCol(e: DragEvent, targetId: string) {
+async function onDropCol(e: DragEvent, targetId: string) {
   e.preventDefault()
-  if (store.hasSearch || filtering.value || hasGroupsCollection.value) {
+  // 跨栏：项目列表拖来的 item:<id> → 移入当前集合（ ItemsBatchMove 允许跨场景）
+  const cross = e.dataTransfer?.getData('application/x-qd-drag') || ''
+  if (cross.startsWith('item:')) {
+    const itemId = cross.slice(5)
+    if (itemId) {
+      try {
+        const res = unwrap<{ moved: number; skipped: string[] }>(await ItemsBatchMove([itemId], targetId))
+        if (res?.moved) {
+          toast.success(t('wsCrossMoveCollection', { name: store.collections.find(c => c.id === targetId)?.name || '' }))
+          if (store.activeCollectionId) await store.fetchItems(store.activeCollectionId)
+        }
+        if (res?.skipped?.length) toast.error(t('wsBatchSkipped', { n: res.skipped.length }))
+      } catch (err) {
+        reportError(err, 'CollectionList.dropItem')
+      }
+    }
+    dragColId.value = null
+    return
+  }
+  if (store.hasSearch || filtering.value || hasGroupsCollection.value || sortMode.value !== 'default') {
     dragColId.value = null
     return
   }
@@ -226,6 +269,15 @@ function onDropCol(e: DragEvent, targetId: string) {
       esc-to-clear
       :clear-title="t('clear')"
     />
+    <div class="ws-sort-row" :class="{ 'is-disabled': store.hasSearch }">
+      <span class="ws-sort-label">{{ t('wsSortMode') }}</span>
+      <select class="ws-sort-select" :value="sortMode" :disabled="store.hasSearch" @change="setSortMode(($event.target as HTMLSelectElement).value as WsSortMode)">
+        <option value="default">{{ t('wsSortDefault') }}</option>
+        <option value="favorite">{{ t('wsSortFavorite') }}</option>
+        <option value="recent">{{ t('wsSortRecent') }}</option>
+        <option value="mostUsed">{{ t('wsSortMostUsed') }}</option>
+      </select>
+    </div>
     <div class="qd-panel-body">
       <template v-if="visibleCollections.length">
         <template v-for="grp in groupedCollections" :key="grp.name || 'ungrouped'">
@@ -244,7 +296,7 @@ function onDropCol(e: DragEvent, targetId: string) {
               :key="col.id"
               class="qd-row"
               :class="{ active: col.id === store.activeCollectionId, dragging: dragColId === col.id }"
-              :draggable="!store.hasSearch && !filtering && !hasGroupsCollection"
+              :draggable="!store.hasSearch && !filtering && !hasGroupsCollection && sortMode === 'default'"
               @click="handleCollectionClick(col.id)"
               @dragstart="onDragStartCol($event, col.id)"
               @dragend="onDragEndCol"
@@ -253,7 +305,8 @@ function onDropCol(e: DragEvent, targetId: string) {
               @contextmenu.prevent="openContextMenu($event, col)"
             >
               <span class="qd-row-icon">
-                <TypeIcon :type="col.type ?? '目录集合'" :size="17" />
+                <Star v-if="col.favorite" :size="15" class="ws-fav-star" :title="t('wsFavorite')" />
+                <TypeIcon v-else :type="col.type ?? '目录集合'" :size="17" />
               </span>
               <span class="qd-row-main">
                 <span class="qd-row-title">{{ col.name }}</span>
@@ -313,7 +366,7 @@ function onDropCol(e: DragEvent, targetId: string) {
     <CreateDialog :visible="showCollectionDialog" :title="t('addCollection')" :fields="collectionFields"
       @confirm="handleCreateCollection" @cancel="showCollectionDialog = false" />
     <CreateDialog :visible="showEditDialog" :title="t('editCollection')" :fields="collectionFields"
-      :editValues="editingCollection ? { name: editingCollection.name, type: editingCollection.type ?? '目录集合', openStrategy: editingCollection.openStrategy ?? 'single', groupName: editingCollection.groupName ?? '', noSearch: editingCollection.noSearch ? '1' : '0' } : undefined"
+      :editValues="editingCollection ? { name: editingCollection.name, type: editingCollection.type ?? '目录集合', openStrategy: editingCollection.openStrategy ?? 'single', groupName: editingCollection.groupName ?? '', favorite: editingCollection.favorite ? '1' : '0', noSearch: editingCollection.noSearch ? '1' : '0' } : undefined"
       @confirm="handleEditCollection" @cancel="showEditDialog = false; editingCollection = null" />
   </section>
 </template>
@@ -324,11 +377,10 @@ function onDropCol(e: DragEvent, targetId: string) {
 .collection-list {
   /* 集合行的信息只有「名称 + 类型」两行短文字，300px 太奢侈；收窄到 240px。
      再窄就放不下 3 个 22px 行尾按钮 + 名称了。 */
-  width: var(--collection-width);
-  min-width: var(--collection-width);
+  width: var(--ws-collection-width, var(--collection-width));
+  min-width: var(--ws-collection-width, var(--collection-width));
   flex-shrink: 0;
   background: var(--color-bg-primary);
-  border-right: 1px solid var(--color-border);
 }
 
 /* <900px：集合栏真正折叠成抽屉（DESIGN.md §9），不再只是收窄到 180px。
@@ -374,6 +426,19 @@ function onDropCol(e: DragEvent, targetId: string) {
 }
 .qd-group-count { font-size: var(--text-2xs); opacity: 0.65; }
 .qd-group-list { list-style: none; margin: 0; padding: 0; }
+.ws-fav-star { color: var(--color-accent-ink); }
+.ws-sort-row {
+  display: flex; align-items: center; gap: var(--space-2);
+  padding: 0 var(--space-3) var(--space-2);
+}
+.ws-sort-label { flex-shrink: 0; font-size: var(--text-caption); color: var(--color-text-caption); }
+.ws-sort-select {
+  flex: 1; min-width: 0; height: 26px; padding: 0 var(--space-2);
+  border: 1px solid var(--color-border); border-radius: var(--radius-xs);
+  background: var(--color-bg-tertiary); color: var(--color-text-secondary);
+  font-size: var(--text-caption); font-family: inherit; outline: none;
+}
+.ws-sort-row.is-disabled { opacity: var(--opacity-disabled); }
 
 /* 右键菜单：与 ItemList / GitPage 同一套视觉（fixed + 透明遮罩） */
 .ctx-backdrop {

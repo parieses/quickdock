@@ -386,6 +386,9 @@ func (d *Database) migrateColumns() error {
 		// file_shelf.group_name：置物架分组。老库补空串 = 全部落在「未分组」，
 		// 与升级前的单层清单完全一致（列表按 group_name 优先排序，空串排最前）。
 		{"file_shelf", "group_name", "TEXT NOT NULL DEFAULT ''"},
+		// scenes 的最近使用排序（与 collections 同口径）；老库补 0 / NULL，行为与升级前一致。
+		{"scenes", "recent", "INTEGER DEFAULT 0"},
+		{"scenes", "recent_at", "TEXT"},
 	}
 	var addedCols []string
 	for _, m := range columnMigrations {

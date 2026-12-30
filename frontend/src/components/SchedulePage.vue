@@ -18,7 +18,7 @@ import { matchesTextOrPinyin } from '../utils/pinyin'
 // 通知中心「点通知 → 落到具体定时任务」：深链目标由 bridge 的 pendingTarget 带过来
 import { pendingTarget } from '../composables/bridge'
 import {
-  CreateScheduledTask, ListScheduledTasks, UpdateScheduledTask,
+  CreateScheduledTask, ListScheduledTasks, ListAllItems, UpdateScheduledTask,
   DeleteScheduledTask, SetScheduledTaskEnabled, RunScheduledTaskNowAsync, CancelScheduledRun,
   SetScheduledTaskSort, GetAllScheduleRuns, SetAllScheduledTasksEnabled,
   DuplicateScheduledTask, GetScheduleStats,
@@ -1001,12 +1001,26 @@ async function focusTask(id: string) {
   flashTimer = window.setTimeout(() => { flashTaskId.value = '' }, 1800)
 }
 
+// 工作空间「发送到 → 定时任务」：只预填目标，不替用户猜调度时间，由本页弹窗完成
+async function createFromItem(itemId: string) {
+  const all = unwrap<CollectionItem[]>(await ListAllItems()) || []
+  const item = all.find(x => x.id === itemId)
+  if (!item) return
+  openCreate()
+  fName.value = item.name
+  onPickItem(item)
+}
+
 function consumePendingTarget() {
   const p = pendingTarget.value
   if (!p || p.page !== 'schedule' || !p.target) return
   const id = p.target
   // 取走即清空：下次从侧栏正常进来不会重复定位到旧条目
   pendingTarget.value = null
+  if (id.startsWith('new-from-item:')) {
+    void createFromItem(id.slice('new-from-item:'.length))
+    return
+  }
   void focusTask(id)
 }
 watch(pendingTarget, consumePendingTarget, { immediate: true })

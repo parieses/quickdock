@@ -3,7 +3,7 @@ import { copyToClipboard } from '../utils/clipboard'
 import { ref, inject, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useWorkspaceStore } from '../stores/workspace'
-import { Plus, Pencil, Trash2, Play, Link, ArrowLeft, CheckSquare } from '@lucide/vue'
+import { Plus, Pencil, Trash2, Play, Link, ArrowLeft, CheckSquare, ScanSearch } from '@lucide/vue'
 import TypeIcon from './TypeIcon.vue'
 import QdSearchBox from './QdSearchBox.vue'
 import ItemEditor from './ItemEditor.vue'
@@ -15,14 +15,19 @@ import { logErr } from '../utils/logger'
 import { unwrap } from '../utils/api'
 import { ITEM_TYPE } from '../constants/itemTypes'
 import { RevealInExplorer } from '../../bindings/quickdock/services/system/systemservice'
-import { DeleteItem } from '../../bindings/quickdock/services/item/itemservice'
+import { DeleteItem, GetPathQuickInfo } from '../../bindings/quickdock/services/item/itemservice'
 import { ItemsBatchDelete, ItemsBatchMove } from '../../bindings/quickdock/services/collection/collectionservice'
+import { CreateTodo } from '../../bindings/quickdock/services/todo/todoservice'
+import { CreateNoteDoc } from '../../bindings/quickdock/services/note/noteservice'
+import { RestoreRecycle } from '../../bindings/quickdock/services/recycle/recycleservice'
+import { navigateTo } from '../composables/bridge'
 import { matchesTextOrPinyin } from '../utils/pinyin'
+import { ITEM_TYPES } from '../constants/itemTypes'
 import type { CollectionItem, ToastAPI } from '../types'
 
 import { reportError } from '../utils/reportError'
 const store = useWorkspaceStore()
-const { t } = useI18n()
+const { t, tm } = useI18n()
 const toast = inject<ToastAPI>('toast')!
 
 // ---- 局部过滤 ----
@@ -31,15 +36,25 @@ const toast = inject<ToastAPI>('toast')!
 const localQuery = ref('')
 const filtering = computed(() => localQuery.value.trim().length > 0)
 
+// 类型筛选 chips：只对当前集合实际出现的类型展示，单类型时不占一行
+const typeFilter = ref('')
+const itemTypesInList = computed(() => [...new Set(store.filteredItems.map(i => i.type).filter(Boolean))])
+const typeLabel = (t: string) => (tm('itemTypes') as Record<string, string>)[t] || t
+
 const visibleItems = computed(() => {
   const q = localQuery.value.trim().toLowerCase()
-  const base = store.filteredItems
+  let base = store.filteredItems
+  if (typeFilter.value) base = base.filter(it => it.type === typeFilter.value)
   if (!q) return base
   return base.filter(it => matchesTextOrPinyin([it.name, it.value], q, 'i:' + it.id))
 })
 
 // 换集合时清空：上一个集合的关键词不该接着筛这一集合
-watch(() => store.activeCollectionId, () => { localQuery.value = '' })
+watch(() => store.activeCollectionId, () => {
+  localQuery.value = ''
+  typeFilter.value = ''
+  missingIds.value = new Set()
+})
 
 // ---- 虚拟滚动（仅超大集合窗口化，保留拖拽排序）----
 // 普通集合（<=VIRTUAL_THRESHOLD）走原始 v-for，外观 / 拖拽完全不变；
@@ -215,6 +230,69 @@ const otherCollections = computed(() => store.collections.filter(c => c.id !== s
 
 const batchBusy = ref(false)
 
+// ---- 失效路径体检（只读，不写库）----
+const missingIds = ref(new Set<string>())
+const checkingPaths = ref(false)
+const pathItemCount = computed(() => store.filteredItems.filter(it =>
+  (it.type === ITEM_TYPE.DIR || it.type === ITEM_TYPE.FILE) && (it.value || '').trim()).length)
+async function checkPaths() {
+  const paths = store.filteredItems.filter(it =>
+    (it.type === ITEM_TYPE.DIR || it.type === ITEM_TYPE.FILE) && (it.value || '').trim())
+  if (!paths.length || checkingPaths.value) return
+  checkingPaths.value = true
+  const missing = new Set<string>()
+  try {
+    for (let i = 0; i < paths.length; i += 10) {
+      const results = await Promise.all(paths.slice(i, i + 10).map(async it => {
+        const info = unwrap<{ exists?: boolean }>(await GetPathQuickInfo(it.value))
+        return { id: it.id, exists: info?.exists !== false }
+      }))
+      for (const r of results) if (!r.exists) missing.add(r.id)
+    }
+    missingIds.value = missing
+    toast.success(missing.size ? t('wsPathCheckDone', { n: missing.size }) : t('wsPathCheckOk'))
+  } catch (e) {
+    reportError(e, 'ItemList.checkPaths')
+  } finally {
+    checkingPaths.value = false
+  }
+}
+async function cleanMissingPaths() {
+  const ids = [...missingIds.value]
+  if (!ids.length) return
+  if (!(await toast.confirm(t('wsBatchDeleteConfirm', { n: ids.length })))) return
+  try {
+    const res = unwrap<{ deleted: number }>(await ItemsBatchDelete(ids))
+    missingIds.value = new Set()
+    if (store.activeCollectionId) await store.fetchItems(store.activeCollectionId)
+    toast.success(t('wsBatchDeleted', { n: res?.deleted ?? ids.length }))
+  } catch (e) {
+    reportError(e, 'ItemList.cleanMissingPaths')
+  }
+}
+
+// ---- 批量删除 5 秒撤销：逐条从回收站墓碑恢复 ----
+const undoIds = ref<string[]>([])
+let undoTimer = 0
+function showUndo(ids: string[]) {
+  undoIds.value = ids
+  if (undoTimer) clearTimeout(undoTimer)
+  undoTimer = window.setTimeout(() => { undoIds.value = [] }, 5000)
+}
+async function undoDelete() {
+  const ids = [...undoIds.value]
+  undoIds.value = []
+  if (undoTimer) clearTimeout(undoTimer)
+  if (!ids.length) return
+  try {
+    for (const id of ids) unwrap(await RestoreRecycle('items', id))
+    if (store.activeCollectionId) await store.fetchItems(store.activeCollectionId)
+    toast.success(t('wsUndoDone', { n: ids.length }))
+  } catch (e) {
+    reportError(e, 'ItemList.undoDelete')
+  }
+}
+
 async function batchDelete() {
   const ids = [...checkedIds.value]
   if (!ids.length || batchBusy.value) return
@@ -226,6 +304,7 @@ async function batchDelete() {
     clearSel()
     if (store.activeCollectionId) await store.fetchItems(store.activeCollectionId)
     toast.success(t('wsBatchDeleted', { n: res?.deleted ?? ids.length }))
+    showUndo(ids)
   } catch (e) {
     logErr('ItemList.batchDelete', e)
     toast.error(t('wsBatchPartial', { n: ids.length }) + ' — ' + getErrorMessage(e))
@@ -270,24 +349,27 @@ interface CtxAction {
   id: string
   label: string
   danger?: boolean
-  run: () => void
+  run?: () => void
+  children?: { id: string; label: string; run: () => void }[]
 }
 
 const ctx = ref<{ x: number; y: number; item: CollectionItem } | null>(null)
 
 function openContextMenu(e: MouseEvent, item: CollectionItem) {
+  sendOpen.value = false
   ctx.value = { x: e.clientX, y: e.clientY, item }
   // 贴右/贴底时往回收，否则菜单会被窗口裁掉一半
   nextTick(() => {
     const c = ctx.value
     if (!c) return
     c.x = Math.min(c.x, window.innerWidth - 184)
-    c.y = Math.min(c.y, window.innerHeight - 224)
+    c.y = Math.min(c.y, window.innerHeight - 340)
   })
 }
 
 function closeContextMenu() {
   ctx.value = null
+  sendOpen.value = false
 }
 
 /** 本地路径判定：盘符开头或 UNC。网址/命令/应用名不该出现「在资源管理器显示」。 */
@@ -311,6 +393,28 @@ async function revealItemPath(item: CollectionItem) {
   }
 }
 
+// ---- 发送到：待办 / 便签 / 剪贴板 / 定时任务 ----
+async function sendToTodo(it: CollectionItem) {
+  try {
+    unwrap(await CreateTodo(it.name, '', '', it.value || '', '', '', '', '', ''))
+    toast.success(t('wsSentTodo'))
+  } catch (e) {
+    reportError(e, 'ItemList.sendToTodo')
+  }
+}
+async function sendToNote(it: CollectionItem) {
+  try {
+    unwrap(await CreateNoteDoc('', it.name, it.value || '', 'markdown'))
+    toast.success(t('wsSentNote'))
+  } catch (e) {
+    reportError(e, 'ItemList.sendToNote')
+  }
+}
+function sendToSchedule(it: CollectionItem) {
+  // 定时任务需要用户决定时间/频率：跳到定时任务页并预填目标，不替用户猜调度时间
+  navigateTo('schedule', 'new-from-item:' + it.id)
+}
+
 // 菜单项用 computed 生成：模板里就不必在 v-if 内反复判 ctx.item 非空，
 // 也顺手把「哪些项该出现」的判断集中在一处。
 const ctxActions = computed<CtxAction[]>(() => {
@@ -318,6 +422,15 @@ const ctxActions = computed<CtxAction[]>(() => {
   if (!it) return []
   const acts: CtxAction[] = [
     { id: 'open', label: t('open'), run: () => void handleItemClick(it) },
+    {
+      id: 'sendto', label: t('wsSendTo'),
+      children: [
+        { id: 'todo', label: t('wsSendTodo'), run: () => void sendToTodo(it) },
+        { id: 'note', label: t('wsSendNote'), run: () => void sendToNote(it) },
+        { id: 'clipboard', label: t('wsSendClipboard'), run: () => void copyItemValue(it) },
+        { id: 'schedule', label: t('wsSendSchedule'), run: () => sendToSchedule(it) },
+      ],
+    },
     { id: 'copy', label: t('copyValue'), run: () => void copyItemValue(it) },
   ]
   if (isLocalPath(it.value || '')) {
@@ -328,6 +441,7 @@ const ctxActions = computed<CtxAction[]>(() => {
   acts.push({ id: 'del', label: t('delete'), danger: true, run: () => void handleDeleteItem(it.id) })
   return acts
 })
+const sendOpen = ref(false)
 
 // Esc 关闭：右键菜单和批量「移动」菜单都是最容易被"忘了关"的浮层
 function onDocKeydown(e: KeyboardEvent) {
@@ -354,6 +468,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onDocKeydown)
   document.removeEventListener('pointerdown', onDocPointerDown)
+  if (undoTimer) clearTimeout(undoTimer)
 })
 
 const dragItemId = ref<string | null>(null)
@@ -361,6 +476,7 @@ const dragItemId = ref<string | null>(null)
 function onDragStartItem(e: DragEvent, itemId: string) {
   dragItemId.value = itemId
   e.dataTransfer?.setData('text/plain', itemId)
+  e.dataTransfer?.setData('application/x-qd-drag', 'item:' + itemId)
   if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
 }
 function onDragEndItem() {
@@ -454,6 +570,14 @@ defineExpose({ flashItemById })
         </button>
         <button
           class="qd-icon-btn"
+          :disabled="!pathItemCount || checkingPaths"
+          @click="checkPaths"
+          :title="checkingPaths ? t('wsPathChecking') : t('wsCheckPaths')"
+        >
+          <ScanSearch :size="14" />
+        </button>
+        <button
+          class="qd-icon-btn"
           :disabled="!store.activeCollectionId || !visibleItems.length || store.hasSearch || filtering"
           @click="handleOpenAll"
           :title="t('openAll')"
@@ -480,6 +604,31 @@ defineExpose({ flashItemById })
       esc-to-clear
       :clear-title="t('clear')"
     />
+    <div v-if="itemTypesInList.length > 1" class="item-type-chips" :title="t('wsTypeFilter')">
+      <button
+        type="button"
+        class="type-chip"
+        :class="{ active: !typeFilter }"
+        @click="typeFilter = ''"
+      >{{ t('tagAll') }}</button>
+      <button
+        v-for="ty in itemTypesInList"
+        :key="ty"
+        type="button"
+        class="type-chip"
+        :class="{ active: typeFilter === ty }"
+        @click="typeFilter = typeFilter === ty ? '' : ty"
+      >{{ typeLabel(ty) }}</button>
+    </div>
+    <div v-if="missingIds.size" class="item-notice">
+      <span>{{ t('wsPathCheckDone', { n: missingIds.size }) }}</span>
+      <button class="qd-btn qd-btn-sm" @click="cleanMissingPaths">{{ t('delete') }}</button>
+      <button class="qd-btn qd-btn-ghost qd-btn-sm" @click="missingIds = new Set()">{{ t('clear') }}</button>
+    </div>
+    <div v-if="undoIds.length" class="item-notice">
+      <span>{{ t('wsUndoDelete', { n: undoIds.length }) }}</span>
+      <button class="qd-btn qd-btn-sm" @click="undoDelete">{{ t('wsUndo') }}</button>
+    </div>
     <!-- 批量操作条：勾选任意条目后出现。移动目标限同场景其它集合 -->
     <div v-if="checkedIds.length" class="item-batch">
       <span class="item-batch-count">{{ t('wsSelCount', { n: checkedIds.length }) }}</span>
@@ -508,7 +657,8 @@ defineExpose({ flashItemById })
           :key="item.id"
           :data-item-id="item.id"
           class="qd-row"
-          :class="{ dragging: dragItemId === item.id, picked: isSel(item.id), multi: multiSelect }"
+          :class="{ dragging: dragItemId === item.id, picked: isSel(item.id), multi: multiSelect, 'is-missing': missingIds.has(item.id) }"
+          :title="missingIds.has(item.id) ? t('wsMissingPath') : undefined"
           :style="item.color ? { boxShadow: 'inset 3px 0 0 ' + item.color } : undefined"
           :draggable="!store.hasSearch && !filtering"
           @click="handleItemClick(item)"
@@ -556,7 +706,8 @@ defineExpose({ flashItemById })
           :key="item.id"
           :data-item-id="item.id"
           class="qd-row"
-          :class="{ dragging: dragItemId === item.id, picked: isSel(item.id), multi: multiSelect }"
+          :class="{ dragging: dragItemId === item.id, picked: isSel(item.id), multi: multiSelect, 'is-missing': missingIds.has(item.id) }"
+          :title="missingIds.has(item.id) ? t('wsMissingPath') : undefined"
           :style="item.color ? { boxShadow: 'inset 3px 0 0 ' + item.color } : undefined"
           :draggable="!store.hasSearch && !filtering"
           @click="handleItemClick(item)"
@@ -626,12 +777,24 @@ defineExpose({ flashItemById })
     <!-- 右键菜单：遮罩点哪都关，菜单自身 stop 掉 -->
     <div v-if="ctx" class="ctx-backdrop" @click="closeContextMenu" @contextmenu.prevent="closeContextMenu">
       <div v-menu class="ctx-menu" :style="{ left: ctx.x + 'px', top: ctx.y + 'px' }" @click.stop>
-        <button
-          v-for="a in ctxActions"
-          :key="a.id"
-          :class="['ctx-item', { danger: a.danger }]"
-          @click="a.run(); closeContextMenu()"
-        >{{ a.label }}</button>
+        <template v-for="a in ctxActions" :key="a.id">
+          <button v-if="a.children" class="ctx-item" @click.stop="sendOpen = !sendOpen">
+            {{ a.label }} {{ sendOpen ? '▾' : '▸' }}
+          </button>
+          <template v-if="a.children && sendOpen">
+            <button
+              v-for="c in a.children"
+              :key="c.id"
+              class="ctx-item ctx-sub"
+              @click="c.run(); closeContextMenu()"
+            >{{ c.label }}</button>
+          </template>
+          <button
+            v-else-if="!a.children"
+            :class="['ctx-item', { danger: a.danger }]"
+            @click="a.run?.(); closeContextMenu()"
+          >{{ a.label }}</button>
+        </template>
       </div>
     </div>
 
@@ -720,8 +883,31 @@ defineExpose({ flashItemById })
   text-align: left; cursor: pointer;
 }
 .ctx-item:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.ctx-sub { padding-left: var(--space-7); color: var(--color-text-muted); }
 .ctx-item.danger { color: var(--color-danger-ink); }
 .ctx-item.danger:hover { background: var(--color-danger-bg); color: var(--color-danger-ink); }
+
+.item-type-chips {
+  display: flex; align-items: center; gap: var(--space-2);
+  padding: 0 var(--space-3) var(--space-2);
+  flex-wrap: wrap;
+}
+.type-chip {
+  padding: 2px var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-full);
+  background: var(--color-bg-tertiary); color: var(--color-text-muted);
+  font-size: var(--text-caption); font-family: inherit; cursor: pointer;
+}
+.type-chip:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
+.type-chip.active { color: var(--color-accent-ink); border-color: var(--color-accent-border); background: var(--color-accent-bg); }
+.item-notice {
+  display: flex; align-items: center; gap: var(--space-3);
+  padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--color-border);
+  background: var(--color-bg-secondary); font-size: var(--text-sm); color: var(--color-text-secondary);
+}
+.item-notice .qd-btn { margin-left: auto; }
+.item-notice .qd-btn + .qd-btn { margin-left: 0; }
+.qd-row.is-missing { opacity: var(--opacity-disabled); }
+.qd-row.is-missing .qd-row-title { text-decoration: line-through; color: var(--color-danger-ink); }
 
 .item-usage {
   flex-shrink: 0;

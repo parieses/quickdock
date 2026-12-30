@@ -307,7 +307,19 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
+  // 最近/最常排序的数据源：切场景/集合时顺手记一次使用，失败静默不影响切页
+  function touchUsage(kind: 'scene' | 'collection', id: string) {
+    const arr = kind === 'scene' ? scenes.value : collections.value
+    const row = arr.find(x => x.id === id)
+    if (!row) return
+    const patch = { recent: 1, recentAt: new Date().toISOString(), usageCount: (row.usageCount || 0) + 1 }
+    Object.assign(row, patch)
+    const p = kind === 'scene' ? UpdateScene(id, toSnake(patch)) : UpdateCollection(id, toSnake(patch))
+    p.catch((e) => logErr(`workspace.touchUsage.${kind}`, e))
+  }
+
   async function selectScene(id: string) {
+    touchUsage('scene', id)
     sceneGen++
     activeSceneId.value = id
     activeCollectionId.value = ''
@@ -453,6 +465,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   async function selectCollection(id: string) {
+    touchUsage('collection', id)
     collectionGen++
     activeCollectionId.value = id
     items.value = []

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { X } from '@lucide/vue'
+import { X, Star } from '@lucide/vue'
 import { useWorkspaceStore } from '../stores/workspace'
 import { useFloatMenu } from '../composables/useFloatMenu'
 import { useDragSort } from '../composables/useDragSort'
@@ -33,9 +33,11 @@ async function menuExport() {
 // 导入入口在场景栏头部（SceneRail），与标签右键菜单无关——导入是新建场景，不作用于某个标签。
 
 const openedTabs = computed(() => {
-  return store.openedSceneIds
+  const tabs = store.openedSceneIds
     .map(id => store.scenes.find(s => s.id === id))
     .filter((s): s is Scene => s !== undefined)
+  // 收藏标签置顶；Array.sort 稳定，同档保持用户拖拽标签的顺序
+  return [...tabs].sort((a, b) => (b.favorite || 0) - (a.favorite || 0))
 })
 
 // ---- 标签页拖拽排序 ----
@@ -48,7 +50,7 @@ const {
   onDrop: onDropTab,
   onDragEnd: onDragEndTab,
 } = useDragSort({
-  ids: () => store.openedSceneIds,
+  ids: () => openedTabs.value.map(t => t.id),
   onReorder: (ids) => { store.reorderOpenedTabs(ids) },
 })
 
@@ -127,6 +129,7 @@ function onClickAway() {
       >
         <!-- 标签本身也是 button，便于键盘 Tab 聚焦；click 冒泡到容器统一处理切换，
              关闭按钮在 closeTab 里 stopPropagation，不会误触发切换。 -->
+        <Star v-if="tab.favorite" :size="12" class="tab-fav" :title="t('wsFavorite')" />
         <button class="tab-label">{{ tab.name }}</button>
         <button
           v-key-click
@@ -183,6 +186,7 @@ function onClickAway() {
   --wails-draggable: no-drag;
 }
 .tabs-container::-webkit-scrollbar { display: none; }
+.tab-fav { flex-shrink: 0; color: var(--color-accent-ink); }
 
 .tab {
   position: relative;

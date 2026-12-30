@@ -42,6 +42,11 @@ export function useCollectionFields() {
         ],
       },
       {
+        key: 'favorite',
+        label: t('wsFavorite'),
+        type: 'checkbox',
+      },
+      {
         key: 'noSearch',
         label: t('searchExcludeSingle'),
         type: 'checkbox',

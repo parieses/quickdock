@@ -59,6 +59,7 @@ import { useWorkspaceStore } from '../stores/workspace'
 // 命令面板「点结果 → 落到具体场景/集合」：目标由 bridge 的 pendingTarget 带过来
 import { pendingTarget } from '../composables/bridge'
 import { unwrap } from '../utils/api'
+import { writeStored } from '../utils/storage'
 import { ListAllItems } from '../../bindings/quickdock/services/appservice'
 import { ListScenes } from '../../bindings/quickdock/services/scene/sceneservice'
 import { ListCollections } from '../../bindings/quickdock/services/collection/collectionservice'
@@ -114,6 +115,55 @@ const showHeaderActions = computed(() =>
 // 本值不参与布局。命名沿用桌面折叠开关，窄屏下由 CSS 媒体查询把「未切换」映射成
 // 默认收起的抽屉（不做 JS resize 监听），toggle 后由 .is-collection-open 展开。
 const collectionDrawerOpen = ref(false)
+
+// ---- 三栏宽度可拖拽并持久化（沿用邮件中心 resizer 范式）----
+const SCENE_KEY = 'quickdock.ws.sceneWidth'
+const COLLECTION_KEY = 'quickdock.ws.collectionWidth'
+const SCENE_RANGE = [140, 320] as const
+const COLLECTION_RANGE = [180, 380] as const
+function loadWidth(key: string, fallback: number, [min, max]: readonly [number, number]): number {
+  try {
+    const n = Number(localStorage.getItem(key))
+    if (Number.isFinite(n) && n >= min && n <= max) return n
+  } catch { /* 读不到就用默认值 */ }
+  return fallback
+}
+const sceneWidth = ref(loadWidth(SCENE_KEY, 200, SCENE_RANGE))
+const collectionWidth = ref(loadWidth(COLLECTION_KEY, 240, COLLECTION_RANGE))
+// 运行时计算值经 CSS 变量下发给子栏，属于 R7 例外（无需内联每条样式）
+const wsWidthStyle = computed(() => ({
+  '--ws-scene-width': sceneWidth.value + 'px',
+  '--ws-collection-width': collectionWidth.value + 'px',
+}))
+function startResize(which: 'scene' | 'collection', e: PointerEvent) {
+  if (e.button !== 0) return
+  e.preventDefault()
+  const target = e.currentTarget as HTMLElement
+  const startX = e.clientX
+  const startW = which === 'scene' ? sceneWidth.value : collectionWidth.value
+  const [min, max] = which === 'scene' ? SCENE_RANGE : COLLECTION_RANGE
+  target.setPointerCapture(e.pointerId)
+  target.classList.add('dragging')
+  document.body.classList.add('is-col-resizing')
+  const onMove = (ev: PointerEvent) => {
+    const w = Math.min(max, Math.max(min, startW + ev.clientX - startX))
+    if (which === 'scene') sceneWidth.value = w
+    else collectionWidth.value = w
+  }
+  const onUp = () => {
+    target.removeEventListener('pointermove', onMove)
+    target.removeEventListener('pointerup', onUp)
+    target.removeEventListener('pointercancel', onUp)
+    target.classList.remove('dragging')
+    document.body.classList.remove('is-col-resizing')
+    writeStored(which === 'scene' ? SCENE_KEY : COLLECTION_KEY,
+      String(which === 'scene' ? sceneWidth.value : collectionWidth.value))
+  }
+  target.addEventListener('pointermove', onMove)
+  target.addEventListener('pointerup', onUp)
+  target.addEventListener('pointercancel', onUp)
+}
+
 // 项目列表实例：wiki 深链定位走它暴露的 flashItemById（虚拟滚动需按 id 先滚再找 DOM）
 const itemListRef = ref<InstanceType<typeof ItemList> | null>(null)
 
@@ -240,7 +290,7 @@ watch([() => store.loading, () => store.scenesLoading], () => { void tryApply() 
 </script>
 
 <template>
-  <div class="ws-root" :class="{ 'is-collection-open': collectionDrawerOpen }">
+  <div class="ws-root" :class="{ 'is-collection-open': collectionDrawerOpen }" :style="wsWidthStyle">
     <!-- 常驻共享页头：四档状态共用同一条横栏，下面只替换 body。
          场景标签紧跟标题排在同一行（原来单独占 46px 一条横栏，页头右侧全空），
          引导态只显示标题、不带标签和操作按钮（集合栏折叠按钮在引导态没有对象可切）。 -->
@@ -287,10 +337,13 @@ watch([() => store.loading, () => store.scenesLoading], () => { void tryApply() 
 
     <!-- 常规内容 -->
     <template v-else>
-      <div class="ws-body">
+      <div class="ws-body" :class="{ 'is-guide': showCollectionsGuide }">
         <!-- 三栏起点：场景 → 集合 → 项目，共用同一条顶部基线。
              标签已移入页头，这里直接从页头下缘开始，不再多占一行 -->
         <SceneRail />
+        <div v-if="!showCollectionsGuide" class="ws-resizer ws-resizer-scene"
+             role="separator" aria-orientation="vertical"
+             @pointerdown="startResize('scene', $event)" />
         <!-- 当前场景下没有集合：引导页占满「集合 + 项目」两块区域 -->
         <EmptyGuide
           v-if="showCollectionsGuide"
@@ -300,6 +353,9 @@ watch([() => store.loading, () => store.scenesLoading], () => { void tryApply() 
         <template v-else>
           <CollectionList id="ws-collections" class="ws-collections"
                           @select-collection="collectionDrawerOpen = false" />
+          <div class="ws-resizer ws-resizer-collection"
+               role="separator" aria-orientation="vertical"
+               @pointerdown="startResize('collection', $event)" />
           <ItemList ref="itemListRef" class="ws-items" />
         </template>
       </div>
@@ -337,6 +393,15 @@ watch([() => store.loading, () => store.scenesLoading], () => { void tryApply() 
 
 .ws-collections { flex-shrink: 0; }
 .ws-items { flex: 1; min-width: 0; }
+/* 无集合引导态不渲染场景分隔条，场景栏自己补 1px 边线 */
+.ws-body.is-guide .scene-rail { border-right: 1px solid var(--color-border); }
+/* 三栏拖拽分隔条：不铺实色，只留 1px 分隔线；材质档下由 style.css 让开底色 */
+.ws-resizer {
+  width: 6px; flex-shrink: 0; cursor: col-resize;
+  background: transparent; border-right: 1px solid var(--color-border);
+  transition: border-color var(--transition-fast);
+}
+.ws-resizer:hover, .ws-resizer.dragging { border-right-color: var(--color-accent-border-strong); }
 
 /* <900px：集合栏折叠成抽屉（DESIGN.md §9）。默认收起由 CollectionList.vue 的
    媒体查询负责（width:0 / 移出），这里只在点按钮后把 .is-collection-open 展开成
@@ -344,14 +409,15 @@ watch([() => store.loading, () => store.scenesLoading], () => { void tryApply() 
    --collection-width token。全靠媒体查询 + 修饰类，不做 JS resize 监听。 */
 @media (max-width: 900px) {
   .ws-collection-toggle { display: flex; }
+  .ws-resizer-collection { display: none; }
   .ws-root.is-collection-open .ws-body .ws-collections {
     position: relative;
     z-index: 20;
-    width: var(--collection-width);
-    min-width: var(--collection-width);
-    margin-right: calc(0px - var(--collection-width));
+    width: var(--ws-collection-width, var(--collection-width));
+    min-width: var(--ws-collection-width, var(--collection-width));
+    margin-right: calc(0px - var(--ws-collection-width, var(--collection-width)));
     transform: translateX(0);
-    border-right-width: 1px;
+    border-right: 1px solid var(--color-border);
     pointer-events: auto;
     box-shadow: var(--shadow-lg);
   }

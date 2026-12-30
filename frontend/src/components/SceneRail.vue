@@ -9,23 +9,41 @@ import { getErrorMessage, isDialogCanceled } from '../utils/error'
 import { pluginUpdateBadge } from '../composables/usePluginUpdateBadge'
 import { useSceneFields } from '../composables/useSceneFields'
 import { useDragSort } from '../composables/useDragSort'
+import { sortWorkspaceRows, type WsSortMode } from '../utils/workspaceSort'
+import { writeStored } from '../utils/storage'
 import type { Scene, ToastAPI } from '../types'
 import {
-  Plus, Pencil, Trash2, ChevronRight, FileUp,
+  Plus, Pencil, Trash2, ChevronRight, FileUp, Star,
 } from '@lucide/vue'
 import QdSearchBox from './QdSearchBox.vue'
 import { reportError } from '../utils/reportError'
+import { unwrap } from '../utils/api'
+import { ListCollections } from '../../bindings/quickdock/services/collection/collectionservice'
 
 const store = useWorkspaceStore()
 const { t } = useI18n()
 const toast = inject<ToastAPI>('toast')!
+
+const SORT_KEY = 'quickdock.ws.sceneSort'
+const sortMode = ref<WsSortMode>(loadSortMode())
+function loadSortMode(): WsSortMode {
+  try {
+    const v = localStorage.getItem(SORT_KEY) as WsSortMode
+    if (['default', 'favorite', 'recent', 'mostUsed'].includes(v)) return v
+  } catch { /* 读不到就用默认顺序 */ }
+  return 'default'
+}
+function setSortMode(mode: WsSortMode) {
+  sortMode.value = mode
+  writeStored(SORT_KEY, mode)
+}
 
 // 搜索命中直接覆盖列表，不再套本地排序。
 const displayScenes = computed(() => {
   if (store.hasSearch && store.searchResults) {
     return store.searchResults.scenes
   }
-  return store.sortedScenes
+  return sortWorkspaceRows(store.sortedScenes, sortMode.value)
 })
 
 // ---- 按 groupName 分组折叠渲染 ----
@@ -113,12 +131,15 @@ function handleSceneClick(sceneId: string) {
 
 async function handleCreateScene(values: Record<string, string>) {
   try {
-    await store.addScene(
+    const s = await store.addScene(
       values.name,
       values.type,
       values.groupName,
       values.noSearch === '1' ? 1 : 0,
     )
+    if (values.favorite === '1') {
+      await store.updateSceneAction(s.id, { favorite: 1 })
+    }
     showSceneDialog.value = false
   } catch (e) {
     toast.error(t('createFailed') + ': ' + getErrorMessage(e))
@@ -130,6 +151,7 @@ async function handleEditScene(values: Record<string, string>) {
   try {
     await store.updateSceneAction(editingScene.value.id, {
       name: values.name, type: values.type, groupName: values.groupName,
+      favorite: values.favorite === '1' ? 1 : 0,
       noSearch: values.noSearch === '1' ? 1 : 0,
     })
     showEditDialog.value = false
@@ -168,6 +190,31 @@ function openCreate() {
   showSceneDialog.value = true
 }
 
+// 跨栏拖拽：集合栏拖来的 col:<id> → 改挂到目标场景，拒绝同名覆盖
+async function onDropSceneCol(e: DragEvent, sceneId: string) {
+  const drag = e.dataTransfer?.getData('application/x-qd-drag') || ''
+  if (!drag.startsWith('col:')) {
+    onDropScene(sceneId, e)
+    return
+  }
+  e.preventDefault()
+  const colId = drag.slice(4)
+  const col = store.collections.find(c => c.id === colId)
+  if (!col || col.sceneId === sceneId) return
+  try {
+    const dest = unwrap<{ name: string }[]>(await ListCollections(sceneId)) || []
+    if (dest.some(c => c.name === col.name)) {
+      toast.error(t('wsBatchSkipped', { n: 1 }))
+      return
+    }
+    await store.updateCollectionAction(colId, { sceneId })
+    toast.success(t('wsCrossMoveScene', { name: store.scenes.find(s => s.id === sceneId)?.name || '' }))
+    if (store.activeSceneId) await store.fetchCollections(store.activeSceneId)
+  } catch (err) {
+    reportError(err, 'SceneRail.dropCollection')
+  }
+}
+
 
 
 </script>
@@ -198,6 +245,15 @@ function openCreate() {
       @update:model-value="handleInput"
     />
 
+    <div class="ws-sort-row" :class="{ 'is-disabled': store.hasSearch }">
+      <span class="ws-sort-label">{{ t('wsSortMode') }}</span>
+      <select class="ws-sort-select" :value="sortMode" :disabled="store.hasSearch" @change="setSortMode(($event.target as HTMLSelectElement).value as WsSortMode)">
+        <option value="default">{{ t('wsSortDefault') }}</option>
+        <option value="favorite">{{ t('wsSortFavorite') }}</option>
+        <option value="recent">{{ t('wsSortRecent') }}</option>
+        <option value="mostUsed">{{ t('wsSortMostUsed') }}</option>
+      </select>
+    </div>
     <!-- 搜索结果提示 -->
     <div v-if="store.hasSearch && store.searchResults" class="qd-search-hint">
       {{ t('searchResults') }} {{ store.searchResults.scenes.length }} {{ t('count') }}
@@ -226,16 +282,17 @@ function openCreate() {
               :key="scene.id"
               class="qd-row"
               :class="{ active: scene.id === store.activeSceneId, dragging: dragSceneId === scene.id }"
-              :draggable="!store.hasSearch && !hasGroups"
+              :draggable="!store.hasSearch && !hasGroups && sortMode === 'default'"
               @keydown="onSceneMoveKey($event, scene)"
               @click="handleSceneClick(scene.id)"
               @dragstart="onDragStartScene(scene.id, $event, i)"
               @dragend="onDragEndScene"
               @dragover="onDragOverScene(i, $event)"
-              @drop="onDropScene(scene.id, $event)"
+              @drop="onDropSceneCol($event, scene.id)"
             >
               <span class="qd-row-icon">
-                <TypeIcon :type="scene.type ?? '通用'" :size="17" />
+                <Star v-if="scene.favorite" :size="15" class="ws-fav-star" :title="t('wsFavorite')" />
+                <TypeIcon v-else :type="scene.type ?? '通用'" :size="17" />
               </span>
               <span class="qd-row-main">
                 <span class="qd-row-title">{{ scene.name }}</span>
@@ -273,7 +330,7 @@ function openCreate() {
     <CreateDialog :visible="showSceneDialog" :title="t('addScene')" :fields="sceneFields"
       @confirm="handleCreateScene" @cancel="showSceneDialog = false" />
     <CreateDialog :visible="showEditDialog" :title="t('editScene')" :fields="sceneFields"
-      :editValues="editingScene ? { name: editingScene.name, type: editingScene.type ?? '通用', groupName: editingScene.groupName ?? '', noSearch: editingScene.noSearch ? '1' : '0' } : undefined"
+      :editValues="editingScene ? { name: editingScene.name, type: editingScene.type ?? '通用', groupName: editingScene.groupName ?? '', favorite: editingScene.favorite ? '1' : '0', noSearch: editingScene.noSearch ? '1' : '0' } : undefined"
       @confirm="handleEditScene" @cancel="showEditDialog = false; editingScene = null" />
   </aside>
 </template>
@@ -285,11 +342,10 @@ function openCreate() {
   /* 行尾只剩「编辑 / 删除」两个按钮，200px 足够显示 5~6 个汉字的场景名。
      背景与集合/项目栏统一为 bg-primary：三栏是同一张工作台切出来的三列，
      靠 1px 分隔线区分即可；场景栏单独用 bg-secondary 会让人以为它是"另一个导航区"。 */
-  width: 200px;
-  min-width: 200px;
+  width: var(--ws-scene-width, 200px);
+  min-width: var(--ws-scene-width, 200px);
   flex-shrink: 0;
   background: var(--color-bg-primary);
-  border-right: 1px solid var(--color-border);
 }
 
 /* <900px：三栏 210+200+240 在 800 宽窗口里会把项目栏挤到只剩省略号。
@@ -328,6 +384,19 @@ function openCreate() {
 }
 .qd-group-count { font-size: var(--text-2xs); opacity: 0.65; }
 .qd-group-list { list-style: none; margin: 0; padding: 0; }
+.ws-fav-star { color: var(--color-accent-ink); }
+.ws-sort-row {
+  display: flex; align-items: center; gap: var(--space-2);
+  padding: 0 var(--space-3) var(--space-2);
+}
+.ws-sort-label { flex-shrink: 0; font-size: var(--text-caption); color: var(--color-text-caption); }
+.ws-sort-select {
+  flex: 1; min-width: 0; height: 26px; padding: 0 var(--space-2);
+  border: 1px solid var(--color-border); border-radius: var(--radius-xs);
+  background: var(--color-bg-tertiary); color: var(--color-text-secondary);
+  font-size: var(--text-caption); font-family: inherit; outline: none;
+}
+.ws-sort-row.is-disabled { opacity: var(--opacity-disabled); }
 /* 分组态拖拽禁用的行内说明：小字弱化，但始终可见 */
 .qd-group-drag-hint {
   margin: 0;

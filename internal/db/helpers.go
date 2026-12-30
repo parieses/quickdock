@@ -173,6 +173,8 @@ func mapToScene(m map[string]interface{}) Scene {
 		Icon:        str(m["icon"]),
 		Color:       str(m["color"]),
 		Favorite:    integer(m["favorite"]),
+		Recent:      integer(m["recent"]),
+		RecentAt:    str(m["recent_at"]),
 		Unbound:     integer(m["unbound"]),
 		NoSearch:    integer(m["no_search"]),
 		UsageCount:  integer(m["usage_count"]),

@@ -33,6 +33,8 @@ var baseTables = []string{
 		icon TEXT DEFAULT '',
 		color TEXT DEFAULT '',
 		favorite INTEGER DEFAULT 0,
+		recent INTEGER DEFAULT 0,
+		recent_at TEXT,
 		unbound INTEGER DEFAULT 0,
 		no_search INTEGER NOT NULL DEFAULT 0,
 		usage_count INTEGER DEFAULT 0,
