@@ -22,7 +22,9 @@ import EntityLinkPicker from './EntityLinkPicker.vue'
 import QdSearchBox from './QdSearchBox.vue'
 import NoteGraphPanel from './NoteGraphPanel.vue'
 import NoteOutlinePanel from './NoteOutlinePanel.vue'
+import AiDiffView from './AiDiffView.vue'
 import EmptyStateSide from './EmptyStateSide.vue'
+import { noteUnifiedDiff } from '../utils/noteDiff'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { installMathOnce } from '../utils/mathMarkdown'
@@ -48,7 +50,10 @@ import {
   ListNoteTags,
   ExportNotes,
   ImportNotes,
+  SaveNoteImage,
+  GetNoteImage,
 } from '../../bindings/quickdock/services/note/noteservice'
+import { RestoreRecycle } from '../../bindings/quickdock/services/recycle/recycleservice'
 import { CopyText } from '../../bindings/quickdock/services/clipboard/clipboardservice'
 import { ResolveWikiTarget, ListLinkTargets, SearchLinkTargets } from '../../bindings/quickdock/services/appservice'
 import {
@@ -56,7 +61,7 @@ import {
   Copy as CopyIcon, PanelLeft, PanelLeftClose, ChevronDown, Sparkles, FileDown, List,
   FileSearch, Square, CheckSquare, Code2, Columns2, Eye, Link2, Network, PanelRight,
   Download, Upload, History, FilePlus2, Loader2, Check, AlertTriangle, RefreshCw, CircleHelp,
-  MoreHorizontal, ListTodo, Save, Heading2, Bold, Table, Code, Mic,
+  MoreHorizontal, ListTodo, Save, Heading2, Bold, Table, Code, Mic, Printer,
 } from '@lucide/vue'
 import { useVoiceInput } from '../composables/useVoiceInput'
 import type { ToastAPI, Note, WikiTarget, LinkTargetGroups, EntityType } from '../types'
@@ -74,7 +79,15 @@ const loading = ref(true)
 // 树读取失败要 distinct 于「真的空库」：否则 catch 只 toast 一闪而过，
 // 左栏回落到「还没有笔记」空态，用户会以为库空了而新建，掩盖后端故障。
 const loadFailed = ref(false)
-const expanded = ref<Set<string>>(new Set())
+const EXPANDED_KEY = 'quickdock.notes.expanded'
+function loadExpanded(): Set<string> {
+  try {
+    const arr = JSON.parse(localStorage.getItem(EXPANDED_KEY) || '[]')
+    return new Set(Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string') : [])
+  } catch { return new Set() }
+}
+const expanded = ref<Set<string>>(loadExpanded())
+watch(expanded, (s) => { writeStored(EXPANDED_KEY, JSON.stringify([...s])) })
 const searchQuery = ref('')
 const activeTag = ref('')
 // 单选只认「当前打开的文档」一个 id。旧实现另设 selectedFolderId = 父文件夹 id，
@@ -229,9 +242,31 @@ function stopResize() {
 
 // ---- 批量操作 ----
 const batchTagText = ref('')
+const removeTagText = ref('')
 const moveTarget = ref('')
 const showBatchDel = ref(false)
 function askBatchDelete() { if (selectedCount.value) showBatchDel.value = true }
+// 批量删除 5 秒撤销：墓碑里含子树与 note_revisions，逐条 RestoreRecycle 原样写回。
+const undoIds = ref<string[]>([])
+let undoTimer = 0
+function showUndo(ids: string[]) {
+  undoIds.value = ids
+  if (undoTimer) clearTimeout(undoTimer)
+  undoTimer = window.setTimeout(() => { undoIds.value = [] }, 5000)
+}
+async function undoDelete() {
+  const ids = [...undoIds.value]
+  undoIds.value = []
+  if (undoTimer) clearTimeout(undoTimer)
+  if (!ids.length) return
+  let done = 0
+  for (const id of ids) {
+    try { unwrap(await RestoreRecycle('notes', id)); done++ }
+    catch (e) { reportError(e, 'NoteManagerPage.undoDelete', { silent: true }) }
+  }
+  await load()
+  if (done) toast.success(t('notesUndoDone', { n: done }))
+}
 // 批量操作逐条请求，单条失败不能中断整批：记下失败 id，结束后统一汇报
 // 「完成 n 条，失败 m 条」，并把选择收窄到失败项，让用户能原地重试。
 function reportBatchResult(done: number, failed: Set<string>) {
@@ -247,8 +282,9 @@ async function confirmBatchDelete() {
   if (!ids.length) return
   let done = 0
   const failed = new Set<string>()
+  const deletedIds: string[] = []
   for (const id of ids) {
-    try { unwrap(await DeleteNoteNode(id)); done++ }
+    try { unwrap(await DeleteNoteNode(id)); done++; deletedIds.push(id) }
     catch (e) { failed.add(id); reportError(e, 'NoteManagerPage.confirmBatchDelete', { silent: true }) }
   }
   // 当前打开的文档若已删掉才清空编辑器；删除失败则保持原样，方便重试。
@@ -258,6 +294,7 @@ async function confirmBatchDelete() {
   showBatchDel.value = false
   reportBatchResult(done, failed)
   if (!failed.size) toast.success(t('deleted'))
+  if (deletedIds.length) showUndo(deletedIds)
   await load()
 }
 async function batchMove() {
@@ -308,6 +345,39 @@ async function batchTag() {
     toast.success(t('notesBatchTagDone', { count: done }))
   }
   await load()
+}
+
+// 全局标签变更（批量移除 / 重命名 / 删除）：逐篇走 UpdateNoteDocTags，只动 tags 列，
+// 不回写正文；返回 null 表示这篇不含目标标签，跳过请求。
+async function mutateTags(transform: (tags: string[]) => string[] | null) {
+  await flushPendingSave()
+  let done = 0
+  const failed = new Set<string>()
+  for (const n of allNodes.value) {
+    if (n.isFolder) continue
+    const cur = parseTagsS(n.tags)
+    const next = transform(cur)
+    if (!next || (next.length === cur.length && next.every((x, i) => x === cur[i]))) continue
+    const json = JSON.stringify(next)
+    try {
+      unwrap(await UpdateNoteDocTags(n.id, json))
+      applyLocalTags(n.id, json)
+      if (n.id === selectedDocId.value) docTagsText.value = next.join(', ')
+      done++
+    } catch (e) {
+      failed.add(n.id)
+      reportError(e, 'NoteManager:mutateTags', { silent: true })
+    }
+  }
+  if (done) toast.success(t('notesTagDone', { count: done }))
+  if (failed.size) toast.error(t('notesBatchPartial', { done, failed: failed.size }))
+  void loadTags()
+}
+async function batchRemoveTag() {
+  const tag = removeTagText.value.trim()
+  if (!tag) return
+  await mutateTags(cur => cur.includes(tag) ? cur.filter(x => x !== tag) : null)
+  removeTagText.value = ''
 }
 
 const docContent = ref('')
@@ -444,6 +514,32 @@ async function loadTags() {
   }
 }
 
+// 标签 chip 右键菜单：重命名 / 删除，复用 mutateTags 走全库逐篇改 tags。
+const tagMenu = ref<{ x: number; y: number; tag: string; renaming: boolean; newName: string } | null>(null)
+function openTagMenu(e: MouseEvent, tag: string) {
+  tagMenu.value = { x: e.clientX, y: Math.min(e.clientY, window.innerHeight - 140), tag, renaming: false, newName: tag }
+}
+function onTagDocDown(e: MouseEvent) {
+  if (!tagMenu.value) return
+  const el = e.target as HTMLElement | null
+  if (el?.closest?.('.nt-tag-menu') || el?.closest?.('.nt-chip')) return
+  tagMenu.value = null
+}
+async function renameTag() {
+  const m = tagMenu.value
+  if (!m) return
+  const to = m.newName.trim()
+  if (!to || to === m.tag) { tagMenu.value = null; return }
+  tagMenu.value = null
+  await mutateTags(cur => cur.includes(m.tag) ? Array.from(new Set(cur.map(x => x === m.tag ? to : x))) : null)
+}
+async function deleteTag() {
+  const m = tagMenu.value
+  if (!m) return
+  tagMenu.value = null
+  await mutateTags(cur => cur.includes(m.tag) ? cur.filter(x => x !== m.tag) : null)
+}
+
 // ---- 左侧树 ----
 function toggleFolder(id: string) {
   const s = new Set(expanded.value); s.has(id) ? s.delete(id) : s.add(id); expanded.value = s
@@ -492,7 +588,10 @@ function collapseAll() { expanded.value = new Set() }
 async function newFolderAt(folderId: string) {
   try {
     const r = unwrap<Note>(await CreateNoteFolder(folderId, t('noteNewFolder')))
-    if (r) { if (folderId) expanded.value.add(folderId); expanded.value.add(r.id) }
+    const next = new Set(expanded.value)
+    if (folderId) next.add(folderId)
+    if (r) next.add(r.id)
+    expanded.value = next
     await load()
     // 创建后进入重命名，方便直接命名（load 完成后再 startRename，确保节点已在树中，自动聚焦可用）
     if (r) startRename(r)
@@ -501,7 +600,7 @@ async function newFolderAt(folderId: string) {
 async function newDocAt(folderId: string) {
   try {
     const r = unwrap<Note>(await CreateNoteDoc(folderId, t('noteUntitledDoc'), '', 'markdown'))
-    if (folderId) expanded.value.add(folderId)
+    if (folderId) expanded.value = new Set([...expanded.value, folderId])
     invalidateLinkTargets() // 新笔记立刻可当互链目标，不等候选缓存 TTL
     await load()
     if (r) { const found = nodes.value.find(x => x.id === r.id); if (found) onDoc(found) }
@@ -512,13 +611,37 @@ async function newDocAt(folderId: string) {
 // 标题与 Markdown 骨架都走 i18n，按当前语言拼；工作日志标题带当天日期。
 function pad2(n: number): string { return n < 10 ? '0' + n : String(n) }
 const tplOpen = ref(false)
-interface NoteTemplate { key: string; label: string; body: string }
+interface NoteTemplate { key: string; label: string; body: string; custom?: boolean }
+const CUSTOM_TPL_KEY = 'quickdock.notes.customTemplates'
+function loadCustomTemplates(): NoteTemplate[] {
+  try {
+    const arr = JSON.parse(localStorage.getItem(CUSTOM_TPL_KEY) || '[]')
+    return Array.isArray(arr)
+      ? arr.filter((x): x is NoteTemplate => !!x && typeof x.key === 'string' && typeof x.label === 'string' && typeof x.body === 'string')
+      : []
+  } catch { return [] }
+}
+const customTemplates = ref<NoteTemplate[]>(loadCustomTemplates())
+function persistCustomTemplates() { writeStored(CUSTOM_TPL_KEY, JSON.stringify(customTemplates.value)) }
 const templateMenu = computed<NoteTemplate[]>(() => [
   { key: 'worklog', label: t('notesTplWorklog'), body: t('notesTplWorklogBody') },
   { key: 'bug', label: t('notesTplBug'), body: t('notesTplBugBody') },
   { key: 'meeting', label: t('notesTplMeeting'), body: t('notesTplMeetingBody') },
   { key: 'research', label: t('notesTplResearch'), body: t('notesTplResearchBody') },
+  ...customTemplates.value,
 ])
+function saveCurrentAsTemplate() {
+  if (!docContent.value.trim()) { toast.error(t('notesTplEmptyDoc')); return }
+  const label = (selectedDoc.value?.name || '').trim() || t('noteUntitledDoc')
+  const key = 'custom-' + (globalThis.crypto?.randomUUID?.() || Date.now() + '-' + Math.random().toString(36).slice(2))
+  customTemplates.value = [...customTemplates.value, { key, label, body: docContent.value, custom: true }]
+  persistCustomTemplates()
+  toast.success(t('notesTplSaved'))
+}
+function removeCustomTemplate(key: string) {
+  customTemplates.value = customTemplates.value.filter(x => x.key !== key)
+  persistCustomTemplates()
+}
 async function createFromTemplate(tpl: NoteTemplate) {
   tplOpen.value = false
   const d = new Date()
@@ -667,7 +790,48 @@ function setNoteView(v: NoteView) {
   writeStored(NOTE_VIEW_KEY, v)
 }
 
-const previewHtml = computed(() => (docContent.value ? DOMPurify.sanitize(marked.parse(docContent.value, { async: false }) as string) : ''))
+// 粘贴图片落盘后正文只存 `notes/images/<sha256>.<ext>`，预览时按缓存还原成 dataURL。
+// 缓存上限 30 张并在切文档时清空，避免长会话里 Base64 常驻内存。
+const NOTE_IMG_FILE_RE = /notes\/images\/([0-9a-f]{64}\.(?:jpg|png|webp|gif))/g
+const noteImageUrls = ref<Record<string, string>>({})
+const noteImagePending = new Set<string>()
+function resolveNoteImages(html: string): string {
+  return html.replace(/src="notes\/images\/([0-9a-f]{64}\.(?:jpg|png|webp|gif))"/g,
+    (_, name: string) => noteImageUrls.value[name] ? `src="${noteImageUrls.value[name]}"` : `src="notes/images/${name}"`)
+}
+async function loadMissingNoteImages() {
+  const html = previewHtml.value
+  for (const m of html.matchAll(NOTE_IMG_FILE_RE)) {
+    const name = m[1]
+    if (noteImageUrls.value[name] || noteImagePending.has(name)) continue
+    noteImagePending.add(name)
+    try {
+      const url = unwrap<string>(await GetNoteImage(name))
+      if (url) {
+        const next = { ...noteImageUrls.value, [name]: url }
+        const keys = Object.keys(next)
+        if (keys.length > 30) delete next[keys[0]]
+        noteImageUrls.value = next
+      }
+    } catch (e) { reportError(e, 'NoteManager:getNoteImage') }
+    finally { noteImagePending.delete(name) }
+  }
+}
+// 长文输入时 markdown 解析、全文统计、标题扫描都是 O(n)，逐次击键全量重算会拖慢手感；
+// 三者统一读 200ms 防抖快照，编辑器本身仍直接跟 docContent 走。
+const renderContent = ref(docContent.value)
+const syncRenderContent = debounce((v: string) => { renderContent.value = v }, 200)
+watch(docContent, v => syncRenderContent(v))
+watch(selectedDocId, () => { noteImageUrls.value = {} })
+// marked 的任务列表复选框默认带 disabled，禁用态不派发 click；去掉 disabled 才能点选回写。
+function enableTaskCheckboxes(html: string): string {
+  return html.replace(/<input\b[^>]*>/g, tag =>
+    tag.includes('type="checkbox"') ? tag.replace(/\s+disabled(?:="")?(?=\s|>)/, '') : tag)
+}
+const previewHtml = computed(() => (renderContent.value
+  ? resolveNoteImages(enableTaskCheckboxes(DOMPurify.sanitize(marked.parse(renderContent.value, { async: false }) as string)))
+  : ''))
+watch(previewHtml, () => { void loadMissingNoteImages() })
 
 /** 三类目标统一的深链映射；复用 bridge 已有载荷，不另造导航机制。 */
 function jumpToEntity(type: string, id: string): boolean {
@@ -685,6 +849,24 @@ function jumpToEntity(type: string, id: string): boolean {
  */
 async function onPreviewClick(e: MouseEvent) {
   const target = e.target as HTMLElement | null
+  // 预览里的待办复选框：按第 N 个复选框对齐源码里第 N 条 `- [ ]`，
+  // 直接改对应行并落盘（编辑器由 watch(docContent) 同步）。
+  const cb = target?.closest?.('input[type="checkbox"]') as HTMLInputElement | null
+  if (cb && previewRef.value?.contains(cb)) {
+    const idx = Array.from(previewRef.value.querySelectorAll('input[type="checkbox"]')).indexOf(cb)
+    const lines = docContent.value.split('\n')
+    let seen = 0
+    for (let i = 0; i < lines.length; i++) {
+      const m = /^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\])/.exec(lines[i])
+      if (!m) continue
+      if (seen++ !== idx) continue
+      lines[i] = m[1] + (m[2] === ' ' ? 'x' : ' ') + m[3] + lines[i].slice(m[0].length)
+      docContent.value = lines.join('\n')
+      void saveDoc()
+      return
+    }
+    return
+  }
   // 代码块右上角的「复制」：v-html 生成的节点绑不了 Vue 事件，同样走容器委托
   const copyBtn = target?.closest?.('[data-code-copy]') as HTMLElement | null
   if (copyBtn) {
@@ -840,7 +1022,7 @@ function onDocInput() {
  * 长文档会放大成多次 O(n) + 三份匹配数组；现在一次遍历同时数完四项。
  */
 const docStats = computed(() => {
-  const s = docContent.value || ''
+  const s = renderContent.value || ''
   let chars = 0
   let cjk = 0
   let en = 0
@@ -890,6 +1072,36 @@ function exportDoc() {
   ].join('\n')
   downloadText(`${base}.md`, meta + docContent.value, 'text/markdown')
   toast.success(t('notesExported', { name: `${base}.md` }))
+}
+
+// 单篇导出 HTML / 打印为 PDF：复用已净化的预览 HTML（图片已还原为 dataURL），
+// 套一份独立文档外壳，不依赖宿主样式与网络；打印走同源隐藏 iframe（邮件中心同款）。
+const printFrame = ref<HTMLIFrameElement | null>(null)
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+function buildNoteDocument(): string {
+  const doc = selectedDoc.value
+  if (!doc) return ''
+  const title = escapeHtml(doc.name || 'Note')
+  const tags = parseTagsS(docTagsText.value).map(escapeHtml)
+  const meta = tags.length ? `<p class="meta">${tags.map(x => `<span>${x}</span>`).join('')}</p>` : ''
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${title}</title>
+<style>body{font:15px/1.7 system-ui,-apple-system,"Segoe UI",sans-serif;color:#1f2329;max-width:820px;margin:40px auto;padding:0 24px}h1{font-size:28px;border-bottom:1px solid #e5e7eb;padding-bottom:8px}h2{font-size:21px;margin-top:28px}h3{font-size:17px;margin-top:22px}img{max-width:100%}pre{background:#f5f6f8;padding:12px;border-radius:6px;overflow:auto}code{font-family:Consolas,monospace}:not(pre)>code{background:#f5f6f8;padding:2px 5px;border-radius:4px}blockquote{border-left:3px solid #d0d7de;margin:0;padding-left:14px;color:#57606a}table{border-collapse:collapse}td,th{border:1px solid #d0d7de;padding:6px 10px}.meta{display:flex;gap:8px;color:#57606a;font-size:13px}.meta span{background:#f0f2f5;padding:2px 8px;border-radius:4px}</style>
+</head><body><h1>${title}</h1>${meta}<hr>${previewHtml.value}</body></html>`
+}
+function exportNoteHtml() {
+  const doc = selectedDoc.value
+  if (!doc) return
+  const base = safeFileName(doc.name || doc.keyword || '', 'note')
+  downloadText(`${base}.html`, buildNoteDocument(), 'text/html;charset=utf-8')
+  toast.success(t('notesExported', { name: `${base}.html` }))
+}
+function printNote() {
+  const fr = printFrame.value
+  if (!fr || !selectedDoc.value) return
+  fr.onload = () => { fr.contentWindow?.focus(); fr.contentWindow?.print() }
+  fr.srcdoc = buildNoteDocument()
 }
 
 // ---- 批量导入 / 导出（整库）----
@@ -979,14 +1191,14 @@ async function onImportFile(e: Event) {
 const headings = computed<OutlineHeading[]>(() => {
   if (selectedDoc.value?.format === 'text') return []
   const out: OutlineHeading[] = []
-  const lines = (docContent.value || '').split('\n')
+  const lines = (renderContent.value || '').split('\n')
   for (let i = 0; i < lines.length; i++) {
     const m = /^(#{1,3})\s+(.+?)\s*#*\s*$/.exec(lines[i])
     if (m) out.push({ level: m[1].length, text: m[2].trim(), line: i + 1 })
   }
   return out
 })
-const tocItems = computed(() => headings.value.map(({ level, text }) => ({ level, text })))
+const tocItems = computed(() => headings.value.map(({ level, text, line }) => ({ level, text, line })))
 const tocOpen = ref(false)
 
 // ---- 关系图谱 / 块级大纲 ----
@@ -1002,8 +1214,7 @@ interface OutlineHeading { level: number; text: string; line: number }
 const outlineHeadings = computed<OutlineHeading[]>(() => headings.value)
 function onOutlineJump(line: number) {
   docEditor?.revealLine(line)
-  const h = outlineHeadings.value.find(x => x.line === line)
-  if (h && previewRef.value) gotoHeading(h.text)
+  gotoHeading(line)
 }
 function onOutlineFold(line: number) { docEditor?.foldAt(line) }
 function onOutlineUnfold(line: number) { docEditor?.unfoldAt(line) }
@@ -1026,12 +1237,12 @@ function onGraphOpenTarget(type: string, id: string, _label: string) {
     navigateTo('workspace', 'item:' + id)
   }
 }
-function gotoHeading(text: string) {
+function gotoHeading(line: number) {
   const preview = previewRef.value
   if (!preview) return
-  // 渲染后的标题文本与源一致，按文本定位到 DOM 节点再滚到它。
-  const heads = Array.from(preview.querySelectorAll('h1,h2,h3')) as HTMLElement[]
-  const el = heads.find(h => h.textContent?.trim() === text)
+  // 按源码行号算出它是第几个标题，再定位对应的渲染节点；同名标题不再跳错。
+  const ordinal = outlineHeadings.value.filter(h => h.line <= line).length
+  const el = (Array.from(preview.querySelectorAll('h1,h2,h3')) as HTMLElement[])[ordinal - 1]
   if (el) {
     preview.scrollTo({ top: el.offsetTop - 8, behavior: 'smooth' })
     tocOpen.value = false
@@ -1061,20 +1272,27 @@ const {
     docTagsText.value = parseTagsS(d.tags).join(', ')
   },
 })
+const historyDiffMode = ref(false)
+const historyDiff = computed(() => historyPreview.value
+  ? noteUnifiedDiff(historyPreview.value.content, docContent.value)
+  : '')
 function closeOverlays() {
   graphOpen.value = false
   historyOpen.value = false
   historyPreview.value = null
+  historyDiffMode.value = false
 }
 function openGraph() {
   historyOpen.value = false
   historyPreview.value = null
+  historyDiffMode.value = false
   graphOpen.value = true
 }
 function openHistory() {
   graphOpen.value = false
   historyOpen.value = true
   historyPreview.value = null
+  historyDiffMode.value = false
   void loadRevisions()
 }
 
@@ -1276,8 +1494,8 @@ async function mountDocEditor() {
   }
 }
 
-/** 粘贴图片：canvas 等比压到最长边 1600px、JPEG 0.82 转 dataURL。
- *  不新增后端接口，图片随笔记正文进快照；失败由调用方按 R9 提示。 */
+/** 粘贴图片：canvas 等比压到最长边 1600px、JPEG 0.82 转 dataURL，
+ *  再交给后端按 sha256 去重落盘，正文只插相对路径。 */
 function imageToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file)
@@ -1304,7 +1522,8 @@ function imageToDataUrl(file: File): Promise<string> {
 async function insertPastedImage(file: File) {
   try {
     const dataUrl = await imageToDataUrl(file)
-    docEditor?.insertAtCursor(`![](${dataUrl})`)
+    const rel = unwrap<string>(await SaveNoteImage(dataUrl))
+    if (rel) docEditor?.insertAtCursor(`![图片](${rel})`)
   } catch (err) {
     reportError(err, 'NoteManager:pasteImage', { fallback: t('notesImagePasteFailed') })
   }
@@ -1736,6 +1955,7 @@ onMounted(async () => {
   docEditorHost.value?.addEventListener('paste', onEditorPaste, true)
   document.addEventListener('mousedown', onWikiDocDown, true)
   document.addEventListener('mousedown', onMdHelpDocDown, true)
+  document.addEventListener('mousedown', onTagDocDown, true)
   document.addEventListener('keydown', onMdHelpKeydown, true)
   // 先等树加载完再消费「新建笔记」请求：并发的两次 load 谁后回谁生效，
   // 先建后载会把刚建的那条从树上盖掉（详情已开、树里找不到）。
@@ -1751,12 +1971,15 @@ onBeforeUnmount(() => {
   docEditorHost.value?.removeEventListener('paste', onEditorPaste, true)
   document.removeEventListener('mousedown', onWikiDocDown, true)
   document.removeEventListener('mousedown', onMdHelpDocDown, true)
+  document.removeEventListener('mousedown', onTagDocDown, true)
   document.removeEventListener('keydown', onMdHelpKeydown, true)
   cancelMdHelpClose()
   // 搜索防抖的尾巴要一起掐掉：卸载后 250ms 内若还触发一次 doSearch，
   // 会白打一趟后端 LIKE + 全量拼音扫描。
   runSearch.cancel()
   scheduledWikiSearch.cancel()
+  syncRenderContent.cancel()
+  if (undoTimer) clearTimeout(undoTimer)
   if (savedResetTimer) clearTimeout(savedResetTimer)
   void flushPendingSave()
   offDocScroll?.()
@@ -1823,6 +2046,7 @@ onActivated(() => {
 <template>
   <div class="notes-page">
     <input ref="importInput" type="file" class="ns-file-input" accept=".json,.md,.markdown,text/markdown,text/plain" @change="onImportFile" />
+    <iframe ref="printFrame" class="ne-print-frame" title="note-print" />
     <!-- 顶部 -->
     <PageHeader class="is-tight">
       <template #titles>
@@ -1839,10 +2063,26 @@ onActivated(() => {
         />
         <div class="notes-tags">
           <button class="nt-chip" :class="{ active: activeTag === '' }" @click="activeTag = ''">{{ t('notesAllTags') }}</button>
-          <button v-for="tg in backendTags" :key="tg" class="nt-chip" :class="{ active: activeTag === tg }" @click="activeTag = activeTag === tg ? '' : tg">{{ tg }}</button>
+          <button v-for="tg in backendTags" :key="tg" class="nt-chip" :class="{ active: activeTag === tg }"
+                  @click="activeTag = activeTag === tg ? '' : tg" @contextmenu.prevent="openTagMenu($event, tg)">{{ tg }}</button>
         </div>
       </div>
     </PageHeader>
+    <!-- 标签 chip 右键菜单：重命名 / 删除走全库 tags 改写 -->
+    <div v-if="tagMenu" class="nt-tag-menu" :style="{ left: tagMenu.x + 'px', top: tagMenu.y + 'px' }" @click.stop>
+      <template v-if="tagMenu.renaming">
+        <input v-model="tagMenu.newName" class="tb-input" :placeholder="t('notesTagNewName')"
+               @keyup.enter="renameTag" @keyup.esc="tagMenu = null" />
+        <div class="nt-tag-menu-actions">
+          <button class="qd-btn qd-btn-sm" @click="renameTag">{{ t('notesTagRename') }}</button>
+          <button class="qd-btn qd-btn-sm" @click="tagMenu = null">{{ t('cancel') }}</button>
+        </div>
+      </template>
+      <template v-else>
+        <button class="nt-tag-menu-item" @click="tagMenu.renaming = true">{{ t('notesTagRename') }}</button>
+        <button class="nt-tag-menu-item danger" @click="deleteTag">{{ t('notesTagDelete') }}</button>
+      </template>
+    </div>
 
     <div class="notes-body">
       <!-- 左：树 -->
@@ -1856,7 +2096,10 @@ onActivated(() => {
             <div class="tt-menu-anchor">
               <button class="tt-btn" :class="{ on: tplOpen }" :title="t('notesTplMenu')" @click="tplOpen = !tplOpen"><FilePlus2 :size="13" /></button>
               <div v-if="tplOpen" class="tt-pop">
-                <button v-for="tpl in templateMenu" :key="tpl.key" class="tt-pop-item" @click="createFromTemplate(tpl)">{{ tpl.label }}</button>
+                <div v-for="tpl in templateMenu" :key="tpl.key" class="tt-pop-row">
+                  <button class="tt-pop-item" @click="createFromTemplate(tpl)">{{ tpl.label }}</button>
+                  <button v-if="tpl.custom" class="tt-pop-del" :title="t('notesTplDelete')" @click="removeCustomTemplate(tpl.key)"><X :size="12" /></button>
+                </div>
               </div>
             </div>
           </div>
@@ -1892,6 +2135,10 @@ onActivated(() => {
             <button class="qd-btn" :disabled="!batchTagText.trim() || !selectedCount" @click="batchTag">{{ t('notesBatchTagApply') }}</button>
           </div>
           <div class="tb-line">
+            <input v-model="removeTagText" class="tb-input" :placeholder="t('notesBatchRemoveTag')" @keyup.enter="batchRemoveTag" />
+            <button class="qd-btn" :disabled="!removeTagText.trim() || !selectedCount" @click="batchRemoveTag">{{ t('notesBatchRemoveTagApply') }}</button>
+          </div>
+          <div class="tb-line">
             <select v-model="moveTarget" class="tb-select">
               <option value="">{{ t('notesMoveTo') }}</option>
               <option v-for="f in folderOptions" :key="f.id" :value="f.id">{{ f.name }}</option>
@@ -1899,6 +2146,11 @@ onActivated(() => {
             <button class="qd-btn" :disabled="!moveTarget || !selectedCount" @click="batchMove">{{ t('notesBatchMove') }}</button>
           </div>
           <button class="qd-btn qd-btn-danger" :disabled="!selectedCount" @click="askBatchDelete">{{ t('notesBatchDelete') }}</button>
+        </div>
+
+        <div v-if="undoIds.length" class="nt-undo-bar">
+          <span>{{ t('notesUndoDelete', { n: undoIds.length }) }}</span>
+          <button class="qd-btn qd-btn-sm" @click="undoDelete">{{ t('notesUndo') }}</button>
         </div>
 
         <div class="tree-wrap">
@@ -2026,8 +2278,13 @@ onActivated(() => {
                 <div class="nh-preview-meta">
                   <span class="nh-time">{{ formatTime(historyPreview.createdAt) }}</span>
                   <span class="nh-reason">{{ revisionReasonLabel(historyPreview.reason) }}</span>
+                  <span class="nh-spacer"></span>
+                  <button v-if="historyDiff" class="qd-btn qd-btn-sm" @click="historyDiffMode = !historyDiffMode">
+                    {{ historyDiffMode ? t('notesHistoryFull') : t('notesHistoryDiff') }}
+                  </button>
                 </div>
-                <pre class="nh-preview-text">{{ historyPreview.content }}</pre>
+                <AiDiffView v-if="historyDiffMode && historyDiff" class="nh-preview-diff" :diff="historyDiff" />
+                <pre v-else class="nh-preview-text">{{ historyPreview.content }}</pre>
                 <div class="nh-preview-foot">
                   <button class="qd-btn" @click="askRestore(historyPreview.id)">{{ t('notesHistoryRestore') }}</button>
                 </div>
@@ -2062,6 +2319,9 @@ onActivated(() => {
                 <button class="ne-more-item" @click="selToTodo"><ListTodo :size="13" />{{ t('noteSelToTodo') }}</button>
                 <button class="ne-more-item" @click="selSaveAs"><Save :size="13" />{{ t('saveAsTitle') }}</button>
                 <button class="ne-more-item" @click="exportDoc"><FileDown :size="13" />{{ t('notesExportMd') }}</button>
+                <button class="ne-more-item" @click="exportNoteHtml"><FileDown :size="13" />{{ t('notesExportHtml') }}</button>
+                <button class="ne-more-item" @click="printNote"><Printer :size="13" />{{ t('notesExportPdf') }}</button>
+                <button class="ne-more-item" @click="saveCurrentAsTemplate"><FilePlus2 :size="13" />{{ t('notesSaveAsTemplate') }}</button>
                 <button ref="wikiBtnEl" class="ne-more-item" @click="openWikiPicker"><Link2 :size="13" />{{ t('wikiInsertLink') }}</button>
                 <button v-if="selectedDoc.format !== 'text'" class="ne-more-item" :class="{ active: mdHelpOpen }" @click="clickMdHelp"><CircleHelp :size="13" />{{ t('mdHelpTitle') }}</button>
               </div>
@@ -2118,7 +2378,7 @@ onActivated(() => {
             </div>
           </div>
           <div v-if="tocOpen && tocItems.length" class="ne-toc">
-            <button v-for="(it, i) in tocItems" :key="i" class="ne-toc-item" :style="{ paddingLeft: 8 + (it.level - 1) * 14 + 'px' }" @click="gotoHeading(it.text)">
+            <button v-for="(it, i) in tocItems" :key="i" class="ne-toc-item" :style="{ paddingLeft: 8 + (it.level - 1) * 14 + 'px' }" @click="gotoHeading(it.line)">
               {{ it.text }}
             </button>
           </div>
@@ -2249,6 +2509,19 @@ onActivated(() => {
 .nt-chip { padding: var(--space-1) var(--space-3); border: none; background: transparent; color: var(--color-text-muted); font-size: var(--text-sm); cursor: pointer; font-family: inherit; flex-shrink: 0; line-height: 1; transition: color var(--transition-fast), font-weight var(--transition-fast); }
 .nt-chip:hover { color: var(--color-text-primary); }
 .nt-chip.active { color: var(--color-accent-ink); font-weight: 600; }
+.nt-tag-menu {
+  position: fixed; z-index: 90; min-width: 132px; padding: var(--space-2);
+  display: flex; flex-direction: column; gap: var(--space-1);
+  background: var(--color-popover-bg); border: 1px solid var(--popover-border-color);
+  border-radius: var(--radius-md); box-shadow: var(--shadow-md);
+}
+.nt-tag-menu-item {
+  padding: 6px 8px; border: none; border-radius: var(--radius-xs); background: none;
+  color: var(--color-text-primary); font-size: var(--text-sm); font-family: inherit; text-align: left; cursor: pointer;
+}
+.nt-tag-menu-item:hover { background: var(--color-bg-hover); }
+.nt-tag-menu-item.danger { color: var(--color-danger-ink); }
+.nt-tag-menu-actions { display: flex; gap: var(--space-1); }
 
 .notes-body { flex: 1; display: flex; min-height: 0; padding: 0 var(--page-gutter-tight) var(--page-gutter-tight); }
 .notes-tree { width: 250px; flex-shrink: 0; display: flex; flex-direction: column; background: var(--color-bg-primary); }
@@ -2560,6 +2833,7 @@ html.qd-backdrop .ne-editor :deep(.cm-gutters) { background-color: transparent; 
 
 /* 批量操作栏 */
 .tree-batch { border-bottom: 1px solid var(--color-border); padding: var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); background: var(--color-bg-secondary); }
+.nt-undo-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--color-border); background: var(--color-bg-secondary); font-size: var(--text-xs); color: var(--color-text-muted); }
 .tb-line { display: flex; gap: var(--space-2); align-items: center; }
 .tb-count { flex: 1; font-size: var(--text-xs); color: var(--color-text-muted); }
 .tb-clear { border: none; background: none; color: var(--color-text-caption); cursor: pointer; font-size: var(--text-caption); padding: var(--space-1) var(--space-3); border-radius: var(--radius-xs); }
@@ -2659,6 +2933,7 @@ html.qd-backdrop .ne-editor :deep(.cm-gutters) { background-color: transparent; 
 
 /* 隐藏的导入 file input */
 .ns-file-input { display: none; }
+.ne-print-frame { position: absolute; left: -9999px; top: 0; width: 0; height: 0; border: none; }
 
 /* 保存态：挤在 ne-head 那一行，不新增高度 */
 .ne-save { display: inline-flex; align-items: center; gap: var(--space-1); flex-shrink: 0; font-size: var(--text-caption); color: var(--color-text-caption); }
@@ -2691,6 +2966,14 @@ html.qd-backdrop .ne-editor :deep(.cm-gutters) { background-color: transparent; 
   font-family: inherit; font-size: var(--text-sm); cursor: pointer; white-space: nowrap;
 }
 .tt-pop-item:hover { background: var(--color-bg-hover); }
+.tt-pop-row { display: flex; align-items: center; gap: var(--space-1); }
+.tt-pop-row .tt-pop-item { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tt-pop-del {
+  width: 22px; height: 22px; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
+  border: none; border-radius: var(--radius-xs); background: transparent;
+  color: var(--color-text-muted); cursor: pointer;
+}
+.tt-pop-del:hover { background: var(--color-bg-hover); color: var(--color-danger-ink); }
 
 /* 修订历史覆盖层：与 ne-graph-overlay 同款，铺满编辑区、z-index 10 压在内容上；
    顶部留一条 tab 高度，tab 栏（z-index 11）浮在最上面仍可点。 */
@@ -2761,6 +3044,7 @@ html.qd-backdrop .ne-editor :deep(.cm-gutters) { background-color: transparent; 
   display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0;
   padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--color-border);
 }
+.nh-preview-diff { flex: 1; min-height: 0; overflow: auto; padding: var(--space-3) var(--space-4); }
 .nh-preview-text {
   flex: 1; min-height: 0; margin: 0; padding: var(--space-4);
   overflow: auto; white-space: pre-wrap; word-break: break-word;
