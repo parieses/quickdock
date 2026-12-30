@@ -17,7 +17,7 @@
   function applyTheme(name) {
     root.setAttribute('data-theme', name);
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', name === 'light' ? '#f6f4ef' : '#080c15');
+    if (meta) meta.setAttribute('content', name === 'light' ? '#f8f9fc' : '#111319');
     if (themeBtn) {
       var text = name === 'light' ? LABEL.dark : LABEL.light;
       themeBtn.setAttribute('aria-label', text);

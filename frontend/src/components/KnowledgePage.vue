@@ -2680,7 +2680,7 @@ onScopeDispose(() => {
   font-size: var(--text-sm);
 }
 
-.kb-ov-ask-input::placeholder { color: var(--color-text-disabled); }
+.kb-ov-ask-input::placeholder { color: var(--color-text-muted); }
 
 .kb-ov-ask-send {
   display: inline-flex;

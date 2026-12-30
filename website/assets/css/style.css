@@ -1,46 +1,45 @@
 /* =============================================================================
    QuickDock 官网 — 设计系统
-   底色取自应用图标（深墨蓝），强调色取自图标里的金色 Q，全站只有这一个彩色。
+   色板与桌面端「现代简约」对齐：中性石墨面层 + 靛蓝强调，深浅同阶。
    字体 IBM Plex Sans / Mono：工程文档气质，避开 Inter 这类默认选择。
    所有尺寸走 8px 基准，圆角跟信息层级走（窗口 > 面板 > 按钮）。
    ========================================================================== */
 
 /* ---------- 1. Tokens ---------- */
 :root {
-  /* 墨蓝底色，越高层越亮 */
-  --ink-950: #060910;
-  --ink-900: #080c15;
-  --ink-850: #0b1019;
-  --ink-800: #0f1521;
-  --ink-750: #131a27;
-  --ink-700: #18202f;
+  /* 中性石墨阶梯，越高层越亮（对齐应用 bg-primary / surface / bg-tertiary） */
+  --ink-950: #0d0d0f;
+  --ink-900: #111319;
+  --ink-850: #161922;
+  --ink-800: #1d212c;
+  --ink-750: #262933;
+  --ink-700: #2e313c;
 
   /* 文本 */
-  --t1: #eef2f8;
-  --t2: #a5aec0;
-  --t3: #6d7789;
-  --t4: #4c5566;
+  --t1: #f2f3f7;
+  --t2: #a9afbd;
+  --t3: #717888;
+  --t4: #59616e;
 
-  /* 品牌金，只用于强调与交互 */
-  --gold: #d9b45f;
-  --gold-lift: #ecd08a;
-  --gold-deep: #9d7f3a;
-  --gold-wash: rgba(217, 180, 95, 0.12);
-  --on-gold: #14100a;
+  /* 强调色：只用于编号/链接/状态点缀，不铺实心大按钮 */
+  --accent: #6c7ce6;
+  --accent-deep: #5b6ad8;
+  --accent-wash: rgba(108, 124, 230, 0.12);
 
   /* 线 */
-  --line: rgba(255, 255, 255, 0.06);
-  --line-2: rgba(255, 255, 255, 0.11);
+  --line: rgba(255, 255, 255, 0.075);
+  --line-2: rgba(255, 255, 255, 0.13);
   --line-3: rgba(255, 255, 255, 0.18);
 
   /* 面 */
   --surf-1: rgba(255, 255, 255, 0.022);
-  --surf-2: rgba(255, 255, 255, 0.04);
-  --surf-3: rgba(255, 255, 255, 0.065);
+  --surf-2: rgba(255, 255, 255, 0.045);
+  --surf-3: rgba(255, 255, 255, 0.07);
+  --hover-bg: rgba(255, 255, 255, 0.055);
 
   /* 功能色（仅用于状态，不参与装饰） */
-  --ok: #4bb07a;
-  --warn: #d9a13f;
+  --ok: #6fd99b;
+  --warn: #f2b544;
 
   /* 字体 */
   --sans: 'IBM Plex Sans', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
@@ -75,39 +74,38 @@
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
-/* 浅色：底色用暖白（金调），线与文字全部反向 */
+/* 浅色：冷白阶梯，与桌面端浅色档一一对应 */
 :root[data-theme='light'] {
-  --ink-950: #fbfaf7;
-  --ink-900: #f6f4ef;
-  --ink-850: #f1eee7;
-  --ink-800: #ece8df;
-  --ink-750: #e5e0d5;
-  --ink-700: #dcd6c8;
+  --ink-950: #f4f6fa;
+  --ink-900: #f8f9fc;
+  --ink-850: #ffffff;
+  --ink-800: #ffffff;
+  --ink-750: #eceef4;
+  --ink-700: #e2e5ed;
 
-  --t1: #14161c;
-  --t2: #454b58;
-  --t3: #6f7583;
-  --t4: #9aa0ac;
+  --t1: #161922;
+  --t2: #525a6c;
+  --t3: #7e8698;
+  --t4: #9aa2ae;
 
-  --gold: #8a6b22;
-  --gold-lift: #6d5316;
-  --gold-deep: #b9974a;
-  --gold-wash: rgba(138, 107, 34, 0.1);
-  --on-gold: #fdfbf6;
+  --accent: #4f63d6;
+  --accent-deep: #4f63d6;
+  --accent-wash: rgba(79, 99, 214, 0.10);
 
-  --line: rgba(20, 22, 28, 0.09);
-  --line-2: rgba(20, 22, 28, 0.14);
-  --line-3: rgba(20, 22, 28, 0.22);
+  --line: rgba(20, 28, 48, 0.085);
+  --line-2: rgba(20, 28, 48, 0.14);
+  --line-3: rgba(20, 28, 48, 0.22);
 
-  --surf-1: rgba(20, 22, 28, 0.025);
-  --surf-2: rgba(20, 22, 28, 0.045);
-  --surf-3: rgba(20, 22, 28, 0.07);
+  --surf-1: rgba(20, 28, 48, 0.025);
+  --surf-2: rgba(20, 28, 48, 0.045);
+  --surf-3: rgba(20, 28, 48, 0.07);
+  --hover-bg: rgba(20, 28, 48, 0.04);
 
   --ok: #2c7d54;
   --warn: #96660f;
 
-  --sh-window: 0 24px 70px -30px rgba(40, 34, 20, 0.4),
-    0 2px 8px rgba(40, 34, 20, 0.08);
+  --sh-window: 0 24px 70px -30px rgba(20, 28, 48, 0.24),
+    0 2px 8px rgba(20, 28, 48, 0.06);
 }
 
 /* ---------- 2. Reset ---------- */
@@ -125,7 +123,13 @@ html {
 
 body {
   margin: 0;
-  background: var(--ink-900);
+  /* 极淡内建光斑，与桌面端材质档同一口径：只留色温层次，不盖住内容 */
+  background-color: var(--ink-900);
+  background-image:
+    radial-gradient(1100px 840px at 28% 26%, rgba(76, 108, 230, 0.08), transparent 66%),
+    radial-gradient(1040px 780px at 82% 22%, rgba(158, 86, 196, 0.07), transparent 64%),
+    radial-gradient(1160px 820px at 58% 92%, rgba(42, 148, 170, 0.06), transparent 66%);
+  background-attachment: fixed;
   color: var(--t2);
   font-family: var(--sans);
   font-size: 16px;
@@ -133,6 +137,13 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow-x: hidden;
+}
+
+:root[data-theme='light'] body {
+  background-image:
+    radial-gradient(1100px 840px at 28% 26%, rgba(132, 166, 255, 0.10), transparent 66%),
+    radial-gradient(1040px 780px at 82% 22%, rgba(208, 160, 236, 0.08), transparent 64%),
+    radial-gradient(1160px 820px at 58% 92%, rgba(138, 214, 208, 0.07), transparent 66%);
 }
 
 img {
@@ -186,12 +197,12 @@ pre {
 }
 
 ::selection {
-  background: var(--gold-wash);
+  background: var(--accent-wash);
   color: var(--t1);
 }
 
 :focus-visible {
-  outline: 2px solid var(--gold);
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
   border-radius: var(--r-xs);
 }
@@ -222,7 +233,7 @@ section {
   font-family: var(--mono);
   font-size: 12px;
   font-weight: 500;
-  color: var(--gold);
+  color: var(--accent);
   padding-top: 10px;
   letter-spacing: 0.06em;
   border-top: 1px solid var(--line-2);
@@ -390,13 +401,16 @@ section {
   height: 16px;
 }
 
+/* 按钮全站中性口径：主按钮只比描边按钮多一档面层，不用实心彩色块 */
 .btn-solid {
-  background: var(--gold);
-  color: var(--on-gold);
+  background: var(--surf-3);
+  border: 1px solid var(--line-2);
+  color: var(--t1);
 }
 
 .btn-solid:hover {
-  background: var(--gold-lift);
+  background: var(--hover-bg);
+  border-color: var(--line-3);
   transform: translateY(-1px);
 }
 
@@ -434,35 +448,7 @@ section {
   overflow: hidden;
 }
 
-/* 顶部一层极淡的网格，只在 hero 出现一次，给"画布"的感觉 */
-.hero::before {
-  content: '';
-  position: absolute;
-  inset: -64px 0 auto;
-  height: 560px;
-  background-image: linear-gradient(var(--line) 1px, transparent 1px),
-    linear-gradient(90deg, var(--line) 1px, transparent 1px);
-  background-size: 64px 64px;
-  mask-image: radial-gradient(ellipse 70% 100% at 50% 0%, #000 20%, transparent 72%);
-  opacity: 0.55;
-  pointer-events: none;
-}
-
-/* 金色光源：唯一一处光晕，压在标题背后 */
-.hero::after {
-  content: '';
-  position: absolute;
-  top: -220px;
-  left: 12%;
-  width: 760px;
-  height: 560px;
-  background: radial-gradient(
-    ellipse at center,
-    rgba(217, 180, 95, 0.11),
-    transparent 68%
-  );
-  pointer-events: none;
-}
+/* 光斑由 body 统一铺底，hero 不再叠网格或独立光晕，避免读成写死的贴图 */
 
 .hero .wrap {
   position: relative;
@@ -483,8 +469,8 @@ section {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--gold);
-  box-shadow: 0 0 0 3px var(--gold-wash);
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-wash);
 }
 
 .hero h1 {
@@ -498,7 +484,7 @@ section {
 
 .hero h1 em {
   font-style: normal;
-  color: var(--gold);
+  color: var(--accent);
 }
 
 .lede {
@@ -648,7 +634,7 @@ section {
   font-size: 11px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--gold);
+  color: var(--accent);
 }
 
 .row-copy p {
@@ -679,7 +665,7 @@ section {
   top: 9px;
   width: 6px;
   height: 1px;
-  background: var(--gold-deep);
+  background: var(--accent-deep);
 }
 
 .row-shot {
@@ -731,7 +717,7 @@ section {
   top: var(--s4);
   bottom: var(--s4);
   width: 1px;
-  background: var(--gold);
+  background: var(--accent);
   transform: scaleY(0);
   transform-origin: top;
   transition: transform 0.25s var(--ease);
@@ -812,9 +798,9 @@ section {
 }
 
 .rt-row b.accent {
-  color: var(--gold);
-  border-color: rgba(217, 180, 95, 0.28);
-  background: var(--gold-wash);
+  color: var(--accent);
+  border-color: var(--accent-wash);
+  background: var(--accent-wash);
 }
 
 .rt-notes {
@@ -894,7 +880,7 @@ section {
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background: var(--gold-deep);
+  background: var(--accent-deep);
 }
 
 .card code {
@@ -935,7 +921,7 @@ section {
 .log-ver {
   font-family: var(--mono);
   font-size: 13px;
-  color: var(--gold);
+  color: var(--accent);
   font-weight: 500;
 }
 
@@ -993,8 +979,8 @@ section {
 }
 
 .log-more a {
-  color: var(--gold);
-  border-bottom: 1px solid rgba(217, 180, 95, 0.3);
+  color: var(--accent);
+  border-bottom: 1px solid var(--line-2);
 }
 
 /* ---------- 13. 下载 ---------- */
@@ -1006,7 +992,7 @@ section {
   padding: var(--s7);
   border: 1px solid var(--line-2);
   border-radius: var(--r-xl);
-  background: linear-gradient(160deg, var(--surf-2), transparent 62%);
+  background: var(--surf-1);
 }
 
 .dl h2 {
@@ -1111,7 +1097,7 @@ section {
 .faq details[open] summary::after {
   content: '+';
   transform: rotate(45deg);
-  color: var(--gold);
+  color: var(--accent);
 }
 
 .faq p {
@@ -1175,7 +1161,7 @@ section {
 }
 
 .foot-links a:hover {
-  color: var(--gold);
+  color: var(--accent);
 }
 
 /* ---------- 16. 入场动画 ---------- */
@@ -1350,8 +1336,8 @@ section {
 }
 
 .doc-nav a.on {
-  color: var(--gold);
-  border-left-color: var(--gold);
+  color: var(--accent);
+  border-left-color: var(--accent);
 }
 
 /* 这里的 padding 要显式写成两值，否则会继承全局 section 的 112px 上下留白 */
@@ -1371,7 +1357,7 @@ section {
 .doc-sec h2 span {
   font-family: var(--mono);
   font-size: 12px;
-  color: var(--gold);
+  color: var(--accent);
   font-weight: 400;
 }
 
@@ -1404,7 +1390,7 @@ section {
   top: 11px;
   width: 6px;
   height: 1px;
-  background: var(--gold-deep);
+  background: var(--accent-deep);
 }
 
 .doc-sec li b,
@@ -1451,7 +1437,7 @@ section {
     white-space: nowrap;
   }
   .doc-nav a.on {
-    border-bottom-color: var(--gold);
+    border-bottom-color: var(--accent);
   }
 }
 

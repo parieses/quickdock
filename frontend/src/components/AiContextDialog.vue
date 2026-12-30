@@ -808,7 +808,7 @@ onBeforeUnmount(() => window.document.removeEventListener('keydown', onKeydown, 
 }
 
 .ctx-size-input:focus { border-color: var(--color-border-focus-soft); }
-.ctx-size-input::placeholder { color: var(--color-text-disabled); }
+.ctx-size-input::placeholder { color: var(--color-text-muted); }
 
 .ctx-size-unit {
   font-size: var(--text-xs);

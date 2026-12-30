@@ -206,7 +206,7 @@ function onKeydown(e: KeyboardEvent) {
   font-family: inherit;
 }
 .field-input:focus { border-color: var(--color-border-focus-soft); }
-.field-input::placeholder { color: var(--color-text-disabled); }
+.field-input::placeholder { color: var(--color-text-muted); }
 /* 勾选项：不占满整行宽度，跟输入框左侧对齐即可 */
 .field-check {
   width: 16px; height: 16px; margin: 0;

@@ -1655,12 +1655,12 @@ onUnmounted(() => {
 .tag-sep { color: var(--color-text-muted); }
 .tag-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--color-text-muted); }
 
-/* 唯一入口：小胶囊按钮。未启用用主色（唯一需要用户动手的状态），
-   其余是中性描边——一排卡片上不该有很多个蓝按钮。 */
+/* 唯一入口：小胶囊按钮。全站中性口径，不靠蓝底区分主次——
+   一排卡片上出现多个实心蓝按钮会像贴上去的色块。 */
 .card-cta {
   display: inline-flex; align-items: center; gap: 4px;
   flex-shrink: 0; height: 22px; padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-light);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-text-secondary);
@@ -1668,13 +1668,13 @@ onUnmounted(() => {
   cursor: pointer;
   transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
-.card-cta:hover { background: var(--color-bg-tertiary); color: var(--color-text-primary); border-color: var(--color-accent); }
+.card-cta:hover { background: var(--color-bg-tertiary); color: var(--color-text-primary); border-color: var(--color-border-light); }
 .card-cta.is-primary {
-  background: var(--color-accent-bg);
-  border-color: var(--color-accent-border-strong);
-  color: var(--color-accent-ink);
+  background: var(--color-bg-tertiary);
+  border-color: var(--color-hairline);
+  color: var(--color-text-primary);
 }
-.card-cta.is-primary:hover { background: var(--color-accent-fill); border-color: transparent; color: var(--color-accent-text); }
+.card-cta.is-primary:hover { background: var(--color-bg-hover); border-color: var(--color-border-light); color: var(--color-text-primary); }
 .card-cta:disabled { color: var(--color-text-disabled); cursor: default; }
 /* 常驻卸载入口：沿用同一枚胶囊的尺寸，只用危险色区分，不引入新 token */
 .card-uninstall { color: var(--color-danger-ink); }
@@ -1727,10 +1727,10 @@ onUnmounted(() => {
   color: var(--color-text-primary);
 }
 .cat-tab.active {
-  background: var(--color-accent-bg);
-  border-color: var(--color-accent-border-strong);
-  color: var(--color-accent-ink);
-  font-weight: 600;
+  background: var(--color-select-bg);
+  border-color: var(--color-hairline);
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
+  color: var(--color-text-primary);
 }
 .cat-count {
   font-size: var(--text-2xs); opacity: 0.6;
@@ -1925,7 +1925,7 @@ onUnmounted(() => {
   font-size: var(--text-xs); font-family: inherit; outline: none;
 }
 .source-input:focus { border-color: var(--color-border-focus-soft); }
-.source-input::placeholder { color: var(--color-text-disabled); }
+.source-input::placeholder { color: var(--color-text-muted); }
 .source-builtin-name { font-size: var(--text-sm); font-weight: 500; color: var(--color-text-secondary); line-height: 26px; }
 .source-remove {
   display: flex; align-items: center; justify-content: center;

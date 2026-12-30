@@ -212,11 +212,14 @@
   --settings-overlay-blur: 6px;
   --color-surface: #111319;
   --color-surface-elevated: #161922;
-  /* 文字三档对齐 demo ink/ink-2/ink-3；disabled 随 muted 下移，保持全阶最暗。 */
+  /* 文字三档对齐 demo ink/ink-2/ink-3；disabled 随 muted 下移，保持全阶最暗。
+     材质档下卡片底随壁纸变亮（亮壁纸合成约 #525359），原 #a9afbd/#717888/#59616e
+     对比度只有 3.49/1.73/1.23，小字糊成一片；整体提亮一档后 secondary 达 4.56:1
+     （AA 小字可读），关材质/暗壁纸下四档梯度仍清晰。 */
   --color-text-primary: #f2f3f7;
-  --color-text-secondary: #a9afbd;
-  --color-text-muted: #717888;
-  --color-text-disabled: #59616e;
+  --color-text-secondary: #c2c8d4;
+  --color-text-muted: #9aa2b2;
+  --color-text-disabled: #7c8492;
   /* 说明性小字专用色：**只降字号、不再降色**（= secondary）。
      以前各页写 font-size:11px + color:muted，两重弱化叠加后笔画糊成一片：
      11px 的汉字在小字号下本来就更细，再乘一个更暗的色，等于同一段话被压两次。
@@ -1041,36 +1044,35 @@ html.qd-backdrop .plugin-standalone {
 
 /* 材质档内建光斑底衬（对齐 style-refresh demo 的 --wall）：
    DWM 材质透的是用户桌面壁纸，纯色/暗壁纸下玻璃感几乎看不出来。
-   在最外层外壳只铺低强度半透明光斑、不铺实色底，让壁纸主导色相；
-   上面唯一一层窗口底（.52）与卡片（.44）再半透叠上去，光斑与壁纸一起
-   从留白与卡片里透出。alpha 由 .62/.52/.48 降到 .20/.17/.16（浅色同理），
-   避免高饱和光斑把壁纸变化盖住、看起来像写死的贴图。
-   材质关时 .qd-backdrop 不存在，仍是实色阶梯。 */
+   在最外层外壳只铺极淡半透明光斑、不铺实色底，让壁纸主导色相。
+   注意 background-image 画在窗口底（.52）之上，alpha 稍高就会盖住
+   壁纸变化、被读成写死的渐变贴图；因此压到 .08/.07/.06（浅 .10/.08/.07）
+   并放大半径拉缓过渡，只留一点色温层次。材质关时无 .qd-backdrop。 */
 html.qd-backdrop .app-container {
   background-image:
-    radial-gradient(820px 620px at 28% 26%, rgba(76, 108, 230, 0.20), transparent 62%),
-    radial-gradient(760px 560px at 82% 22%, rgba(158, 86, 196, 0.17), transparent 60%),
-    radial-gradient(880px 620px at 58% 92%, rgba(42, 148, 170, 0.16), transparent 62%);
+    radial-gradient(1100px 840px at 28% 26%, rgba(76, 108, 230, 0.08), transparent 66%),
+    radial-gradient(1040px 780px at 82% 22%, rgba(158, 86, 196, 0.07), transparent 64%),
+    radial-gradient(1160px 820px at 58% 92%, rgba(42, 148, 170, 0.06), transparent 66%);
 }
 html.qd-backdrop[data-theme="light"] .app-container {
   background-image:
-    radial-gradient(820px 620px at 28% 26%, rgba(132, 166, 255, 0.24), transparent 62%),
-    radial-gradient(760px 560px at 82% 22%, rgba(208, 160, 236, 0.20), transparent 60%),
-    radial-gradient(880px 620px at 58% 92%, rgba(138, 214, 208, 0.18), transparent 62%);
+    radial-gradient(1100px 840px at 28% 26%, rgba(132, 166, 255, 0.10), transparent 66%),
+    radial-gradient(1040px 780px at 82% 22%, rgba(208, 160, 236, 0.08), transparent 64%),
+    radial-gradient(1160px 820px at 58% 92%, rgba(138, 214, 208, 0.07), transparent 66%);
 }
 /* SSH 独立窗口与主窗口同档光斑：之前只让外壳 transparent，纯色/暗壁纸上
    材质感为零，和主页面明显不是一套。只铺 background-image，不铺实色底。 */
 html.qd-backdrop .ssh-standalone {
   background-image:
-    radial-gradient(820px 620px at 28% 26%, rgba(76, 108, 230, 0.20), transparent 62%),
-    radial-gradient(760px 560px at 82% 22%, rgba(158, 86, 196, 0.17), transparent 60%),
-    radial-gradient(880px 620px at 58% 92%, rgba(42, 148, 170, 0.16), transparent 62%);
+    radial-gradient(1100px 840px at 28% 26%, rgba(76, 108, 230, 0.08), transparent 66%),
+    radial-gradient(1040px 780px at 82% 22%, rgba(158, 86, 196, 0.07), transparent 64%),
+    radial-gradient(1160px 820px at 58% 92%, rgba(42, 148, 170, 0.06), transparent 66%);
 }
 html.qd-backdrop[data-theme="light"] .ssh-standalone {
   background-image:
-    radial-gradient(820px 620px at 28% 26%, rgba(132, 166, 255, 0.24), transparent 62%),
-    radial-gradient(760px 560px at 82% 22%, rgba(208, 160, 236, 0.20), transparent 60%),
-    radial-gradient(880px 620px at 58% 92%, rgba(138, 214, 208, 0.18), transparent 62%);
+    radial-gradient(1100px 840px at 28% 26%, rgba(132, 166, 255, 0.10), transparent 66%),
+    radial-gradient(1040px 780px at 82% 22%, rgba(208, 160, 236, 0.08), transparent 64%),
+    radial-gradient(1160px 820px at 58% 92%, rgba(138, 214, 208, 0.07), transparent 66%);
 }
 /* SSH 的条带原本铺 --color-bg-primary/secondary 实色，材质档下会把
    .ssh-page 的光斑整条盖住，形成硬色带。与栏体同底，只留 hairline 分层。 */
@@ -1208,7 +1210,11 @@ html.qd-backdrop .app-content .mail-read-pane {
 html.qd-backdrop .app-content .qd-panel-header,
 html.qd-backdrop .app-content .mail-center .mail-batch-bar,
 html.qd-backdrop .app-content .mail-resizer,
-html.qd-backdrop .app-content .ws-resizer {
+html.qd-backdrop .app-content .ws-resizer,
+/* Git 历史筛选条与提交表头同为 28px 通栏结构条，实色 bg-primary/secondary
+   会在历史列表顶部切出一道深色横带；透出 .app-content 窗口底，只留 hairline。 */
+html.qd-backdrop .app-content .hist-bar,
+html.qd-backdrop .app-content .commit-head {
   background: transparent;
 }
 
@@ -1707,10 +1713,12 @@ html.qd-backdrop {
 }
 
 html.qd-backdrop:not([data-theme="light"]) {
-  --color-bg-primary: #262933;
-  --color-bg-secondary: #2e313c;
-  --color-bg-tertiary: #3b3f4c;
-  --color-accent-bg: #3b4058;
+  /* 亮壁纸下卡片底合成约 #525359，原 #262933/#2e313c/#3b3f4c 成了明显黑洞；
+     整体提亮一档贴近卡片合成亮度，仍保持实色以护住控件上的文字对比度。 */
+  --color-bg-primary: #3c404c;
+  --color-bg-secondary: #434754;
+  --color-bg-tertiary: #4b5060;
+  --color-accent-bg: #4c5269;
   --color-card-bg: rgba(255, 255, 255, 0.06);
   --card-border-color: rgba(255, 255, 255, 0.09);
   --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.08);

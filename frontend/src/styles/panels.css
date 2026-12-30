@@ -153,7 +153,7 @@
   font-size: var(--text-sm);
   font-family: inherit;
 }
-.qd-search-input::placeholder { color: var(--color-text-disabled); }
+.qd-search-input::placeholder { color: var(--color-text-muted); }
 .qd-search-input:disabled { cursor: not-allowed; }
 .qd-search-clear {
   padding: 0;

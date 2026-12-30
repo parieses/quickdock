@@ -3520,12 +3520,11 @@ const dialogCtx = reactive({
    原来这里有一份 .bar-more / .bar-more-menu / .bm-item，与页头下拉重复。 */
 .btn-badge {
   display: inline-flex; align-items: center; justify-content: center; gap: 1px;
-  min-width: 15px; height: 15px; padding: 0 3px; border-radius: var(--radius-full);
-  background: var(--color-accent-fill); color: var(--color-accent-text);
+  min-width: 15px; height: 15px; padding: 0 4px; border-radius: var(--radius-full);
+  background: var(--color-select-bg); color: var(--color-text-primary);
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
   font-family: var(--font-mono); font-size: var(--text-2xs); line-height: 1;
 }
-/* 徽章挂在实心的主按钮上时，蓝底压蓝底会糊成一团：反成白底蓝字 */
-.qd-btn-primary .btn-badge { background: var(--color-accent-text); color: var(--color-accent-ink); }
 
 .git-error {
   margin: 0; padding: var(--space-3) var(--space-5); font-size: var(--text-sm); flex-shrink: 0;
@@ -3665,15 +3664,15 @@ const dialogCtx = reactive({
 .hb-scope button:hover { color: var(--color-text-primary); }
 /* 选中格用页面底色提亮 + 一圈描边：不借 accent 色，免得跟旁边的搜索图标抢眼。 */
 .hb-scope button.on {
-  background: var(--color-bg-primary); color: var(--color-text-primary);
-  box-shadow: 0 0 0 1px var(--color-border);
+  background: var(--color-select-bg); color: var(--color-text-primary);
+  box-shadow: inset 0 0 0 1px var(--color-border-light);
 }
 .hb-input {
   flex: 1; min-width: 0; height: 100%; padding: 0;
   background: none; border: 0; outline: none;
   font: inherit; font-size: var(--text-xs); color: var(--color-text-secondary);
 }
-.hb-input::placeholder { color: var(--color-text-disabled); }
+.hb-input::placeholder { color: var(--color-text-muted); }
 .hb-x {
   display: grid; place-items: center; width: 16px; height: 16px; flex-shrink: 0;
   padding: 0; border: 0; border-radius: var(--radius-xs);
@@ -3881,12 +3880,12 @@ const dialogCtx = reactive({
   width: 100%; flex: none; height: 74px; min-height: 74px; resize: vertical;
   max-height: 180px;
   padding: var(--space-4); border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border); background: var(--color-bg-primary);
+  border: 1px solid var(--color-border); background: var(--color-bg-tertiary);
   color: var(--color-text-primary); font: inherit; font-size: var(--text-sm); line-height: 1.5;
   user-select: text; -webkit-user-select: text;
 }
 .cb-input:focus { outline: none; border-color: var(--color-border-focus-soft); }
-.cb-input::placeholder { color: var(--color-text-disabled); }
+.cb-input::placeholder { color: var(--color-text-muted); }
 .cb-foot { display: flex; align-items: center; gap: var(--space-3); }
 /* 提示语常是整句（「暂存区为空，先勾选要提交的文件」），300px 栏里会换行，
    给个可收缩的宽度 + 行高，别把提交按钮挤成竖排。 */

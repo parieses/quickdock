@@ -37,9 +37,9 @@
 
 | 语义 | token | 深色 | 浅色 |
 |---|---|---|---|
-| 应用底 | `--color-bg-primary` | `#0d0d0f`（深色材质档 `#262933`） | `#f4f6fa`（材质档同值） |
-| 侧栏 / 页头（外壳） | `--color-bg-secondary` | `#111319`（深色材质档 `#2e313c`） | `#f8f9fc`（材质档同值） |
-| 控件底 | `--color-bg-tertiary` | `#1d212c`（深色材质档 `#3b3f4c`） | `#ffffff`（材质档同值） |
+| 应用底 | `--color-bg-primary` | `#0d0d0f`（深色材质档 `#3c404c`） | `#f4f6fa`（材质档同值） |
+| 侧栏 / 页头（外壳） | `--color-bg-secondary` | `#111319`（深色材质档 `#434754`） | `#f8f9fc`（材质档同值） |
+| 控件底 | `--color-bg-tertiary` | `#1d212c`（深色材质档 `#4b5060`） | `#ffffff`（材质档同值） |
 | hover | `--color-bg-hover` | `#1a1d26` | `#e6eaf0` |
 | 选中/按下 | `--color-bg-active` | `#202431` | `#dde3ec` |
 | **卡片底**（实色档 → 材质档） | `--color-card-bg` | `#161922` → `rgba(255,255,255,.06)` | `#ffffff` → `rgba(255,255,255,.48)` |
@@ -48,9 +48,9 @@
 | **浮层底**（实色档 → 材质档） | `--color-popover-bg` | `#1d212c` → `rgba(52,56,70,.90)` | `#ffffff` → `rgba(255,255,255,.90)` |
 | **浮层描边** | `--popover-border-color` | `rgba(255,255,255,.08)` | `var(--color-border)` |
 | 正文 | `--color-text-primary` | `#f2f3f7` | `#161922` |
-| 次要 | `--color-text-secondary` | `#a9afbd` | `#525a6c` |
-| 弱 | `--color-text-muted` | `#717888` | `#7e8698` |
-| 禁用 | `--color-text-disabled` | `#59616e` | `#9aa2ae` |
+| 次要 | `--color-text-secondary` | `#c2c8d4` | `#525a6c` |
+| 弱 | `--color-text-muted` | `#9aa2b2` | `#7e8698` |
+| 禁用 | `--color-text-disabled` | `#7c8492` | `#9aa2ae` |
 | 分隔线 | `--color-border` | `rgba(255,255,255,.075)` | `rgba(20,28,48,.085)` |
 | hover 描边 | `--color-border-light` | `rgba(255,255,255,.13)` | `rgba(20,28,48,.14)` |
 | 极细线 | `--color-hairline` | `rgba(255,255,255,.075)` | `rgba(20,28,48,.085)` |
@@ -58,7 +58,7 @@
 | 强调 hover（浅底 / 文字） | `--color-accent-hover` | `#5a6ad8` | `#3e50bd` |
 | **实心强调填充**（白字底） | `--color-accent-fill` / `-hover` | `#5b6ad8` / `#4e5cc8` | `#4f63d6` / `#3e50bd` |
 | **主 CTA**（中性，两套同口径） | `--color-cta-bg` / `-hover` / `-ink` | `var(--color-select-bg)` / `var(--color-bg-active)` / `var(--color-text-primary)` | 同左 |
-| 强调淡底 | `--color-accent-bg` | `#1d2030`（深色材质档 `#3b4058`） | `#eef0fb`（材质档同值） |
+| 强调淡底 | `--color-accent-bg` | `#1d2030`（深色材质档 `#4c5269`） | `#eef0fb`（材质档同值） |
 | **选中行底**（中性高亮） | `--color-select-bg` | `rgba(255,255,255,.10)` | `rgba(20,28,48,.08)` |
 | **勾选框底** | `--color-check-bg` | `#101012` | `#ffffff` |
 | **勾选框边** | `--color-check-border` | `#3d3f46` | `#c2c9d4` |
@@ -109,16 +109,17 @@
 | `--color-settings-bg` | 实色（= `bg-primary`） | 实色 | 历史别名，现未被引用 |
 
 材质档四级阶梯：窗口 `.52` < 侧栏 `.62` < 卡片 `rgba(255,255,255,.06)`（比合成窗口底亮一档，不再比底更暗）< 浮层 `.90` / 模态 `.96`；浅色对应 `.58 / .70 / .48 / .90 / .96`。
-外壳（`.app-container` / `.ssh-standalone`）另铺一组**低强度内建径向光斑**（深 `.20/.17/.16`、浅 `.24/.20/.18`），只为纯色/暗壁纸下兜底玻璃感，色相仍由桌面壁纸主导；再高就会盖住壁纸变化、看起来像写死的贴图。
+外壳（`.app-container` / `.ssh-standalone`）另铺一组**极淡内建径向光斑**（深 `.08/.07/.06`、浅 `.10/.08/.07`，半径 1100/1040/1160px），只为纯色/暗壁纸下兜底一点色温层次；`background-image` 画在窗口底 `.52` 之上，alpha 一高就会盖住壁纸变化、被读成写死的渐变贴图，色相仍由桌面壁纸主导。
 **标题栏材质**：`services/theme_windows.go` 在材质开时**不设** `DWMWA_CAPTION_COLOR`（该属性只收 COLORREF、无 alpha，一设就把 Mica/Acrylic 盖成实色），仅材质关时设成窗口底色避免暖棕。
 关材质时 `--color-window-bg` / `-2` / `--color-acrylic-bg` 是 `bg-primary/secondary` 的**别名**（值逐像素相同），只有材质档才换成 rgba。
 **不要在 `html.qd-backdrop` 里把 `--color-bg-primary/-secondary/-tertiary` 改成半透明**：
 90 多个组件把这组 token 当作输入框、textarea、代码块、表头、表格行、选中态的底色
 （全项目 494 处声明），一旦半透，承载文字的控件会一起透出壁纸。
-但**允许在深色材质档提亮为实色**（深 `#262933` / `#2e313c` / `#3b3f4c`，选择器必须
+但**允许在深色材质档提亮为实色**（深 `#3c404c` / `#434754` / `#4b5060`，选择器必须
 写 `html.qd-backdrop:not([data-theme="light"])`，别用裸 `html.qd-backdrop`，否则浅色
 材质档的按钮 / chip / 输入框会一并染成深灰）：窗口底 `.52` 叠壁纸后合成约 `#343741`，
-若控件仍停在实色档 `#0d0d0f` / `#1d212c`，反差会放大成黑洞。浅色材质档保持浅色实色
+亮壁纸下卡片 `.06` 合成约 `#525359`，若控件仍停在实色档 `#0d0d0f` / `#1d212c` 或过暗的
+`#262933` / `#2e313c`，反差会放大成黑洞。浅色材质档保持浅色实色
 档同值（`#f4f6fa` / `#f8f9fc` / `#ffffff`）。正确做法是「窗口底单独一组半透明 +
 组件层保持实色」，材质只从主侧栏、内容区留白、卡片缝隙透出。多栏页左栏与 L3/L4 及更深的大面积铺底必须在材质档让开（`style.css`
 里 `html.qd-backdrop .app-content` 下那两组规则：左栏 / 引导层一组，场景三栏 /
@@ -140,10 +141,13 @@
 | `text-primary` | 正文、列表标题、当前项 | ≥ 7:1 |
 | `text-secondary` | 描述、副标题、未选中项 | ≥ 6:1 |
 | `text-muted` | 角标/计数这类不连读的记号；连读的 meta 一律升到 `color-text-caption`（见 §2.4） | ≥ 4.5:1（WCAG AA） |
-| `text-disabled` | 占位符、禁用态，**只此两处** | 可更低，但必须仍能辨认 |
+| `text-disabled` | 禁用态，**只此一处** | 可更低，但必须仍能辨认 |
+| `text-muted` | 占位符提示（placeholder 整句要能读全，不压到 disabled 档） | ≥ 2.9:1 |
 
-当前四档对齐 demo 的 ink/ink-2/ink-3：`#f2f3f7` / `#a9afbd` / `#717888` / `#59616e`，
+当前四档对齐 demo 的 ink/ink-2/ink-3：`#f2f3f7` / `#c2c8d4` / `#9aa2b2` / `#7c8492`，
 `--color-text-caption` 是 `--color-text-secondary` 的别名，保证「说明性小字只降字号、不降色」。
+材质档透亮壁纸时卡片底会合成到约 `#525359`，深色文字必须足够亮才能读：旧值 `#a9afbd/#717888/#59616e`
+在该底色上只有 3.49/1.73/1.23:1，小字糊成一片；提亮后 secondary 达 4.56:1，实色档梯度保持不变。
 
 两条推论：
 
@@ -159,6 +163,8 @@ grep -rn "color: var(--color-text-disabled)" frontend/src --include=*.vue --incl
   | grep -v "::placeholder\|:disabled"
 ```
 
+2026-12 材质档亮壁纸下卡片底合成约 `#525359`，`#7c8492`（disabled）在其上仅 2.03:1，
+placeholder 整句末段会淡到像没显示全；15 处 `::placeholder` 统一升到 `text-muted`（`#9aa2b2`）。
 2026-11 照这条做了一次全量清理（453 → 84 处）：正文、描述、时间戳、路径、计数、
 空态文案、状态值（`off` / `missing` / `pending`）全部回到 `muted`，只留占位符与禁用态。
 
@@ -649,7 +655,7 @@ color: var(--color-text-caption); /* = text-secondary，随主题跟随 */
 | 新增白色/靛蓝实心 CTA、`.qd-btn-ghost`、组件私有 `.primary` 覆写 | 一屏出现好几套按钮语言，白色实心块在深色面层上像贴上去的纸 | 全站统一 `.qd-btn` 中性口径，页头主按钮 ≤1，低频进 `QdMoreMenu`（§3.1 / §3.2） |
 | 用 `opacity` 调弱文字 | 叠在 muted 上等于退回旧对比度，还连带压暗同行图标 | 换 `text-secondary` / `muted` / `disabled` 三档（§2.1） |
 | 禁用态透明度写 `0.35`/`0.4`/`0.5`/`0.55` 字面量 | 各控件深浅不一，与全站禁用档脱节 | 只用 `--opacity-disabled`(0.45 控件) / `--opacity-disabled-soft`(0.6 输入框整块) |
-| 提高材质档内建光斑 alpha | 高饱和光斑盖住桌面壁纸变化，材质看起来像写死的贴图 | 保持深 `.20/.17/.16`、浅 `.24/.20/.18`，让壁纸主导（§2.1） |
+| 提高材质档内建光斑 alpha | 光斑画在窗口底 `.52` 之上，盖住桌面壁纸变化，材质看起来像写死的渐变贴图 | 深 `.08/.07/.06`、浅 `.10/.08/.07` + 半径 1100/1040/1160px，让壁纸主导（§2.1） |
 | 材质开时给原生标题栏设 `DWMWA_CAPTION_COLOR` | 该属性无 alpha，一设就把 Mica/Acrylic 盖成实色 | `services/theme_windows.go` 仅在材质关时设（§2.1） |
 | 导航切换加上下位移 `translateY` | 玻璃层是静态浮层，页面滑入像抽屉 | `opacity` + `scale(.994→1)` 收敛（§5） |
 | 剥 `:not(...)` / 注释前直接判选择器（改禁用态透明度等规则时） | hover 态与注释里的 "disabled" 会被误伤 | 先剥 `:not(...)` 与 `/* */` 再匹配 |

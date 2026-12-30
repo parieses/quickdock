@@ -802,7 +802,7 @@ onMounted(() => { load(); loadCert() })
   font-size: var(--text-sm); font-family: inherit; outline: none; min-width: 0;
 }
 .env-input:focus { border-color: var(--color-border-focus-soft); }
-.env-input::placeholder { color: var(--color-text-disabled); }
+.env-input::placeholder { color: var(--color-text-muted); }
 .site-list { display: flex; flex-direction: column; }
 .site-row {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-5);

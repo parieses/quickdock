@@ -151,7 +151,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   transition: border-color 0.12s;
 }
 .ap-input:focus { border-color: var(--color-border-focus-soft); }
-.ap-input::placeholder { color: var(--color-text-disabled); }
+.ap-input::placeholder { color: var(--color-text-muted); }
 .ap-btn {
   display: flex; align-items: center; gap: var(--space-1);
   height: 28px; padding: 0 11px;

@@ -406,7 +406,7 @@
   transition: border-color var(--transition-fast), box-shadow var(--transition-fast),
     background-color var(--transition-fast);
 }
-.qd-input::placeholder { color: var(--color-text-disabled); }
+.qd-input::placeholder { color: var(--color-text-muted); }
 .qd-input:hover:not(:disabled) { border-color: var(--color-border-light); }
 /* 聚焦＝accent 边 + 一圈同色柔光（与 ui.md §3.3「focus 转 accent 边」一致）。
    原来只换 --color-border-focus-soft（浅色 #a8b2c0、深色灰蓝），在浅色面板上

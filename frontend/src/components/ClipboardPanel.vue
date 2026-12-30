@@ -2825,7 +2825,7 @@ onUnmounted(() => {
   background: transparent; color: var(--color-text-primary);
   font-size: var(--text-md); font-family: inherit; line-height: 1.6;
 }
-.note-textarea::placeholder { color: var(--color-text-disabled); }
+.note-textarea::placeholder { color: var(--color-text-muted); }
 
 .note-editor-footer {
   display: flex; align-items: center; justify-content: flex-end;

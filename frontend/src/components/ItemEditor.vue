@@ -508,7 +508,7 @@ function onKeydown(e: KeyboardEvent) {
 }
 .field-input:focus { border-color: var(--color-border-focus-soft); }
 .field-input.input-error { border-color: var(--color-danger); }
-.field-input::placeholder { color: var(--color-text-disabled); }
+.field-input::placeholder { color: var(--color-text-muted); }
 .field-textarea {
   resize: vertical; min-height: 60px;
   padding: var(--space-4) var(--space-5); border: 1px solid var(--color-border); border-radius: var(--radius-sm);

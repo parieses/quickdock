@@ -90,7 +90,7 @@ function onInput(e: Event) {
   transition: border-color 0.12s;
 }
 .path-input:focus { border-color: var(--color-border-focus-soft); }
-.path-input::placeholder { color: var(--color-text-disabled); }
+.path-input::placeholder { color: var(--color-text-muted); }
 .path-browse {
   flex: none;
   width: 36px;

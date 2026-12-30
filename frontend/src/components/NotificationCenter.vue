@@ -397,25 +397,27 @@ watch(open, (v) => { if (v) void nextTick(placePanel) })
         <div class="nc-head">
           <span class="nc-head-title">{{ t('ncTitle') }}</span>
           <span v-if="hasUnread" class="nc-head-count">{{ unread }}</span>
-          <button
-            class="nc-icon-btn qd-icon-btn"
-            :disabled="!hasUnread || busy"
-            :title="t('ncMarkAll')"
-            @click="markAll"
-          >
-            <CheckCheck :size="14" />
-          </button>
-          <button
-            class="nc-icon-btn qd-icon-btn"
-            :disabled="busy"
-            :title="t('ncClear')"
-            @click="clearAll"
-          >
-            <Trash2 :size="14" />
-          </button>
-          <button class="nc-icon-btn qd-icon-btn" :title="t('close')" @click="close">
-            <X :size="14" />
-          </button>
+          <div class="nc-head-actions">
+            <button
+              class="nc-icon-btn qd-icon-btn"
+              :disabled="!hasUnread || busy"
+              :title="t('ncMarkAll')"
+              @click="markAll"
+            >
+              <CheckCheck :size="14" />
+            </button>
+            <button
+              class="nc-icon-btn qd-icon-btn"
+              :disabled="busy"
+              :title="t('ncClear')"
+              @click="clearAll"
+            >
+              <Trash2 :size="14" />
+            </button>
+            <button class="nc-icon-btn qd-icon-btn" :title="t('close')" @click="close">
+              <X :size="14" />
+            </button>
+          </div>
         </div>
 
         <div class="nc-filters">
@@ -543,8 +545,9 @@ watch(open, (v) => { if (v) void nextTick(placePanel) })
   border-bottom: 1px solid var(--color-border);
 }
 .nc-head-title { font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary); }
+.nc-head-actions { display: flex; align-items: center; gap: var(--space-3); margin-left: auto; }
 .nc-head-count {
-  min-width: 17px; height: 17px; padding: 0 5px; margin-right: auto;
+  min-width: 17px; height: 17px; padding: 0 5px;
   display: inline-flex; align-items: center; justify-content: center;
   border-radius: var(--radius-md); background: var(--color-danger-bg); color: var(--color-danger-text);
   font-size: var(--text-2xs); font-weight: 600; font-variant-numeric: tabular-nums;

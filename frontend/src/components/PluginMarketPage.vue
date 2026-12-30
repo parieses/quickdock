@@ -581,22 +581,25 @@ const autoPoller = usePollScheduler(() => { loadMarket(true) }, { interval: 5 * 
 <style scoped>
 .market-page { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 10px var(--page-gutter) var(--space-6); }
 /* 头部改为 .qd-toolbar（副工具栏），只承担状态 + 操作，不再重复标题 */
-.market-header { padding: 0; box-shadow: none; }
+.market-header { padding: 0; box-shadow: none; background: transparent; border-bottom: none; }
 .market-header-left { display: flex; align-items: center; gap: var(--space-4); }
 .market-header-actions { margin-left: auto; display: flex; align-items: center; gap: var(--space-3); }
 .market-count { font-size: var(--text-xs); color: var(--color-text-muted); background: var(--color-bg-tertiary); padding: 1px var(--space-4); border-radius: var(--radius-xs); }
 .market-updated { font-size: var(--text-caption); color: var(--color-text-caption); margin-left: var(--space-2); }
 .filter-chip {
   display: inline-flex; align-items: center; gap: var(--space-2); height: 32px; padding: 0 10px; border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border); background: var(--color-bg-secondary);
+  border: 1px solid var(--color-hairline); background: var(--color-bg-tertiary);
   color: var(--color-text-secondary); font-size: var(--text-sm); cursor: pointer; white-space: nowrap;
 }
-.filter-chip:hover:not(:disabled) { border-color: var(--color-accent); color: var(--color-accent-ink); }
-.filter-chip.active { background: var(--color-accent-bg); border-color: var(--color-accent-border); color: var(--color-accent-ink); }
+.filter-chip:hover:not(:disabled) { border-color: var(--color-border-light); color: var(--color-text-primary); }
+.filter-chip.active {
+  background: var(--color-select-bg); border-color: var(--color-hairline);
+  box-shadow: inset 0 0 0 1px var(--color-hairline); color: var(--color-text-primary);
+}
 .filter-chip:disabled { color: var(--color-text-disabled); cursor: default; }
 .chip-count {
-  font-size: var(--text-2xs); padding: 0 var(--space-3); border-radius: var(--radius-md); background: var(--color-accent-bg);
-  color: var(--color-accent-ink); font-weight: 600;
+  font-size: var(--text-2xs); padding: 0 var(--space-3); border-radius: var(--radius-md); background: var(--color-bg-active);
+  color: var(--color-text-secondary); font-weight: 500;
 }
 .market-toolbar { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
 /* 搜索框皮肤由 QdSearchBox 统一提供（无边框 / 28px / bg-tertiary），这里只留占位宽度。
@@ -687,15 +690,14 @@ const autoPoller = usePollScheduler(() => { loadMarket(true) }, { interval: 5 * 
 @keyframes dl-spin { to { transform: rotate(360deg); } }
 .action-btn {
   display: inline-flex; align-items: center; gap: var(--space-2); width: 100%; justify-content: center;
-  height: 28px; padding: 0 11px; border-radius: var(--radius-sm); border: 1px solid var(--color-border);
-  background: var(--color-bg-tertiary); color: var(--color-text-primary);
+  height: 28px; padding: 0 11px; border-radius: var(--radius-sm); border: 1px solid var(--color-hairline);
+  background: var(--color-bg-tertiary); color: var(--color-text-secondary);
   font-size: var(--text-sm); cursor: pointer; transition: all .15s;
 }
-.action-btn:hover:not(:disabled) { border-color: var(--color-accent); color: var(--color-accent-ink); }
+.action-btn:hover:not(:disabled) { background: var(--color-bg-hover); border-color: var(--color-border-light); color: var(--color-text-primary); }
 .action-btn:disabled { color: var(--color-text-disabled); background: var(--color-bg-tertiary); border-color: var(--color-border); cursor: default; }
-.btn-install { background: var(--color-accent-fill); color: var(--color-accent-text); border-color: var(--color-accent-fill); }
-.btn-install:hover:not(:disabled) { opacity: .9; color: var(--color-accent-text); }
-.btn-upgrade { background: var(--color-warning-bg); color: var(--color-warning-ink); border-color: var(--color-warning-border); }
+.btn-install { color: var(--color-text-primary); }
+.btn-upgrade { color: var(--color-text-primary); }
 .btn-reinstall { color: var(--color-text-secondary); }
 .btn-disabled { color: var(--color-text-disabled); }
 

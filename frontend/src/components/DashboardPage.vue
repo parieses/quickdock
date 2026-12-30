@@ -3156,18 +3156,23 @@ const convEq = computed(() => {
 
 // ---- 电子木鱼 ----
 const muyuHit = ref(false)
-const muyuPop = ref(false)
+const muyuBursts = ref<number[]>([])
+let muyuBurstSeq = 0
 let muyuHitTimer: number | null = null
-let muyuPopTimer: number | null = null
 function onMuyuHit() {
   dw.hitMuyu()
+  // 每次敲击独立生成 +1 与涟漪，旧动画不打断；650ms 后移除，避免连点堆 DOM
+  const id = ++muyuBurstSeq
+  muyuBursts.value.push(id)
+  if (muyuBursts.value.length > 8) muyuBursts.value.shift()
+  window.setTimeout(() => {
+    const i = muyuBursts.value.indexOf(id)
+    if (i >= 0) muyuBursts.value.splice(i, 1)
+  }, 650)
   if (muyuHitTimer !== null) clearTimeout(muyuHitTimer)
-  if (muyuPopTimer !== null) clearTimeout(muyuPopTimer)
   muyuHit.value = false
-  muyuPop.value = false
-  void nextTick(() => { muyuHit.value = true; muyuPop.value = true })
+  void nextTick(() => { muyuHit.value = true })
   muyuHitTimer = window.setTimeout(() => { muyuHit.value = false }, 360)
-  muyuPopTimer = window.setTimeout(() => { muyuPop.value = false }, 650)
 }
 
 // ---- 今天吃什么 / 一言 / 诗词 ----
@@ -4896,11 +4901,11 @@ onUnmounted(() => {
               <div class="body muyu-body">
                 <div class="muyu-stage">
                   <button class="muyu-btn" type="button" :class="{ hit: muyuHit }" :aria-label="t('dashwMuyuMerit', { n: wState.muyu.merit })"
-                          @click="onMuyuHit">
+                          @pointerdown="onMuyuHit" @keydown.enter.prevent="onMuyuHit" @keydown.space.prevent="onMuyuHit">
                     <MuyuArt :hit="muyuHit" />
-                    <span class="muyu-ripple" aria-hidden="true"></span>
+                    <span v-for="id in muyuBursts" :key="id" class="muyu-ripple go" aria-hidden="true"></span>
                   </button>
-                  <span class="muyu-pop" :class="{ go: muyuPop }" aria-hidden="true">+1</span>
+                  <span v-for="id in muyuBursts" :key="id" class="muyu-pop go" aria-hidden="true">+1</span>
                 </div>
                 <div class="muyu-side">
                   <div class="muyu-count">
@@ -6797,7 +6802,7 @@ onUnmounted(() => {
 }
 .w .badge.bad { color: var(--color-danger-ink); background: var(--color-danger-bg); }
 .w .link {
-  margin-left: auto; flex-shrink: 0; font-size: var(--text-xs); color: var(--color-text-disabled);
+  margin-left: auto; flex-shrink: 0; font-size: var(--text-xs); color: var(--color-text-secondary);
   background: none; border: 0; padding: 2px 5px; border-radius: 5px; cursor: pointer;
   white-space: nowrap; display: inline-flex; align-items: center; gap: 3px;
   transition: color .12s, background .12s;
@@ -6807,7 +6812,7 @@ onUnmounted(() => {
 .w .gear {
   margin-left: auto; /* 卡头没有 .link 时（下一个假期/备忘录）齿轮仍贴最右 */
   width: 26px; height: 26px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
-  border: 0; background: none; padding: 0; border-radius: 6px; color: var(--color-text-disabled); cursor: pointer;
+  border: 0; background: none; padding: 0; border-radius: 6px; color: var(--color-text-muted); cursor: pointer;
   transition: color .12s, background .12s;
 }
 .w .gear:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
@@ -6839,7 +6844,7 @@ onUnmounted(() => {
 }
 .w .body.over { outline: 2px dashed var(--color-accent); outline-offset: -4px; background: var(--color-accent-bg); }
 
-.w .empty { color: var(--color-text-disabled); font-size: var(--text-xs); line-height: 1.65; padding: 4px 0; margin: 0; }
+.w .empty { color: var(--color-text-caption); font-size: var(--text-xs); line-height: 1.65; padding: 4px 0; margin: 0; }
 .w .empty .qc-link { margin-left: 6px; }
 
 /* ---- 通用紧凑行（脚本 / 邮件 / 端口 / 常驻 / Git / 置物架 / 备忘录） ---- */
@@ -6859,14 +6864,14 @@ onUnmounted(() => {
   display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
 }
 .q-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.q-s { flex-shrink: 0; font-size: var(--text-xs); color: var(--color-text-disabled); white-space: nowrap; font-family: var(--font-mono); }
+.q-s { flex-shrink: 0; font-size: var(--text-xs); color: var(--color-text-caption); white-space: nowrap; font-family: var(--font-mono); }
 .q-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .q-name { font-size: var(--text-sm); color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.q-sub { font-size: var(--text-2xs); color: var(--color-text-disabled); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-sub { font-size: var(--text-2xs); color: var(--color-text-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qrow:hover .q-name { color: var(--color-text-primary); }
 .q-btn {
   flex-shrink: 0; width: 20px; height: 20px; border: 0; background: none; border-radius: 5px;
-  color: var(--color-text-disabled); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0;
+  color: var(--color-text-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0;
 }
 .q-btn:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
 .q-btn.del:hover { color: var(--color-danger-ink); background: var(--color-danger-bg); }
@@ -6901,7 +6906,7 @@ onUnmounted(() => {
 .svc .dot.g { background: var(--color-success); box-shadow: 0 0 0 3px var(--color-success-bg); }
 .svc .dot.a { background: var(--color-warning-ink); }
 .svc .sname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.svc .n { margin-left: auto; font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--color-text-disabled); flex-shrink: 0; }
+.svc .n { margin-left: auto; font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--color-text-caption); flex-shrink: 0; }
 
 /* ---- 图标底座（书签 / 网址共用） ---- */
 .bm-ico {
@@ -7230,7 +7235,7 @@ onUnmounted(() => {
   text-align: left; color: inherit; cursor: pointer; transition: border-color .12s, background .12s;
 }
 .next-item:hover { border-color: var(--color-border-light); background: var(--color-bg-hover); }
-.next-time { font-size: var(--text-2xs); color: var(--color-text-disabled); font-family: var(--font-mono); }
+.next-time { font-size: var(--text-2xs); color: var(--color-text-caption); font-family: var(--font-mono); }
 .next-label { font-size: var(--text-sm); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-primary); }
 .next-sub { font-size: var(--text-2xs); color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -7261,7 +7266,7 @@ onUnmounted(() => {
 .note-row { align-items: stretch; }
 .nt-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .nt-title { font-size: var(--text-sm); color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
-.nt-time { font-size: var(--text-2xs); color: var(--color-text-disabled); white-space: nowrap; text-align: left; }
+.nt-time { font-size: var(--text-2xs); color: var(--color-text-caption); white-space: nowrap; text-align: left; }
 .note-row:hover .nt-title { color: var(--color-text-primary); }
 
 /* ---- 置物架 / 脚本 ---- */
@@ -7355,17 +7360,25 @@ onUnmounted(() => {
 .muyu-btn :deep(svg) { width: 100%; height: 100%; display: block; filter: drop-shadow(0 6px 10px var(--dash-shadow-card)); }
 .muyu-btn:active :deep(svg) { transform: scale(.97); }
 .muyu-ripple { position: absolute; left: 44%; top: 56%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; border: 2px solid var(--color-orange-ink); opacity: 0; pointer-events: none; }
-.muyu-btn.hit .muyu-ripple { animation: muyuRipple .38s ease-out; }
+.muyu-ripple.go { animation: muyuRipple .38s ease-out; }
 @keyframes muyuRipple { 0% { transform: scale(.55); opacity: .8; } 100% { transform: scale(1.5); opacity: 0; } }
 .muyu-pop { position: absolute; left: 50%; top: 4px; margin-left: 26px; font-size: var(--text-sm); font-weight: 700; color: var(--color-warning-ink); opacity: 0; pointer-events: none; }
 .muyu-pop.go { animation: muyuPop .6s ease-out; }
 @keyframes muyuPop { 0% { opacity: 0; transform: translateY(10px); } 25% { opacity: 1; } 100% { opacity: 0; transform: translateY(-18px); } }
 .muyu-count { display: flex; align-items: baseline; gap: 6px; }
-.muyu-count span { font-size: var(--text-xs); color: var(--color-text-disabled); }
+.muyu-count span { font-size: var(--text-xs); color: var(--color-text-caption); }
 .muyu-count b { display: inline-block; font-family: var(--font-mono); font-size: var(--text-3xl); font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--color-orange-ink); }
 .muyu-count b.bump { animation: bump .18s ease; }
 @keyframes bump { 0% { transform: scale(1); } 45% { transform: scale(1.16); } 100% { transform: scale(1); } }
-.muyu-tip { font-size: var(--text-2xs); color: var(--color-text-disabled); }
+.muyu-tip { font-size: var(--text-2xs); color: var(--color-text-caption); }
+/* 敲一下的 +1/涟漪/数字弹跳是点击结果反馈，不是装饰：Windows 关掉系统动画效果时
+   WebView2 上报 prefers-reduced-motion，style.css 的全局兜底会压到 0.01ms 让 +1 直接消失。
+   与 spinner、编辑态抖动同样豁免，保证任何系统设置下点击都有反馈。 */
+@media (prefers-reduced-motion: reduce) {
+  .muyu-pop.go { animation-duration: .6s !important; }
+  .muyu-ripple.go { animation-duration: .38s !important; }
+  .muyu-count b.bump { animation-duration: .18s !important; }
+}
 
 /* ---- 今天吃什么 ---- */
 .eats-body { align-items: center; justify-content: center; gap: 5px; padding-bottom: 10px; text-align: center; }
@@ -8067,7 +8080,7 @@ onUnmounted(() => {
   font-family: inherit; font-size: var(--text-sm); outline: none;
   transition: border-color .12s, box-shadow .12s;
 }
-.input::placeholder { color: var(--color-text-disabled); }
+.input::placeholder { color: var(--color-text-muted); }
 .input:focus, .select:focus { border-color: var(--color-accent); box-shadow: 0 0 0 3px var(--color-accent-flash); }
 .select {
   appearance: none; padding-right: 26px;

@@ -939,7 +939,7 @@
   font-family: inherit;
 }
 .field-input:focus { border-color: var(--color-border-focus-soft); }
-.field-input::placeholder { color: var(--color-text-disabled); }
+.field-input::placeholder { color: var(--color-text-muted); }
 /* 模型输入框 + 下拉：下拉只列已勾选的模型（SettingsAI），
    候选启用走组件内的 .model-enable-list。 */
 .model-input-wrap { position: relative; display: flex; align-items: center; }
