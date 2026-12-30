@@ -973,7 +973,7 @@ body.is-col-resizing, body.is-col-resizing * {
    （2026-12 起卡片也是半透的，见文件末尾「全量毛玻璃」一节）。
    html / body 自身必须透明，否则 WebView2 的透明底被盖住，DWM 材质根本看不到。
 
-   alpha：现代简约档深色窗口底 0.52 / 侧栏 0.62 / 卡片 0.44，浅色 0.58 / 0.70 / 0.48。
+   alpha：现代简约档深色窗口底 0.52 / 侧栏 0.62 / 卡片 rgba(255,255,255,.06)，浅色 0.58 / 0.70 / 0.48。
    演变：2026-11 从 0.50/0.58、0.72/0.80 上调到 0.68/0.74、0.88/0.92，原因是旧值在
    高饱和橙/蓝/绿壁纸上色相直接压过中性深灰 UI，留白多的页面整片透出壁纸，和实色
    卡片页像两套皮肤。2026-12 又下调一档：卡片改成半透之后，「窗口底不透」成了瓶颈 ——
@@ -1046,33 +1046,34 @@ html.qd-backdrop .plugin-standalone {
    DWM 材质透的是用户桌面壁纸，纯色/暗壁纸下玻璃感几乎看不出来。
    在最外层外壳只铺极淡半透明光斑、不铺实色底，让壁纸主导色相。
    注意 background-image 画在窗口底（.52）之上，alpha 稍高就会盖住
-   壁纸变化、被读成写死的渐变贴图；因此压到 .08/.07/.06（浅 .10/.08/.07）
-   并放大半径拉缓过渡，只留一点色温层次。材质关时无 .qd-backdrop。 */
+   壁纸变化、被读成写死的渐变贴图；因此压到 .06/.04/.04（浅 .08/.05/.05），
+   并把光照改为顶部居中 + 左右对称，左右两团同强度，不再向右偏亮。
+   材质关时无 .qd-backdrop。 */
 html.qd-backdrop .app-container {
   background-image:
-    radial-gradient(1100px 840px at 28% 26%, rgba(76, 108, 230, 0.08), transparent 66%),
-    radial-gradient(1040px 780px at 82% 22%, rgba(158, 86, 196, 0.07), transparent 64%),
-    radial-gradient(1160px 820px at 58% 92%, rgba(42, 148, 170, 0.06), transparent 66%);
+    radial-gradient(1200px 620px at 50% 0%, rgba(76, 108, 230, 0.06), transparent 68%),
+    radial-gradient(1000px 560px at 18% 0%, rgba(158, 86, 196, 0.04), transparent 68%),
+    radial-gradient(1000px 560px at 82% 0%, rgba(42, 148, 170, 0.04), transparent 68%);
 }
 html.qd-backdrop[data-theme="light"] .app-container {
   background-image:
-    radial-gradient(1100px 840px at 28% 26%, rgba(132, 166, 255, 0.10), transparent 66%),
-    radial-gradient(1040px 780px at 82% 22%, rgba(208, 160, 236, 0.08), transparent 64%),
-    radial-gradient(1160px 820px at 58% 92%, rgba(138, 214, 208, 0.07), transparent 66%);
+    radial-gradient(1200px 620px at 50% 0%, rgba(132, 166, 255, 0.08), transparent 68%),
+    radial-gradient(1000px 560px at 18% 0%, rgba(208, 160, 236, 0.05), transparent 68%),
+    radial-gradient(1000px 560px at 82% 0%, rgba(138, 214, 208, 0.05), transparent 68%);
 }
 /* SSH 独立窗口与主窗口同档光斑：之前只让外壳 transparent，纯色/暗壁纸上
    材质感为零，和主页面明显不是一套。只铺 background-image，不铺实色底。 */
 html.qd-backdrop .ssh-standalone {
   background-image:
-    radial-gradient(1100px 840px at 28% 26%, rgba(76, 108, 230, 0.08), transparent 66%),
-    radial-gradient(1040px 780px at 82% 22%, rgba(158, 86, 196, 0.07), transparent 64%),
-    radial-gradient(1160px 820px at 58% 92%, rgba(42, 148, 170, 0.06), transparent 66%);
+    radial-gradient(1200px 620px at 50% 0%, rgba(76, 108, 230, 0.06), transparent 68%),
+    radial-gradient(1000px 560px at 18% 0%, rgba(158, 86, 196, 0.04), transparent 68%),
+    radial-gradient(1000px 560px at 82% 0%, rgba(42, 148, 170, 0.04), transparent 68%);
 }
 html.qd-backdrop[data-theme="light"] .ssh-standalone {
   background-image:
-    radial-gradient(1100px 840px at 28% 26%, rgba(132, 166, 255, 0.10), transparent 66%),
-    radial-gradient(1040px 780px at 82% 22%, rgba(208, 160, 236, 0.08), transparent 64%),
-    radial-gradient(1160px 820px at 58% 92%, rgba(138, 214, 208, 0.07), transparent 66%);
+    radial-gradient(1200px 620px at 50% 0%, rgba(132, 166, 255, 0.08), transparent 68%),
+    radial-gradient(1000px 560px at 18% 0%, rgba(208, 160, 236, 0.05), transparent 68%),
+    radial-gradient(1000px 560px at 82% 0%, rgba(138, 214, 208, 0.05), transparent 68%);
 }
 /* SSH 的条带原本铺 --color-bg-primary/secondary 实色，材质档下会把
    .ssh-page 的光斑整条盖住，形成硬色带。与栏体同底，只留 hairline 分层。 */
@@ -1714,14 +1715,15 @@ html.qd-backdrop {
 
 html.qd-backdrop:not([data-theme="light"]) {
   /* 亮壁纸下卡片底合成约 #525359，原 #262933/#2e313c/#3b3f4c 成了明显黑洞；
-     整体提亮一档贴近卡片合成亮度，仍保持实色以护住控件上的文字对比度。 */
-  --color-bg-primary: #3c404c;
-  --color-bg-secondary: #434754;
-  --color-bg-tertiary: #4b5060;
-  --color-accent-bg: #4c5269;
+     提亮到 #32363f/#383c48/#404553 一档：比卡片略沉、不黑洞，仍保持实色护住
+     控件上的文字对比度（placeholder 走 muted 最低 3.73:1）。 */
+  --color-bg-primary: #32363f;
+  --color-bg-secondary: #383c48;
+  --color-bg-tertiary: #404553;
+  --color-accent-bg: #41475a;
   --color-card-bg: rgba(255, 255, 255, 0.06);
   --card-border-color: rgba(255, 255, 255, 0.09);
-  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   --color-popover-bg: rgba(52, 56, 70, 0.90);
   --color-modal-bg: rgba(52, 56, 70, 0.96);
 }

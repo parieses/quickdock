@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>深色材质档 · A/B/C 收紧方案对比</title>
+<style>
+:root {
+  --text-primary: #f2f3f7;
+  --text-secondary: #c2c8d4;
+  --text-muted: #9aa2b2;
+  --text-disabled: #7c8492;
+  --border: rgba(255,255,255,.075);
+  --border-light: rgba(255,255,255,.13);
+  --select-bg: rgba(255,255,255,.10);
+  --card-border: rgba(255,255,255,.09);
+  --card-highlight: inset 0 1px 0 rgba(255,255,255,.08);
+  --accent: #6c7ce6;
+  --radius: 8px;
+  --page-gutter: 12px;
+  font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 24px 28px 48px;
+  background: #090a0d; color: var(--text-primary);
+  font-size: 13px; line-height: 1.5;
+}
+.toolbar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+h1 { font-size: 19px; font-weight: 600; margin: 0; }
+.sub { color: var(--text-muted); font-size: 12px; }
+.wall-switch { display: flex; gap: 6px; margin-left: auto; }
+.wall-switch button {
+  height: 30px; padding: 0 12px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--border-light); background: transparent;
+  color: var(--text-secondary); font: inherit; font-size: 12px;
+}
+.wall-switch button.on { background: var(--select-bg); color: var(--text-primary); box-shadow: var(--card-highlight); }
+
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.opt { min-width: 0; }
+.opt-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+.opt-title { font-size: 15px; font-weight: 600; }
+.opt-tag { font-size: 11px; color: var(--text-muted); }
+.opt-params { margin: 0 0 10px; font-size: 11px; font-family: ui-monospace, Consolas, monospace; color: var(--text-muted); }
+
+/* 每套预览 = 壁纸 + 外壳光斑 + 窗口底 + 内容 */
+.wall {
+  position: relative; height: 372px; border-radius: 10px; overflow: hidden;
+  border: 1px solid var(--border-light);
+  background: #9a9da6; /* 亮壁纸：贴近实测卡片底合成 #525359 */
+}
+body[data-wall="dark"] .wall { background: radial-gradient(900px 500px at 70% 30%, #2b3040, #12141b 70%); }
+body[data-wall="color"] .wall { background: linear-gradient(125deg, #4b6cb7 0%, #8b5cb8 45%, #2b8c96 100%); }
+.app {
+  position: absolute; inset: 0;
+  background-image:
+    radial-gradient(1100px 840px at 28% 26%, rgba(76,108,230,.08), transparent 66%),
+    radial-gradient(1040px 780px at 82% 22%, rgba(158,86,196,.07), transparent 64%),
+    radial-gradient(1160px 820px at 58% 92%, rgba(42,148,170,.06), transparent 66%);
+}
+.win { display: flex; height: 100%; background: var(--win-bg); }
+.side {
+  width: 132px; flex: none; padding: 12px 8px; background: var(--win-bg-2);
+  border-right: 1px solid var(--border);
+}
+.side-title { font-size: 11px; color: var(--text-muted); padding: 2px 8px 10px; }
+.nav {
+  height: 30px; display: flex; align-items: center; padding: 0 8px; border-radius: 6px;
+  color: var(--text-secondary); font-size: 12px; margin-bottom: 2px;
+}
+.nav.on { background: var(--select-bg); color: var(--text-primary); box-shadow: var(--card-highlight); }
+.body { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: var(--page-gutter); gap: var(--page-gutter); }
+.head { display: flex; align-items: center; gap: 8px; height: 28px; }
+.head h2 { font-size: 15px; margin: 0; font-weight: 600; }
+.head .spacer { flex: 1; }
+.tabs { display: flex; gap: 4px; }
+.tab {
+  height: 26px; padding: 0 10px; border-radius: 6px; display: flex; align-items: center;
+  font-size: 12px; color: var(--text-secondary);
+}
+.tab.on { background: var(--select-bg); color: var(--text-primary); box-shadow: var(--card-highlight); }
+.btn {
+  height: 28px; padding: 0 11px; border-radius: 6px; display: inline-flex; align-items: center;
+  background: var(--select-bg); border: 1px solid var(--border-light); color: var(--text-primary);
+  font-size: 12px; box-shadow: var(--card-highlight);
+}
+.card {
+  background: var(--card-bg); border: 1px solid var(--card-border);
+  border-radius: var(--radius); padding: 12px; box-shadow: var(--card-highlight);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.card-title { font-size: 13px; font-weight: 600; }
+.card-meta { font-size: 11px; color: var(--text-muted); }
+.row { display: flex; align-items: center; gap: 8px; }
+.input {
+  flex: 1; height: 30px; padding: 0 10px; border-radius: 6px; display: flex; align-items: center;
+  background: var(--bg-primary); border: 1px solid var(--border);
+  color: var(--text-secondary); font-size: 12px;
+}
+.input::placeholder { color: var(--text-muted); }
+.row .btn { background: var(--bg-tertiary); }
+.commit {
+  border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden;
+  background: var(--bg-secondary);
+}
+.commit-head {
+  height: 30px; padding: 0 10px; display: flex; align-items: center; gap: 8px;
+  font-size: 12px; color: var(--text-secondary);
+}
+.commit-area {
+  margin: 0 10px 10px; padding: 8px 10px; border-radius: 6px; min-height: 52px;
+  background: var(--bg-primary); border: 1px solid var(--border);
+  font-size: 12px; color: var(--text-muted);
+}
+.list { display: flex; flex-direction: column; gap: 4px; }
+.list-item {
+  height: 30px; padding: 0 10px; border-radius: 6px; display: flex; align-items: center; gap: 8px;
+  background: var(--bg-tertiary); font-size: 12px; color: var(--text-secondary);
+}
+.list-item.on { background: var(--bg-accent); color: var(--text-primary); box-shadow: var(--card-highlight); }
+.list-item .dim { margin-left: auto; font-size: 11px; color: var(--text-muted); font-family: ui-monospace, Consolas, monospace; }
+
+/* 现状：与当前 main 一致 */
+.opt-now {
+  --win-bg: rgba(9,10,15,.52);
+  --win-bg-2: rgba(14,16,24,.62);
+  --card-bg: rgba(255,255,255,.06);
+  --bg-primary: #3c404c;
+  --bg-secondary: #434754;
+  --bg-tertiary: #4b5060;
+  --bg-accent: #4c5269;
+}
+/* A：只压控件底 */
+.opt-a {
+  --win-bg: rgba(9,10,15,.52);
+  --win-bg-2: rgba(14,16,24,.62);
+  --card-bg: rgba(255,255,255,.06);
+  --bg-primary: #32363f;
+  --bg-secondary: #383c48;
+  --bg-tertiary: #404553;
+  --bg-accent: #41475a;
+}
+/* B：只压窗口透度 */
+.opt-b {
+  --win-bg: rgba(9,10,15,.68);
+  --win-bg-2: rgba(14,16,24,.74);
+  --card-bg: rgba(255,255,255,.06);
+  --bg-primary: #3c404c;
+  --bg-secondary: #434754;
+  --bg-tertiary: #4b5060;
+  --bg-accent: #4c5269;
+}
+/* C：A + B */
+.opt-c {
+  --win-bg: rgba(9,10,15,.68);
+  --win-bg-2: rgba(14,16,24,.74);
+  --card-bg: rgba(255,255,255,.06);
+  --bg-primary: #32363f;
+  --bg-secondary: #383c48;
+  --bg-tertiary: #404553;
+  --bg-accent: #41475a;
+}
+.note { margin-top: 22px; padding: 12px 16px; border-radius: 8px; border: 1px solid var(--border);
+  background: rgba(255,255,255,.03); color: var(--text-muted); font-size: 12px; line-height: 1.8; }
+.note b { color: var(--text-secondary); font-weight: 600; }
+</style>
+</head>
+<body data-wall="bright">
+<div class="toolbar">
+  <h1>深色材质档 · 收紧方案对比</h1>
+  <span class="sub">基于 main 459e4424 当前样式，只改窗口 alpha 与控件底 bg-*，其余 token 不动</span>
+  <div class="wall-switch">
+    <button class="on" data-w="bright">亮壁纸</button>
+    <button data-w="dark">暗壁纸</button>
+    <button data-w="color">彩色壁纸</button>
+  </div>
+</div>
+
+<div class="grid" id="grid"></div>
+
+<div class="note">
+  <b>现状</b>：窗口 .52 + 控件底 #3c404c/#434754/#4b5060（贴亮壁纸卡片亮度，消除黑洞，整体偏浅）。<br>
+  <b>A 只压控件底</b>：窗口保持 .52，控件底回落一档；留白仍亮、输入框沉下去，层次最强，壁纸感不变。<br>
+  <b>B 只压窗口透度</b>：控件底不动，窗口 .52 → .68；卡片与留白整体变暗，壁纸透光从 48% 降到 32%。<br>
+  <b>C 全压</b>：A + B；最深、最接近传统深色，但窗口与控件底亮度接近，层次最平、材质感最弱。<br>
+  文字三档 #c2c8d4/#9aa2b2/#7c8492 为全局值（不分材质开关），四方案中均未改。
+</div>
+
+<script>
+const options = [
+  { cls: 'opt-now', tag: '当前 main', title: '现状',
+    params: 'win .52 / .62 · bg #3c404c / #434754 / #4b5060' },
+  { cls: 'opt-a', tag: '只压控件底', title: 'A',
+    params: 'win .52 / .62 · bg #32363f / #383c48 / #404553' },
+  { cls: 'opt-b', tag: '只压窗口透度', title: 'B',
+    params: 'win .68 / .74 · bg #3c404c / #434754 / #4b5060' },
+  { cls: 'opt-c', tag: 'A + B 全压', title: 'C',
+    params: 'win .68 / .74 · bg #32363f / #383c48 / #404553' },
+];
+const scene = `
+  <div class="wall">
+    <div class="app"><div class="win">
+      <aside class="side">
+        <div class="side-title">工作空间</div>
+        <div class="nav on">概览</div>
+        <div class="nav">Git</div>
+        <div class="nav">环境</div>
+        <div class="nav">插件</div>
+      </aside>
+      <div class="body">
+        <div class="head">
+          <h2>提交</h2><span class="spacer"></span>
+          <div class="tabs"><span class="tab on">全部改动</span><span class="tab">已暂存</span></div>
+          <span class="btn">推送 ↑ 1</span>
+        </div>
+        <div class="card">
+          <span class="card-title">提交信息</span>
+          <div class="row"><div class="input">筛选提交（≥2 字符）</div><span class="btn">提交</span></div>
+          <span class="card-meta">归零 · 新建 · 全部待办 · 已运行 3 天前</span>
+        </div>
+        <div class="commit">
+          <div class="commit-head"><span>工作区改动</span><span class="spacer" style="flex:1"></span><span class="card-meta">全部改动</span></div>
+          <div class="commit-area">feat: 校准材质档对比度…</div>
+        </div>
+        <div class="list">
+          <div class="list-item on">frontend/src/style.css<span class="dim">+60 -12</span></div>
+          <div class="list-item">docs/conventions/ui.md<span class="dim">+32 -8</span></div>
+        </div>
+      </div>
+    </div></div>
+  </div>`;
+document.getElementById('grid').innerHTML = options.map(o => `
+  <div class="opt ${o.cls}">
+    <div class="opt-head"><span class="opt-title">${o.title}</span><span class="opt-tag">${o.tag}</span></div>
+    <div class="opt-params">${o.params}</div>
+    ${scene}
+  </div>`).join('');
+document.querySelectorAll('.wall-switch button').forEach(b => b.addEventListener('click', () => {
+  document.body.dataset.wall = b.dataset.w;
+  document.querySelectorAll('.wall-switch button').forEach(x => x.classList.toggle('on', x === b));
+}));
+</script>
+</body>
+</html>
