@@ -192,6 +192,21 @@ func TestDistillPromptContract(t *testing.T) {
 			t.Errorf("distill.md 缺少解析契约关键字 %q", want)
 		}
 	}
+	// 示例的 <挪> 行数必须与下限一致：示例只给 2 行时模型会照抄 2 条，
+	// 触发「<挪> 条目不足下限」整份丢弃（实机故障）。
+	ex, ok := extractMarkedBlock(distillPrompt, "挪")
+	if !ok {
+		t.Fatal("distill.md 缺少 <挪> 示例块")
+	}
+	lines := 0
+	for _, l := range strings.Split(ex, "\n") {
+		if strings.Contains(l, distillSep) {
+			lines++
+		}
+	}
+	if lines < memoryDistillMinTopicEntries {
+		t.Errorf("distill.md 的 <挪> 示例只有 %d 行，少于下限 %d", lines, memoryDistillMinTopicEntries)
+	}
 }
 
 // 分册按方案 3.3 落盘：`# 主题` + `> 一句话说明` + 按分区的小节；再次蒸馏同一

@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -67,6 +68,58 @@ func TestWriteTaskMemoryRetriesWithRaisedTokens(t *testing.T) {
 	// 重试成功后常青条目要真的落进 MEMORY.md：这是「记忆没更新」的直接断言面。
 	if _, err := os.Stat(filepath.Join(root, "MEMORY.md")); err != nil {
 		t.Fatalf("重试成功后 MEMORY.md 应已写入: %v", err)
+	}
+}
+
+// callAIOnce 不查 finish_reason，截断输出是 err==nil 的残本（实机见过 13 字、
+// <笔记> 未闭合）。钉死「残缺输出 → 抬预算重试 → 成功落盘」这条链路。
+func TestWriteTaskMemoryRetriesOnTruncatedOutput(t *testing.T) {
+	var hits int32
+	var maxTokensSeen []int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := int(atomic.AddInt32(&hits, 1))
+		raw, _ := io.ReadAll(r.Body)
+		var req struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		_ = json.Unmarshal(raw, &req)
+		maxTokensSeen = append(maxTokensSeen, req.MaxTokens)
+		content := "<笔记>\n- 截断的半截输出"
+		if n == 2 {
+			content = "<笔记>\n- 修复截断后重试，结论已落盘\n</笔记>\n<长期>\n- [坑] 记忆整理截断时 err 为空，必须按残缺输出重试\n</长期>"
+		}
+		encoded, _ := json.Marshal(content)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":` + string(encoded) + `}}],"usage":{"prompt_tokens":100,"completion_tokens":40}}`))
+	}))
+	defer srv.Close()
+
+	svc := &AIService{App: &services.AppService{}, aiHTTPClient: srv.Client()}
+	root := t.TempDir()
+	cfg := AIProfile{Provider: "custom", BaseURL: srv.URL, Model: "mock", APIKey: "k"}
+	in := taskMemoryInput{
+		ConvID: "conv-mem-truncated",
+		Cwd:    root,
+		Title:  "修复记忆截断不重试",
+		User:   "工程笔记只输出 13 字就没了，记忆没写进去",
+		Reply:  "原因是截断时 err 为空，未触发抬预算重试。",
+		Rounds: 2,
+		Tools:  1,
+	}
+	svc.writeTaskMemory(cfg, memoryScope{root: root, project: false}, in)
+
+	if got := atomic.LoadInt32(&hits); got != 2 {
+		t.Fatalf("请求次数 = %d，期望 2（首发截断 + 抬预算重试）", got)
+	}
+	if len(maxTokensSeen) != 2 || maxTokensSeen[0] != memoryNoteMaxTokens || maxTokensSeen[1] != memoryNoteThinkingMaxTokens {
+		t.Errorf("两次请求的 max_tokens = %v，期望 [%d %d]", maxTokensSeen, memoryNoteMaxTokens, memoryNoteThinkingMaxTokens)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "MEMORY.md"))
+	if err != nil {
+		t.Fatalf("重试成功后 MEMORY.md 应已写入: %v", err)
+	}
+	if !strings.Contains(string(data), "截断时 err 为空") {
+		t.Errorf("MEMORY.md 缺少重试后的常青条目:\n%s", data)
 	}
 }
 

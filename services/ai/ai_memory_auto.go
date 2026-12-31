@@ -325,7 +325,10 @@ func (a *AIService) writeTaskMemory(cfg AIProfile, sc memoryScope, in taskMemory
 		{"role": "user", "content": taskMemoryUserPrompt(in, existing, globalExisting)},
 	}
 	out, usage, err := a.callAIOnce(ctx, memCfg, memMsgs)
-	if err != nil {
+	// callAIOnce 不查 finish_reason：max_tokens 用尽或网关掐断时 err==nil，
+	// 只拿到半截输出（实机见过 13 字、标签未闭合）。这类残缺输出同样要
+	// 抬预算重试一次，否则整份笔记落空。
+	if err != nil || isTruncatedMemoryOutput(out) {
 		// 失败重试一次，同时把输出预算抬到思考也吃得起的量级：callAIOnce
 		// 没有内建重试，而这里最典型的失败正是「思考吃光 1200 → 空回复」；
 		// 只有预算够大正文才有机会出场。单次重试也顺带滤掉网络抖动，
@@ -560,6 +563,16 @@ func taskMemoryUserPrompt(in taskMemoryInput, existing, globalExisting string) s
 
 // ---- 解析模型输出 ----
 
+// isTruncatedMemoryOutput 判断输出是否含未闭合的标记块（解析会整份丢弃的残本）。
+func isTruncatedMemoryOutput(raw string) bool {
+	for _, tag := range []string{"笔记", "长期", "全局"} {
+		if strings.Contains(raw, "<"+tag+">") && !strings.Contains(raw, "</"+tag+">") {
+			return true
+		}
+	}
+	return false
+}
+
 // parseTaskMemoryOutput 把模型输出拆成「笔记行」与「常青条目」。
 //
 // 标记缺失时的兜底是**只取笔记、不写 MEMORY.md**：模型没按格式输出说明这次
@@ -572,8 +585,8 @@ func parseTaskMemoryOutput(raw string) (note []string, entries []memoryEntry) {
 		// 最后一行通常是被切开的残句，硬解析等于把残句永久钉进记忆文件。
 		// 整份丢弃，下一次任务结束时再整理。
 		if strings.Contains(raw, "<笔记>") || strings.Contains(raw, "<长期>") {
-			logger.W("[ai] 工程笔记输出被截断（标签未闭合），本次不写记忆：%d 字",
-				utf8.RuneCountInString(raw))
+			logger.W("[ai] 工程笔记输出被截断（标签未闭合），本次不写记忆：%d 字\n%s",
+				utf8.RuneCountInString(raw), textutil.TruncateRunes(raw, 1200))
 			return nil, nil
 		}
 		// 完全没标记：整段当作笔记候选（仍然只认 `- ` 行）。
