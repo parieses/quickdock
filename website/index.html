@@ -39,7 +39,7 @@
   "license": "https://opensource.org/licenses/MIT",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
   "description": "免费开源的 Windows 桌面效率工具与开发环境管理器：资源树、命令面板、剪贴板历史、30+ 运行时管理、下载器、SSH 终端与 AI 助手。单文件安装，无需管理员权限，数据留在本机。",
-  "featureList": ["资源树", "命令面板", "剪贴板历史", "运行时环境管理", "下载器", "截图与窗口排版", "SSH 终端", "AI 助手", "Git 面板", "插件系统"],
+  "featureList": ["资源树", "命令面板", "剪贴板历史", "运行时环境管理", "下载器", "截图与窗口排版", "SSH 终端", "AI 助手", "Git 面板", "插件系统", "局域网手机访问"],
   "isAccessibleForFree": true,
   "softwareHelp": "https://parieses.github.io/quickdock/guide.html",
   "sameAs": ["https://github.com/parieses/quickdock"]
@@ -67,8 +67,8 @@
     },
     {
       "@type": "Question",
-      "name": "支持 macOS 吗？",
-      "acceptedAnswer": { "@type": "Answer", "text": "每个版本会产出 darwin arm64 与 amd64 两个包，但主力开发和测试都在 Windows 上，macOS 侧的功能覆盖不完整，遇到问题请提 Issue。目前没有 Developer ID 签名，首次打开需要在系统设置里放行。" }
+      "name": "支持 macOS 或 Linux 吗？",
+      "acceptedAnswer": { "@type": "Answer", "text": "只发布 Windows 版（10 1809+ / 11）。运行时、托盘、热键、截图与窗口排版都围绕 Windows 原生能力实现，macOS 与 Linux 不在发布范围内。" }
     }
   ]
 }
@@ -461,6 +461,7 @@
           <li><code>code_symbols</code> 查定义与引用，<code>html</code> / <code>svg</code> 代码块可内嵌渲染</li>
           <li>浏览器扩展连着就操作你的浏览器，否则用无头浏览器；电脑操作工具可截图与键鼠（Windows）</li>
           <li>过程条按轮把思考与工具绑成一组，实时报轮次、字数与「此刻在干什么」；上下文弹框分项看谁在吃预算</li>
+          <li>右侧面板多标签可看产物、工作空间目录与变更 diff，也能开不入库的临时对话；「环境管理 → 手机访问」开启后，同 Wi-Fi 手机用浏览器接着聊</li>
         </ul>
       </div>
       <div class="card">
@@ -517,6 +518,22 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">手机访问、AI 右侧面板与全类型定时任务</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>环境管理新增「手机访问」：设密码开启局域网 AI 聊天页，同 Wi-Fi 手机浏览器接着聊，会话分组、运行态与本轮用量弹框与桌面端对齐</li>
+          <li>AI 右侧面板扩展为多标签：产物与生成图片预览、工作空间目录、变更 diff、不入库的临时对话；宽度按窗口百分比记忆</li>
+          <li>AI 助手可建全类型定时任务并按任务 ID 增量改任务，写操作均弹审批卡；全站日期时间控件换成自绘选择器</li>
+          <li>邮件中心、工作空间、笔记树、Git 与 AI 面板拖拽列宽统一按百分比持久化，小窗不再过宽</li>
+          <li>放宽 1M 窗口模型预算，修复 AI 自动记忆截断不重试与蒸馏示例行数不足</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.79</span>
+          <span class="log-date">2026-12-30</span>
           <span class="log-title">全站现代简约改版，深色材质与浅色主题同步校准</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -588,20 +605,6 @@
         </ul>
       </details>
 
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.75</span>
-          <span class="log-date">2026-12-24</span>
-          <span class="log-title">录制热键可改绑、快捷键设置合并，F1 闪退修复</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>修复部分电脑按 F1 截图直接闪退的问题：这些机器上不支持的抓屏方式会自动换用兼容方式，截图恢复正常</li>
-          <li>「快捷键设置」和「窗口管理」合并成一个设置页，分「常用快捷键 / 窗口排版」两段，要改的热键集中在一处；所有热键统一查重，不再互相抢占</li>
-          <li>GIF / MP4 录屏热键可以在设置里改绑了；默认改为 Ctrl+Alt+Shift+R / Ctrl+Alt+Shift+M，不再和窗口排版的还原、最小化冲突</li>
-        </ul>
-      </details>
-
           </div>
 
     <p class="log-more">
@@ -655,8 +658,8 @@
         <p>不会。卸载只移除程序和注册表项，<code>~/.quickdock</code> 保留。重装后数据还在原处；确定不需要了再手动删这个目录。</p>
       </details>
       <details>
-        <summary>支持 macOS 吗？</summary>
-        <p>每个版本会产出 darwin arm64 与 amd64 两个包，但主力开发和测试都在 Windows 上，macOS 侧的功能覆盖不完整，遇到问题请提 Issue。目前没有 Developer ID 签名，首次打开需要在系统设置里放行。</p>
+        <summary>支持 macOS 或 Linux 吗？</summary>
+        <p>只发布 Windows 版（10 1809+ / 11）。运行时、托盘、热键、截图与窗口排版都围绕 Windows 原生能力实现，macOS 与 Linux 不在发布范围内。</p>
       </details>
 
     </div>

@@ -124,7 +124,7 @@
           <h2><span>02</span>Interface</h2>
           <p>A sidebar on the left, one page on the right. Every page carries a full-width header: title on the left, actions on the right.</p>
           <ul>
-            <li><b>Header</b>: 46px tall, 15px title. At most one solid blue button on the right — it is reserved for what that page is mostly for. The rest are outlined or icon-only, set off from the primary by a short vertical rule.</li>
+            <li><b>Header</b>: 60px tall, 19px title. At most one primary text button on the right — it is reserved for what that page is mostly for. The rest are neutral or icon-only, set off from the primary by a short vertical rule; less frequent actions go into the More menu.</li>
             <li><b>Sidebar</b>: top to bottom runs the navigation — dashboard, workspaces, notes, todos, scheduled tasks, script tasks, site monitors, clipboard, file search, knowledge base, bookmarks, runtimes, downloader, netdisk, Git, password vault, SSH, AI, DeepSeek Harness, plugins. Right-click any entry to hide it or move it up and down; hidden ones collect in a Hidden group below and can be brought back at any time. Hiding only trims the sidebar — <kbd>Ctrl</kbd><kbd>K</kbd> still finds the page. The bottom row is fixed: notifications, settings, collapse. Collapsed, the sidebar is icons only.</li>
             <li><b>Switching pages</b>: the old page fades out before the new one fades in, so the content area is briefly empty — that is the transition, not a failure. Dashboard, notes, todos, scripts and plugins stay alive after you leave: coming back shows the previous content right away and refreshes quietly in the background, with no white reload.</li>
             <li><b>Workspace</b>: three panes — scenarios, collections, items — each with its own search row and empty state. With no collection selected the right pane shows a hint; that is expected.</li>
@@ -274,6 +274,7 @@
             <li>The list searches by name and filters to failed, enabled or disabled; each row shows how long until the next run. The run history filters to failures and exports to CSV.</li>
             <li>Bot addresses are configured once under Settings → Robot Notifications; a task only decides whether to send and through which channel.</li>
             <li>Deleted tasks go to the recycle bin. Restoring recalculates the next run from now, so a task whose time passed long ago doesn't fire the moment it comes back.</li>
+            <li>Dates and times use a custom picker you can click or type into; the AI assistant's <code>schedule_create</code> / <code>schedule_update</code> support every action except scripts and update tasks incrementally by task ID, with approval required for writes.</li>
           </ul>
         </section>
 
@@ -289,6 +290,7 @@
             <li>Check Project reads the version declarations in a directory — <code>.nvmrc</code>, <code>.tool-versions</code>, <code>go.mod</code>, <code>package.json</code>, <code>composer.json</code> and more — and matches them by range semantics (<code>^20.11</code> / <code>&gt;=18</code> / <code>20.x</code>) against installed and active versions. Anything unsatisfied installs its matching version in one click (an installed match just activates). Matching respects the declaration — declaring 8.1.0 no longer matches an installed 8.3.4. Package managers, lockfiles and dependency directories for PHP / Node projects are checked along the way. If Everything returns nothing, the page has a self-test too.</li>
             <li><b>OCR lives here as well:</b> select "OCR" in the list and pick one of two engines. <b>System native</b> uses the recognition built into Windows — nothing to download, it follows the system language packs. <b>PaddleOCR ONNX</b> runs offline and copes better with mixed Chinese/English and dense layouts; the first use downloads about 180 MB via "Prepare model", after which it is fully offline. The page can run a test recognition on any image and delete the model to reclaim the space — the engine itself ships with the app. The knowledge base, clipboard and AI assistant all share this one setting.</li>
             <li>Everything installs under <code>%APPDATA%\QuickDock\runtime\</code>: no registry writes, no system PATH changes, no admin rights.</li>
+            <li><b>Phone access (LAN AI chat page)</b>: set a password of at least 6 characters and enable it in the Phone access panel (port <code>9231</code> by default), then continue a conversation from a phone on the same Wi-Fi. The phone has the same AI tool permissions as the desktop and the password travels over LAN HTTP in clear text, so only enable it on a trusted network; changing the password immediately invalidates logged-in phones.</li>
           </ul>
         </section>
 
@@ -309,6 +311,7 @@
             <li>Project conventions go in <code>AGENTS.md</code> or <code>.quickdock/rules/*.md</code> instead of being repeated each time; type <code>@</code> in the composer to pull in a file, a folder or a past conversation.</li>
             <li><code>code_symbols</code> looks up an identifier's definitions and references: Go files use a real AST, definitions carry a signature and doc comment, references are tagged as calls, assignments or type uses, and <code>kind=callers</code> returns only real calls. It can also scan several symbols at once, target one file, outline a file, or produce a rename preview with <code>renameTo</code> — a list only, never an edit.</li>
             <li>Keys are encrypted with Windows DPAPI; the front end never sees the ciphertext, and deleting a profile deletes it too.</li>
+            <li><b>Side panel and ephemeral chats</b>: toggle with <code>Ctrl+Shift+B</code>; its width is remembered as a share of the window (double-click the divider to reset to 42%). Besides artifact previews, the tabs open a workspace folder tree, a working-tree diff and a new ephemeral chat. Ephemeral chats inherit the main conversation's context, never store message content, disappear when the tab closes, and keep only usage records. Clicking a generated image path in a reply previews it in the side panel.</li>
           </ul>
         </section>
 

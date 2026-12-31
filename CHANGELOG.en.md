@@ -4,6 +4,19 @@
 >
 > Release convention: add a `## vX.Y.Z` section per release (heading exactly matches the tag), optional `YYYY-MM-DD` date line, then `- ` bullets written as user-facing feature descriptions. Historical sections are append-only.
 
+## v0.0.80
+
+2026-12-31
+
+- Phone access arrives in the runtimes page: set a password of at least 6 characters to enable a LAN AI chat page (port 9231 by default) and continue from a phone on the same Wi-Fi. Session grouping, collapsed-by-default lists with Show more, running-state sync, thinking and tool traces, Chinese tool verbs, current conversation title and per-turn usage dialog all match the desktop; changing the password immediately invalidates logged-in phones
+- The AI side panel becomes multi-tab: artifact previews (including clickable image paths in replies), a workspace folder tree, a working-tree diff and ephemeral chats. Ephemeral chats inherit the main conversation's context, never store message content, disappear when the tab closes and keep only usage records; secondary toolbar actions move into the More menu and panel width is remembered as a share of the window
+- `schedule_create` now supports every action except scripts — open an app, folder or URL, run a command, send an HTTP request or run an AI prompt — and `schedule_update` edits existing tasks incrementally by task ID; both show an approval card and can remember grants by task name or ID
+- All native date and time inputs are replaced by one custom picker supporting datetime / date / time modes with optional seconds, clickable or typed; migrated across schedules, todos, the dashboard and snapshot settings
+- Draggable column widths in Mail Center, Workspace, Notes, Git and the AI side panel are now persisted as a share of the window, with double-click on a divider restoring the default so narrow windows no longer get oversized panes
+- Raised the token budget tiers for 1M-context models: main loop plus sub-agents stays under 10 million tokens, reducing repeated budget hits on long tasks
+- Fixed AI auto-memory not generating: the distillation `<挪>` example now meets the minimum line count, and truncated output is automatically retried with the raw text logged
+- Further tightened the settings system and residual blue-purple focus rings, synced plugin fallback styles with the new theme, and slimmed the READMEs to a business-card overview with full details in docs
+
 ## v0.0.79
 
 2026-12-30

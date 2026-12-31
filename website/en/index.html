@@ -39,7 +39,7 @@
   "license": "https://opensource.org/licenses/MIT",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
   "description": "Free and open-source Windows desktop productivity tool and development environment manager: resource tree, command palette, clipboard history, 30+ runtime managers, downloader, SSH terminal and AI assistant. Single-file installer, no admin rights, data stays local.",
-  "featureList": ["Resource tree", "Command palette", "Clipboard history", "Runtime management", "Downloader", "Screenshots and window tiling", "SSH terminal", "AI assistant", "Git panel", "Plugin system"],
+  "featureList": ["Resource tree", "Command palette", "Clipboard history", "Runtime management", "Downloader", "Screenshots and window tiling", "SSH terminal", "AI assistant", "Git panel", "Plugin system", "LAN phone access"],
   "isAccessibleForFree": true,
   "softwareHelp": "https://parieses.github.io/quickdock/en/guide.html",
   "sameAs": ["https://github.com/parieses/quickdock"]
@@ -67,8 +67,8 @@
     },
     {
       "@type": "Question",
-      "name": "Is macOS supported?",
-      "acceptedAnswer": { "@type": "Answer", "text": "Each release ships darwin arm64 and amd64 builds, but development and testing happen on Windows, so coverage on macOS is incomplete — please file an issue if you hit something. There is no Developer ID signature yet, so the first launch has to be allowed in System Settings." }
+      "name": "Is macOS or Linux supported?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Windows only (10 1809+ / 11). Runtimes, tray, hotkeys, screenshots and window tiling rely on Windows native APIs; macOS and Linux builds are not published." }
     }
   ]
 }
@@ -461,6 +461,7 @@
           <li><code>code_symbols</code> finds definitions and references; <code>html</code> / <code>svg</code> blocks render inline</li>
           <li>With the browser extension connected it drives your browser, otherwise a headless one; computer-use tools add screenshot and keyboard/mouse control (Windows)</li>
           <li>The progress strip ties each round's thinking to its tools and reports rounds, characters and what it is doing right now; the context dialog shows which source eats the budget</li>
+          <li>The multi-tab side panel shows artifacts, workspace files and diffs, and hosts ephemeral chats that never store message content; Phone access in the runtimes page lets a phone on the same Wi-Fi continue in a browser</li>
         </ul>
       </div>
       <div class="card">
@@ -517,6 +518,22 @@
         <summary>
           <span class="log-ver" data-ver></span>
           <span class="log-date" data-ver-date></span>
+          <span class="log-title">Phone access, multi-tab AI side panel and all schedule types</span>
+          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <ul class="log-body">
+          <li>Phone access in the runtimes page: set a password to enable a LAN AI chat page and continue from a phone on the same Wi-Fi, with matching session grouping, running state and per-turn usage dialog</li>
+          <li>The AI side panel is now multi-tab: artifacts and generated image previews, workspace folder tree, working-tree diff and ephemeral chats that never store message content; width is remembered as a share of the window</li>
+          <li>The AI assistant can create every schedule type and update tasks incrementally by ID, with approval cards for writes; all date and time inputs switch to a custom picker</li>
+          <li>Draggable column widths in Mail Center, Workspace, Notes, Git and the AI panel persist as a share of the window, so narrow windows no longer get oversized panes</li>
+          <li>Raised 1M-context model budgets, and fixed truncated AI auto-memory distillation not retrying</li>
+        </ul>
+      </details>
+
+      <details class="log">
+        <summary>
+          <span class="log-ver">v0.0.79</span>
+          <span class="log-date">2026-12-30</span>
           <span class="log-title">Modern minimalist refresh with coordinated dark backdrop and light themes</span>
           <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </summary>
@@ -588,20 +605,6 @@
         </ul>
       </details>
 
-      <details class="log">
-        <summary>
-          <span class="log-ver">v0.0.75</span>
-          <span class="log-date">2026-12-24</span>
-          <span class="log-title">Rebindable recording hotkeys, merged shortcut settings, and an F1 crash fix</span>
-          <svg class="log-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </summary>
-        <ul class="log-body">
-          <li>Fixed F1 screenshots crashing the app on some PCs: when a capture method is unavailable on that machine it now switches to a compatible one automatically, so screenshots work again</li>
-          <li>Shortcut Settings and Window Management are merged into one Shortcut Settings page with Common and Window Tiling tabs, keeping all hotkey changes in one place; hotkeys are checked together and no longer clash</li>
-          <li>GIF / MP4 recording hotkeys are now rebindable in settings; defaults moved to Ctrl+Alt+Shift+R / Ctrl+Alt+Shift+M so they no longer clash with Window Tiling's Restore and Minimize</li>
-        </ul>
-      </details>
-
           </div>
 
     <p class="log-more">
@@ -655,8 +658,8 @@
         <p>No. Uninstalling removes the program and its registry entry; <code>~/.quickdock</code> stays. Reinstall and everything is where you left it. Delete the folder yourself once you're sure you don't need it.</p>
       </details>
       <details>
-        <summary>Is macOS supported?</summary>
-        <p>Each release ships darwin arm64 and amd64 builds, but development and testing happen on Windows, so coverage on macOS is incomplete — please file an issue if you hit something. There is no Developer ID signature yet, so the first launch has to be allowed in System Settings.</p>
+        <summary>Is macOS or Linux supported?</summary>
+        <p>Windows only (10 1809+ / 11). Runtimes, tray, hotkeys, screenshots and window tiling rely on Windows native APIs; macOS and Linux builds are not published.</p>
       </details>
 
     </div>
