@@ -19,7 +19,7 @@ import { useMailCenter } from '../composables/useMailCenter'
 import { buildMailDocument } from '../utils/mailHtml'
 import { folderDisplayName, sortMailFolders } from '../utils/mailFolders'
 import type { MailMessage } from '../types/mail'
-import { writeStored } from '../utils/storage'
+import { readPaneRatio, paneRatioFromPx, paneCssWidth, savePaneRatio } from '../utils/paneRatio'
 import { useToast } from '../composables/useToast'
 
 const { t } = useI18n()
@@ -53,40 +53,37 @@ onUnmounted(() => {
   document.removeEventListener('keydown', onMailKeydown)
 })
 
-// 三栏宽度：拖拽为运行时计算值，按 R7 例外走内联 grid-template-columns
-const FOLDERS_KEY = 'quickdock.mail.foldersWidth'
-const LIST_KEY = 'quickdock.mail.listWidth'
+// 三栏宽度：存占父容器的比例（0~1），按 R7 例外走内联 grid-template-columns；
+// clamp 保留原来 px 上下限，窗口缩小时两栏同比收窄、不会挤爆阅读窗格。
+const FOLDERS_KEY = 'quickdock.mail.foldersRatio'
+const LIST_KEY = 'quickdock.mail.listRatio'
 const FOLDERS_RANGE = [140, 280] as const
 const LIST_RANGE = [220, 420] as const
+const FOLDERS_DEFAULT = 0.13
+const LIST_DEFAULT = 0.20
 
-function loadWidth(key: string, fallback: number, [min, max]: readonly [number, number]): number {
-  try {
-    const n = Number(localStorage.getItem(key))
-    if (Number.isFinite(n) && n >= min && n <= max) return n
-  } catch { /* 读不到就用默认值 */ }
-  return fallback
-}
-
-const foldersWidth = ref(loadWidth(FOLDERS_KEY, 180, FOLDERS_RANGE))
-const listWidth = ref(loadWidth(LIST_KEY, 280, LIST_RANGE))
+const foldersRatio = ref(readPaneRatio(FOLDERS_KEY))
+const listRatio = ref(readPaneRatio(LIST_KEY))
 const columnsStyle = computed(() => ({
-  gridTemplateColumns: `${foldersWidth.value}px 6px ${listWidth.value}px 6px minmax(0, 1fr)`,
+  gridTemplateColumns: `${paneCssWidth(foldersRatio.value, FOLDERS_DEFAULT, ...FOLDERS_RANGE)} 6px ${paneCssWidth(listRatio.value, LIST_DEFAULT, ...LIST_RANGE)} 6px minmax(0, 1fr)`,
 }))
 
 function startResize(which: 'folders' | 'list', e: PointerEvent) {
   if (e.button !== 0) return
   e.preventDefault()
   const target = e.currentTarget as HTMLElement
+  const containerW = target.parentElement?.clientWidth ?? 0
+  const startW = target.previousElementSibling?.getBoundingClientRect().width ?? 0
   const startX = e.clientX
-  const startW = which === 'folders' ? foldersWidth.value : listWidth.value
   const [min, max] = which === 'folders' ? FOLDERS_RANGE : LIST_RANGE
   target.setPointerCapture(e.pointerId)
   target.classList.add('dragging')
   document.body.classList.add('is-col-resizing')
   const onMove = (ev: PointerEvent) => {
-    const w = Math.min(max, Math.max(min, startW + ev.clientX - startX))
-    if (which === 'folders') foldersWidth.value = w
-    else listWidth.value = w
+    const r = paneRatioFromPx(startW + ev.clientX - startX, containerW, min, max)
+    if (!r) return
+    if (which === 'folders') foldersRatio.value = r
+    else listRatio.value = r
   }
   const onUp = () => {
     target.removeEventListener('pointermove', onMove)
@@ -94,11 +91,16 @@ function startResize(which: 'folders' | 'list', e: PointerEvent) {
     target.removeEventListener('pointercancel', onUp)
     target.classList.remove('dragging')
     document.body.classList.remove('is-col-resizing')
-    writeStored(which === 'folders' ? FOLDERS_KEY : LIST_KEY, String(which === 'folders' ? foldersWidth.value : listWidth.value))
+    savePaneRatio(which === 'folders' ? FOLDERS_KEY : LIST_KEY, which === 'folders' ? foldersRatio.value : listRatio.value)
   }
   target.addEventListener('pointermove', onMove)
   target.addEventListener('pointerup', onUp)
   target.addEventListener('pointercancel', onUp)
+}
+
+function resetResize(which: 'folders' | 'list') {
+  if (which === 'folders') { foldersRatio.value = 0; savePaneRatio(FOLDERS_KEY, 0) }
+  else { listRatio.value = 0; savePaneRatio(LIST_KEY, 0) }
 }
 
 const sortedFolders = computed(() => sortMailFolders(mc.folders.value))
@@ -318,7 +320,7 @@ function fmtDate(ms = 0): string {
           </div>
         </div>
       </aside>
-      <div class="mail-resizer" role="separator" aria-orientation="vertical" @pointerdown="startResize('folders', $event)" />
+      <div class="mail-resizer" role="separator" aria-orientation="vertical" @pointerdown="startResize('folders', $event)" @dblclick="resetResize('folders')" />
 
       <section class="mail-list-pane">
         <div class="qd-panel-header">
@@ -414,7 +416,7 @@ function fmtDate(ms = 0): string {
           </div>
         </div>
       </section>
-      <div class="mail-resizer" role="separator" aria-orientation="vertical" @pointerdown="startResize('list', $event)" />
+      <div class="mail-resizer" role="separator" aria-orientation="vertical" @pointerdown="startResize('list', $event)" @dblclick="resetResize('list')" />
 
       <section class="mail-read-pane">
         <div class="qd-panel-header">

@@ -59,7 +59,7 @@ import { useWorkspaceStore } from '../stores/workspace'
 // 命令面板「点结果 → 落到具体场景/集合」：目标由 bridge 的 pendingTarget 带过来
 import { pendingTarget } from '../composables/bridge'
 import { unwrap } from '../utils/api'
-import { writeStored } from '../utils/storage'
+import { readPaneRatio, paneRatioFromPx, paneCssWidth, savePaneRatio } from '../utils/paneRatio'
 import { ListAllItems } from '../../bindings/quickdock/services/appservice'
 import { ListScenes } from '../../bindings/quickdock/services/scene/sceneservice'
 import { ListCollections } from '../../bindings/quickdock/services/collection/collectionservice'
@@ -116,39 +116,38 @@ const showHeaderActions = computed(() =>
 // 默认收起的抽屉（不做 JS resize 监听），toggle 后由 .is-collection-open 展开。
 const collectionDrawerOpen = ref(false)
 
-// ---- 三栏宽度可拖拽并持久化（沿用邮件中心 resizer 范式）----
-const SCENE_KEY = 'quickdock.ws.sceneWidth'
-const COLLECTION_KEY = 'quickdock.ws.collectionWidth'
+// ---- 三栏宽度可拖拽并持久化：存父容器占比，clamp 保留可读 px 上下限 ----
+const SCENE_KEY = 'quickdock.ws.sceneRatio'
+const COLLECTION_KEY = 'quickdock.ws.collectionRatio'
 const SCENE_RANGE = [140, 320] as const
 const COLLECTION_RANGE = [180, 380] as const
-function loadWidth(key: string, fallback: number, [min, max]: readonly [number, number]): number {
-  try {
-    const n = Number(localStorage.getItem(key))
-    if (Number.isFinite(n) && n >= min && n <= max) return n
-  } catch { /* 读不到就用默认值 */ }
-  return fallback
-}
-const sceneWidth = ref(loadWidth(SCENE_KEY, 150, SCENE_RANGE))
-const collectionWidth = ref(loadWidth(COLLECTION_KEY, 210, COLLECTION_RANGE))
+const SCENE_DEFAULT = 0.11
+const COLLECTION_DEFAULT = 0.15
+const sceneRatio = ref(readPaneRatio(SCENE_KEY))
+const collectionRatio = ref(readPaneRatio(COLLECTION_KEY))
 // 运行时计算值经 CSS 变量下发给子栏，属于 R7 例外（无需内联每条样式）
-const wsWidthStyle = computed(() => ({
-  '--ws-scene-width': sceneWidth.value + 'px',
-  '--ws-collection-width': collectionWidth.value + 'px',
-}))
+const wsWidthStyle = computed(() => {
+  const s: Record<string, string> = {}
+  if (sceneRatio.value > 0) s['--ws-scene-width'] = paneCssWidth(sceneRatio.value, SCENE_DEFAULT, ...SCENE_RANGE)
+  if (collectionRatio.value > 0) s['--ws-collection-width'] = paneCssWidth(collectionRatio.value, COLLECTION_DEFAULT, ...COLLECTION_RANGE)
+  return s
+})
 function startResize(which: 'scene' | 'collection', e: PointerEvent) {
   if (e.button !== 0) return
   e.preventDefault()
   const target = e.currentTarget as HTMLElement
+  const containerW = target.parentElement?.clientWidth ?? 0
+  const startW = target.previousElementSibling?.getBoundingClientRect().width ?? 0
   const startX = e.clientX
-  const startW = which === 'scene' ? sceneWidth.value : collectionWidth.value
   const [min, max] = which === 'scene' ? SCENE_RANGE : COLLECTION_RANGE
   target.setPointerCapture(e.pointerId)
   target.classList.add('dragging')
   document.body.classList.add('is-col-resizing')
   const onMove = (ev: PointerEvent) => {
-    const w = Math.min(max, Math.max(min, startW + ev.clientX - startX))
-    if (which === 'scene') sceneWidth.value = w
-    else collectionWidth.value = w
+    const r = paneRatioFromPx(startW + ev.clientX - startX, containerW, min, max)
+    if (!r) return
+    if (which === 'scene') sceneRatio.value = r
+    else collectionRatio.value = r
   }
   const onUp = () => {
     target.removeEventListener('pointermove', onMove)
@@ -156,12 +155,16 @@ function startResize(which: 'scene' | 'collection', e: PointerEvent) {
     target.removeEventListener('pointercancel', onUp)
     target.classList.remove('dragging')
     document.body.classList.remove('is-col-resizing')
-    writeStored(which === 'scene' ? SCENE_KEY : COLLECTION_KEY,
-      String(which === 'scene' ? sceneWidth.value : collectionWidth.value))
+    savePaneRatio(which === 'scene' ? SCENE_KEY : COLLECTION_KEY,
+      which === 'scene' ? sceneRatio.value : collectionRatio.value)
   }
   target.addEventListener('pointermove', onMove)
   target.addEventListener('pointerup', onUp)
   target.addEventListener('pointercancel', onUp)
+}
+function resetResize(which: 'scene' | 'collection') {
+  if (which === 'scene') { sceneRatio.value = 0; savePaneRatio(SCENE_KEY, 0) }
+  else { collectionRatio.value = 0; savePaneRatio(COLLECTION_KEY, 0) }
 }
 
 // 项目列表实例：wiki 深链定位走它暴露的 flashItemById（虚拟滚动需按 id 先滚再找 DOM）
@@ -363,7 +366,7 @@ watch([() => store.loading, () => store.scenesLoading], () => { void tryApply() 
         <SceneRail ref="sceneRailRef" />
         <div v-if="!showCollectionsGuide" class="ws-resizer ws-resizer-scene"
              role="separator" aria-orientation="vertical"
-             @pointerdown="startResize('scene', $event)" />
+             @pointerdown="startResize('scene', $event)" @dblclick="resetResize('scene')" />
         <!-- 当前场景下没有集合：引导页占满「集合 + 项目」两块区域 -->
         <EmptyGuide
           v-if="showCollectionsGuide"
@@ -375,7 +378,7 @@ watch([() => store.loading, () => store.scenesLoading], () => { void tryApply() 
                           @select-collection="collectionDrawerOpen = false" />
           <div class="ws-resizer ws-resizer-collection"
                role="separator" aria-orientation="vertical"
-               @pointerdown="startResize('collection', $event)" />
+               @pointerdown="startResize('collection', $event)" @dblclick="resetResize('collection')" />
           <ItemList ref="itemListRef" class="ws-items" />
         </template>
       </div>
@@ -435,16 +438,16 @@ watch([() => store.loading, () => store.scenesLoading], () => { void tryApply() 
 /* <900px：集合栏折叠成抽屉（DESIGN.md §9）。默认收起由 CollectionList.vue 的
    媒体查询负责（width:0 / 移出），这里只在点按钮后把 .is-collection-open 展开成
    覆盖层：负 margin 抵消占位，ItemList 不被挤窄、没有宽度跳变；宽度仍走
-   --collection-width token。全靠媒体查询 + 修饰类，不做 JS resize 监听。 */
+   --ws-collection-width。全靠媒体查询 + 修饰类，不做 JS resize 监听。 */
 @media (max-width: 900px) {
   .ws-collection-toggle { display: flex; }
   .ws-resizer-collection { display: none; }
   .ws-root.is-collection-open .ws-body .ws-collections {
     position: relative;
     z-index: 20;
-    width: var(--ws-collection-width, var(--collection-width));
-    min-width: var(--ws-collection-width, var(--collection-width));
-    margin-right: calc(0px - var(--ws-collection-width, var(--collection-width)));
+    width: var(--ws-collection-width, clamp(180px, 15%, 380px));
+    min-width: var(--ws-collection-width, clamp(180px, 15%, 380px));
+    margin-right: calc(0px - var(--ws-collection-width, clamp(180px, 15%, 380px)));
     transform: translateX(0);
     border-right: 1px solid var(--color-border);
     pointer-events: auto;

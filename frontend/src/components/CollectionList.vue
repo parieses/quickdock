@@ -386,8 +386,8 @@ async function onDropCol(e: DragEvent, targetId: string) {
 .collection-list {
   /* 集合行的信息只有「名称 + 类型」两行短文字，300px 太奢侈；收窄到 240px。
      再窄就放不下 3 个 22px 行尾按钮 + 名称了。 */
-  width: var(--ws-collection-width, var(--collection-width));
-  min-width: var(--ws-collection-width, var(--collection-width));
+  width: var(--ws-collection-width, clamp(180px, 15%, 380px));
+  min-width: var(--ws-collection-width, clamp(180px, 15%, 380px));
   flex-shrink: 0;
   background: transparent;
 }

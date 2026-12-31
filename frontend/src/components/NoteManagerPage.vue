@@ -13,6 +13,7 @@ import { useNoteHistory } from '../composables/useNoteHistory'
 import { pendingOpenNoteId, pendingOpenTodoId, pendingCreateNote, navigate, navigateTo } from '../composables/bridge'
 import { unwrap } from '../utils/api'
 import { writeStored } from '../utils/storage'
+import { readPaneRatio, paneRatioFromPx, paneCssWidth, savePaneRatio } from '../utils/paneRatio'
 import { pinyinMatch, matchesTextOrPinyin } from '../utils/pinyin'
 import { debounce } from '../utils/debounce'
 import ConfirmDialog from './ConfirmDialog.vue'
@@ -173,21 +174,23 @@ const recentEditedDisplay = computed(() => {
   })
 })
 
-// ---- 左侧树折叠 / 拖拽调宽 ----
-const TREE_W_KEY = 'quickdock.notes.treeWidth'
+// ---- 左侧树折叠 / 拖拽调宽（存父容器占比，clamp 保留 160~480px）----
+const TREE_RATIO_KEY = 'quickdock.notes.treeRatio'
 const TREE_C_KEY = 'quickdock.notes.treeCollapsed'
-const treeWidth = ref(250)
+const TREE_RANGE = [160, 480] as const
+const TREE_DEFAULT = 0.18
+const treeRatio = ref(0)
 const treeCollapsed = ref(false)
-// 下面三处 localStorage catch 是刻意静默：隐私模式 / 配额满时写盘会抛错，
+const treeWidthStyle = computed(() => treeRatio.value > 0
+  ? { width: paneCssWidth(treeRatio.value, TREE_DEFAULT, ...TREE_RANGE) }
+  : {})
+// localStorage catch 是刻意静默：隐私模式 / 配额满时写盘会抛错，
 // 拿不到偏好就用默认值，弹提示反而每次进页面都刷一条。
 function loadTreePrefs() {
-  try {
-    const w = parseInt(localStorage.getItem(TREE_W_KEY) || '', 10)
-    if (w >= 160 && w <= 480) treeWidth.value = w
-  } catch { /* ignore */ }
-  treeCollapsed.value = localStorage.getItem(TREE_C_KEY) === '1'
+  treeRatio.value = readPaneRatio(TREE_RATIO_KEY)
+  try { treeCollapsed.value = localStorage.getItem(TREE_C_KEY) === '1' } catch { /* ignore */ }
 }
-function persistTreeWidth() { writeStored(TREE_W_KEY, String(treeWidth.value)) }
+function persistTreeWidth() { savePaneRatio(TREE_RATIO_KEY, treeRatio.value) }
 function persistTreeCollapsed() { writeStored(TREE_C_KEY, treeCollapsed.value ? '1' : '0') }
 // 900px 以下自动收起树，但不写 localStorage：离开窄窗要恢复用户原来的偏好。
 const narrow = ref(false)
@@ -213,13 +216,15 @@ function applyNarrow(matches: boolean) {
 }
 function onNarrowMq(e: MediaQueryListEvent) { applyNarrow(e.matches) }
 
-// 分割线拖拽：按下后跟随鼠标改宽度，按 .notes-body 左缘换算（树贴着 body 左边）。
+// 分割线拖拽：按下后跟随鼠标改宽度，按 .notes-body 左缘与宽度换算成占比。
 let resizing = false
 let bodyLeft = 0
+let bodyW = 0
 function startResize(e: MouseEvent) {
   resizing = true
-  const tree = (e.currentTarget as HTMLElement).parentElement
-  bodyLeft = tree?.getBoundingClientRect().left ?? 0
+  const body = (e.currentTarget as HTMLElement).parentElement
+  bodyLeft = body?.getBoundingClientRect().left ?? 0
+  bodyW = body?.clientWidth ?? 0
   document.body.style.cursor = 'col-resize'
   document.body.style.userSelect = 'none'
   window.addEventListener('mousemove', onResizeMove)
@@ -228,7 +233,8 @@ function startResize(e: MouseEvent) {
 }
 function onResizeMove(e: MouseEvent) {
   if (!resizing) return
-  treeWidth.value = Math.min(480, Math.max(160, Math.round(e.clientX - bodyLeft)))
+  const r = paneRatioFromPx(e.clientX - bodyLeft, bodyW, ...TREE_RANGE)
+  if (r) treeRatio.value = r
 }
 function stopResize() {
   if (!resizing) return
@@ -238,6 +244,10 @@ function stopResize() {
   window.removeEventListener('mousemove', onResizeMove)
   window.removeEventListener('mouseup', stopResize)
   persistTreeWidth()
+}
+function resetTreeWidth() {
+  treeRatio.value = 0
+  savePaneRatio(TREE_RATIO_KEY, 0)
 }
 
 // ---- 批量操作 ----
@@ -2094,7 +2104,7 @@ onActivated(() => {
 
     <div class="notes-body">
       <!-- 左：树 -->
-      <div class="notes-tree" :style="{ width: treeWidth + 'px' }" v-show="treeVisible">
+      <div class="notes-tree" :style="treeWidthStyle" v-show="treeVisible">
         <!-- 两组就够了：新建（会改变内容）/ 树与选择（只改变看法）。
              原来每两个图标就插一根分隔线，7 个按钮被切成 4 段，反而比不分组更碎。 -->
         <div class="tree-toolbar">
@@ -2237,7 +2247,7 @@ onActivated(() => {
         <PanelLeft :size="16" />
       </div>
       <!-- 可拖拽分割线：调树宽 -->
-      <div v-if="treeVisible" class="tree-splitter" @mousedown="startResize"></div>
+      <div v-if="treeVisible" class="tree-splitter" @mousedown="startResize" @dblclick="resetTreeWidth"></div>
 
       <!-- 右：文档编辑 -->
       <div class="notes-editor">
@@ -2532,7 +2542,7 @@ onActivated(() => {
 .nt-tag-menu-actions { display: flex; gap: var(--space-1); }
 
 .notes-body { flex: 1; display: flex; min-height: 0; margin: var(--page-gutter-tight); }
-.notes-tree { width: 250px; flex-shrink: 0; display: flex; flex-direction: column; }
+.notes-tree { width: clamp(160px, 18%, 480px); flex-shrink: 0; display: flex; flex-direction: column; }
 /* 左树不再自己画右边线：那条线交给 .tree-splitter 的 ::after，
    否则线 + 拖拽条会各画一份，收不起也叠不齐。 */
 /* 整组一起换行，单个图标不会散到第二行：树宽是用户可拖的，窄栏下

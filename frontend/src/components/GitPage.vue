@@ -39,6 +39,7 @@ import type { ApiResult } from '../../bindings/quickdock/services/models'
 import { getErrorMessage } from '../utils/error'
 import { friendlyAiError } from '../utils/aiError'
 import { removeStored, writeStored } from '../utils/storage'
+import { readPaneRatio, paneRatioFromPx, paneCssWidth, savePaneRatio } from '../utils/paneRatio'
 import { logErr } from '../utils/logger'
 import { useToast } from '../composables/useToast'
 import { usePollScheduler } from '../composables/usePollScheduler'
@@ -2098,25 +2099,19 @@ function startWtSplit(e: MouseEvent) {
 type ColKey = 'side' | 'wt' | 'files'
 
 const COL_MIN = 140
-const COL_MAX = 600
 /** 弹性列（提交列表 / diff）的可读下限：再窄连摘要、代码行都放不下。 */
 const COL_FLEX_MIN = 320
-const COL_CONF: Record<ColKey, { key: string; cssVar: string; cap: number }> = {
-  side: { key: 'quickdock.git.sideWidth', cssVar: '--side-w', cap: 480 },
-  wt: { key: 'quickdock.git.wtWidth', cssVar: '--wt-w', cap: 520 },
-  files: { key: 'quickdock.git.filesWidth', cssVar: '--files-w', cap: 560 },
+const COL_CONF: Record<ColKey, { key: string; cssVar: string; cap: number; defaultRatio: number }> = {
+  side:  { key: 'quickdock.git.sideRatio',  cssVar: '--side-w',  cap: 480, defaultRatio: 0.17 },
+  wt:    { key: 'quickdock.git.wtRatio',    cssVar: '--wt-w',    cap: 520, defaultRatio: 0.23 },
+  files: { key: 'quickdock.git.filesRatio', cssVar: '--files-w', cap: 560, defaultRatio: 0.18 },
 }
 
-/** 0 表示「没拖过」：此时不出 inline 变量，宽度交给样式表与窄屏媒体查询。 */
-function readColW(k: ColKey): number {
-  try {
-    const n = parseInt(localStorage.getItem(COL_CONF[k].key) || '', 10)
-    return n >= COL_MIN && n <= COL_MAX ? n : 0
-  } catch { return 0 }   // 隐私模式下 localStorage 读写都会抛，用默认值即可
-}
-
-const colW = reactive<Record<ColKey, number>>({
-  side: readColW('side'), wt: readColW('wt'), files: readColW('files'),
+/** 0 表示「没拖过」：此时不出 inline 变量，宽度交给样式表的默认百分比与窄屏媒体查询。 */
+const colRatio = reactive<Record<ColKey, number>>({
+  side: readPaneRatio(COL_CONF.side.key),
+  wt: readPaneRatio(COL_CONF.wt.key),
+  files: readPaneRatio(COL_CONF.files.key),
 })
 const sideEl = ref<HTMLElement | null>(null)
 const wtEl = ref<HTMLElement | null>(null)
@@ -2125,8 +2120,11 @@ const dragCol = ref<'' | ColKey>('')
 
 const colWidthStyle = computed(() => {
   const s: Record<string, string> = {}
-  for (const k of Object.keys(colW) as ColKey[]) {
-    if (colW[k]) s[COL_CONF[k].cssVar] = colW[k] + 'px'
+  for (const k of Object.keys(colRatio) as ColKey[]) {
+    if (colRatio[k] > 0) {
+      const c = COL_CONF[k]
+      s[c.cssVar] = paneCssWidth(colRatio[k], c.defaultRatio, COL_MIN, c.cap)
+    }
   }
   return s
 })
@@ -2139,6 +2137,7 @@ function startColSplit(e: MouseEvent, which: ColKey) {
   const el = colEl(which)
   if (!el) return
   const conf = COL_CONF[which]
+  const containerW = el.parentElement?.clientWidth ?? 0
   const startX = e.clientX
   const startW = el.getBoundingClientRect().width
   // 这三栏右边都只有一个弹性列（.git-main / .detail-diff），本列加宽多少，它就窄多少。
@@ -2150,7 +2149,8 @@ function startColSplit(e: MouseEvent, which: ColKey) {
   const max = Math.max(COL_MIN + 40, Math.min(conf.cap, startW + grow))
   dragCol.value = which
   const move = (ev: MouseEvent) => {
-    colW[which] = Math.round(Math.min(max, Math.max(COL_MIN, startW + ev.clientX - startX)))
+    const r = paneRatioFromPx(startW + ev.clientX - startX, containerW, COL_MIN, max)
+    if (r) colRatio[which] = r
   }
   const up = () => {
     window.removeEventListener('mousemove', move)
@@ -2158,7 +2158,7 @@ function startColSplit(e: MouseEvent, which: ColKey) {
     document.body.style.cursor = ''
     document.body.style.userSelect = ''
     dragCol.value = ''
-    writeStored(conf.key, String(colW[which])) // 存不下就算了，本次拖动仍然生效
+    savePaneRatio(conf.key, colRatio[which]) // 存不下就算了，本次拖动仍然生效
   }
   window.addEventListener('mousemove', move)
   window.addEventListener('mouseup', up)
@@ -2166,10 +2166,10 @@ function startColSplit(e: MouseEvent, which: ColKey) {
   document.body.style.userSelect = 'none'
 }
 
-/** 双击分隔条回到样式表的默认宽度（窄屏另有默认值，所以是「清掉自定义」而不是写死 240）。 */
+/** 双击分隔条回到样式表的默认百分比（窄屏另有默认值，所以是「清掉自定义」而不是写死）。 */
 function resetColSplit(which: ColKey) {
-  colW[which] = 0
-  removeStored(COL_CONF[which].key)
+  colRatio[which] = 0
+  savePaneRatio(COL_CONF[which].key, 0)
 }
 
 // ---- 展示辅助 ----
@@ -3552,7 +3552,7 @@ const dialogCtx = reactive({
 .git-side {
   /* 宽度由 --side-w 决定，拖动时由脚本写 inline 变量；
      没拖过时变量为空，回落到这里的默认值（窄屏另有媒体查询）。 */
-  width: var(--side-w, 240px); flex-shrink: 0; overflow-y: auto;
+  width: var(--side-w, clamp(140px, 17%, 480px)); flex-shrink: 0; overflow-y: auto;
   padding: var(--space-2) 0 var(--space-5);
 }
 .git-side.collapsed { display: none; }
@@ -3785,7 +3785,7 @@ const dialogCtx = reactive({
 /* 常驻而不是浮层：它与右侧 diff 是同一件事的两个视角（左边挑文件、右边看内容），
    做成抽屉就会盖住历史；固定成列以后，两边的选中状态还能互相对照。 */
 .git-wt {
-  width: var(--wt-w, 320px); flex-shrink: 0; display: flex; flex-direction: column; min-height: 0;
+  width: var(--wt-w, clamp(140px, 23%, 520px)); flex-shrink: 0; display: flex; flex-direction: column; min-height: 0;
   background: var(--color-bg-secondary);
 }
 .wt-head {
@@ -3935,7 +3935,7 @@ const dialogCtx = reactive({
 /* ---- 详情：文件 | diff ---- */
 .detail { flex: 1; min-height: 0; display: flex; }
 .detail-files {
-  width: var(--files-w, 248px); flex-shrink: 0; display: flex; flex-direction: column;
+  width: var(--files-w, clamp(140px, 18%, 560px)); flex-shrink: 0; display: flex; flex-direction: column;
   /* 分隔线交给 .vsplit 画：这列在折叠 / 工作区模式下不渲染，线留在这里会变成孤立的一条 */
   background: var(--color-bg-secondary);
 }

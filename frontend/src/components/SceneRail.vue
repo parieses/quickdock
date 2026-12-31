@@ -348,8 +348,8 @@ async function onDropSceneCol(e: DragEvent, sceneId: string) {
   /* 行尾只剩「编辑 / 删除」两个按钮，200px 足够显示 5~6 个汉字的场景名。
      背景与集合/项目栏统一为 bg-primary：三栏是同一张工作台切出来的三列，
      靠 1px 分隔线区分即可；场景栏单独用 bg-secondary 会让人以为它是"另一个导航区"。 */
-  width: var(--ws-scene-width, 150px);
-  min-width: var(--ws-scene-width, 150px);
+  width: var(--ws-scene-width, clamp(140px, 11%, 320px));
+  min-width: var(--ws-scene-width, clamp(140px, 11%, 320px));
   flex-shrink: 0;
   background: transparent;
 }

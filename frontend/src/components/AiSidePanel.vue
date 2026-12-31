@@ -104,25 +104,27 @@ function canToggleSource(t: SideTab | null | undefined): boolean {
 }
 
 // ── 宽度拖拽 ─────────────────────────────────────────────────
-// 存 px 而不是百分比：拖过一次就是明确表态「就要这么宽」，窗口一变又按比例跳
-// 回去，等于白拖。没拖过时宽度仍交给 CSS 的 42%，这里不插手（sideW = 0）。
-const SIDE_W_KEY = 'qd_ai_side_w'
+// 存**占父容器的比例**而不是 px：拖过之后窗口缩小，面板也跟着同比收窄，
+// 不会用大窗时的固定宽度把小窗主区挤成一条缝。没拖过时宽度交给 CSS 的 42%（ratio = 0）。
+const SIDE_RATIO_KEY = 'qd_ai_side_ratio'
 const asideEl = ref<HTMLElement | null>(null)
-const sideW = ref(0)
+const sideRatio = ref(0)
 const resizing = ref(false)
-const sideStyle = computed(() => (sideW.value > 0 ? { width: `${sideW.value}px` } : {}))
+const sideStyle = computed(() => (sideRatio.value > 0 ? { width: `${(sideRatio.value * 100).toFixed(2)}%` } : {}))
 // 拖动起点：手柄在左边缘，所以位移取反（往左拖 = 变宽）
 let drag: { startX: number; startW: number; containerW: number } | null = null
 
-// 读取降级：隐私模式 / 存储被禁时 localStorage 会抛，不能让它把整个面板带崩
-function readStoredWidth(): number {
+// 读取降级：隐私模式 / 存储被禁时 localStorage 会抛，不能让它把整个面板带崩。
+// 只接受 0<ratio<=1，旧版存的 px（如 780）直接丢弃回默认 42%。
+function readStoredRatio(): number {
   try {
-    return parseStoredWidth(localStorage.getItem(SIDE_W_KEY)) ?? 0
+    const v = parseStoredWidth(localStorage.getItem(SIDE_RATIO_KEY))
+    return v && v > 0 && v <= 1 ? v : 0
   } catch {
     return 0
   }
 }
-sideW.value = readStoredWidth()
+sideRatio.value = readStoredRatio()
 
 function onResizeStart(e: PointerEvent) {
   // 只认左键：右键要留给原生菜单，中键是别的默认行为
@@ -131,7 +133,7 @@ function onResizeStart(e: PointerEvent) {
   if (!el) return
   drag = {
     startX: e.clientX,
-    // 用实测宽度而不是 sideW：没拖过时 sideW 是 0，基准得从 CSS 算出来的 42% 取
+    // 用实测宽度而不是比例：没拖过时比例是 0，基准得从 CSS 算出来的 42% 取
     startW: el.getBoundingClientRect().width,
     // 父容器（.ai-page）的宽度在拖动期间不变，一次取够，省得每帧读布局
     containerW: el.parentElement?.clientWidth ?? 0,
@@ -148,13 +150,14 @@ function onResizeStart(e: PointerEvent) {
 }
 
 function onResizeMove(e: PointerEvent) {
-  if (!drag) return
+  if (!drag || drag.containerW <= 0) return
   const next = clampSideWidth(drag.startW + (drag.startX - e.clientX), drag.containerW)
-  if (next === sideW.value) return
-  sideW.value = next
+  const ratio = Number((next / drag.containerW).toFixed(4))
+  if (ratio === sideRatio.value) return
+  sideRatio.value = ratio
   // 每次 move 都排一次写：合并队列只落最后一值，比 pointerup 时零散地写可靠
   // （拖到一半切走 / 失焦时不会丢掉这次宽度）
-  writeStorageDebounced(SIDE_W_KEY, String(next))
+  writeStorageDebounced(SIDE_RATIO_KEY, String(ratio))
 }
 
 function onResizeEnd(e: PointerEvent) {
@@ -188,8 +191,8 @@ onUnmounted(() => {
 // 走 writeStorageDebounced 写空串而不是 removeItem —— 队列里可能还压着上一次
 // 拖动的值，直接删会被 150ms 后那次 flush 写回来。
 function resetSideWidth() {
-  sideW.value = 0
-  writeStorageDebounced(SIDE_W_KEY, '')
+  sideRatio.value = 0
+  writeStorageDebounced(SIDE_RATIO_KEY, '')
 }
 
 /**
@@ -754,10 +757,9 @@ defineExpose({ ensureTab, openArtifact })
 <style scoped>
 /* 右侧面板：标签页 + 大预览区 */
 .ai-side {
-  /* width 是「没拖过时」的默认宽度（42%）。拖过之后组件会给内联 width(px)，
-     内联样式优先级更高，42% 自动让位。min/max 两边都守着，内联值也逃不掉：
-     窗口被拖窄时靠 max-width 收敛，不需要在 resize 事件里改 state，
-     窗口恢复后宽度也就自动回来了。 */
+  /* width 是「没拖过时」的默认宽度（42%）。拖过之后组件给内联 width(比例%)，
+     随父容器同比缩放；min/max 两边都守着，内联值也逃不掉，窗口小到放不下时
+     由 min-width / max-width 收敛，主区始终保底 320px。 */
   width: 42%;
   /* 下限与 utils/aiSideWidth.ts 的 sideWidthFloor 同一个式子：正常 340，容器
      窄到「340 + 主区保底 320」都放不下时，面板先退。不能只写 340 ——
