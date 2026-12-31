@@ -1034,4 +1034,13 @@ export default {
   navToday: '今日视图',
   // 「内容订阅」太泛：第一眼像会员/服务订阅，而这个功能就是 RSS。用户认识的名词才找得到。
   navFeed: 'RSS 订阅',
+  qdTimeHour: '时',
+  qdTimeMinute: '分',
+  qdTimeSecond: '秒',
+  qdTimeNow: '现在',
+  qdDateWeekdays: '一,二,三,四,五,六,日',
+  qdDateToday: '今天',
+  qdDatePrev: '上个月',
+  qdDateNext: '下个月',
+  qdDateConfirm: '确定',
 }

@@ -4,7 +4,8 @@ import QdTabs from './QdTabs.vue'
 import QdSwitch from './QdSwitch.vue'
 import QdSearchBox from './QdSearchBox.vue'
 import QdModal from './QdModal.vue'
-import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated, watch, nextTick, type Ref } from 'vue'
+import QdDateTimePicker from './QdDateTimePicker.vue'
+import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { KEEP_ALIVE } from '../pages/keepAlive'
 defineOptions({ name: KEEP_ALIVE.schedule })
@@ -450,15 +451,6 @@ function fromInput(s: string): string { return s ? s.replace('T', ' ') : '' }
 const RUNAT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/
 function runAtComplete(s: string): boolean { return RUNAT_RE.test(s) }
 
-// 三个时间字段仍以单一字符串为源（YYYY-MM-DDTHH:MM:SS），拆成 date + time 两个原生框
-// 只是输入方式；buildPayload / openEdit / 有效期比较的口径都不变。
-// 原生 datetime-local 在中文 WebView 下占位符是 "yyyy/mm/日 --:--:--"，改 CSS 改不掉，
-// 拆开后 date 框只显示 yyyy-mm-dd、time 框只显示 --:--，不再中英混排。
-function todayStr(): string {
-  const d = new Date()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-}
 /** 下一个整点或半点：一次性任务默认是「最近的将来」，填过去时刻必被后端拒。 */
 function nextRunSlot(): string {
   const d = new Date()
@@ -469,30 +461,6 @@ function nextRunSlot(): string {
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`
 }
-function splitDateTime(source: Ref<string>) {
-  const date = computed({
-    get: () => source.value.slice(0, 10),
-    set: (d: string) => {
-      // 只选日期时补一个默认时间，避免拼出 'YYYY-MM-DDT' 这种半截值交给后端
-      source.value = d ? `${d}T${source.value.slice(11) || '09:00:00'}` : ''
-    },
-  })
-  const time = computed({
-    get: () => source.value.slice(11),
-    set: (t: string) => {
-      // 清空时间就整串清空，别拼出 'YYYY-MM-DDT' 这种半截值：后端解析失败
-      // 只会统一报「执行时间已过」，用户会以为自己填的是将来时间却被拒。
-      if (!t) { source.value = ''; return }
-      // 用户先填了时间、日期还空着时补今天，别把时间丢掉
-      source.value = `${source.value.slice(0, 10) || todayStr()}T${t}`
-    },
-  })
-  return { date, time }
-}
-const runAtParts = splitDateTime(fRunAt)
-const validFromParts = splitDateTime(fValidFrom)
-const validUntilParts = splitDateTime(fValidUntil)
-
 /** 机器人 Webhook 是全局配置，跳设置页去改（本页不重复实现一份表单）。 */
 function openNotifySettings() {
   try { Events.Emit('app:open-settings', 'notify') } catch { /* 事件通道未就绪时静默，不阻塞新建任务 */ }
@@ -1401,10 +1369,7 @@ async function openTaskFromCalendar(id: string) {
         <!-- once -->
         <template v-if="fKind === 'once'">
           <label>{{ t('sched_runat') }}</label>
-          <div class="sched-dt">
-            <input v-model="runAtParts.date" type="date" class="modal-input" />
-            <input v-model="runAtParts.time" type="time" step="1" class="modal-input" />
-          </div>
+          <QdDateTimePicker v-model="fRunAt" mode="datetime" :with-seconds="true" class="modal-input" />
         </template>
 
         <!-- interval -->
@@ -1421,7 +1386,7 @@ async function openTaskFromCalendar(id: string) {
         <!-- daily -->
         <template v-else-if="fKind === 'daily'">
           <label>{{ t('sched_time_of_day') }}</label>
-          <input v-model="fTimeOfDay" type="time" class="modal-input" />
+          <QdDateTimePicker mode="time" v-model="fTimeOfDay" class="modal-input" />
         </template>
 
         <!-- weekly -->
@@ -1434,7 +1399,7 @@ async function openTaskFromCalendar(id: string) {
             </button>
           </div>
           <label>{{ t('sched_time_of_day') }}</label>
-          <input v-model="fTimeOfDay" type="time" class="modal-input" />
+          <QdDateTimePicker mode="time" v-model="fTimeOfDay" class="modal-input" />
         </template>
 
         <!-- monthly：几号是显式字段。后端按所选日号算，小月自动钳到月末，
@@ -1447,7 +1412,7 @@ async function openTaskFromCalendar(id: string) {
           </select>
           <p class="form-hint">{{ t('sched_month_hint') }}</p>
           <label>{{ t('sched_time_of_day') }}</label>
-          <input v-model="fTimeOfDay" type="time" class="modal-input" />
+          <QdDateTimePicker mode="time" v-model="fTimeOfDay" class="modal-input" />
         </template>
 
         <!-- cron：五段标准表达式。预设只是帮忙填值，真正生效的始终是输入框内容；
@@ -1464,15 +1429,9 @@ async function openTaskFromCalendar(id: string) {
 
         <!-- 有效期：留空 = 不限，对所有动作通用 -->
         <label>{{ t('sched_valid_from') }}</label>
-        <div class="sched-dt">
-          <input v-model="validFromParts.date" type="date" class="modal-input" />
-          <input v-model="validFromParts.time" type="time" step="1" class="modal-input" />
-        </div>
+        <QdDateTimePicker v-model="fValidFrom" mode="datetime" :with-seconds="true" class="modal-input" />
         <label>{{ t('sched_valid_until') }}</label>
-        <div class="sched-dt">
-          <input v-model="validUntilParts.date" type="date" class="modal-input" />
-          <input v-model="validUntilParts.time" type="time" step="1" class="modal-input" />
-        </div>
+        <QdDateTimePicker v-model="fValidUntil" mode="datetime" :with-seconds="true" class="modal-input" />
         <p class="form-hint">{{ t('sched_valid_hint') }}</p>
 
         <!-- 开关 -->
@@ -1830,14 +1789,6 @@ async function openTaskFromCalendar(id: string) {
 .sched-action-tabs :deep(.qd-tab) {
   justify-content: center;
   padding: 0 var(--space-2);
-}
-
-/* 日期+时间拆成两个原生框：日期要宽一点放 yyyy-mm-dd，时间固定够放 HH:MM:SS。
-   用 grid 而非 flex 是为了让两框严格对齐、日期框被挤压时时间框不被推走。 */
-.sched-dt {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 104px;
-  gap: var(--space-2);
 }
 
 .wd-row { display: flex; gap: 5px; }

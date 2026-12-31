@@ -14,6 +14,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Activity, Download, Eraser, FolderOpen, History, ListTree, PanelRight, RefreshCw, Star, Terminal, Users } from '@lucide/vue'
+import QdMoreMenu from './QdMoreMenu.vue'
 import type { AIConversation } from '../types/ai'
 
 const props = defineProps<{
@@ -122,30 +123,6 @@ const startedClock = computed(() => {
       </button>
     </div>
     <div class="ai-toolbar-right">
-      <button v-if="props.activeId" class="ai-icon-btn qd-icon-btn" :title="t('aiRegenTitle')" :aria-label="t('aiRegenTitle')" @click="emit('regen-title')">
-        <RefreshCw :size="14" />
-      </button>
-      <button
-        v-if="props.activeId"
-        class="ai-icon-btn qd-icon-btn"
-        :class="{ 'is-active': !!props.activeConv?.starred }"
-        :title="t(props.activeConv?.starred ? 'aiStarOff' : 'aiStarOn')"
-        :aria-label="t(props.activeConv?.starred ? 'aiStarOff' : 'aiStarOn')"
-        :disabled="props.starBusy === props.activeId"
-        @click="props.activeConv && emit('toggle-star', props.activeConv)"
-      >
-        <Star :size="14" :fill="props.activeConv?.starred ? 'currentColor' : 'none'" />
-      </button>
-      <button
-        v-if="props.activeId"
-        class="ai-icon-btn qd-icon-btn"
-        :class="{ 'is-active': props.digestOpen }"
-        :title="t('aiOutline')"
-        :aria-label="t('aiOutline')"
-        @click="emit('update:digestOpen', !props.digestOpen)"
-      >
-        <ListTree :size="14" />
-      </button>
       <!-- 后台任务：只要有任务在跑就一直亮着，和当前会话无关——
            这类进程是宿主级的，用户在别处聊天时也该知道它还在跑。 -->
       <button
@@ -159,23 +136,47 @@ const startedClock = computed(() => {
         <span v-if="props.runningJobs" class="ai-jobs-badge">{{ props.runningJobs }}</span>
         <span v-if="startedClock" class="ai-jobs-started">{{ startedClock }}</span>
       </button>
-      <button v-if="props.activeId" class="ai-icon-btn qd-icon-btn" :title="t('aiExportMd')" :aria-label="t('aiExportMd')" @click="emit('export-md')">
-        <Download :size="14" />
-      </button>
-      <!-- 清理辅助文件（WP18）：删 `<工作目录>/quickdock/`。
-           做成两次点击而不是弹确认框：这个目录的语义就是「AI 的临时产物」，
-           但删目录仍然不可逆，所以第一次点击只上膛（3 秒后自动复位）。
-           没有工作目录时不显示——那种情况下 AI 的产物在数据目录里，不归这里管。 -->
-      <button
-        v-if="props.canCleanScratch"
-        class="ai-icon-btn qd-icon-btn"
-        :class="{ 'is-armed': props.scratchArmed }"
-        :title="t(props.scratchArmed ? 'aiScratchCleanConfirm' : 'aiScratchClean')"
-        :aria-label="t(props.scratchArmed ? 'aiScratchCleanConfirm' : 'aiScratchClean')"
-        @click="emit('clean-scratch')"
-      >
-        <Eraser :size="14" />
-      </button>
+      <!-- 低频会话动作收进「更多」：重新生成标题 / 星标 / 大纲 / 导出 Markdown / 清理辅助文件。
+           五项都带文字标签，比平铺的纯图标更好认；清理仍是两次点击确认
+           （第一次上膛，3 秒后自动复位），上膛时用 warning 色提示不可逆。 -->
+      <QdMoreMenu v-if="props.activeId || props.canCleanScratch" :title="t('moreActions')">
+        <button v-if="props.activeId" class="qd-more-item" @click="emit('regen-title')">
+          <RefreshCw :size="14" />
+          <span>{{ t('aiRegenTitle') }}</span>
+        </button>
+        <button
+          v-if="props.activeId"
+          class="qd-more-item"
+          :class="{ 'is-active': !!props.activeConv?.starred }"
+          :disabled="props.starBusy === props.activeId"
+          @click="props.activeConv && emit('toggle-star', props.activeConv)"
+        >
+          <Star :size="14" :fill="props.activeConv?.starred ? 'currentColor' : 'none'" />
+          <span>{{ t(props.activeConv?.starred ? 'aiStarOff' : 'aiStarOn') }}</span>
+        </button>
+        <button
+          v-if="props.activeId"
+          class="qd-more-item"
+          :class="{ 'is-active': props.digestOpen }"
+          @click="emit('update:digestOpen', !props.digestOpen)"
+        >
+          <ListTree :size="14" />
+          <span>{{ t('aiOutline') }}</span>
+        </button>
+        <button v-if="props.activeId" class="qd-more-item" @click="emit('export-md')">
+          <Download :size="14" />
+          <span>{{ t('aiExportMd') }}</span>
+        </button>
+        <button
+          v-if="props.canCleanScratch"
+          class="qd-more-item"
+          :class="{ danger: props.scratchArmed }"
+          @click="emit('clean-scratch')"
+        >
+          <Eraser :size="14" />
+          <span>{{ t(props.scratchArmed ? 'aiScratchCleanConfirm' : 'aiScratchClean') }}</span>
+        </button>
+      </QdMoreMenu>
       <!-- 右侧面板开关：常驻最右（与常见 AI 工作台同位同快捷键） -->
       <button class="ai-icon-btn qd-icon-btn" :class="{ 'is-active': props.sideOpen }" :title="t(props.sideOpen ? 'aiSideClose' : 'aiSideOpen')" :aria-label="t(props.sideOpen ? 'aiSideClose' : 'aiSideOpen')" @click="emit('toggle-side')">
         <PanelRight :size="14" />
@@ -294,13 +295,23 @@ const startedClock = computed(() => {
 }
 
 .ai-icon-btn:hover { color: var(--color-accent-ink); border-color: var(--color-accent); }
-/* 激活态：星标已收藏 / 大纲已展开 / 右侧面板已打开。
-   模板一直在切 is-active，但这条规则此前从未写过——三个按钮的「已开启」看不出来。 */
+/* 激活态：后台任务面板 / 右侧面板已打开 */
 .ai-icon-btn.is-active { color: var(--color-accent-ink); border-color: var(--color-accent); background: var(--color-accent-bg); }
-/* 清理按钮的「已上膛」态：与普通激活态区分开——它表示「再点一次就真删」，
-   用 warning 而不是 accent，避免和「面板已打开」那种无害的激活混淆。 */
-.ai-icon-btn.is-armed { color: var(--color-warning-ink); border-color: var(--color-warning); background: transparent; }
 .ai-icon-btn:disabled { color: var(--color-text-disabled); cursor: not-allowed; }
+
+/* 「更多」触发按钮与其他工具栏图标同尺寸同边框；菜单里已开启的项用 accent 标出 */
+.ai-toolbar-right :deep(.qd-more > .qd-icon-btn) {
+  width: 30px; height: 30px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+.ai-toolbar-right :deep(.qd-more > .qd-icon-btn:hover),
+.ai-toolbar-right :deep(.qd-more > .qd-icon-btn.active) {
+  color: var(--color-accent-ink);
+  border-color: var(--color-accent);
+}
+.ai-toolbar-right :deep(.qd-more > .qd-icon-btn.active) { background: var(--color-accent-bg); }
+.ai-toolbar-right :deep(.qd-more-item.is-active) { color: var(--color-accent-ink); }
 
 /* 后台任务按钮：运行中数量做成右上角的小徽标。
    不用「(2)」写在图标旁边——那会让按钮变宽，工具栏右组在窄窗口下要换行。 */

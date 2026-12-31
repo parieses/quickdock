@@ -2583,6 +2583,14 @@ defineExpose({ scrollToBottom, followBottom, jumpToMsg, jumpToTool, ensureRender
 
 .ai-md :deep(pre code) { background: none; padding: 0; font-size: var(--text-sm); }
 
+/* 本地图片路径按钮：沿用内联代码外观，仅用 hover 的强调色提示可点击预览 */
+.ai-md :deep(.md-img-path) {
+  font-family: var(--font-mono); font-size: var(--text-sm);
+  background: var(--color-code-inline-bg); color: inherit;
+  border: 0; padding: 1px 5px; border-radius: var(--radius-xs); cursor: pointer;
+}
+.ai-md :deep(.md-img-path:hover) { color: var(--color-accent-ink); background: var(--color-accent-bg); }
+
 /* 表格容器只负责横向滚动，不画框：表格本身已经是「表头底色 + 行下边线」，
    外面再套一圈 border 就等于给数据加了个相框，比内容还抢眼。 */
 .ai-md :deep(.md-table-wrap) {

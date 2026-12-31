@@ -329,7 +329,7 @@ func ArgBriefOf(t Tool, args map[string]any) string {
 // GrantKeyOf 「本次会话都允许」记在哪个 key 上。
 //
 // 第二个返回值为 false 表示这次不给记住按钮。默认按工具名记忆；工具可以声明
-// 更细的粒度（run_command 按命令族、schedule_create 按任务名），这样「记住」
+// 更细的粒度（run_command 按命令族、schedule_create 按任务名、schedule_update 按任务 ID），这样「记住」
 // 不会悄悄把整个工具变成静默放行。
 func GrantKeyOf(t Tool, args map[string]any) (string, bool) {
 	if t.GrantKey != nil {

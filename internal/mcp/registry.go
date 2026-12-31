@@ -87,8 +87,8 @@ type Tool struct {
 	// GrantKey 可选：「本次会话都允许」记在哪个 key 上、给不给记住按钮。
 	//
 	// 默认按工具名记忆。声明它让「记住」不越界：run_command 按命令族、
-	// schedule_create 按任务名——否则用户批准一次「建这个巡检任务」，
-	// 之后任意任务都能在无人过问的情况下被建出来。
+	// schedule_create 按任务名、schedule_update 按任务 ID——否则用户批准一次
+	// 「建这个巡检任务」，之后任意任务都能在无人过问的情况下被建出来。
 	GrantKey func(args map[string]any) (key string, rememberable bool)
 	// Ready 可选：运行环境就绪谓词。返回 false 时该工具**不进本次装配**——
 	// 模型看不到它，也就不会去调一个注定报错的工具。
@@ -308,6 +308,7 @@ var destructiveTools = map[string]bool{
 	"env_stop":         true, // 停掉环境服务（redis/mysql…在用的时候）
 	"download_remove":  true, // 移除下载任务记录（活跃任务取消下载；不删磁盘上已下载的文件）
 	"schedule_create":  true, // 新建定时任务＝预置一个未来会自动执行的动作
+	"schedule_update":  true, // 修改定时任务＝可把普通任务改成定时执行命令/HTTP
 	"schedule_run_now": true, // 立即执行定时任务
 	// 以下默认不可达（LevelRisk），但用户把等级调到「含高危」后就会暴露，
 	// 同样不该因为 requireToken=false 而免令牌。

@@ -1498,9 +1498,10 @@ export function useAiRuns(deps: AiRunsDeps) {
 
   return {
     runIds,
-  forgetRun,
+    forgetRun,
     send,
     stop,
+    tellStop,
     /** 把一句话插进正在跑的那一轮（发第二句时用） */
     injectMessage,
     /** 程序生成的文本（计划批准等）排队等当前轮结束后发；返回 none 表示没在跑 */

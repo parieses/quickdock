@@ -201,6 +201,19 @@ func (a *AIService) AIDeleteConversation(id string) *services.ApiResult {
 	return services.Ok(nil)
 }
 
+// AIPurgeTempConversation 硬删临时对话（不进回收站，ai_usage 花费照常保留）。
+// 临时对话的内容只在本次使用期间存在，切走即清；但调用产生的 token 费用
+// 仍要计入成本报表，所以不能走 DeleteAIConversationToRecycle（会留墓碑/可恢复）。
+func (a *AIService) AIPurgeTempConversation(id string) *services.ApiResult {
+	if r := a.dbOK(); r != nil {
+		return r
+	}
+	if err := a.App.DB.DeleteAIConversation(id); err != nil {
+		return services.Fail(err)
+	}
+	return services.Ok(nil)
+}
+
 // AIForkConversation 从一条会话的指定消息处分叉出新会话（bound）。
 //
 // 前端入口在历史消息的气泡菜单上：从某个回答分一条支线，沿用到此为止的

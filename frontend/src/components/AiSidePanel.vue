@@ -10,8 +10,11 @@
 // 混在一起；对外只暴露 ensureTab / openArtifact 两个动作。
 import { computed, inject, nextTick, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { FileText, FolderOpen, Pencil, Plus, Save, X } from '@lucide/vue'
+import { FileDiff, FileText, FolderOpen, MessageCirclePlus, Pencil, Plus, Save, X } from '@lucide/vue'
 import { Marked } from 'marked'
+import AiSideWorkspace from './AiSideWorkspace.vue'
+import AiSideChanges from './AiSideChanges.vue'
+import AiTempChat from './AiTempChat.vue'
 import DOMPurify from 'dompurify'
 import { artifactSigOf, changedArtifactPaths } from '../utils/aiArtifactSig'
 import { clampSideWidth, parseStoredWidth } from '../utils/aiSideWidth'
@@ -38,8 +41,14 @@ const props = defineProps<{
   convKey?: string
   // 本任务全部回复的产物合集（父组件按消息算好传入）
   artifacts: AIArtifact[]
+  // 当前会话绑定的工作目录：「工作空间」文件树与「变更」diff 的根
+  cwd?: string
 }>()
-const emit = defineEmits<{ (e: 'update:open', v: boolean): void }>()
+const emit = defineEmits<{
+  (e: 'update:open', v: boolean): void
+  (e: 'purge-temp-conv', convId: string): void
+  (e: 'temp-conv-ready', convId: string): void
+}>()
 
 const { t } = useI18n()
 const toast = inject<ToastAPI>('toast')!
@@ -56,8 +65,8 @@ interface AIFilePreview {
 
 interface SideTab {
   id: number
-  kind: 'home' | 'file'
-  // file 标签页的标题（文件名）；home 标题走 i18n，不落在这里（语言切换能跟上）
+  kind: 'home' | 'file' | 'workspace' | 'changes' | 'temp'
+  // file 标签页的标题（文件名）；其余几种标题走 i18n，不落在这里（语言切换能跟上）
   title: string
   path?: string
   data?: AIFilePreview | null
@@ -209,9 +218,41 @@ function newTab() {
   activeTabId.value = tab.id
 }
 
+function tabTitle(tab: SideTab): string {
+  if (tab.kind === 'home') return t('aiSideNewTab')
+  if (tab.kind === 'workspace') return t('aiSideWorkspace')
+  if (tab.kind === 'changes') return t('aiSideChanges')
+  if (tab.kind === 'temp') return t('aiSideNewTempConv')
+  return tab.title
+}
+
+// 临时对话关联的会话 id（AiTempChat 就绪后回填），关闭标签时硬删内容、保留花费。
+const tempConvId = ref('')
+function onTempReady(id: string) {
+  tempConvId.value = id
+  emit('temp-conv-ready', id)
+}
+
+function openSpecialTab(kind: 'workspace' | 'changes' | 'temp') {
+  const existing = tabs.value.find((x) => x.kind === kind)
+  if (existing) { activeTabId.value = existing.id; return }
+  const tab: SideTab = { id: tabSeq++, kind, title: '' }
+  tabs.value.push(tab)
+  activeTabId.value = tab.id
+}
+
+async function openFileByPath(path: string) {
+  const name = path.replace(/\\/g, '/').split('/').pop() || path
+  await openArtifact({ path, name, op: 'edit' })
+}
+
 function closeTab(id: number) {
   const i = tabs.value.findIndex((x) => x.id === id)
   if (i < 0) return
+  if (tabs.value[i].kind === 'temp' && tempConvId.value) {
+    emit('purge-temp-conv', tempConvId.value)
+    tempConvId.value = ''
+  }
   tabs.value.splice(i, 1)
   if (activeTabId.value === id) {
     const next = tabs.value[Math.min(i, tabs.value.length - 1)]
@@ -235,7 +276,7 @@ function ensureTab() {
   if (!tabs.value.length) newTab()
 }
 
-async function openArtifact(a: AIArtifact) {
+async function openArtifact(a: AIArtifact, cwd = props.cwd || '') {
   ensureTab()
   // reactive 而不是裸对象：push 进 ref 数组后，组件读的是数组里那个代理，
   // 而手上一旦握着裸对象，`tab.data = ...` 改得动数据却不触发视图更新——
@@ -247,7 +288,7 @@ async function openArtifact(a: AIArtifact) {
   // 不留这一拍的话，从点击到画面变化之间是一段纯空白（看着像没反应）。
   await nextTick()
   try {
-    tab.data = unwrap(await AIReadPreviewFile(a.path)) as AIFilePreview
+    tab.data = unwrap(await AIReadPreviewFile(a.path, cwd)) as AIFilePreview
     tab.loading = false
     // 文本/代码文件打开即编辑（CodeMirror），不再有只读视图：
     // 只读视图那套 hljs 首屏渲染正是「执行中」卡住的主因，而点开产物十次有九次
@@ -295,7 +336,7 @@ function isDirty(t: SideTab): boolean {
 async function reloadTab(tab: SideTab) {
   if (!tab.path) return
   try {
-    const data = unwrap(await AIReadPreviewFile(tab.path)) as AIFilePreview
+    const data = unwrap(await AIReadPreviewFile(tab.path, props.cwd || '')) as AIFilePreview
     // 内容没变就别换 data 对象：iframe 的 srcdoc 绑在它上面，无意义的对象
     // 替换会让 Vue 重写 attribute → iframe 白白重载一次（AI 写文件期间尤其明显）。
     if (tab.data && tab.data.kind === data.kind &&
@@ -426,7 +467,19 @@ onUnmounted(() => { if (frameTimer !== null) clearTimeout(frameTimer) })
 // 标签页里的文件、草稿、CodeMirror 实例都属于「刚才那条对话」，跟着对话走。
 // 组件常驻（aside 只是 v-if 显隐），不主动清的话新建对话时还开着上一条对话
 // 的文件标签，用户会以为那是本对话的产物。
+// 收起面板会卸载 AiTempChat（aside 是 v-if），顺手清掉临时对话，避免留孤儿会话。
+watch(() => props.open, (now, was) => {
+  if (was && !now && tempConvId.value) {
+    emit('purge-temp-conv', tempConvId.value)
+    tempConvId.value = ''
+  }
+})
+
 function resetTabs() {
+  if (tabs.value.some((x) => x.kind === 'temp') && tempConvId.value) {
+    emit('purge-temp-conv', tempConvId.value)
+    tempConvId.value = ''
+  }
   destroyCm()
   tabs.value = []
   activeTabId.value = 0
@@ -564,7 +617,10 @@ defineExpose({ ensureTab, openArtifact })
           @click="activeTabId = tab.id"
         >
           <FileText v-if="tab.kind === 'file'" :size="11" />
-          <span class="ai-side-tab-title">{{ tab.kind === 'home' ? t('aiSideNewTab') : tab.title }}</span>
+          <FolderOpen v-else-if="tab.kind === 'workspace'" :size="11" />
+          <FileDiff v-else-if="tab.kind === 'changes'" :size="11" />
+          <MessageCirclePlus v-else-if="tab.kind === 'temp'" :size="11" />
+          <span class="ai-side-tab-title">{{ tabTitle(tab) }}</span>
           <button class="ai-side-tab-close" :title="t('aiSideCloseTab')" @click.stop="closeTab(tab.id)">
             <X :size="11" />
           </button>
@@ -580,14 +636,25 @@ defineExpose({ ensureTab, openArtifact })
       </button>
     </div>
     <div v-if="activeTab" class="ai-side-body">
-      <!-- 首页：本任务的产物列表 -->
+      <!-- 首页：动作入口 + 本任务的产物列表 -->
       <div v-if="activeTab.kind === 'home'" class="ai-side-home">
+        <div class="ai-side-actions">
+          <button class="ai-side-action" @click="openSpecialTab('workspace')">
+            <FolderOpen :size="14" /> {{ t('aiSideViewFolder') }}
+          </button>
+          <button class="ai-side-action" @click="openSpecialTab('changes')">
+            <FileDiff :size="14" /> {{ t('aiSideViewChanges') }}
+          </button>
+          <button class="ai-side-action" @click="openSpecialTab('temp')">
+            <MessageCirclePlus :size="14" /> {{ t('aiSideNewTempConv') }}
+          </button>
+        </div>
         <div v-if="!artifacts.length" class="ai-side-home-empty qd-empty">{{ t('aiSideHomeEmpty') }}</div>
         <template v-else>
           <div class="ai-side-home-title">{{ t('aiArtifactsCount', { n: artifacts.length }) }}</div>
           <div class="ai-artifacts-list">
             <div v-for="a in artifacts" :key="a.path" class="ai-artifact-row">
-              <button class="ai-artifact" :title="a.path" @click="openArtifact(a)">
+              <button class="ai-artifact" :title="a.path" @click="openArtifact(a, cwd)">
                 <FileText :size="13" />
                 <span class="ai-artifact-name">{{ a.name }}</span>
                 <span class="ai-artifact-op">{{ t(a.op === 'edit' ? 'aiArtifactEdited' : 'aiArtifactWritten') }}</span>
@@ -599,8 +666,16 @@ defineExpose({ ensureTab, openArtifact })
           </div>
         </template>
       </div>
+      <!-- 工作空间：当前会话工作目录的文件树，点文件开成文件标签页 -->
+      <AiSideWorkspace
+        v-else-if="activeTab.kind === 'workspace'"
+        :root="props.cwd || ''"
+        @open-file="openFileByPath"
+      />
+      <!-- 变更：当前工作目录的 git 工作区 diff -->
+      <AiSideChanges v-else-if="activeTab.kind === 'changes'" :root="props.cwd || ''" />
       <!-- 文件标签页：与弹层预览同一套读取结果，只是渲染面更大 -->
-      <template v-else>
+      <template v-else-if="activeTab.kind === 'file'">
         <div v-if="activeTab.loading" class="ai-side-home-empty qd-empty">{{ t('aiPreviewLoading') }}</div>
         <template v-else-if="activeTab.data">
           <div class="ai-side-filebar">
@@ -664,6 +739,14 @@ defineExpose({ ensureTab, openArtifact })
           </div>
         </template>
       </template>
+      <!-- 临时对话：v-show 保持挂载，切到别的标签再切回来不会重复 fork 新会话 -->
+      <div v-show="activeTab?.kind === 'temp'" class="ai-side-temp">
+        <AiTempChat
+          :parent-conv-id="convKey || ''"
+          :active="activeTab?.kind === 'temp'"
+          @ready="onTempReady"
+        />
+      </div>
     </div>
   </aside>
 </template>
@@ -704,8 +787,10 @@ defineExpose({ ensureTab, openArtifact })
   content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 1px;
   background: var(--color-border); transition: background 0.12s;
 }
+/* 悬停/拖动高亮与其余分隔条（.mail-resizer / .ws-resizer / .vsplit 等）同口径，
+   用半透明 accent-border-strong 而非实色 accent，避免灰底上一条突兀的亮蓝线 */
 .ai-side-resizer:hover::after,
-.ai-side.resizing .ai-side-resizer::after { background: var(--color-accent); }
+.ai-side.resizing .ai-side-resizer::after { background: var(--color-accent-border-strong); }
 /* 拖动时预览 iframe 不再接管指针：鼠标划进 iframe，指针捕获虽然还在手柄上，
    但 iframe 内部的 hover 会跟着变、看起来像拖断了 */
 .ai-side.resizing .ai-side-frame,
@@ -746,7 +831,20 @@ defineExpose({ ensureTab, openArtifact })
 }
 .ai-side-new:hover { color: var(--color-text-primary); background: var(--color-bg-tertiary); }
 .ai-side-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.ai-side-temp { flex: 1; min-height: 0; display: flex; }
 .ai-side-home { flex: 1; overflow: auto; padding: 14px; }
+.ai-side-actions {
+  display: flex; flex-direction: column; width: 220px; max-width: 100%;
+  margin: calc(var(--space-11) + var(--space-6)) auto var(--space-6); border-top: 1px solid var(--color-border);
+}
+.ai-side-action {
+  display: flex; align-items: center; gap: var(--space-3);
+  height: 42px; padding: 0 var(--space-4);
+  border: 0; border-bottom: 1px solid var(--color-border);
+  background: none; color: var(--color-text-secondary);
+  font-family: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer;
+}
+.ai-side-action:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
 .ai-side-home-title { font-size: var(--text-sm); color: var(--color-text-secondary); margin-bottom: var(--space-4); }
 .ai-side-home-empty { flex: 1; display: flex; align-items: center; justify-content: center; padding: var(--space-8); color: var(--color-text-secondary); font-size: var(--text-sm); text-align: center; }
 .ai-side-filebar {

@@ -99,6 +99,7 @@ import type { WeeklyReview } from '../types/review'
 import QdBarChart from './charts/QdBarChart.vue'
 import QdSwitch from './QdSwitch.vue'
 import QdMoreMenu from './QdMoreMenu.vue'
+import QdDateTimePicker from './QdDateTimePicker.vue'
 
 // 以下两个结构只在返回值里出现，Wails 绑定生成器不会单独生成类型（与 MonitorPage 的
 // MonitorLog/MonitorStat 同一处理方式），故本地声明，字段与后端 json tag 一致。
@@ -5482,18 +5483,18 @@ onUnmounted(() => {
                     <div class="frow">
                       <span class="fl">{{ t('dashwCdWorkTime') }}</span>
                       <span class="fc">
-                        <input v-model="cdDraft.start" class="input time" type="time" />
+                        <QdDateTimePicker mode="time" v-model="cdDraft.start" class="input time" />
                         <span class="sep">{{ t('dashwCdTo') }}</span>
-                        <input v-model="cdDraft.end" class="input time" type="time" />
+                        <QdDateTimePicker mode="time" v-model="cdDraft.end" class="input time" />
                       </span>
                     </div>
                     <div class="frow">
                       <span class="fl">{{ t('dashwCdLunch') }}</span>
                       <span class="fc">
                         <template v-if="cdDraft.lunch">
-                          <input v-model="cdDraft.lunchStart" class="input time" type="time" :aria-label="t('dashwCdLunchStart')" />
+                          <QdDateTimePicker mode="time" v-model="cdDraft.lunchStart" class="input time" :aria-label="t('dashwCdLunchStart')" />
                           <span class="sep">{{ t('dashwCdTo') }}</span>
-                          <input v-model="cdDraft.lunchEnd" class="input time" type="time" :aria-label="t('dashwCdLunchEnd')" />
+                          <QdDateTimePicker mode="time" v-model="cdDraft.lunchEnd" class="input time" :aria-label="t('dashwCdLunchEnd')" />
                         </template>
                         <QdSwitch :model-value="cdDraft.lunch" :label="t('dashwCdLunch')"
                                   @update:model-value="cdDraft.lunch = $event" />
@@ -5776,7 +5777,7 @@ onUnmounted(() => {
           <div class="an-add">
             <input v-model="annivNewName" class="input" maxlength="16" :placeholder="t('dashwAnnivAddPh')"
                    @keydown.enter.prevent="submitAnniv" />
-            <input v-model="annivNewDate" class="input" type="date" :aria-label="t('dashwAnnivDate')" />
+            <QdDateTimePicker mode="date" v-model="annivNewDate" class="input" :aria-label="t('dashwAnnivDate')" />
             <button class="qd-btn qd-btn-primary" type="button" @click="submitAnniv()">{{ t('dashwAnnivAdd') }}</button>
           </div>
           <div class="fnote">{{ t('dashwAnnivNote') }}</div>
@@ -8093,7 +8094,7 @@ onUnmounted(() => {
 .add-row .input { flex: 1; min-width: 0; }
 .an-add { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
 .an-add .input { flex: 1; min-width: 120px; height: 32px; }
-.an-add input[type="date"] { flex: 0 0 132px; min-width: 0; }
+.an-add .qd-date-picker { flex: 0 0 132px; min-width: 0; }
 .an-add .qd-btn { flex-shrink: 0; }
 
 .seg { display: inline-flex; background: var(--color-bg-tertiary); border-radius: var(--radius-full); padding: 2px; gap: 2px; }

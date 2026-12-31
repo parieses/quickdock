@@ -27,6 +27,12 @@ type AIService struct {
 	aiStreamMu sync.Mutex
 	aiStream   *aiStreamServer
 
+	// 局域网手机访问服务（0.0.0.0:9231，固定密码登录，复用 runAgent）
+	// lanMu 保护 lanCfg / lanSrv，与本地流式服务各自独立启停。
+	lanMu  sync.Mutex
+	lanCfg *lanConfig
+	lanSrv *lanServer
+
 	// 共享 HTTP 客户端（连接复用，避免每次 AI 请求新建 TLS 握手）
 	aiHTTPClient *http.Client
 

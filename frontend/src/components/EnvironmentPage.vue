@@ -5,6 +5,7 @@ import EnvOcrPanel from './EnvOcrPanel.vue'
 import EnvAsrPanel from './EnvAsrPanel.vue'
 import EnvMcpPanel from './EnvMcpPanel.vue'
 import EnvWebdavPanel from './EnvWebdavPanel.vue'
+import EnvAiMobilePanel from './EnvAiMobilePanel.vue'
 import PageHeader from './PageHeader.vue'
 import QdMoreMenu from './QdMoreMenu.vue'
 import QdSwitch from './QdSwitch.vue'
@@ -98,17 +99,20 @@ const HARNESS_KEY = 'harness'
 const HTTP_KEY = 'httpserve'
 const PORTS_KEY = 'ports'
 const SITES_KEY = 'sites'
+const MOBILE_KEY = 'ai-mobile'
 // 内置工具入口头像：走 EnvSidebar 的 v-html（与 RUNTIME_ICONS 同一套内联 SVG），
 // 用 Lucide 的 Server / Globe2 / Activity 图形替换原先的 ⬡ / ⌂ / ⇄ 字符。
 const SPECIAL_ICONS: Record<string, string> = {
   http: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>',
   sites: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
   ports: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>',
+  mobile: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>',
 }
 const isHarness = computed(() => selectedId.value === HARNESS_KEY)
 const isHttp = computed(() => selectedId.value === HTTP_KEY)
 const isPorts = computed(() => selectedId.value === PORTS_KEY)
 const isSites = computed(() => selectedId.value === SITES_KEY)
+const isMobile = computed(() => selectedId.value === MOBILE_KEY)
 
 // 侧边栏分组（按职责划分）：语言运行时 / 网络服务 / 数据库 / 中间件 / AI 服务 / 开发工具 / 内置工具。
 // 网络服务含 FTP（文件传输），故不复用旧名 webserver；中间件同时容纳 Redis/Memcached（缓存）
@@ -235,6 +239,9 @@ const sidebarGroups = computed(() => {
     const hit = (name: string, id: string) => !q || matchesTextOrPinyin([name, id], q)
     if (g === 'ai' && hit(t('navDsh'), HARNESS_KEY)) {
       items.push({ kind: 'special', id: HARNESS_KEY, name: t('navDsh'), avatar: 'DS', color: 'var(--color-accent)', active: isHarness.value, running: dshRunning.value })
+    }
+    if (g === 'ai' && hit(t('aiMobilePanelTitle'), MOBILE_KEY)) {
+      items.push({ kind: 'special', id: MOBILE_KEY, name: t('aiMobilePanelTitle'), avatar: SPECIAL_ICONS.mobile, color: 'var(--color-accent)', active: isMobile.value })
     }
     if (g === 'special') {
       if (hit(t('httpServe'), HTTP_KEY)) items.push({ kind: 'special', id: HTTP_KEY, name: t('httpServe'), avatar: SPECIAL_ICONS.http, color: SPECIAL_ITEM_COLORS.http, active: isHttp.value, running: httpAnyRunning.value })
@@ -435,7 +442,7 @@ const LAST_SECTION_KEY = 'quickdock.env.lastSection'
 
 /** 恢复前先确认这个区块还在：运行时会增删，特殊区块（harness/http/sites/ports）是固定项。 */
 function isKnownSection(id: string): boolean {
-  if (id === HARNESS_KEY || id === HTTP_KEY || id === SITES_KEY || id === PORTS_KEY) return true
+  if (id === HARNESS_KEY || id === HTTP_KEY || id === SITES_KEY || id === PORTS_KEY || id === MOBILE_KEY) return true
   return STATIC_CATALOG.some((r) => r.id === id)
 }
 
@@ -2894,6 +2901,7 @@ const dialogCtx = reactive({
 
         <!-- 本地开发站点：域名 + 自动 HTTPS + hosts（实现在 SitesPanel） -->
         <SitesPanel v-else-if="isSites" />
+        <EnvAiMobilePanel v-else-if="isMobile" />
 
         <template v-else-if="selected">
         <header class="detail-head">

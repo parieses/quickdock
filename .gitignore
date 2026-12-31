@@ -9,6 +9,8 @@
 *.test.exe
 *.syso
 vendor/
+!services/ai/lan/vendor/
+!services/ai/lan/vendor/*
 
 # --- Wails ---
 bin/

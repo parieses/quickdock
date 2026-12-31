@@ -1,0 +1,233 @@
+/* 由 style.css / app.css 的设计 token 与 .ai-md 排版机械同步，供手机页使用；勿手改色值。 */
+:root {
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 12px;
+  --space-6: 16px;
+  --space-7: 20px;
+  --radius-xs: 4px;
+  --radius-sm: 7px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-full: 9999px;
+  --radius-2xs: 2px;
+  --text-2xs: calc(10px * var(--font-scale));
+  --text-xs: calc(11px * var(--font-scale));
+  --text-caption: calc(12px * var(--font-scale));
+  --text-sm: calc(12px * var(--font-scale));
+  --text-md: calc(13px * var(--font-scale));
+  --text-base: calc(14px * var(--font-scale));
+  --text-lg: calc(15px * var(--font-scale));
+  --text-xl: calc(18px * var(--font-scale));
+  --font-scale: 1;
+  --opacity-disabled: 0.45;
+  --transition-fast: 110ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+:root, [data-theme="dark"] {
+  color-scheme: dark;
+  --color-bg-primary: #0d0d0f;
+  --color-bg-secondary: #111319;
+  --color-bg-tertiary: #1d212c;
+  --color-bg-hover: rgba(255, 255, 255, 0.055);
+  --color-bg-active: rgba(255, 255, 255, 0.10);
+  --color-card-bg: #161922;
+  --card-border-color: var(--color-hairline);
+  --color-border: rgba(255, 255, 255, 0.075);
+  --color-border-light: rgba(255, 255, 255, 0.13);
+  --color-border-focus: #6c7ce6;
+  --color-hairline: rgba(255, 255, 255, 0.075);
+  --color-text-primary: #f2f3f7;
+  --color-text-secondary: #c2c8d4;
+  --color-text-muted: #9aa2b2;
+  --color-text-caption: var(--color-text-secondary);
+  --color-text-disabled: #7c8492;
+  --color-accent: #6c7ce6;
+  --color-accent-ink: #a6b2ff;
+  --color-accent-bg: #1d2030;
+  --color-accent-border: rgba(108, 124, 230, 0.20);
+  --color-accent-text: #fff;
+  --color-danger-ink: #f28b82;
+  --color-danger-bg: #45272a;
+  --color-success: #22c55e;
+  --color-success-ink: #6fd99b;
+  --color-success-bg: #1e3a2b;
+  --color-code-bg: #131316;
+  --color-code-bar-bg: #1b1b1f;
+  --shadow-card: none;
+}
+[data-theme="light"] {
+  color-scheme: light;
+  --color-bg-primary: #f4f6fa;
+  --color-bg-secondary: #f8f9fc;
+  --color-bg-tertiary: #ffffff;
+  --color-bg-hover: rgba(20, 28, 48, 0.04);
+  --color-bg-active: rgba(20, 28, 48, 0.08);
+  --color-card-bg: #ffffff;
+  --card-border-color: var(--color-hairline);
+  --color-border: rgba(20, 28, 48, 0.085);
+  --color-border-light: rgba(20, 28, 48, 0.14);
+  --color-border-focus: #4f63d6;
+  --color-hairline: rgba(20, 28, 48, 0.085);
+  --color-text-primary: #161922;
+  --color-text-secondary: #525a6c;
+  --color-text-muted: #7e8698;
+  --color-text-disabled: #9aa2ae;
+  --color-accent: #4f63d6;
+  --color-accent-ink: #3b4ec0;
+  --color-accent-bg: #eef0fb;
+  --color-accent-border: rgba(79, 99, 214, 0.2);
+  --color-accent-text: #fff;
+  --color-danger-ink: #c62828;
+  --color-danger-bg: #fbe9e9;
+  --color-success: #22c55e;
+  --color-success-ink: #137a37;
+  --color-success-bg: #e4f6ec;
+  --color-code-bg: #f4f6f9;
+  --color-code-bar-bg: #e9ecf1;
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.06);
+}
+/* ================= AI 回复正文：markdown 排版 =================
+   全部放全局：正文由 v-html 渲染，scoped 的 :deep 依赖 data-v 属性，组件模块
+   一旦没随 HMR 更新就整套失效（列表变回方块、标题失去层级）。全局 CSS 走独立的
+   style 热更新，不受影响。
+   规则只用变量，明暗主题自动跟随。 */
+
+/* ---- 基础节奏 ----
+   --text-base(14px) / 1.75 是长文阅读档位：13px 的 --text-md 是界面正文，
+   放在 AI 回复这种宽栏里连读几行偏挤。这一档只给长文，不进列表行。 */
+.ai-md { font-size: var(--text-base); line-height: 1.75; color: var(--color-text-primary); }
+
+/* ---- 标题：四级，靠字号 + 装饰拉开层次 ----
+   原来 h1~h4 全是 14px/600，扫一眼分不出主次，整篇读起来是一个平面。 */
+.ai-md h1, .ai-md h2, .ai-md h3, .ai-md h4, .ai-md h5, .ai-md h6 {
+  margin: 18px 0 var(--space-4); font-weight: 650; line-height: 1.4;
+}
+.ai-md h1 { font-size: var(--text-xl); padding-bottom: 7px; border-bottom: 1px solid var(--color-border); }
+/* h2 是回答里最常用的层级，加一根竖条当锚点，长文里好扫 */
+.ai-md h2 { font-size: var(--text-lg); }
+.ai-md h2::before {
+  content: ''; display: inline-block; width: 3px; height: 0.9em;
+  margin-right: var(--space-4); vertical-align: -0.06em;
+  border-radius: var(--radius-2xs); background: var(--color-accent);
+}
+.ai-md h3 { font-size: var(--text-lg); }
+.ai-md h4 { font-size: var(--text-base); color: var(--color-text-secondary); }
+.ai-md h5, .ai-md h6 { font-size: var(--text-md); color: var(--color-text-secondary); }
+
+/* 首块不要顶部留白：回答第一行该贴着消息开头，否则像空了一段 */
+.ai-md-block:first-child > :first-child { margin-top: 0; }
+
+/* ---- 段落 ---- */
+.ai-md p { margin: 9px 0; }
+.ai-md li > p { margin: 0; }
+
+/* ---- 列表 ----
+   自绘符号：部分字体下浏览器会把 disc 渲染成方块（WebView2 偶发），序号也对不齐。
+   三级三种形状（实心点 / 空心环 / 短横），嵌套时一眼看出深浅。 */
+.ai-md ul, .ai-md ol { margin: var(--space-4) 0; padding-left: 21px; }
+.ai-md ul { list-style: none; }
+.ai-md ol { list-style: none; counter-reset: ai-md-ol; }
+.ai-md li { position: relative; margin: 3px 0; line-height: 1.7; }
+.ai-md li > ul, .ai-md li > ol { margin: 3px 0; }
+
+.ai-md ul > li:not(.ai-task-item)::before {
+  content: ''; position: absolute; left: -14px; top: 0.68em;
+  width: 5px; height: 5px; border-radius: 50%;
+  background: var(--color-text-muted);
+}
+.ai-md ul ul > li:not(.ai-task-item)::before {
+  background: transparent; border: 1px solid var(--color-text-muted);
+  box-sizing: border-box;
+}
+.ai-md ul ul ul > li:not(.ai-task-item)::before {
+  width: 6px; height: 2px; border: none; border-radius: var(--radius-xs);
+  top: 0.9em; background: var(--color-text-muted);
+}
+.ai-md ol > li { counter-increment: ai-md-ol; }
+.ai-md ol > li::before {
+  content: counter(ai-md-ol) '.'; position: absolute; left: -21px; top: 0;
+  color: var(--color-text-muted); font-variant-numeric: tabular-nums;
+}
+
+/* ---- 任务清单：多步任务的进度 ----
+   - [ ] / - [x] 由 renderer 输出 .ai-task-item / .ai-task-box（原生 input 会被
+   DOMPurify 默认白名单剥掉）。AI 做一项就把 [ ] 改成 [x]，界面实时打勾 + 划线。
+   只有「确实要拆步骤」的任务才该出现这份清单，简单问答不该有。 */
+.ai-md li.ai-task-item {
+  list-style: none; display: flex; align-items: flex-start; gap: var(--space-4);
+  margin: 5px 0;
+}
+.ai-md .ai-task-box {
+  flex: none; width: 15px; height: 15px; margin-top: var(--space-2);
+  border: 1.5px solid var(--color-border); border-radius: var(--radius-xs);
+  background: var(--color-bg-primary); box-sizing: border-box; position: relative;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+}
+.ai-md li.ai-task-item.is-done .ai-task-box {
+  border-color: var(--color-success);
+  background: var(--color-success);
+}
+.ai-md li.ai-task-item.is-done .ai-task-box::after {
+  content: '';
+  position: absolute;
+  left: 4px; top: 1px;
+  width: 4px; height: 8px;
+  border: solid var(--color-accent-text);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+/* 划线只加在文字上：连勾选框一起划会把「已完成」画成一条删除杠 */
+.ai-md li.ai-task-item.is-done { color: var(--color-text-muted); }
+.ai-md li.ai-task-item.is-done > *:not(.ai-task-box) {
+  text-decoration: line-through; text-decoration-thickness: 1px;
+}
+
+/* ---- 表格 ----
+   原来只有 border-collapse + 1px 全网格，是 HTML 的默认观感：框线比内容还抢眼。
+   改成「表头底色 + 行下边线 + 无外框」：行列关系靠留白和底色读，不靠堆框线。 */
+.ai-md table {
+  width: 100%; border-collapse: separate; border-spacing: 0;
+  font-size: var(--text-md); margin: var(--space-2) 0;
+}
+.ai-md thead th {
+  padding: var(--space-4) var(--space-5); text-align: left; white-space: nowrap;
+  font-weight: 600; color: var(--color-text-secondary);
+  background: var(--color-bg-tertiary);
+  border-bottom: 1px solid var(--color-border);
+}
+.ai-md thead th:first-child { border-top-left-radius: var(--radius-sm); }
+.ai-md thead th:last-child { border-top-right-radius: var(--radius-sm); }
+.ai-md tbody td {
+  padding: var(--space-4) var(--space-5); vertical-align: top;
+  border-bottom: 1px solid var(--color-border);
+}
+.ai-md tbody tr:last-child td { border-bottom: none; }
+.ai-md tbody tr:hover td { background: var(--color-bg-hover); }
+
+/* ---- 引用 / 分隔线 / 图片 / 强调 ---- */
+.ai-md blockquote {
+  margin: 10px 0; padding: var(--space-4) 14px;
+  border-left: 3px solid var(--color-accent-border);
+  background: var(--color-bg-secondary);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  color: var(--color-text-secondary);
+}
+.ai-md blockquote p { margin: 0; }
+.ai-md hr { height: 0; margin: 18px 0; border: 0; border-top: 1px solid var(--color-border); }
+.ai-md img { max-width: 100%; height: auto; border-radius: var(--radius-sm); }
+.ai-md strong { font-weight: 650; }
+/* 与 AiMessageList.vue 的 .ai-msg / .md-code 对齐 */
+.ai-md a { color: var(--color-accent-ink); text-decoration: none; }
+.ai-md a:hover { text-decoration: underline; }
+.ai-md br { display: inline; }
+.ai-md .md-code { margin: var(--space-4) 0; border: none; border-radius: var(--radius-md); overflow: hidden; background: var(--color-code-bg); }
+.ai-md .md-code-bar { display: flex; align-items: center; justify-content: space-between; padding: var(--space-2) var(--space-3) var(--space-2) 10px; background: var(--color-code-bar-bg); font-size: var(--text-caption); color: var(--color-text-caption); }
+.ai-md .md-code-lang { text-transform: lowercase; letter-spacing: .02em; }
+.ai-md .md-code-copy { border: none; background: transparent; color: var(--color-text-muted); cursor: pointer; font-size: var(--text-caption); padding: 2px 6px; border-radius: var(--radius-xs); }
+.ai-md .md-code-copy:hover { background: var(--color-bg-hover); color: var(--color-accent-ink); }
+.ai-md pre { margin: 0; padding: var(--space-4) var(--space-5); overflow-x: auto; font: 12px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.ai-md code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.ai-md :not(pre) > code { padding: 1px 5px; border-radius: var(--radius-xs); background: var(--color-bg-tertiary); font-size: .9em; }
+

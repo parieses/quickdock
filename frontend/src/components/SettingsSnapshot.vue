@@ -9,6 +9,7 @@ import { CreateSnapshot, ListSnapshots, DeleteSnapshot, RestoreSnapshot, GetSnap
 import { GetValue, SetValue } from '../../bindings/quickdock/services/appservice'
 import type { Snapshot, ToastAPI } from '../types'
 import { useWorkspaceStore } from '../stores/workspace'
+import QdDateTimePicker from './QdDateTimePicker.vue'
 
 type AutoMode = 'off' | 'daily' | 'weekly'
 
@@ -232,7 +233,7 @@ function formatDate(iso: string): string {
         </label>
         <label class="snapshot-field">
           <span class="snapshot-field-label">{{ t('snapshotAutoTime') }}</span>
-          <input v-model="cfg.autoTime" type="time" class="snapshot-input" />
+          <QdDateTimePicker mode="time" v-model="cfg.autoTime" class="snapshot-input" />
         </label>
         <label v-if="cfg.autoMode === 'weekly'" class="snapshot-field">
           <span class="snapshot-field-label">{{ t('snapshotAutoWeekday') }}</span>

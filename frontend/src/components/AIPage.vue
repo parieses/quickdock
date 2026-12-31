@@ -104,6 +104,7 @@ import {
   AISummarizeConversation,
   AIRenameConversation,
   AIDeleteConversation,
+  AIPurgeTempConversation,
   AIForkConversation,
   AILoadImage,
   AIListSpaces,
@@ -137,6 +138,7 @@ import {
   AISetExtServerEnabled,
   AIJobsList,
   AISessionTimeline,
+  AIRunningConversations,
 } from '../../bindings/quickdock/services/ai/aiservice'
 import { PickFolderPath } from '../../bindings/quickdock/services/plugin/pluginservice'
 import { RevealInExplorer } from '../../bindings/quickdock/services/system/systemservice'
@@ -255,8 +257,10 @@ const activeRun = computed<AIRun | null>(
 )
 /** 当前这一页是否正在生成（后台跑别的任务时不算） */
 const streamingHere = computed(() => !!activeRun.value)
+/** 手机端/定时任务等外部发起的运行中会话（不进本机 runs，由后端运行位轮询补全） */
+const externalRunningIds = ref<string[]>([])
 /** 有没有任意一条在跑：侧栏转圈、页面保活标记这类「全局有没有活儿」的地方用它 */
-const streaming = computed(() => runs.value.length > 0)
+const streaming = computed(() => runs.value.length > 0 || externalRunningIds.value.length > 0)
 
 /** 某条会话上一次失败的报错。键是会话 id，落地页/新任务用空串。 */
 const convErrors = ref<Record<string, string>>({})
@@ -299,6 +303,28 @@ function markConvFinished(id: string, failed = false) {
   // 但用户根本看不见那条回答——这时候该留点。
   if (activeId.value === id && pageActive.value) delete convRunState.value[id]
   else convRunState.value[id] = failed ? 'error' : 'done'
+}
+
+// 外部发起的轮次（手机页等）不经过本机 runs，桌面端侧栏与全局活动点都会漏掉。
+// 每 2.5s 轮询后端运行位（acquireConvRun），只补/撤自己负责的那部分状态，不碰本地 runs。
+let externalRunTimer: number | null = null
+async function pollExternalRuns() {
+  if (!pageActive.value) return
+  try {
+    const ids = await AIRunningConversations()
+    const local = new Set(runs.value.map((r) => r.convId))
+    const remote = (ids || []).filter((id) => id && !local.has(id))
+    const prev = new Set(externalRunningIds.value)
+    const now = new Set(remote)
+    for (const id of remote) convRunState.value[id] = 'running'
+    for (const id of prev) {
+      if (!now.has(id) && !local.has(id) && convRunState.value[id] === 'running') markConvFinished(id)
+    }
+    externalRunningIds.value = remote
+  } catch { /* 轮询失败下轮再试，不打断当前对话 */ }
+}
+function stopExternalRun(id: string) {
+  void tellStop(id).catch(() => { /* 旁路信号，失败不阻塞界面 */ })
 }
 
 // 新建任务的待定归属：选了目录就有 spaceId，没选就是普通任务。
@@ -454,12 +480,23 @@ function toggleSidePanel() {
 }
 
 // 消息区产物条（含流式产物）点击：打开面板并直接跳到那个文件。
-function openArtifactInPanel(a: AIArtifact) {
+function openArtifactInPanel(a: AIArtifact, cwd = convCwd.value) {
   if (!sideOpen.value) {
     sideOpen.value = true
     sidePanelRef.value?.ensureTab()
   }
-  void sidePanelRef.value?.openArtifact(a)
+  void sidePanelRef.value?.openArtifact(a, cwd)
+}
+
+// 回复里的本地图片路径：交给右侧面板开图片标签预览。
+function openImagePath(path: string) {
+  const p = path.trim()
+  if (!p) return
+  openArtifactInPanel({
+    name: p.split(/[\\/]/).pop() || p,
+    path: p,
+    op: 'write',
+  })
 }
 
 // ---- 工具卡片的展示 ----
@@ -918,6 +955,15 @@ md.use(mathExtension())
 // 从「几十种语言逐个打分」降到十种，首渲卡顿随之消失。
 const AUTO_HL_LANGS = ['javascript', 'typescript', 'python', 'go', 'rust', 'java', 'bash', 'json', 'sql', 'css']
 
+// AI 回复里常以 `poster/xxx.png` 这种内联代码或本地图片链接给出生成的图片。
+// 匹配成可点击按钮，点击后由右侧面板打开图片标签预览（相对路径按会话 cwd 解析）。
+const MD_LOCAL_IMG_RE = /\.(?:png|jpe?g|gif|webp|bmp|ico|svg)$/i
+function isLocalImagePath(p: string): boolean {
+  if (!p || p.length > 600 || p.includes('<') || p.includes('"')) return false
+  if (/^[a-z][a-z0-9+.-]*:/i.test(p) && !/^[a-z]:[\\/]/i.test(p)) return false
+  return MD_LOCAL_IMG_RE.test(p)
+}
+
 md.use({
   renderer: {
     code(token: { text: string; lang?: string }) {
@@ -971,6 +1017,23 @@ md.use({
         `</div>` +
         `<pre><code${lang ? ` class="language-${escapeHtml(lang)}"` : ''}>${body}</code></pre>` +
       `</div>`
+    },
+    // 本地图片路径：inline code 里的 `poster/xxx.png`、markdown 图片里的相对路径
+    // 都变成可点击按钮，点开走右侧面板预览；外链/远程图片保持原样。
+    codespan(token: { text: string }) {
+      const p = token.text.trim()
+      if (isLocalImagePath(p)) {
+        return `<button type="button" class="md-img-path" data-img-path="${escapeHtml(p)}" title="${escapeHtml(p)}">${escapeHtml(token.text)}</button>`
+      }
+      return `<code>${escapeHtml(token.text)}</code>`
+    },
+    image(token: { href?: string; text?: string; title?: string | null }) {
+      const href = (token.href || '').trim()
+      const label = token.text || href
+      if (isLocalImagePath(href)) {
+        return `<button type="button" class="md-img-path" data-img-path="${escapeHtml(href)}" title="${escapeHtml(href)}">${escapeHtml(label)}</button>`
+      }
+      return `<img src="${escapeHtml(href)}" alt="${escapeHtml(token.text || '')}"${token.title ? ` title="${escapeHtml(token.title)}"` : ''} />`
     },
     // 任务清单：- [ ] / - [x]（GitHub 风格）渲染成带样式的勾选框，而非原生 <input>。
     // 原生 <input> 会被 DOMPurify 默认白名单剥掉（表单元素），勾选框就消失了；
@@ -2032,6 +2095,48 @@ async function delConv(id: string) {
   }
 }
 
+// 临时对话：右侧面板的独立标签页，继承主对话历史上文，内容随关闭标签消失，
+// 只留 ai_usage 花费。用 sessionStorage 而非 localStorage：刷新页面仍认得临时会话，
+// 关掉应用窗口即失效，不会把临时态带到下次启动。
+const TEMP_CONV_KEY = 'quickdock.ai.tempConvs'
+function loadTempConvIds(): Set<string> {
+  try {
+    const raw = sessionStorage.getItem(TEMP_CONV_KEY)
+    const arr = raw ? JSON.parse(raw) : []
+    return new Set(Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+const tempConvIds = ref<Set<string>>(loadTempConvIds())
+function saveTempConvIds() {
+  try {
+    sessionStorage.setItem(TEMP_CONV_KEY, JSON.stringify([...tempConvIds.value]))
+  } catch { /* 隐私模式下 sessionStorage 不可用：仅失去刷新保留能力 */ }
+}
+// 侧栏隐藏临时会话：库里还留着它们，只是不出现在任务/空间列表里，关闭标签后硬删。
+const visibleConversations = computed(() => conversations.value.filter((c) => !tempConvIds.value.has(c.id)))
+const visibleTaskConversations = computed(() => taskConversations.value.filter((c) => !tempConvIds.value.has(c.id)))
+const visibleShownSpaces = computed(() =>
+  shownSpaces.value.map((s) => ({ ...s, tasks: s.tasks.filter((c) => !tempConvIds.value.has(c.id)) })))
+
+function markTempConv(id: string) {
+  tempConvIds.value.add(id)
+  saveTempConvIds()
+}
+
+async function purgeTempConv(id: string) {
+  if (!tempConvIds.value.has(id)) return
+  try {
+    unwrap(await AIPurgeTempConversation(id))
+    tempConvIds.value.delete(id)
+    conversations.value = conversations.value.filter((c) => c.id !== id)
+    saveTempConvIds()
+  } catch (e) {
+    reportError(e, 'AIPage.purgeTempConv')
+  }
+}
+
 // 会话分叉：从某条历史回答处复制上下文开新会话，原会话不动。
 // 用途是「AI 跑偏了」的回溯：分一条支线从还健康的回答处重问，不必重发
 // 前面的全部上下文。分完直接切进新会话，用户立刻能接着问。
@@ -2758,6 +2863,7 @@ function msgStat(m: AIMessage): AIStreamStat | null {
 const {
   send,
   stop,
+  tellStop,
   queueInjectText,
   pendingInjectsHere,
   rushInject,
@@ -2884,6 +2990,7 @@ onActivated(() => {
   aiFinishedUnread.value = false
   // 回来时正看着的那条就算「已经看过了」：它的点是在别的页面期间攒下来的
   if (activeId.value) delete convRunState.value[activeId.value]
+  void pollExternalRuns()
   reportAIPageVisible(true)
   // 侧栏是「进页面那一刻」的快照。定时任务在后端无头执行、空间在后端被认领/改名，
   // 两条路都不经过本页——切回来若不重拉，用户看到的就是旧快照：空间还挂着老名字
@@ -2948,6 +3055,7 @@ const {
 } = useAiRichInteractions({
   t, toast, copy, mermaidLabels,
   getMsgArea: () => msgListRef.value?.areaEl() || null,
+  openImagePath,
 })
 
 // 笔记 ↔ AI：AI 回复转存为笔记树里的一篇文档（与剪贴板「存为笔记」一致）。
@@ -3187,6 +3295,9 @@ onMounted(async () => {
   // 面板打开时它自己按 2.5s 轮询明细，两者互不依赖。
   void refreshJobBadge()
   scheduleJobBadge()
+  // 外部端（手机）发起的运行不进本机 runs：轮询后端运行位补齐侧栏点与全局活动点。
+  void pollExternalRuns()
+  externalRunTimer = window.setInterval(() => { void pollExternalRuns() }, 2500)
   // 会话/空间目录此时已就绪：首次探测 git 分支（effectiveDir 的 watch 已在其定义处
   // 建立，见「新建空间」声明之后的注释）。这里只跑一次首探，后续变化由那条 watch 接管。
   loadGitBranch()
@@ -3287,6 +3398,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  if (externalRunTimer !== null) { clearInterval(externalRunTimer); externalRunTimer = null }
   // 遮罩几何的 ResizeObserver 跟着组件收，别对已卸载的元素继续量。
   convSkeletonRO?.disconnect()
   convSkeletonRO = null
@@ -3337,15 +3449,15 @@ onUnmounted(() => {
       v-model:spaces-expanded="spacesExpanded"
       v-model:rename-text="renameText"
       v-model:space-name-text="spaceNameText"
-      :conversations="conversations"
+      :conversations="visibleConversations"
       :spaces="spaces"
       :active-id="activeId"
       :run-state="convRunState"
       :starred-convs="starredConvs"
       :msg-hits="filteredMsgHits"
       :msg-hits-loading="msgHitsLoading"
-      :task-conversations="taskConversations"
-      :shown-spaces="shownSpaces"
+      :task-conversations="visibleTaskConversations"
+      :shown-spaces="visibleShownSpaces"
       :visible-spaces="visibleSpaces"
       :expanded-space-tasks="expandedSpaceTasks"
       :flash-space-id="flashSpaceId"
@@ -3562,6 +3674,12 @@ onUnmounted(() => {
         @open-history="schedHistoryOpen = true"
       />
       <!-- 消息区 -->
+      <!-- 手机端等其他端发起的运行：本机 runs 为空，但这条会话确实在跑 -->
+      <div v-if="externalRunningIds.includes(activeId)" class="ai-external-run">
+        <span class="dot"></span>
+        <span>{{ t('aiExternalRunning') }}</span>
+        <button class="btn btn-secondary" @click="stopExternalRun(activeId)">{{ t('aiStop') }}</button>
+      </div>
       <!-- 本轮实时用时状态条：计时自己走（见 AiRoundBar），父组件不再持有
            每 200ms 变一次的值——否则一次跳动就要重渲染整页。 -->
       <AiRoundBar
@@ -3936,7 +4054,10 @@ onUnmounted(() => {
       :open="sideOpen"
       :conv-key="activeId"
       :artifacts="convArtifacts"
+      :cwd="convCwd"
       @update:open="sideOpen = $event"
+      @temp-conv-ready="markTempConv"
+      @purge-temp-conv="purgeTempConv"
     />
     <!-- 运行记录：与定时任务页共用同一个弹窗（状态、耗时、失败筛选、导出、
          跳转会话都在里面）。会话所属任务已删除时 task 为 null，弹窗自己会空着，
@@ -3998,6 +4119,17 @@ onUnmounted(() => {
 /* 主区：position:relative 是两个浮层（大纲面板）与「回到底部」按钮的定位锚点，
    拆出去的子组件靠 display:contents 让内容继续参与这里的布局。 */
 .ai-main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; position: relative; }
+
+/* 外部端（手机）发起的运行提示条：桌面端 runs 为空，用户仍需要知道在跑并能停。 */
+.ai-external-run {
+  display: flex; align-items: center; gap: var(--space-3);
+  padding: var(--space-2) var(--space-6);
+  background: var(--color-accent-bg);
+  border-bottom: 1px solid var(--color-accent-border);
+  font-size: var(--text-caption); color: var(--color-accent-ink);
+}
+.ai-external-run .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--color-accent); animation: ai-conv-breathe 1.1s ease-in-out infinite; }
+.ai-external-run .btn { margin-left: auto; padding: 2px 10px; font-size: var(--text-caption); }
 
 /* 会话切换遮罩：只盖消息区（top/bottom 由 ResizeObserver 写进 style，点击时只读缓存），
    不压工具栏和输入区。pointer-events:none 不挡交互；z-index 低于划词浮层(50)/

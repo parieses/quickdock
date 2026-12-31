@@ -25,10 +25,12 @@ export interface AiRichInteractionsDeps {
   mermaidLabels: () => MermaidLabels
   /** 消息滚动容器（选区判定只在消息区内生效） */
   getMsgArea: () => HTMLElement | null
+  /** 点击回复里的本地图片路径：在右侧面板打开图片标签 */
+  openImagePath: (path: string) => void
 }
 
 export function useAiRichInteractions(deps: AiRichInteractionsDeps) {
-  const { t, toast, copy, mermaidLabels, getMsgArea } = deps
+  const { t, toast, copy, mermaidLabels, getMsgArea, openImagePath } = deps
 
   // 复制反馈的 1.2s 计时与 mouseup 后的选区检测都可能在组件卸载后才到点；
   // 统一登记，卸载时清掉，避免回调摸到已卸载的浮层 / 已移除的按钮。
@@ -65,6 +67,12 @@ function onMsgClick(e: MouseEvent) {
       delete wrap.dataset.mermaidFailed
       renderMermaidIn(wrap)
     }
+    return
+  }
+  // 本地图片路径：点开在右侧面板预览（相对路径按会话 cwd 解析）
+  const imgPath = target.closest?.('[data-img-path]') as HTMLElement | null
+  if (imgPath?.dataset.imgPath) {
+    openImagePath(imgPath.dataset.imgPath)
     return
   }
   // 表格表头点击排序（v-html 真实 DOM，原生事件委托）

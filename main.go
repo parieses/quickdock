@@ -1037,6 +1037,10 @@ func main() {
 
 	// 启动本地 AI 流式服务（127.0.0.1 随机端口，供前端 fetch 流式读取）
 	aiSvc.StartAIStreamServer()
+	// 局域网手机访问服务（仅环境管理中开启且设过密码时监听）
+	if err := aiSvc.StartAILanServer(); err != nil {
+		logger.W("[ai-lan] 启动失败: %v", err)
+	}
 
 	// 初始化自动更新器（GitHub Releases Provider）
 	if err := initUpdater(app, appVersion); err != nil {
@@ -1358,6 +1362,7 @@ func main() {
 	// 两条退出路径（托盘退出 vs v3 生命周期）各自兜底；ShutdownAll/CloseAll 内部
 	// 以 guard 保证幂等，重复调用安全无副作用，故此处与 ServiceShutdown 重复是有意设计。
 	aiSvc.StopAIStreamServer()
+	aiSvc.StopAILanServer()
 	asr.Default.StopResident()
 	pluginMgr.ShutdownAll()
 	// 关闭 SSH 终端会话：会话常驻在 Go 侧（关窗口不断连），

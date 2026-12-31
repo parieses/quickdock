@@ -42,6 +42,9 @@ func AISkillsDir() string     { return aiSub("skills") }       // 技能本体�
 // AISkillManifestPath 技能启用清单。
 func AISkillManifestPath() string { return aiSub("skills.json") }
 
+// AILanConfigPath 局域网手机访问配置（开关 / 密码哈希 / 会话盐）。
+func AILanConfigPath() string { return aiSub("lan.json") }
+
 // AIImageRelDir 图片目录「相对数据目录」的写法。
 // DB 的 ai_messages.images 存的是相对路径，落库与校验必须用同一个值。
 func AIImageRelDir() string { return filepath.Join(aiRootName, "images") }

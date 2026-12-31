@@ -263,6 +263,7 @@ const TOOL_ICON: Record<string, Component> = {
   port_list: LayoutList, log_list: FileText, log_read: FileText,
   monitor_list: Clock, monitor_check_now: Clock, monitor_logs: Clock,
   schedule_list: Clock, schedule_runs: Clock, schedule_run_now: Play,
+  schedule_create: FilePlus, schedule_update: PenLine,
   // 脚本任务：建/写用「新建文件」「改文件」的图标，读用文件/目录，装依赖用包，
   // 一眼能看出这一步是在动代码还是在装东西。
   script_list: ListChecks, script_files: FolderTree, script_read_file: FileText,
@@ -319,6 +320,7 @@ const TOOL_VERB: Record<string, string> = {
   log_list: 'aiToolVerbQuery', log_read: 'aiToolVerbRead',
   monitor_list: 'aiToolVerbQuery', monitor_check_now: 'aiToolVerbCheck', monitor_logs: 'aiToolVerbQuery',
   schedule_list: 'aiToolVerbQuery', schedule_runs: 'aiToolVerbQuery', schedule_run_now: 'aiToolVerbRun',
+  schedule_create: 'aiToolVerbAdd', schedule_update: 'aiToolVerbUpdate',
   script_list: 'aiToolVerbQuery', script_files: 'aiToolVerbList', script_read_file: 'aiToolVerbRead',
   script_runs: 'aiToolVerbQuery', script_log: 'aiToolVerbRead', script_run: 'aiToolVerbRun',
   script_create: 'aiToolVerbScriptCreate', script_write_file: 'aiToolVerbScriptWrite',

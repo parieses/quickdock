@@ -14,6 +14,7 @@ import { writeStored, removeStored } from '../utils/storage'
 import ConfirmDialog from './ConfirmDialog.vue'
 import EntityLinkPicker from './EntityLinkPicker.vue'
 import QdSearchBox from './QdSearchBox.vue'
+import QdDateTimePicker from './QdDateTimePicker.vue'
 import FocusStatsPanel from './FocusStatsPanel.vue'
 import {
   CreateTodo, ListTodos, UpdateTodo, ToggleTodo, DeleteTodo, ClearCompletedTodos,
@@ -1476,13 +1477,9 @@ async function batchPatch(patch: Record<string, string>, msgKey: string, params:
 async function batchSetStatus(status: string) {
   await batchPatch({ status }, 'todoBatchStatusDone', { n: selectedIds.value.size, status: statusLabel(status) })
 }
-async function batchSetDue(e: Event) {
-  const el = e.target as HTMLInputElement
-  const v = el.value
-  // 原生 date 控件在 iOS/部分 webview 上会连发 change 但值为空，空值不当成「清空」
+async function batchSetDue(v: string) {
   if (!v) return
   await batchPatch({ dueDate: v }, 'todoBatchDueDone', { n: selectedIds.value.size, date: v })
-  el.value = ''
 }
 async function batchClearDue() {
   await batchPatch({ dueDate: '' }, 'todoBatchDueCleared', { n: selectedIds.value.size })
@@ -1789,7 +1786,7 @@ onUnmounted(() => {
               <!-- 批量改期：原生日期控件，选完即生效（不额外弹窗，多一次点击换不到任何信息） -->
               <label class="batch-field" :title="t('todoBatchDueTip')">
                 <CalendarDays :size="12" />
-                <input type="date" class="batch-date" :disabled="batchBusy" @change="batchSetDue" />
+                <QdDateTimePicker mode="date" model-value="" class="batch-date" :disabled="batchBusy" @update:model-value="batchSetDue" />
               </label>
               <button class="qd-btn qd-btn-sm" :disabled="batchBusy" @click="batchClearDue">{{ t('todoBatchClearDue') }}</button>
               <select class="batch-prio" :disabled="batchBusy" :title="t('todoPriority')" @change="batchSetPriority">
@@ -1931,7 +1928,9 @@ onUnmounted(() => {
 
               <!-- 自定义改期：行内日期输入框，选完即改；Esc / 再点日历图标收起 -->
               <div v-if="snoozeDateFor === todo.id" class="snooze-date" @click.stop>
-                <input v-model="snoozeDateValue" type="date" @change="applySnoozeDate(todo)" @keyup.esc="snoozeDateFor = ''" />
+                <QdDateTimePicker mode="date" :model-value="snoozeDateValue"
+                  @update:model-value="(v: string) => { snoozeDateValue = v; void applySnoozeDate(todo) }"
+                  @keyup.esc="snoozeDateFor = ''" />
               </div>
 
               <!-- 4.1 子任务（单层级 checklist）-->
@@ -1962,8 +1961,8 @@ onUnmounted(() => {
                           @click="toggleSubDue(st)">
                     <CalendarDays :size="11" />
                   </button>
-                  <input v-if="subDueFor === st.id" type="date" class="sub-date"
-                         :value="st.dueDate" @change="commitSubDue(st, ($event.target as HTMLInputElement).value)" @blur="subDueFor = ''" />
+                  <QdDateTimePicker mode="date" v-if="subDueFor === st.id" class="sub-date"
+                         :model-value="st.dueDate" @update:model-value="(v: string) => void commitSubDue(st, v)" />
                   <!-- 上下移：单层 checklist 的排序只能靠拖，但子任务行太小拖不准 -->
                   <div class="sub-move">
                     <button class="act sub-act" :disabled="si === 0" @click="moveSub(st, -1)" :title="t('todoSubMoveUp')"><ChevronUp :size="11" /></button>
@@ -2100,16 +2099,16 @@ onUnmounted(() => {
         <div class="modal-grid">
           <div>
             <label><Clock :size="12" /> {{ t('todoStartTime') }}</label>
-            <input v-model="editStart" type="datetime-local" step="1" class="modal-input" />
+            <QdDateTimePicker mode="datetime" v-model="editStart" :with-seconds="true" />
           </div>
           <div>
             <label><Clock :size="12" /> {{ t('todoEndTime') }}</label>
-            <input v-model="editEnd" type="datetime-local" step="1" class="modal-input" />
+            <QdDateTimePicker mode="datetime" v-model="editEnd" :with-seconds="true" />
           </div>
         </div>
 
         <label><Bell :size="12" /> {{ t('todoReminderTime') }}</label>
-        <input v-model="editReminder" type="datetime-local" step="1" class="modal-input" />
+        <QdDateTimePicker mode="datetime" v-model="editReminder" :with-seconds="true" />
 
         <!-- 4.4 重复 -->
         <label>{{ t('todoRecurrence') }}</label>
@@ -2119,7 +2118,7 @@ onUnmounted(() => {
         <div v-if="editRecKind !== 'none'" class="modal-grid">
           <div>
             <label><Clock :size="12" /> {{ t('todoRecTime') }}</label>
-            <input v-model="editRecTime" type="time" step="1" class="modal-input" />
+            <QdDateTimePicker mode="time" v-model="editRecTime" :with-seconds="true" class="modal-input" />
           </div>
           <div v-if="editRecKind === 'weekly'">
             <label>{{ t('todoRecWeekdays') }}</label>
@@ -2143,7 +2142,7 @@ onUnmounted(() => {
         <input v-model="editTags" class="modal-input" :placeholder="t('todoTagsPh')" list="todo-tag-options" />
 
         <label>{{ t('todoDue') }}</label>
-        <input v-model="editDueDate" type="date" class="modal-input" />
+        <QdDateTimePicker mode="date" v-model="editDueDate" class="modal-input" />
 
         <label>{{ t('todoNote') }}</label>
         <input v-model="editNote" class="modal-input" />
@@ -2175,16 +2174,16 @@ onUnmounted(() => {
         <div class="modal-grid">
           <div>
             <label><Clock :size="12" /> {{ t('todoStartTime') }}</label>
-            <input v-model="cStart" type="datetime-local" step="1" class="modal-input" />
+            <QdDateTimePicker mode="datetime" v-model="cStart" :with-seconds="true" />
           </div>
           <div>
             <label><Clock :size="12" /> {{ t('todoEndTime') }}</label>
-            <input v-model="cEnd" type="datetime-local" step="1" class="modal-input" />
+            <QdDateTimePicker mode="datetime" v-model="cEnd" :with-seconds="true" />
           </div>
         </div>
 
         <label><Bell :size="12" /> {{ t('todoReminderTime') }}</label>
-        <input v-model="cReminder" type="datetime-local" step="1" class="modal-input" />
+        <QdDateTimePicker mode="datetime" v-model="cReminder" :with-seconds="true" />
 
         <!-- 4.4 重复 -->
         <label>{{ t('todoRecurrence') }}</label>
@@ -2194,7 +2193,7 @@ onUnmounted(() => {
         <div v-if="cRecKind !== 'none'" class="modal-grid">
           <div>
             <label><Clock :size="12" /> {{ t('todoRecTime') }}</label>
-            <input v-model="cRecTime" type="time" step="1" class="modal-input" />
+            <QdDateTimePicker mode="time" v-model="cRecTime" :with-seconds="true" class="modal-input" />
           </div>
           <div v-if="cRecKind === 'weekly'">
             <label>{{ t('todoRecWeekdays') }}</label>
@@ -2207,7 +2206,7 @@ onUnmounted(() => {
         <input v-model="cTags" class="modal-input" :placeholder="t('todoTagsPh')" list="todo-tag-options" />
 
         <label>{{ t('todoDue') }}</label>
-        <input v-model="cDueDate" type="date" class="modal-input" />
+        <QdDateTimePicker mode="date" v-model="cDueDate" class="modal-input" />
 
         <label>{{ t('todoNote') }}</label>
         <input v-model="cNote" class="modal-input" />
@@ -2704,7 +2703,7 @@ onUnmounted(() => {
 .complete-scope button:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
 /* 自定义改期的行内日期框：放在操作行下方，不额外占一行高度 */
 .snooze-date { position: absolute; right: var(--space-5); top: calc(100% - var(--space-1)); z-index: var(--z-dropdown); }
-.snooze-date input { font-size: var(--text-xs); font-family: inherit; padding: var(--space-1) var(--space-2); color: var(--color-text-primary); background: var(--color-bg-primary); border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
+.snooze-date .qd-date-picker { font-size: var(--text-xs); font-family: inherit; padding: var(--space-1) var(--space-2); color: var(--color-text-primary); background: var(--color-bg-primary); border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
 .todo-item:hover { background: var(--color-bg-hover); }
 /* 深链定位后的短暂高亮：一天可能有十几条，不给个落点眼睛找不到滚到哪了 */
 .todo-item.todo-flash {
@@ -2763,7 +2762,7 @@ onUnmounted(() => {
 /* 弹窗 */
 .modal-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
 .modal-grid > * { min-width: 0; }
-.modal-grid input[type="datetime-local"] { width: 100%; box-sizing: border-box; }
+.qd-dt .modal-input { font-size: var(--text-xs); padding: 0 var(--space-2); }
 .occ-hint { margin: var(--space-1) 0 0; font-size: var(--text-caption); color: var(--color-text-caption); line-height: 1.5; }
 
 /* 弹窗内错误条：页面级 .todo-error 在遮罩下面，弹窗必须自带一处反馈。

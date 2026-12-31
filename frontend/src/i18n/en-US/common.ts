@@ -1032,4 +1032,13 @@ export default {
   restoreSuccessDesktop: 'Restored. Changes will take effect when you revisit each page.',
   navToday: 'Today',
   navFeed: 'RSS Feeds',
+  qdTimeHour: 'Hour',
+  qdTimeMinute: 'Min',
+  qdTimeSecond: 'Sec',
+  qdTimeNow: 'Now',
+  qdDateWeekdays: 'Mo,Tu,We,Th,Fr,Sa,Su',
+  qdDateToday: 'Today',
+  qdDatePrev: 'Previous month',
+  qdDateNext: 'Next month',
+  qdDateConfirm: 'Done',
 }

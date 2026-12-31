@@ -57,12 +57,13 @@ var aiPreviewHTMLExts = map[string]bool{".html": true, ".htm": true}
 var aiPreviewOfficeExts = map[string]bool{".docx": true, ".xlsx": true}
 
 // AIReadPreviewFile 读一个文件供前端预览（bound）。
+// cwd 是会话工作目录，用于解析回复里出现的相对图片路径（如 poster/xxx.png）。
 //
 // 返回值按 kind 分三路：
 //   - image：dataUrl（base64，img 标签直接渲染）
 //   - text：content（已按上限截断，truncated 标记）
 //   - binary：两边都不是（含 NUL 的非图片），前端引导去系统里打开
-func (a *AIService) AIReadPreviewFile(path string) *services.ApiResult {
+func (a *AIService) AIReadPreviewFile(path, cwd string) *services.ApiResult {
 	if r := a.dbOK(); r != nil {
 		return r
 	}
@@ -74,7 +75,7 @@ func (a *AIService) AIReadPreviewFile(path string) *services.ApiResult {
 	// 传输排队、还是前端首帧渲染。这里只给 Go 侧的耗时——超过 300ms 打一条，
 	// 日志里没有这条就说明慢在前端（或文件系统之外）。
 	start := time.Now()
-	abs, err := fsguard.ResolveRead(a.App.DB, raw, "", true)
+	abs, err := fsguard.ResolveRead(a.App.DB, raw, cwd, true)
 	defer func() {
 		if d := time.Since(start); d > 300*time.Millisecond {
 			logger.W("[ai-preview] 读取 %s 耗时 %s", abs, d.Round(time.Millisecond))
@@ -227,4 +228,55 @@ func (a *AIService) AISavePreviewFile(path, content string) *services.ApiResult 
 		"size":    info.Size(),
 		"modTime": info.ModTime().Format(time.RFC3339),
 	})
+}
+
+// AIWorkspaceEntry 工作空间文件树一层的一个条目。
+type AIWorkspaceEntry struct {
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	IsDir   bool   `json:"isDir"`
+	Size    int64  `json:"size"`
+	ModTime string `json:"modTime"`
+}
+
+// AIListWorkspaceDir 列举会话工作目录的一层内容（bound）。
+//
+// 不复用 EditorListDir：那条路走 editor 的独立授权表，AI 会话工作目录只在
+// fsguard 读白名单里，直接列会被拦「未授权」。这里与 AIReadPreviewFile 用
+// 同一套 ResolveRead，保证「能列出来就能点开」。
+func (a *AIService) AIListWorkspaceDir(path string, includeHidden bool) *services.ApiResult {
+	if r := a.dbOK(); r != nil {
+		return r
+	}
+	raw := strings.TrimSpace(path)
+	if raw == "" {
+		return services.Fail(errors.New("缺少参数 path"))
+	}
+	abs, err := fsguard.ResolveRead(a.App.DB, raw, "", false)
+	if err != nil {
+		return services.Fail(err)
+	}
+	entries, err := os.ReadDir(abs)
+	if err != nil {
+		return services.Fail(fmt.Errorf("读取目录失败：%v", err))
+	}
+	out := make([]AIWorkspaceEntry, 0, len(entries))
+	for _, e := range entries {
+		name := e.Name()
+		if !includeHidden && strings.HasPrefix(name, ".") {
+			continue
+		}
+		info, ierr := e.Info()
+		if ierr != nil {
+			continue
+		}
+		out = append(out, AIWorkspaceEntry{
+			Name:    name,
+			Path:    filepath.Join(abs, name),
+			IsDir:   e.IsDir(),
+			Size:    info.Size(),
+			ModTime: info.ModTime().Format(time.RFC3339),
+		})
+	}
+	return services.Ok(out)
 }

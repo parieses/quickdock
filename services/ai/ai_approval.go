@@ -169,7 +169,7 @@ func aiApprovalPolicyFor(name string, level int, rules map[string]approvalMode) 
 // approvalGrantKey 「本次会话都允许」记在哪个 key 上。
 //
 // 第二个返回值为 false 表示这次不给记住按钮。粒度由工具自己声明（Tool.GrantKey）：
-// run_command 按命令族、schedule_create 按任务名、其余默认按工具名。
+// run_command 按命令族、schedule_create 按任务名、schedule_update 按任务 ID + 名称、其余默认按工具名。
 // 声明写在注册处（见 services/mcp 与 services/ai/tools 的 withGrantKey），
 // 这里只负责取——按工具名 switch 的老写法每加一个工具就要回来改一次，
 // 而且改的地方离工具定义很远，容易漏。
