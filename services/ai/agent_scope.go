@@ -42,8 +42,8 @@ const (
 	// 节点上限只管「总共能拆多少块」，不该被迫兼管并发密度。
 	// （范围重叠目前只有提示词约束，没有代码校验——模型不照做时仍会重复读。）
 	//
-	// 上限与硬顶是成对的：主对话硬顶 72 万 + 10×35 万 = 422 万，必须落在
-	// agentRunBudgetMax（500 万）之内，每个子任务才拿得到足额 35 万配额。
+	// 上限与硬顶是成对的：主对话硬顶 450 万 + 10×50 万 = 950 万，必须落在
+	// agentRunBudgetMax（1000 万）之内，每个子任务才拿得到足额 50 万配额。
 	// 只抬节点数不抬硬顶，公式会撞天花板，子任务配额被悄悄压低，
 	// 表现为「派到第 N 个就被拒」。
 	agentMaxNodes = 11
@@ -77,17 +77,17 @@ const (
 	// agentRunBudgetMax run 级预算的硬顶。
 	//
 	// 预算按「主对话硬顶 + 每个子 agent 的配额」相加得出（见 agentRunTokenBudget）：
-	// 72 万 + 10×35 万 = 422 万。取 500 万留一点余量。
+	// 450 万 + 10×50 万 = 950 万。取 1000 万留一点余量。
 	//
 	// 这两个数现在都是**窗口无关的常数**（主对话那项走 aiTurnBudgetBase，已被
-	// 12 万基准夹住），所以正常配置下永远碰不到这个硬顶；换 1M / 2M 窗口也不会
+	// 75 万基准夹住），所以正常配置下永远碰不到这个硬顶；换 1M / 2M 窗口也不会
 	// 让公式一起膨胀。它只防「节点数或单节点配额被调到离谱值」后算出天文数字。
 	//
 	// 注意这个硬顶**不是**花费控制手段：真正管住单次提问的是
-	// ① 每个子 agent 的 agentNodeTokenCap（35 万，超了就收尾）
+	// ① 每个子 agent 的 agentNodeTokenCap（50 万，超了就收尾）
 	// ② 主对话的 chatBudget（85% 收尾线 + ×3 硬顶，见 agent_run.go）
 	// ③ agentMaxNodes 节点数与 agentMaxParallel 并发数
-	agentRunBudgetMax = 5_000_000
+	agentRunBudgetMax = 10_000_000
 )
 
 // agentScope 一次顶层执行的编排状态。
@@ -155,10 +155,10 @@ func newChildAgentScope(svc *AIService, convID, runID, nodeID, cwd, scope string
 // agentRunTokenBudget 一次 run 的 token 上限 = 主对话额度 + 所有子 agent 配额。
 //
 // 主对话那份额度取「轮次预算硬顶」（chatBudgetHard = aiChatTurnBudget ×
-// aiChatBudgetHardFactor，大窗口下 72 万），而不是「历史预算 × 6」。
+// aiChatBudgetHardFactor，大窗口下 450 万），而不是「历史预算 × 6」。
 //
 // 为什么改：原来按历史预算 × 6 算，1M 窗口下就是 475 万、2M 窗口近 1000 万，
-// 而主对话实际最多只花到 chatBudgetHard（72 万）——那一项纯属虚数，却把 run
+// 而主对话实际最多只花到 chatBudgetHard（450 万）——那一项纯属虚数，却把 run
 // 总账撑到几百万，硬顶（agentRunBudgetMax）跟着被迫抬到 900 万，等于自欺。
 // 换成硬顶之后总账与窗口无关，恒为常数，调窗口不会再偷偷放宽一次编排的花费。
 //

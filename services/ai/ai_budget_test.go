@@ -46,17 +46,17 @@ func TestChatTurnBudgetTighterThanScheduled(t *testing.T) {
 	if chat != 240000 || sched != 120000 {
 		t.Errorf("预算口径重标定后数值异常: chat=%d sched=%d", chat, sched)
 	}
-	// 压缩线抬到出站上限的 80% 之后（默认不封顶），1M 窗口的历史预算涨到约 60 万，
-	// 但轮次预算必须仍钉在 24 万 / 12 万：改压缩时机不该顺手放宽单轮花费。
+	// 压缩线抬到出站上限的 80% 之后（默认不封顶），1M 窗口的历史预算涨到约 77 万，
+	// 轮次预算由 aiTurnBudgetBaseCap 封顶在 150 万 / 75 万：改压缩时机不该顺手放宽单轮花费。
 	free := AIProfile{ContextWindow: 1000000}
 	if aiContextBudget(free) <= aiTurnBudgetBaseCap {
 		t.Fatalf("前提不成立：1M 窗口的历史预算应已超过 %d，实际 %d", aiTurnBudgetBaseCap, aiContextBudget(free))
 	}
-	if got := aiChatTurnBudget(free); got != 240000 {
-		t.Errorf("不封顶时主对话预算 = %d，期望仍为 240000", got)
+	if got := aiChatTurnBudget(free); got != 1500000 {
+		t.Errorf("不封顶时主对话预算 = %d，期望仍为 1500000", got)
 	}
-	if got := aiTurnBudgetBase(free) * scheduledTurnBudgetFactor; got != 120000 {
-		t.Errorf("不封顶时定时任务预算 = %d，期望仍为 120000", got)
+	if got := aiTurnBudgetBase(free) * scheduledTurnBudgetFactor; got != 750000 {
+		t.Errorf("不封顶时定时任务预算 = %d，期望仍为 750000", got)
 	}
 }
 

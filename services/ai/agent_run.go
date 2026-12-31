@@ -1079,7 +1079,7 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	var totalUsage db.TokenUsage
 	// chargeOf 一笔用量换算成本轮预算的口径：主对话按计费（billableTokens：
 	// 缓存命中不算钱）；派活的单节点预算 agentNodeTokenCap 是按全量口径标定的，
-	// req.Fresh 时用 tokensOf，否则 35 万的子任务额度会一下松掉一个数量级。
+	// req.Fresh 时用 tokensOf，否则 50 万的子任务额度会一下松掉一个数量级。
 	chargeOf := func(u db.TokenUsage) int {
 		if req.Fresh {
 			return tokensOf(u)
@@ -1353,7 +1353,7 @@ func (a *AIService) runAgentBuiltin(ctx context.Context, req AgentRunReq, sink E
 	// 子 agent 的单节点预算：不跟着上下文窗口放大，也不吃主循环的新口径。
 	//
 	// req.Fresh 走 budgetUsed → tokensOf（全量 Prompt+Completion），这里的
-	// agentNodeTokenCap 也是全量口径标定的（35 万），两者必须成对。若换成
+	// agentNodeTokenCap 也是全量口径标定的（50 万），两者必须成对。若换成
 	// 计费口径，子任务额度会松掉一个数量级，实测能把整个仓库读一遍。
 	if req.Fresh && (chatBudget == 0 || chatBudget > agentNodeTokenCap) {
 		chatBudget = agentNodeTokenCap

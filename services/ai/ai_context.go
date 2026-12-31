@@ -328,9 +328,13 @@ func aiContextBudget(cfg AIProfile) int {
 // 那次「主循环预算收紧到 24 万」的结论悄悄撤销。两件事必须解耦：
 // 改压缩时机不该顺手放宽单轮花费。
 //
-// 取 12 万（原来的软上限值）作基准：主对话 2× = 24 万、定时任务 1× = 12 万，
-// 与收紧后的标定值逐字一致。小窗口仍按自己的历史预算走，不受这个上限影响。
-const aiTurnBudgetBaseCap = 120000
+// 取 75 万作基准：主对话 2× = 150 万、定时任务 1× = 75 万，硬顶 3× = 450 万。
+//
+// 原先取 12 万（24 万 / 72 万硬顶），在 1M 窗口上实测会让长任务一路续到 72 万
+// 就被强制收尾（上下文才用 21.4%，见 2026-12-31 的 conv 161e780a）。抬到 75 万
+// 后主对话硬顶 450 万，run 总账 450 万 + 10×50 万子 agent = 950 万，仍在
+// agentRunBudgetMax（1000 万）内，不挤占子 agent 配额。小窗口仍按自己的历史预算走。
+const aiTurnBudgetBaseCap = 750000
 
 // aiTurnBudgetBase 轮次预算的基准值：历史预算，但不超过 aiTurnBudgetBaseCap。
 func aiTurnBudgetBase(cfg AIProfile) int {

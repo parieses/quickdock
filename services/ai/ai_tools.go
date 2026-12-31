@@ -139,7 +139,7 @@ const (
 	// 取 2 倍（基准 12 万 → 24 万）是正常长任务的余量：实测 61 轮的大任务
 	// 计费约 25 万，撞线后自动续半步（12 万）即可收工；真正打转的循环因为没有
 	// 新增内容，计费几乎不涨，靠轮次上限（aiToolMaxTotalRounds = 120）兜住。
-	// 硬顶仍是 3 倍初始预算（72 万），见下面的 aiChatBudgetHardFactor。
+	// 硬顶仍是 3 倍初始预算（大窗口下 450 万），见下面的 aiChatBudgetHardFactor。
 	//
 	// 基准已经与压缩线解耦（见 aiTurnBudgetBase）：改压缩时机不该顺手放宽
 	// 单轮花费，否则 1M 窗口一改压缩线，主循环预算就跟着从 24 万涨到 120 万。
@@ -149,7 +149,7 @@ const (
 	// 长任务里的编排能力废掉。
 	aiChatTurnBudgetFactor = 2
 
-	// aiChatBudgetHardFactor 自动续期的硬顶＝初始轮次预算 × 这个倍数（3 倍 → 72 万）。
+	// aiChatBudgetHardFactor 自动续期的硬顶＝初始轮次预算 × 这个倍数（3 倍 → 大窗口 450 万）。
 	//
 	// 两处必须用同一个数：
 	//  1. agent_run.go 的 chatBudgetHard，主循环撞线后最多续到这里；
